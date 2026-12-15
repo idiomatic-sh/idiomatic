@@ -12,24 +12,26 @@ use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
-use crate::compare::service::{
-    MembershipHit, holds, read_row_cell, spelling_id, symbol_set_contains, sync_base, verdict,
-};
+use crate::compare::service as compare;
+use crate::compare::service::MembershipHit;
 use crate::compare::types::{
-    AnswerScope, BoundComparison, BoundPredicate, Comparator, Function, Membership,
-    PredicateOutcome, Scalar,
+    AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
+    FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
+    SymbolSet, TestedPage,
 };
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
+use crate::scalar_match::interface::ScalarMatchServicePort;
 use instrumentation::Instruments;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, CellWord, RowNumber},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::num::NonZeroU32;
 
 /// A scan-scoped worker with no independently allocated state.
 pub(super) struct ScalarEvaluationService<'a, I, F, B, W> {
@@ -88,30 +90,30 @@ impl<
         term: &Scalar,
         columns: &[Vec<Col>],
         rows: &[RowNumber],
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Result<ScalarCell, OperatorFault>
     where
         Col: ColumnRead,
     {
         Ok(match term {
             Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
+                ScalarCell(*kind, compare::read_row_cell(columns, rows, *source, *col)?)
             }
             Scalar::Value(kind, word) => ScalarCell(*kind, *word),
             Scalar::And(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers)?)
+                compare::verdict(self.evaluate_row(left, columns, rows, answers)?)
                     == PredicateOutcome::Holds
-                    && verdict(self.evaluate_row(right, columns, rows, answers)?)
+                    && compare::verdict(self.evaluate_row(right, columns, rows, answers)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers)?)
+                compare::verdict(self.evaluate_row(left, columns, rows, answers)?)
                     == PredicateOutcome::Holds
-                    || verdict(self.evaluate_row(right, columns, rows, answers)?)
+                    || compare::verdict(self.evaluate_row(right, columns, rows, answers)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_row(value, columns, rows, answers)?)
+                compare::verdict(self.evaluate_row(value, columns, rows, answers)?)
                     == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
@@ -124,7 +126,7 @@ impl<
                 let mut hit = false;
                 for entry in items {
                     let alt = self.evaluate_row(entry, columns, rows, answers)?;
-                    if self.order_cells(subject, alt) == Some(std::cmp::Ordering::Equal) {
+                    if self.order_cells(subject, alt) == Some(Ordering::Equal) {
                         hit = true;
                         break;
                     }
@@ -144,7 +146,7 @@ impl<
                     let _value = self.evaluate_row(argument, columns, rows, answers)?;
                 }
                 return Err(OperatorFault::InvalidPattern(Box::new(
-                    crate::operator_catalog::errors::InvalidPatternFault {
+                    InvalidPatternFault {
                         pattern: pattern.clone(),
                         reason: reason.as_ref().clone(),
                     },
@@ -167,7 +169,8 @@ impl<
                         let left = self.evaluate_row(left_arg, columns, rows, answers)?;
                         let right = self.evaluate_row(right_arg, columns, rows, answers)?;
                         let mode = PredicateMode::from(item);
-                        if mode == PredicateMode::TextOnly && spelling_id(right).is_none() {
+                        if mode == PredicateMode::TextOnly && compare::spelling_id(right).is_none()
+                        {
                             return Ok(ScalarCell::from(false));
                         }
                         // The selected capability determines cache eligibility. Key and bind
@@ -191,7 +194,7 @@ impl<
         function: Function,
         left: ScalarCell,
         right: ScalarCell,
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Result<ScalarCell, OperatorFault> {
         let Some(slot) = self.lookup_dynamic_pattern_slot(function, right, answers) else {
             let test = self
@@ -220,15 +223,17 @@ impl<
             Scalar::Column(_, _, kind) => ScalarCell(*kind, file),
             Scalar::Value(kind, w) => ScalarCell(*kind, *w),
             Scalar::And(left, right) => ScalarCell::from(
-                (verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
-                    && (verdict(self.evaluate_file(right, file)?) == PredicateOutcome::Holds),
+                (compare::verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
+                    && (compare::verdict(self.evaluate_file(right, file)?)
+                        == PredicateOutcome::Holds),
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                (verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
-                    || (verdict(self.evaluate_file(right, file)?) == PredicateOutcome::Holds),
+                (compare::verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
+                    || (compare::verdict(self.evaluate_file(right, file)?)
+                        == PredicateOutcome::Holds),
             ),
             Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_file(value, file)?) == PredicateOutcome::Fails,
+                compare::verdict(self.evaluate_file(value, file)?) == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
                 let left_value = self.evaluate_file(left, file)?;
@@ -240,7 +245,7 @@ impl<
                 let mut hit = false;
                 for entry in items {
                     let alternative = self.evaluate_file(entry, file)?;
-                    if self.order_cells(subject, alternative) == Some(std::cmp::Ordering::Equal) {
+                    if self.order_cells(subject, alternative) == Some(Ordering::Equal) {
                         hit = true;
                         break;
                     }
@@ -260,7 +265,7 @@ impl<
                     let _value = self.evaluate_file(argument, file)?;
                 }
                 return Err(OperatorFault::InvalidPattern(Box::new(
-                    crate::operator_catalog::errors::InvalidPatternFault {
+                    InvalidPatternFault {
                         pattern: pattern.clone(),
                         reason: reason.as_ref().clone(),
                     },
@@ -279,7 +284,7 @@ impl<
                             return Err(OperatorFault::WrongBinding);
                         };
                         if PredicateMode::from(item) == PredicateMode::TextOnly
-                            && spelling_id(right).is_none()
+                            && compare::spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -292,7 +297,7 @@ impl<
             }
         })
     }
-    fn symbol(&self, id: ryo_symbols::lookup::types::TextId) -> TextBytes<'_> {
+    fn symbol(&self, id: TextId) -> TextBytes<'_> {
         TextBytes::from(&self.words.symbols()[id])
     }
     /// Apply a text-producing scalar function after all operands have been evaluated.
@@ -326,7 +331,7 @@ impl<
         &mut self,
         predicate: &'a Scalar,
         file: CellWord,
-        file_domain: crate::operands::types::FileDomain,
+        file_domain: FileDomain,
     ) -> Option<&'a Scalar> {
         match predicate {
             Scalar::And(left, right) => self
@@ -336,7 +341,7 @@ impl<
             term if row_column(term, file_domain).is_none() => {
                 let value = self.evaluate_file(term, file);
                 match value {
-                    Ok(value) if verdict(value) == PredicateOutcome::Fails => Some(term),
+                    Ok(value) if compare::verdict(value) == PredicateOutcome::Fails => Some(term),
                     _ => None,
                 }
             }
@@ -400,18 +405,18 @@ impl<
         &mut self,
         subject: ScalarCell,
         set_kind: CellKind,
-        set: &crate::compare::types::SymbolSet,
+        set: &SymbolSet,
         membership: Membership,
     ) -> ScalarCell {
         if u64::from(subject.1) == u64::MAX {
             return ScalarCell::from(membership == Membership::Outside);
         }
         let hit = if subject.0 == set_kind {
-            symbol_set_contains(set, subject.1) == MembershipHit::Present
+            compare::symbol_set_contains(set, subject.1) == MembershipHit::Present
         } else {
             set.words.iter().any(|&word| {
                 self.order_cells(subject, ScalarCell(set_kind, word.0.into()))
-                    == Some(std::cmp::Ordering::Equal)
+                    == Some(Ordering::Equal)
             })
         };
         ScalarCell::from(match membership {
@@ -424,12 +429,12 @@ impl<
         test: &BoundComparison,
         value: ScalarCell,
         scope: AnswerScope,
-        answers: Option<&mut crate::compare::types::AnswerBank>,
+        answers: Option<&mut AnswerBank>,
     ) -> ScalarCell {
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
-            if let Some(id) = spelling_id(value) {
+            if let Some(id) = compare::spelling_id(value) {
                 let dictionary = self.words.symbols();
-                sync_base(bank, dictionary);
+                compare::sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -465,8 +470,8 @@ impl<
                     return ScalarCell::from(prev.outcome == PredicateOutcome::Holds);
                 }
                 let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                let outcome = holds(test, self.words.path(value.1));
-                pages.last_file = Some(crate::compare::types::FileVerdict {
+                let outcome = compare::holds(test, self.words.path(value.1));
+                pages.last_file = Some(FileVerdict {
                     file: value.1,
                     outcome,
                 });
@@ -486,16 +491,16 @@ impl<
         &mut self,
         function: Function,
         right: ScalarCell,
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot> {
-        let symbol = spelling_id(right)?;
-        sync_base(answers, self.words.symbols());
+        let symbol = compare::spelling_id(right)?;
+        compare::sync_base(answers, self.words.symbols());
         let scope = if u32::from(symbol) < answers.base_count.0 {
             DynamicPatternScope::Base
         } else {
             DynamicPatternScope::Local
         };
-        let key = crate::compare::types::DynamicPatternKey { function, symbol };
+        let key = DynamicPatternKey { function, symbol };
         let present = match scope {
             DynamicPatternScope::Base => answers.dynamic_base.contains_key(&key),
             DynamicPatternScope::Local => answers.dynamic_local.contains_key(&key),
@@ -509,8 +514,8 @@ impl<
     }
     fn eval_cached_dynamic_pattern(
         &mut self,
-        answers: &mut crate::compare::types::AnswerBank,
-        key: crate::compare::types::DynamicPatternKey,
+        answers: &mut AnswerBank,
+        key: DynamicPatternKey,
         scope: DynamicPatternScope,
         left: ScalarCell,
     ) -> Option<ScalarCell> {
@@ -525,8 +530,8 @@ impl<
                 return Some(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
             }
             let was_clean = cached.last_file.is_none();
-            let outcome = holds(&cached.compiled, self.words.path(left.1));
-            cached.last_file = Some(crate::compare::types::FileVerdict {
+            let outcome = compare::holds(&cached.compiled, self.words.path(left.1));
+            cached.last_file = Some(FileVerdict {
                 file: left.1,
                 outcome,
             });
@@ -543,7 +548,7 @@ impl<
     }
     fn spelling(&self, value: ScalarCell) -> WordSpelling<'_> {
         WordSpelling(match value.0 {
-            CellKind::Symbol => spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
+            CellKind::Symbol => compare::spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
                 Cow::Borrowed(TextBytes::from(&self.words.symbols()[id]).into())
             }),
             CellKind::Number => {
@@ -558,7 +563,7 @@ impl<
             CellKind::Node | CellKind::Span => Cow::Borrowed(&[]),
         })
     }
-    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<std::cmp::Ordering> {
+    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<Ordering> {
         if u64::from(left.1) == u64::MAX || u64::from(right.1) == u64::MAX {
             return None;
         }
@@ -568,11 +573,13 @@ impl<
             }
             (CellKind::Symbol, CellKind::Symbol) => {
                 if left.1 == right.1 {
-                    return Some(std::cmp::Ordering::Equal);
+                    return Some(Ordering::Equal);
                 }
                 let dictionary = self.words.symbols();
-                let left_text: &[u8] = TextBytes::from(&dictionary[spelling_id(left)?]).into();
-                let right_text: &[u8] = TextBytes::from(&dictionary[spelling_id(right)?]).into();
+                let left_text: &[u8] =
+                    TextBytes::from(&dictionary[compare::spelling_id(left)?]).into();
+                let right_text: &[u8] =
+                    TextBytes::from(&dictionary[compare::spelling_id(right)?]).into();
                 left_text.cmp(right_text)
             }
             (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)
@@ -620,28 +627,27 @@ struct LookupVerdict {
 
 /// Look up or populate one 2-bit verdict in a sparse 512-symbol `PageSlab`.
 fn lookup_slab(
-    slab: &mut crate::compare::types::PageSlab,
+    slab: &mut PageSlab,
     id: SymbolOffset,
     predicate: &BoundComparison,
-    dictionary: &ryo_symbols::intern::types::Dictionary,
-    symbol: ryo_symbols::lookup::types::TextId,
+    dictionary: &Dictionary,
+    symbol: TextId,
 ) -> LookupVerdict {
-    let test = || holds(predicate, TextBytes::from(&dictionary[symbol]));
+    let test = || compare::holds(predicate, TextBytes::from(&dictionary[symbol]));
     let page = id.0 / 512;
     let word = (id.0 % 512) / 64;
     let bit = 1_u64 << (id.0 % 64);
     if slab.slots.len() <= page {
-        slab.slots
-            .resize(page + 1, crate::compare::types::PageSlot(0));
+        slab.slots.resize(page + 1, PageSlot(0));
     }
     let slot = slab.slots.get(page).copied().unwrap_or_default().0;
     if slot == 0 {
         let answer = test();
-        let mut seen = crate::compare::types::PageBits::default();
+        let mut seen = PageBits::default();
         if let Some(slot_word) = seen.0.get_mut(word) {
             slot_word.0 = bit;
         }
-        slab.tested.push(crate::compare::types::TestedPage {
+        slab.tested.push(TestedPage {
             seen,
             default: answer,
             exceptions: None,
@@ -649,7 +655,7 @@ fn lookup_slab(
         if let Ok(encoded) = u32::try_from(slab.tested.len())
             && let Some(dest) = slab.slots.get_mut(page)
         {
-            *dest = crate::compare::types::PageSlot(encoded);
+            *dest = PageSlot(encoded);
         }
         return LookupVerdict {
             outcome: answer,
@@ -689,12 +695,11 @@ fn lookup_slab(
             usize::try_from(index.get()).unwrap_or(1).saturating_sub(1)
         } else {
             let next_idx = slab.exceptions.len();
-            slab.exceptions
-                .push(crate::compare::types::PageBits::default());
+            slab.exceptions.push(PageBits::default());
             if let Ok(encoded) = u32::try_from(next_idx + 1)
                 && let Some(page_entry) = slab.tested.get_mut(slot_idx)
             {
-                page_entry.exceptions = std::num::NonZeroU32::new(encoded);
+                page_entry.exceptions = NonZeroU32::new(encoded);
             }
             next_idx
         };
@@ -720,11 +725,7 @@ fn lookup_slab(
 }
 
 /// Return the first column that needs an actual row instead of the open file's path.
-fn row_column(
-    term: &Scalar,
-    file_domain: crate::operands::types::FileDomain,
-) -> Option<ColumnNumber> {
-    use crate::operands::types::FileDomain;
+fn row_column(term: &Scalar, file_domain: FileDomain) -> Option<ColumnNumber> {
     match term {
         Scalar::Column(_, column, kind) => (file_domain != FileDomain::SingleFileClean
             || *kind != CellKind::File)
@@ -749,8 +750,7 @@ impl<
     F: ScalarSelectionServicePort,
     B: ExpressionBindingServicePort,
     W: ScalarWordsServicePort,
-> crate::scalar_match::interface::ScalarMatchServicePort
-    for ScalarEvaluationService<'_, I, F, B, W>
+> ScalarMatchServicePort for ScalarEvaluationService<'_, I, F, B, W>
 {
     fn matched(&self, kind: CellKind, word: CellWord, test: &BoundComparison) -> PredicateOutcome {
         self.kit.measure_leaf(
@@ -758,11 +758,11 @@ impl<
             || {
                 let value = ScalarCell(kind, word);
                 if matches!(test.as_ref(), BoundPredicate::Finite(_))
-                    && spelling_id(value).is_none()
+                    && compare::spelling_id(value).is_none()
                 {
                     return PredicateOutcome::Fails;
                 }
-                holds(test, self.spelling(value).0.as_ref().into())
+                compare::holds(test, self.spelling(value).0.as_ref().into())
             },
         )
     }

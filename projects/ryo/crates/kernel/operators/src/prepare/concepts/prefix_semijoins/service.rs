@@ -1,9 +1,11 @@
 //! Compilation of `ProbeMark::Probed` 2-source semijoins into unified host registers or probes.
-
+use super::interface::PrefixSemijoinsServicePort;
 use super::schema::ProbedJoinSpec;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
@@ -11,22 +13,18 @@ use crate::prepare::concepts::prefix::schema::{
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service::{
-    TextBucketSink, and_field, collect_chain_text_buckets, field_is_false, promote_rhs_to_upstream,
-};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
-use crate::prepare::concepts::prefix_patterns::service::{
-    finalize_multiplicity, merge_opt_rel, merged_rel_option, resolve_input_chain, resolve_out_col,
-};
-use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kinds};
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
-use crate::prepare::concepts::prefix_probes::service::{
-    chain_to_existential_check, resolve_antijoin_pair,
-};
+use crate::prepare::concepts::prefix_probes::service as prefix_probes;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::SourceOrdinal;
-
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::Presence;
 
 /// Partitioned conjuncts of a `ProbeMark::Probed` semijoin.
@@ -50,7 +48,7 @@ pub(crate) fn refresh_unfiltered_text(reg: &mut RegState) {
         return;
     }
     let has_finite_kinds = matches!(
-        extract_kinds(&reg.expr, Presence::Present),
+        prefix_predicates::extract_kinds(&reg.expr, Presence::Present),
         KindConstraint::Only(ks) if !ks.is_empty()
     );
     reg.unfiltered_text_source = if has_finite_kinds {
@@ -96,7 +94,7 @@ fn split_probed_conjuncts<'a>(
     probed_map: PrefixColMap<'_>,
 ) -> Option<ProbedConjuncts<'a>> {
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    select_execution::flatten_conjuncts(condition, &mut conjuncts);
     let mut host_pair: Option<(PrefixReg, PrefixReg)> = None;
     let mut kept_conjuncts: Vec<&'a Scalar> = Vec::new();
     let mut probed_conjuncts: Vec<&'a Scalar> = Vec::new();
@@ -104,10 +102,10 @@ fn split_probed_conjuncts<'a>(
 
     for conjunct in conjuncts {
         if let Scalar::Compare(Comparator::Equal, l_expr, r_expr) = conjunct {
-            let l_kept = resolve_out_col(l_expr, kept_map);
-            let r_probed = resolve_out_col(r_expr, probed_map);
-            let r_kept = resolve_out_col(r_expr, kept_map);
-            let l_probed = resolve_out_col(l_expr, probed_map);
+            let l_kept = prefix_patterns::resolve_out_col(l_expr, kept_map);
+            let r_probed = prefix_patterns::resolve_out_col(r_expr, probed_map);
+            let r_kept = prefix_patterns::resolve_out_col(r_expr, kept_map);
+            let l_probed = prefix_patterns::resolve_out_col(l_expr, probed_map);
             match (l_kept, r_probed, r_kept, l_probed) {
                 (
                     Some(PrefixOutCol::Tree(_, PrefixPhysicalCol::File)),
@@ -171,14 +169,15 @@ fn unify_register(
     let dst = next.regs.get_mut(usize::from(host_reg.0))?;
     let was_unfiltered_text = dst.unfiltered_text_source;
     let pre_merge_kinds = if dst.reads_base_text == Presence::Present {
-        extract_kinds(&dst.expr, Presence::Present)
+        prefix_predicates::extract_kinds(&dst.expr, Presence::Present)
     } else {
         KindConstraint::Any
     };
     let probed_unfiltered_text = probed_reg.unfiltered_text_source;
-    dst.expr = and_expr(dst.expr.clone(), probed_reg.expr.clone(), Presence::Absent);
-    dst.field = and_field(dst.field.clone(), probed_reg.field.clone());
-    if field_is_false(&dst.field) == Presence::Present {
+    dst.expr =
+        prefix_predicates::and_expr(dst.expr.clone(), probed_reg.expr.clone(), Presence::Absent);
+    dst.field = prefix_fields::and_field(dst.field.clone(), probed_reg.field.clone());
+    if prefix_fields::field_is_false(&dst.field) == Presence::Present {
         return None;
     }
     if probed_reg.must_have_parent == Presence::Present {
@@ -198,7 +197,7 @@ fn unify_register(
         // Host register did not carry a finite pre-merge text bucket.
     }
     if probed_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             probed_copy,
             &mut TextBucketSink {
                 kinds: &mut next.upstream_text_kinds,
@@ -251,7 +250,7 @@ fn record_probed_upstream_buckets(
     probed_direct: Presence,
 ) {
     if probed_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             probed_copy,
             &mut TextBucketSink {
                 kinds: &mut next.upstream_text_kinds,
@@ -262,11 +261,7 @@ fn record_probed_upstream_buckets(
     }
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::interface::PrefixSemijoinsServicePort for Owner
-{
+impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsServicePort for Owner {
     fn unify_single_reg_probed(
         &self,
         next: &mut ChainState,
@@ -274,7 +269,6 @@ impl<
         host_reg: PrefixReg,
         probed_direct: Presence,
     ) -> Option<()> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::unify_single_reg_probed)).into();
         let start = kit.enter(point);
@@ -295,7 +289,7 @@ impl<
     fn compile_probed_semijoin(
         &self,
         spec: &ProbedJoinSpec<'_>,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         let kept_idx = 1 - usize::from(spec.probed_side);
@@ -322,7 +316,7 @@ impl<
             probed_map,
         )?;
         let mut next = kept.clone();
-        promote_rhs_to_upstream(&mut next);
+        prefix_fields::promote_rhs_to_upstream(&mut next);
         next.elements_rel = spec.elements_rel;
         next.edges_rel = spec.edges_rel;
         for conjunct in split.kept {
@@ -362,7 +356,7 @@ impl<
                 spec.probed_direct,
             )?;
         } else {
-            let check = chain_to_existential_check(
+            let check = prefix_probes::chain_to_existential_check(
                 &probed_copy,
                 split.probed_anchor,
                 split.host_reg,
@@ -372,7 +366,7 @@ impl<
             next.checks.push(check);
         }
         next.output_cols = output_cols;
-        finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
+        prefix_patterns::finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
         Some(next)
     }
 }
@@ -392,7 +386,8 @@ pub(crate) fn compile_antijoin_union(
     {
         return None;
     }
-    let left_res = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
+    let left_res =
+        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
     let mut left = left_res.chain;
     if left.mode != PrefixMaterializeMode::Direct {
         return None;
@@ -403,13 +398,23 @@ pub(crate) fn compile_antijoin_union(
         if branch.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        left.elements_rel =
-            merged_rel_option(merge_opt_rel(left.elements_rel, branch.elements_rel)?);
-        left.edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, branch.edges_rel)?);
-        let pair = resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
-        let check =
-            chain_to_existential_check(branch, pair.rhs, pair.host, CheckPolarity::NotExists)?;
-        collect_chain_text_buckets(
+        left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.elements_rel,
+            branch.elements_rel,
+        )?);
+        left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.edges_rel,
+            branch.edges_rel,
+        )?);
+        let pair =
+            prefix_probes::resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
+        let check = prefix_probes::chain_to_existential_check(
+            branch,
+            pair.rhs,
+            pair.host,
+            CheckPolarity::NotExists,
+        )?;
+        prefix_fields::collect_chain_text_buckets(
             branch,
             &mut TextBucketSink {
                 kinds: &mut left.rhs_text_kinds,

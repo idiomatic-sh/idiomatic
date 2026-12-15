@@ -1,21 +1,26 @@
 //! Evaluate scalar cells against the selected worker's actual symbols and paths.
 use crate::compare::schema::{DynamicPatternScope, DynamicPatternSlot, ScalarCell, WordSpelling};
-use crate::compare::types::{AnswerScope, BoundComparison, Comparator, Function, Scalar};
+use crate::compare::types::{
+    AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, Membership,
+    Scalar, SymbolSet,
+};
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::scalar_match::interface::ScalarMatchServicePort;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use std::cmp::Ordering;
 
 /// Resolve, order and test values without passing the dictionary between operations.
-pub(crate) trait ScalarEvaluationServicePort:
-    crate::scalar_match::interface::ScalarMatchServicePort
-{
+pub(crate) trait ScalarEvaluationServicePort: ScalarMatchServicePort {
     /// Resolve a row against the worker's current columns and answer cache.
     fn evaluate_row<Col>(
         &mut self,
         term: &Scalar,
         columns: &[Vec<Col>],
         rows: &[RowNumber],
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Result<ScalarCell, OperatorFault>
     where
         Col: ColumnRead;
@@ -25,7 +30,7 @@ pub(crate) trait ScalarEvaluationServicePort:
         function: Function,
         left: ScalarCell,
         right: ScalarCell,
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Result<ScalarCell, OperatorFault>;
     /// Evaluate a file-constant term independently of row state.
     fn evaluate_file(&mut self, term: &Scalar, file: CellWord)
@@ -44,8 +49,8 @@ pub(crate) trait ScalarEvaluationServicePort:
         &mut self,
         subject: ScalarCell,
         set_kind: CellKind,
-        set: &crate::compare::types::SymbolSet,
-        membership: crate::compare::types::Membership,
+        set: &SymbolSet,
+        membership: Membership,
     ) -> ScalarCell;
     /// Evaluate a pre-bound predicate test against an already evaluated cell.
     fn test_scalar(
@@ -53,32 +58,29 @@ pub(crate) trait ScalarEvaluationServicePort:
         test: &BoundComparison,
         value: ScalarCell,
         scope: AnswerScope,
-        answers: Option<&mut crate::compare::types::AnswerBank>,
+        answers: Option<&mut AnswerBank>,
     ) -> ScalarCell;
     /// Resolve the dynamic-pattern cache slot for `right` when it carries a `TextId`, syncing `answers`.
     fn lookup_dynamic_pattern_slot(
         &mut self,
         function: Function,
         right: ScalarCell,
-        answers: &mut crate::compare::types::AnswerBank,
+        answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot>;
     /// Evaluate `left` against a dynamic pattern already stored in `answers`, updating the last-file memo.
     fn eval_cached_dynamic_pattern(
         &mut self,
-        answers: &mut crate::compare::types::AnswerBank,
-        key: crate::compare::types::DynamicPatternKey,
+        answers: &mut AnswerBank,
+        key: DynamicPatternKey,
         scope: DynamicPatternScope,
         left: ScalarCell,
     ) -> Option<ScalarCell>;
     /// Render the signed cell domain exactly as the native executor does.
     fn spelling(&self, value: ScalarCell) -> WordSpelling<'_>;
     /// Compare two present words using their signed, textual or positional domains.
-    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<std::cmp::Ordering>;
+    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<Ordering>;
     /// Borrow a resolved symbol in this worker's dictionary.
-    fn symbol(
-        &self,
-        id: ryo_symbols::lookup::types::TextId,
-    ) -> ryo_symbols::lookup::types::TextBytes<'_>;
+    fn symbol(&self, id: TextId) -> TextBytes<'_>;
     /// Produce one spelling and retain it in the same worker's dictionary.
     fn make_text(
         &mut self,
@@ -90,6 +92,6 @@ pub(crate) trait ScalarEvaluationServicePort:
         &mut self,
         predicate: &'a Scalar,
         file: CellWord,
-        file_domain: crate::operands::types::FileDomain,
+        file_domain: FileDomain,
     ) -> Option<&'a Scalar>;
 }

@@ -1,12 +1,10 @@
 //! Data contracts for keyed antijoin probe targets and pending nested frames.
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::SelectArguments;
+use crate::operator_catalog::types::{AntijoinArguments, SelectArguments};
 use crate::prepare::types::BoundNode;
-use crate::steps::types::PlanNodeId;
-use ryo_table::{
-    table::schema::ColumnNumber, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// A supported way to evaluate a producer for the requested keys.
 #[derive(Clone, Copy)]
@@ -151,7 +149,7 @@ where
         /// Authored arguments of this derived select.
         args: &'a SelectArguments,
         /// Companion input ordinal to resolve next.
-        other_source: crate::steps::types::SourceOrdinal,
+        other_source: SourceOrdinal,
         /// Restricted table for `keyed_source`, owned until unwind completes or aborts.
         filtered_source: S::Table,
     },

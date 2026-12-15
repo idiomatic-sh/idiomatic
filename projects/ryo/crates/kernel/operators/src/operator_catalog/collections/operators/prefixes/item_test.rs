@@ -1,14 +1,15 @@
 //! Prefixes use every separator position, including overlapping matches in arbitrary source bytes.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanInput, PrefixesArguments, Resources as _,
-    test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, PrefixesArguments,
+    Resources as _, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(), OperatorFault> {
@@ -23,7 +24,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
             kind: CellKind::Number,
         },
     ]);
-    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&FrozenDictionary::default());
     let encoded = [b"aaa".as_slice(), b"\xffaa\x80".as_slice(), b"".as_slice()]
         .map(|text| u64::from(u32::from(fixture_words.intern(&mut words, text.into()))));
     let rows = TestTable::from_rows(
@@ -64,10 +65,8 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
                 return Err(OperatorFault::ShapeMismatch);
             };
             let id = u32::try_from(*prefix).map_err(|_overflow| OperatorFault::Unbound)?;
-            let spelling = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-                &job.context.symbols()[id.into()],
-            ))
-            .to_vec();
+            let spelling =
+                <&[u8]>::from(TextBytes::from(&job.context.symbols()[id.into()])).to_vec();
             Ok((*text, *payload, spelling))
         })
         .collect::<Result<Vec<_>, OperatorFault>>()?;
@@ -107,9 +106,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Prefixes, super::factory::new),
-        crate::OperatorName::Prefixes,
+        OperatorName::Prefixes,
         &[0],
         crate::cases::appended(&[("output", CellKind::Symbol)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

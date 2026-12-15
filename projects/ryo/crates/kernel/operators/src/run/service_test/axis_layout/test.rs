@@ -1,25 +1,25 @@
 //! The original four `SemanticChild` rows with shared inputs, empty starts and typed output.
 #![cfg(test)]
-use crate::test_streams::{all_selected, column, equals, join, node, output, project, relation};
+use crate::test_streams::{equals, node, relation};
+use crate::test_tables::TestTable;
+use crate::test_worker::Work;
 use crate::{
-    AxisArguments, Direction, ExistsMark, OperatorCall, OperatorFault, PlanInput, SelectItem,
-    SelectedColumns,
-};
-use crate::{
-    test_tables::TestTable,
-    test_worker::{self, Work},
+    AxisArguments, Direction, ExistsMark, NoColumnNamedFault, OperatorCall, OperatorFault,
+    PlanInput, SelectItem, SelectedColumns, test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/axis_layout/test.rs";
 type Step = (OperatorCall, Vec<PlanInput<'static>>);
 fn named_endpoint(source: &str, child: &str) -> OperatorCall {
-    let OperatorCall::Select(mut select) = all_selected() else {
+    let OperatorCall::Select(mut select) = test_streams::all_selected() else {
         panic!("expected select")
     };
     select.columns = SelectedColumns::Items(
@@ -33,7 +33,7 @@ fn named_endpoint(source: &str, child: &str) -> OperatorCall {
         ]
         .map(|(name, from)| SelectItem {
             name: name.to_owned().into(),
-            value: column(from),
+            value: test_streams::column(from),
         })
         .to_vec()
         .into(),
@@ -56,9 +56,9 @@ fn prepared(
     calls: &[Step],
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -75,8 +75,7 @@ fn prepared(
         })
         .to_vec(),
     );
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let field = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"f".as_slice().into()),
     ));
@@ -129,8 +128,8 @@ fn shared_inputs() {
         };
         let mut shared = make(slots);
         let mut independent = make([0, 1, 2]);
-        let actual = output(&mut shared, 3).unwrap();
-        assert_eq!(actual, output(&mut independent, 3).unwrap());
+        let actual = test_streams::output(&mut shared, 3).unwrap();
+        assert_eq!(actual, test_streams::output(&mut independent, 3).unwrap());
         let endpoints = actual
             .into_iter()
             .map(|row| (row[0], row[1], row[6]))
@@ -145,11 +144,11 @@ fn shared_inputs() {
     // Original positional binding assigned parent to the starts and child to domain admission.
     let mut original = prepared(&[
         (named_endpoint("parent", "child"), vec![relation()]),
-        (all_selected(), vec![relation()]),
+        (test_streams::all_selected(), vec![relation()]),
         (named_endpoint("child", "child"), vec![relation()]),
         axis([0, 1, 2]),
     ]);
-    let reached = output(&mut original, 3)
+    let reached = test_streams::output(&mut original, 3)
         .unwrap()
         .into_iter()
         .map(|row| row[6])
@@ -161,18 +160,13 @@ fn empty_graph() -> Vec<Step> {
     vec![
         (equals("field", "absent"), vec![relation()]),
         (named_endpoint("parent", "child"), vec![node(0)]),
-        (all_selected(), vec![relation()]),
+        (test_streams::all_selected(), vec![relation()]),
         (named_endpoint("child", "child"), vec![relation()]),
         axis([1, 2, 3]),
     ]
 }
 fn shape(
-    work: &Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     n: u32,
 ) -> Vec<CellKind> {
     crate::prepare::service::shape(&work.plan, n.into())
@@ -186,11 +180,11 @@ fn empty_and_typed_outputs() {
     let mut calls = empty_graph();
     // The modern Axis appends its related id. Its consumer selects the requested columns.
     calls.push((
-        project(&["parent", "child", "ordinal", "field", "file", "related"]),
+        test_streams::project(&["parent", "child", "ordinal", "field", "file", "related"]),
         vec![node(4)],
     ));
     calls.push((
-        join(
+        test_streams::join(
             "related",
             "child",
             &[("field", "l", "field"), ("ordinal", "r", "ordinal")],
@@ -201,7 +195,7 @@ fn empty_and_typed_outputs() {
     let mut expected_axis = shape(&worker, 1);
     expected_axis.push(CellKind::Node);
     assert_eq!(shape(&worker, 4), expected_axis);
-    assert_eq!(output(&mut worker, 5), Ok(vec![]));
+    assert_eq!(test_streams::output(&mut worker, 5), Ok(vec![]));
     crate::cases::check(
         SOURCE,
         "an_axis_over_no_start_rows_answers_the_start_row_then_a_node",
@@ -215,7 +209,7 @@ fn empty_and_typed_outputs() {
         ],
         &shape(&worker, 5),
     );
-    assert_eq!(output(&mut worker, 6), Ok(vec![]));
+    assert_eq!(test_streams::output(&mut worker, 6), Ok(vec![]));
     crate::cases::check(
         SOURCE,
         "an_axis_over_no_start_rows_reads_its_right_output_kinds_from_the_domain",
@@ -229,7 +223,7 @@ fn empty_and_typed_outputs() {
         axis([0, 1, 2]),
     ]);
     assert_eq!(shape(&symbol_child, 1)[1], CellKind::Symbol);
-    assert_eq!(output(&mut symbol_child, 3), Ok(vec![]));
+    assert_eq!(test_streams::output(&mut symbol_child, 3), Ok(vec![]));
     crate::cases::check(
         SOURCE,
         "an_axis_declares_its_reached_column_a_node",
@@ -241,9 +235,9 @@ fn empty_and_typed_outputs() {
 #[test]
 fn missing_projections() {
     let mut start = empty_graph();
-    start[1].0 = all_selected();
+    start[1].0 = test_streams::all_selected();
     let mut domain = empty_graph();
-    domain[3].0 = all_selected();
+    domain[3].0 = test_streams::all_selected();
     for (label, mut graph, malformed) in [
         (
             "an_axis_over_no_start_rows_refuses_a_start_column_past_its_rows",
@@ -257,31 +251,36 @@ fn missing_projections() {
         ),
     ] {
         let mut empty = prepared(&graph);
-        assert_eq!(output(&mut empty, 4), Ok(vec![]));
+        assert_eq!(test_streams::output(&mut empty, 4), Ok(vec![]));
         assert_eq!(shape(&empty, 4).last(), Some(&CellKind::Node));
-        graph[0].0 = all_selected();
+        graph[0].0 = test_streams::all_selected();
         let mut worker = prepared(&graph);
-        let expected = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
+        let expected = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
             name: "id".to_owned().into(),
             shape: crate::prepare::service::shape(&worker.plan, malformed.into()).clone(),
         }));
-        crate::cases::check(SOURCE, label, &Err(expected), &output(&mut worker, 4));
+        crate::cases::check(
+            SOURCE,
+            label,
+            &Err(expected),
+            &test_streams::output(&mut worker, 4),
+        );
     }
     // Main accepted positional projections on Axis itself. The current plan puts them in source or consumer nodes.
     let mut bad_start = empty_graph();
-    bad_start[1].0 = project(&["missing99"]);
+    bad_start[1].0 = test_streams::project(&["missing99"]);
     let mut bad_domain = empty_graph();
     bad_domain.push((
-        join("related", "id", &[("id", "r", "id")]),
+        test_streams::join("related", "id", &[("id", "r", "id")]),
         vec![node(4), node(3)],
     ));
-    bad_domain.push((project(&["missing98"]), vec![node(5)]));
+    bad_domain.push((test_streams::project(&["missing98"]), vec![node(5)]));
     for (graph, consumer, missing) in [
         (bad_start, 4_u32, "missing99"),
         (bad_domain, 6, "missing98"),
     ] {
         assert!(
-            matches!(output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()==missing)
+            matches!(test_streams::output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()==missing)
         );
     }
 }

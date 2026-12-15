@@ -1,30 +1,33 @@
 //! The original request's finite literals under the signed shared-owner and per-worker lifetime.
 #![cfg(test)]
-use super::super::worker::test::{dictionary, kept, measured, prepared_select, worker};
+use super::super::worker::test;
+use crate::compare::service as compare;
+use crate::compare::service::CompareService;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::test_tables::TestTable;
-use crate::test_worker;
 use crate::{
-    CountMark, ExpressionColumn, Function, FunctionCall, NodeTable, OperatorCall, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, Resources as _, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias,
+    AxisArguments, CompareServicePort as _, CountMark, Direction, ExistsMark, ExpressionColumn,
+    Function, FunctionCall, FunctionItems, NodeTable, OperatorCall, OperatorFault, PlanConstant,
+    PlanExpression, PlanInput, PredicateOutcome, ProbeMark, ReplaceArguments, Resources as _,
+    RowCondition, Run as _, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::sync::Arc;
+
 const PREPARED: &str =
     "crates/ryo/crates/operators/src/domain/patterns/types/prepared/value_test.rs";
 
 #[test]
 fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
-    let mut work = prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
+    let mut work = test::prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
     assert!(work.plan.as_ref().nodes[0].binding.is_some());
     assert!(work.worker.scratch.steps.is_empty());
     let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
-    let rows = kept(&mut work);
+    let rows = test::kept(&mut work);
     crate::cases::check(
         PREPARED,
         "join_literals_are_declared_before_any_worker",
@@ -35,13 +38,13 @@ fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
 
 #[test]
 fn replacement_owns_the_compiled_pattern_before_workers_start() {
-    let (words, ids) = dictionary(&["αα", "unchanged"]);
+    let (words, ids) = test::dictionary(&["αα", "unchanged"]);
     let shape = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
     let input = TestTable::from_rows(&shape, &[&[ids[0]], &[ids[1]]]);
-    let call = OperatorCall::Replace(crate::ReplaceArguments {
+    let call = OperatorCall::Replace(ReplaceArguments {
         from: 0.into(),
         text: "text".to_owned().into(),
         pattern: "α+".to_owned().into(),
@@ -69,7 +72,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
     assert!(work.worker.scratch.steps.is_empty());
     let literal_replacement =
         u64::from(u32::from(work.context.intern_word(b"$1".as_slice().into())));
-    let rows = kept(&mut work);
+    let rows = test::kept(&mut work);
     crate::cases::check(
         PREPARED,
         "replace_literals_are_declared_before_any_worker",
@@ -80,12 +83,12 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
 
 #[test]
 fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
-    let mut unreached = prepared_select(&[], "[", Function::Matches, false);
+    let mut unreached = test::prepared_select(&[], "[", Function::Matches, false);
     assert!(matches!(
         test_worker::execute(&mut unreached),
         Ok(NodeTable::Empty)
     ));
-    let mut work = prepared_select(&["1"], "[", Function::Matches, false);
+    let mut work = test::prepared_select(&["1"], "[", Function::Matches, false);
     let recipe = work.plan.as_ref().nodes[0]
         .binding
         .clone()
@@ -93,7 +96,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
     assert!(work.worker.scratch.steps.is_empty());
     for _file in 0_u8..2 {
         let error = test_worker::execute(&mut work).expect_err("invalid reached regex");
-        let crate::OperatorFault::InvalidPattern(detail) = error else {
+        let OperatorFault::InvalidPattern(detail) = error else {
             panic!("invalid regex fault")
         };
         let (pattern, reason) = (detail.pattern, detail.reason);
@@ -105,7 +108,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
         PREPARED,
         "invalid_literals_stay_lazy_and_fail_once_on_demand",
         &true,
-        &std::sync::Arc::ptr_eq(
+        &Arc::ptr_eq(
             &recipe,
             work.plan.as_ref().nodes[0]
                 .binding
@@ -118,7 +121,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
 #[test]
 fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let build = |function: Function, pattern: &str| {
-        let (words, ids) = dictionary(&["é\u{2003}雪", "a.rs"]);
+        let (words, ids) = test::dictionary(&["é\u{2003}雪", "a.rs"]);
         let base = ryo_symbols::factory::new(Off).freeze(words);
         let layered = ryo_symbols::factory::new(Off).layer(&base);
         let shape = Shape::from(vec![ShapeColumn {
@@ -169,8 +172,8 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
         glob.context.intern_word(b"a.rs".as_slice().into()),
     ));
     for _file in 0_u8..3 {
-        assert_eq!(kept(&mut regex), vec![vec![unicode]]);
-        assert_eq!(kept(&mut glob), vec![vec![path]]);
+        assert_eq!(test::kept(&mut regex), vec![vec![unicode]]);
+        assert_eq!(test::kept(&mut glob), vec![vec![path]]);
         crate::run::service::ended(&mut regex.worker);
         crate::run::service::ended(&mut glob.worker);
     }
@@ -178,29 +181,27 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
         PREPARED,
         "literal_regex_replace_and_glob_slots_survive_repeated_users",
         &(2, 2),
-        &(measured(&regex), measured(&glob)),
+        &(test::measured(&regex), test::measured(&glob)),
     );
 }
 
 #[test]
 fn separate_requests_have_separate_patterns_and_verdict_storage() {
-    let mut prefix = worker(&["ban", "cat"], "b*");
-    let mut wildcard = worker(&["ban", "cat"], "*");
-    assert_eq!(kept(&mut prefix).len(), 1);
-    assert_eq!(kept(&mut wildcard).len(), 2);
+    let mut prefix = test::worker(&["ban", "cat"], "b*");
+    let mut wildcard = test::worker(&["ban", "cat"], "*");
+    assert_eq!(test::kept(&mut prefix).len(), 1);
+    assert_eq!(test::kept(&mut wildcard).len(), 2);
     crate::cases::check(
         PREPARED,
         "undeclared_literals_do_not_enter_another_request",
         &(2, 2),
-        &(measured(&prefix), measured(&wildcard)),
+        &(test::measured(&prefix), test::measured(&wildcard)),
     );
 }
 
 #[test]
 fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
-    use crate::compare::service::{CompareService, holds};
-    use crate::{CompareServicePort as _, PredicateOutcome};
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     let star = compare
         .bind(Function::GlobAny, b"*".as_slice().into())
         .unwrap();
@@ -208,10 +209,10 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         .bind(Function::GlobAny, "α?".as_bytes().into())
         .unwrap();
     let bad = compare.bind(Function::Matches, b"*".as_slice().into());
-    assert!(matches!(bad, Err(crate::OperatorFault::InvalidPattern(_))));
-    let positive = holds(&star, "αβ".as_bytes().into());
-    let unicode = holds(&letter, "αβ".as_bytes().into());
-    let (words, ids) = dictionary(&["αβ"]);
+    assert!(matches!(bad, Err(OperatorFault::InvalidPattern(_))));
+    let positive = compare::holds(&star, "αβ".as_bytes().into());
+    let unicode = compare::holds(&letter, "αβ".as_bytes().into());
+    let (words, ids) = test::dictionary(&["αβ"]);
     let text = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
@@ -264,9 +265,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
 
 #[test]
 fn concurrent_literal_users_initialize_one_slot() {
-    use crate::Run as _;
-    use std::sync::Arc;
-    let plan = prepared_select(&["αα", "z"], "α+", Function::Matches, false).plan;
+    let plan = test::prepared_select(&["αα", "z"], "α+", Function::Matches, false).plan;
     let shared = plan.as_ref().nodes[0]
         .binding
         .as_ref()
@@ -274,7 +273,7 @@ fn concurrent_literal_users_initialize_one_slot() {
     let locals = std::thread::scope(|scope| {
         let handles = std::iter::repeat_with(|| {
             scope.spawn(|| {
-                let mut work = prepared_select(&["αα", "z"], "α+", Function::Matches, false);
+                let mut work = test::prepared_select(&["αα", "z"], "α+", Function::Matches, false);
                 work.driver
                     .run(
                         &plan,
@@ -318,7 +317,7 @@ fn concurrent_literal_users_initialize_one_slot() {
 /// Build 139 feeds the axis a domain step; the owning `Select` binds the former `domain_filter`.
 #[test]
 fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
-    let (words, ids) = dictionary(&["αα", "ordinary"]);
+    let (words, ids) = test::dictionary(&["αα", "ordinary"]);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
             fields
@@ -360,12 +359,12 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
             .into(),
         ),
     });
-    let axis = OperatorCall::Axis(crate::AxisArguments {
+    let axis = OperatorCall::Axis(AxisArguments {
         from: 0.into(),
         relation: 1.into(),
         domain: 2.into(),
-        direction: crate::Direction::Child,
-        exists: crate::ExistsMark::Unmarked,
+        direction: Direction::Child,
+        exists: ExistsMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
@@ -392,7 +391,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         "upstream regex bound by the owner"
     );
     assert!(work.worker.scratch.steps.is_empty());
-    let rows = kept(&mut work);
+    let rows = test::kept(&mut work);
     crate::cases::check(
         PREPARED,
         "axis_literals_are_declared_before_any_worker",

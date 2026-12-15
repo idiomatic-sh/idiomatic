@@ -1,9 +1,9 @@
 //! Calls on each catalog item and its own typed arguments.
-
+use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorName;
-
+use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 
 /// Row-free operations supplied by each private kernel item.
@@ -85,10 +85,7 @@ pub(crate) trait OperatorsItem {
     /// Output schema for this call over these source schemas.
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
     /// Bind the kernel's reusable recipe against this plan's names.
-    fn prepare(
-        &self,
-        inputs: &[&Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault>;
+    fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
 }
 
 /// Bind one typed call without cloning the authored arguments.
@@ -147,11 +144,7 @@ pub trait OperatorBindings<Call> {
     ///
     /// # Errors
     /// Returns the selected operator’s preparation fault.
-    fn bind_item(
-        &self,
-        call: &Call,
-        inputs: &[&Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault>;
+    fn bind_item(&self, call: &Call, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
 }
 
 /// Resolve an operator schema while preparing a logical graph.
@@ -168,15 +161,15 @@ pub(crate) trait OperatorRecipeServicePort<Call> {
     /// Materialize the selected item's exact output with this worker's dictionary.
     fn bind_selected(
         &self,
-        selection: crate::operator_catalog::types::SelectedRecipe,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>;
+        selection: SelectedRecipe,
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault>;
 
     /// Compile the recipe for an ordinary catalog call.
     fn bind_item(
         &self,
         call: &Call,
         inputs: &[&Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>;
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault>;
 }

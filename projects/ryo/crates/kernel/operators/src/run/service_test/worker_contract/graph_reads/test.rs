@@ -1,16 +1,16 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::Inputs;
 use crate::{
-    EdgeArguments, EdgeKeys, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _,
-    StepInputs, WorklistArguments,
-    test_tables::{PORTS, PortCall, Store, TestTable},
-    test_worker,
+    EdgeArguments, EdgeKeys, FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput,
+    Run as _, StepInputs, WorklistArguments, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::sync::Arc;
 
 fn names(words: &[&str]) -> Vec<ColumnName> {
     words.iter().map(|name| (*name).to_owned().into()).collect()
@@ -34,13 +34,12 @@ fn read(
     operation: &OperatorCall,
     sources_with_shapes: Vec<(Shape, TestTable)>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use ryo_table::stored_read::interface::StoredReadServicePort as _;
     let (shapes, tables): (Vec<_>, Vec<_>) = sources_with_shapes.into_iter().unzip();
     let identities = tables
         .iter()
         .map(|table| {
             (
-                std::sync::Arc::as_ptr(table.as_ref()).addr(),
+                Arc::as_ptr(table.as_ref()).addr(),
                 usize::from(table.width()),
             )
         })
@@ -56,8 +55,8 @@ fn read(
         tables,
         Off,
     )?;
-    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-    let mut buffers = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut buffers = FileBuffers::from(Store::<true>::default());
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
     let status = work.driver.run(

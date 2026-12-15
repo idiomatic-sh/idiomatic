@@ -1,24 +1,46 @@
 //! Price and verify actual relational row kernels.
-use crate::{builder, tables::TestTable};
+use crate::builder::{Context, Inputs, Work};
+use crate::fixtures::{CapturedTable, DirectKernel, Invocation, Oracle, select_item};
+use crate::tables::{Store, TestTable};
+use crate::{builder, fixtures};
+use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{self as op, NodeTable};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
+use ryo_operators as op;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::{
+    AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
+    Direction, ExistsMark, FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable,
+    OperatorCall, OperatorFault, OperatorName, PlanInput, PlanInputList, Prepare, PrepareService,
+    ProbeMark, Resources, RowCondition, Run, RunService, SelectArguments, SelectedColumns,
+    SharedExpression, SharedItems, SourceAlias, StepScope, StopsService,
+};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
+};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 /// Run one complete captured invocation and verify its independent row answer.
 pub(crate) struct ProjectReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for ProjectReplay
 {
     const OPERATION: OperationId = OperationId::new("project");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
+        = Result<NodeTable<TestTable>, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -26,7 +48,7 @@ impl<
         kit: (I, Words, (Tree, Prefix)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, file_tree) = kit;
-        crate::fixtures::prepare(
+        fixtures::prepare(
             file_tree,
             dictionaries.clone(),
             capture,
@@ -42,11 +64,9 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify(expected, actual, checks);
+        fixtures::verify(expected, actual, checks);
     }
 }
-
-use crate::fixtures::{and_expr, cmp_expr, col_expr, select_item, whole_expr};
 
 /// Captured inputs for the two-step `Select` replay (1-source filter -> 2-source join + blind dedup).
 #[derive(serde::Deserialize)]
@@ -54,34 +74,34 @@ struct SelectCaptureInput {
     /// Literal kind filter applied in the first 1-source `Select`.
     kind_filter: i64,
     /// Input node table filtered by the first `Select`.
-    nodes: crate::fixtures::CapturedTable,
+    nodes: CapturedTable,
     /// Input call table joined by the second `Select`.
-    calls: crate::fixtures::CapturedTable,
+    calls: CapturedTable,
 }
 
 /// Construct the 1-source filter, 2-source witness-dropping join, and blind-dedup antijoin calls.
-fn select_calls(kind_filter: i64) -> [op::OperatorCall; 3] {
-    let step0 = op::OperatorCall::Select(op::SelectArguments {
+fn select_calls(kind_filter: i64) -> [OperatorCall; 3] {
+    let step0 = OperatorCall::Select(SelectArguments {
         sources: vec![op::SelectSource {
             step: 0.into(),
-            alias: op::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         }],
-        columns: op::SelectedColumns::Items(op::SharedItems::from(vec![
-            select_item(op::SourceAlias::Unwritten, "id", "id"),
-            select_item(op::SourceAlias::Unwritten, "file", "file"),
-            select_item(op::SourceAlias::Unwritten, "scope", "scope"),
+        columns: SelectedColumns::Items(SharedItems::from(vec![
+            select_item(SourceAlias::Unwritten, "id", "id"),
+            select_item(SourceAlias::Unwritten, "file", "file"),
+            select_item(SourceAlias::Unwritten, "scope", "scope"),
         ])),
-        condition: op::RowCondition::Tested(op::SharedExpression::from(cmp_expr(
-            op::Comparator::Equal,
-            col_expr(op::SourceAlias::Unwritten, "kind"),
-            whole_expr(kind_filter),
+        condition: RowCondition::Tested(SharedExpression::from(fixtures::cmp_expr(
+            Comparator::Equal,
+            fixtures::col_expr(SourceAlias::Unwritten, "kind"),
+            fixtures::whole_expr(kind_filter),
         ))),
-        probe: op::ProbeMark::Unmarked,
-        count: op::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let alias_a = op::SourceAlias::Written("a".to_owned().into());
-    let alias_b = op::SourceAlias::Written("b".to_owned().into());
-    let step1 = op::OperatorCall::Select(op::SelectArguments {
+    let alias_a = SourceAlias::Written("a".to_owned().into());
+    let alias_b = SourceAlias::Written("b".to_owned().into());
+    let step1 = OperatorCall::Select(SelectArguments {
         sources: vec![
             op::SelectSource {
                 step: 0.into(),
@@ -92,26 +112,26 @@ fn select_calls(kind_filter: i64) -> [op::OperatorCall; 3] {
                 alias: alias_b.clone(),
             },
         ],
-        columns: op::SelectedColumns::Items(op::SharedItems::from(vec![
+        columns: SelectedColumns::Items(SharedItems::from(vec![
             select_item(alias_a.clone(), "scope", "scope"),
             select_item(alias_a.clone(), "file", "file"),
         ])),
-        condition: op::RowCondition::Tested(op::SharedExpression::from(and_expr(
-            cmp_expr(
-                op::Comparator::Equal,
-                col_expr(alias_a.clone(), "id"),
-                col_expr(alias_b.clone(), "caller"),
+        condition: RowCondition::Tested(SharedExpression::from(fixtures::and_expr(
+            fixtures::cmp_expr(
+                Comparator::Equal,
+                fixtures::col_expr(alias_a.clone(), "id"),
+                fixtures::col_expr(alias_b.clone(), "caller"),
             ),
-            cmp_expr(
-                op::Comparator::Equal,
-                col_expr(alias_a, "file"),
-                col_expr(alias_b, "file"),
+            fixtures::cmp_expr(
+                Comparator::Equal,
+                fixtures::col_expr(alias_a, "file"),
+                fixtures::col_expr(alias_b, "file"),
             ),
         ))),
-        probe: op::ProbeMark::Unmarked,
-        count: op::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let step2 = op::OperatorCall::Antijoin(op::AntijoinArguments {
+    let step2 = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["scope".to_owned().into()],
@@ -125,26 +145,23 @@ pub(crate) struct SelectGraph {
     /// Original node filter.
     kind_filter: i64,
     /// Filter input.
-    nodes: (ryo_table::table::schema::Shape, TestTable),
+    nodes: (Shape, TestTable),
     /// Join input.
-    calls: (ryo_table::table::schema::Shape, TestTable),
+    calls: (Shape, TestTable),
 }
 impl SelectGraph {
     /// Decode captured tables before measuring any production work.
     pub(crate) fn decode(
         capture: &Capture,
         operation: OperationId,
-    ) -> Result<(Self, crate::fixtures::Oracle), ReplayError> {
+    ) -> Result<(Self, Oracle), ReplayError> {
         if capture.operation_count(operation)? != 1 {
-            return Err(crate::fixtures::err(
-                "expected one original select invocation",
-            ));
+            return Err(fixtures::err("expected one original select invocation"));
         }
         let input: SelectCaptureInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::fixtures::err)?;
-        let expected = crate::fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::fixtures::err)?,
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let expected = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
         )?;
 
         Ok((
@@ -162,72 +179,64 @@ impl SelectGraph {
         file_tree: (Tree, Prefix),
         dictionaries: Words,
         kit: I,
-        node_source: op::PlanInput<'_>,
-    ) -> Result<builder::Work<I, Tree, Words, Prefix>, op::OperatorFault>
+        node_source: PlanInput<'_>,
+    ) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
     where
-        Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-        Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+        Prefix: PrefixServicePort,
+        Tree: TreeReadServicePort,
         I: Instruments,
-        Words: ryo_symbols::intern::interface::InternServicePort,
+        Words: InternServicePort,
     {
         let (nodes_shape, nodes_table) = self.nodes.clone();
         let (calls_shape, calls_table) = self.calls.clone();
         let [step0, step1, step2] = select_calls(self.kind_filter);
         let step0_inputs = [node_source];
-        let step1_inputs = [
-            op::PlanInput::Node(0.into()),
-            op::PlanInput::Supplied(1.into()),
-        ];
-        let step2_inputs = [node_source, op::PlanInput::Node(1.into())];
+        let step1_inputs = [PlanInput::Node(0.into()), PlanInput::Supplied(1.into())];
+        let step2_inputs = [node_source, PlanInput::Node(1.into())];
         let mut logical = op::prepare::service::logical_program();
         op::prepare::service::input(&mut logical, node_source, nodes_shape);
-        op::prepare::service::input(&mut logical, op::PlanInput::Supplied(1.into()), calls_shape);
+        op::prepare::service::input(&mut logical, PlanInput::Supplied(1.into()), calls_shape);
         let _node0 = op::prepare::service::node(
             &mut logical,
-            op::LogicalNode {
+            LogicalNode {
                 call: &step0,
-                inputs: op::PlanInputList(&step0_inputs),
-                scope: op::StepScope::PerFile,
+                inputs: PlanInputList(&step0_inputs),
+                scope: StepScope::PerFile,
             },
         );
         let node1 = op::prepare::service::node(
             &mut logical,
-            op::LogicalNode {
+            LogicalNode {
                 call: &step1,
-                inputs: op::PlanInputList(&step1_inputs),
-                scope: op::StepScope::PerFile,
+                inputs: PlanInputList(&step1_inputs),
+                scope: StepScope::PerFile,
             },
         );
         let node2 = op::prepare::service::node(
             &mut logical,
-            op::LogicalNode {
+            LogicalNode {
                 call: &step2,
-                inputs: op::PlanInputList(&step2_inputs),
-                scope: op::StepScope::PerFile,
+                inputs: PlanInputList(&step2_inputs),
+                scope: StepScope::PerFile,
             },
         );
         op::prepare::service::emit(&mut logical, 0_u32.into(), node2, 0_u32.into());
-        let mut context = builder::Context {
+        let mut context = Context {
             dictionaries: dictionaries.clone(),
-            rendered: std::collections::BTreeMap::new(),
+            rendered: BTreeMap::new(),
             dictionary: dictionaries.layer(&FrozenDictionary::default()),
             bytes: b"fixture text".to_vec(),
         };
         let kernels = builder::kernels(dictionaries.clone(), kit.clone());
-        let prepare = op::PrepareService::new(kernels.clone(), dictionaries, kit.clone());
-        let plan = op::Prepare::prepare(
-            &prepare,
-            &logical,
-            &[],
-            op::Resources::symbols(&mut context),
-        )?;
+        let prepare = PrepareService::new(kernels.clone(), dictionaries, kit.clone());
+        let plan = Prepare::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;
         let (file_tree, prefix) = file_tree;
-        let stops = op::StopsService::new(op::FunctionItems::all(), prefix, kit.clone());
-        let prepared = builder::Work {
-            driver: op::RunService::new(kernels, stops, kit),
+        let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
+        let prepared = Work {
+            driver: RunService::new(kernels, stops, kit),
             plan,
-            worker: op::FileBuffers::from(crate::tables::Store::<false>::default()),
-            input: builder::Inputs {
+            worker: FileBuffers::from(Store::<false>::default()),
+            input: Inputs {
                 tables: vec![nodes_table, calls_table],
                 hosted: Vec::new(),
                 closed: false,
@@ -237,7 +246,7 @@ impl SelectGraph {
                 grammar_kinds: TestTable::vocabulary([]),
                 grammar_fields: TestTable::vocabulary([]),
                 text_policy: Vec::new(),
-                extent: op::NativeExtent::Filled,
+                extent: NativeExtent::Filled,
             },
             context,
             node: node1,
@@ -250,17 +259,17 @@ impl SelectGraph {
 /// Run a captured 1-source filter feeding a 2-source equality join with blind distinct projection.
 pub(crate) struct SelectReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for SelectReplay
 {
     const OPERATION: OperationId = OperationId::new("select");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
+        = Result<NodeTable<TestTable>, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -277,9 +286,9 @@ impl<
                 file_tree,
                 dictionaries.clone(),
                 kit,
-                op::PlanInput::Supplied(0.into()),
+                PlanInput::Supplied(0.into()),
             )
-            .map_err(crate::fixtures::err)?;
+            .map_err(fixtures::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -289,7 +298,7 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify(expected, actual, checks);
+        fixtures::verify(expected, actual, checks);
     }
 }
 
@@ -297,29 +306,29 @@ impl<
 #[derive(serde::Deserialize)]
 struct BandCaptureInput {
     /// Left interval table (`grp`, `scope`, `lo`, `hi`, `tag`).
-    left: crate::fixtures::CapturedTable,
+    left: CapturedTable,
     /// Right point table (`grp`, `scope`, `pos`, `tag`).
-    right: crate::fixtures::CapturedTable,
+    right: CapturedTable,
 }
 
 /// Captured inputs for the tree `Axis` traversal replay.
 #[derive(serde::Deserialize)]
 struct AxisCaptureInput {
     /// Start nodes (`id`, `file`).
-    starts: crate::fixtures::CapturedTable,
+    starts: CapturedTable,
     /// Parent-child edge relation (`parent`, `child`, `file`).
-    edges: crate::fixtures::CapturedTable,
+    edges: CapturedTable,
     /// Admitted domain nodes (`id`, `file`).
-    domain: crate::fixtures::CapturedTable,
+    domain: CapturedTable,
 }
 
 /// Captured inputs for the multi-key skewed `Antijoin` replay.
 #[derive(serde::Deserialize)]
 struct AntijoinCaptureInput {
     /// Left input table.
-    left: crate::fixtures::CapturedTable,
+    left: CapturedTable,
     /// Right input table.
-    right: crate::fixtures::CapturedTable,
+    right: CapturedTable,
     /// Left join key column names.
     left_on: Vec<String>,
     /// Right join key column names.
@@ -380,58 +389,56 @@ pub(crate) struct CaptureExpected {
 pub(crate) fn band_invocation(
     capture: &Capture,
     operation: OperationId,
-) -> Result<crate::fixtures::Invocation, ReplayError> {
+) -> Result<Invocation, ReplayError> {
     if capture.operation_count(operation)? != 1 {
-        return Err(crate::fixtures::err(
-            "expected one original band invocation",
-        ));
+        return Err(fixtures::err("expected one original band invocation"));
     }
     let input: BandCaptureInput =
-        serde_json::from_slice(capture.file("input.capture")?).map_err(crate::fixtures::err)?;
-    let expected = crate::fixtures::validate_oracle(
-        serde_json::from_slice(capture.file("expected.capture")?).map_err(crate::fixtures::err)?,
+        serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+    let expected = fixtures::validate_oracle(
+        serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
     )?;
     let (left_shape, left_table) = input.left.to_table()?;
     let (right_shape, right_table) = input.right.to_table()?;
-    let alias_a = op::SourceAlias::Written("a".to_owned().into());
-    let alias_b = op::SourceAlias::Written("b".to_owned().into());
-    let eq_pred = and_expr(
-        cmp_expr(
-            op::Comparator::Equal,
-            col_expr(alias_a.clone(), "grp"),
-            col_expr(alias_b.clone(), "grp"),
+    let alias_a = SourceAlias::Written("a".to_owned().into());
+    let alias_b = SourceAlias::Written("b".to_owned().into());
+    let eq_pred = fixtures::and_expr(
+        fixtures::cmp_expr(
+            Comparator::Equal,
+            fixtures::col_expr(alias_a.clone(), "grp"),
+            fixtures::col_expr(alias_b.clone(), "grp"),
         ),
-        cmp_expr(
-            op::Comparator::Equal,
-            col_expr(alias_a.clone(), "scope"),
-            col_expr(alias_b.clone(), "scope"),
-        ),
-    );
-    let range_pred = and_expr(
-        cmp_expr(
-            op::Comparator::GreaterOrEqual,
-            col_expr(alias_b.clone(), "pos"),
-            col_expr(alias_a.clone(), "lo"),
-        ),
-        cmp_expr(
-            op::Comparator::LessOrEqual,
-            col_expr(alias_b.clone(), "pos"),
-            col_expr(alias_a.clone(), "hi"),
+        fixtures::cmp_expr(
+            Comparator::Equal,
+            fixtures::col_expr(alias_a.clone(), "scope"),
+            fixtures::col_expr(alias_b.clone(), "scope"),
         ),
     );
-    let tag_pred = and_expr(
-        cmp_expr(
-            op::Comparator::Greater,
-            col_expr(alias_a.clone(), "tag"),
-            whole_expr(0),
+    let range_pred = fixtures::and_expr(
+        fixtures::cmp_expr(
+            Comparator::GreaterOrEqual,
+            fixtures::col_expr(alias_b.clone(), "pos"),
+            fixtures::col_expr(alias_a.clone(), "lo"),
         ),
-        cmp_expr(
-            op::Comparator::Greater,
-            col_expr(alias_b.clone(), "tag"),
-            whole_expr(0),
+        fixtures::cmp_expr(
+            Comparator::LessOrEqual,
+            fixtures::col_expr(alias_b.clone(), "pos"),
+            fixtures::col_expr(alias_a.clone(), "hi"),
         ),
     );
-    let call = op::OperatorCall::Select(op::SelectArguments {
+    let tag_pred = fixtures::and_expr(
+        fixtures::cmp_expr(
+            Comparator::Greater,
+            fixtures::col_expr(alias_a.clone(), "tag"),
+            fixtures::whole_expr(0),
+        ),
+        fixtures::cmp_expr(
+            Comparator::Greater,
+            fixtures::col_expr(alias_b.clone(), "tag"),
+            fixtures::whole_expr(0),
+        ),
+    );
+    let call = OperatorCall::Select(SelectArguments {
         sources: vec![
             op::SelectSource {
                 step: 0.into(),
@@ -442,21 +449,21 @@ pub(crate) fn band_invocation(
                 alias: alias_b,
             },
         ],
-        columns: op::SelectedColumns::Items(op::SharedItems::from(vec![
+        columns: SelectedColumns::Items(SharedItems::from(vec![
             select_item(alias_a.clone(), "grp", "grp"),
             select_item(alias_a.clone(), "scope", "scope"),
             select_item(alias_a.clone(), "lo", "lo"),
             select_item(alias_a, "hi", "hi"),
         ])),
-        condition: op::RowCondition::Tested(op::SharedExpression::from(and_expr(
-            and_expr(eq_pred, range_pred),
+        condition: RowCondition::Tested(SharedExpression::from(fixtures::and_expr(
+            fixtures::and_expr(eq_pred, range_pred),
             tag_pred,
         ))),
-        probe: op::ProbeMark::Probed(1.into()),
-        count: op::CountMark::Unmarked,
+        probe: ProbeMark::Probed(1.into()),
+        count: CountMark::Unmarked,
     });
 
-    Ok(crate::fixtures::Invocation {
+    Ok(Invocation {
         call,
         shapes: vec![left_shape, right_shape],
         tables: vec![left_table, right_table],
@@ -467,17 +474,17 @@ pub(crate) fn band_invocation(
 /// Run a captured multi-equality band join exercising `operators.kernel.select.band`.
 pub(crate) struct BandReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for BandReplay
 {
     const OPERATION: OperationId = OperationId::new("band");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
+        = Result<NodeTable<TestTable>, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -485,7 +492,7 @@ impl<
         kit: (I, Words, (Tree, Prefix)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, file_tree) = kit;
-        crate::fixtures::prepare_invocation(
+        fixtures::prepare_invocation(
             file_tree,
             dictionaries.clone(),
             band_invocation(
@@ -502,24 +509,24 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify(expected, actual, checks);
+        fixtures::verify(expected, actual, checks);
     }
 }
 
 /// Run a captured transitive descendant `Axis` traversal over a multi-depth syntax forest.
 pub(crate) struct AxisReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for AxisReplay
 {
     const OPERATION: OperationId = OperationId::new("axis");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
+        = Result<NodeTable<TestTable>, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -531,40 +538,37 @@ impl<
             .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
             != 1
         {
-            return Err(crate::fixtures::err(
-                "expected one original axis invocation",
-            ));
+            return Err(fixtures::err("expected one original axis invocation"));
         }
         let input: AxisCaptureInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::fixtures::err)?;
-        let expected = crate::fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::fixtures::err)?,
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let expected = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
         )?;
         let (starts_shape, starts_table) = input.starts.to_table()?;
         let (edges_shape, edges_table) = input.edges.to_table()?;
         let (domain_shape, domain_table) = input.domain.to_table()?;
-        let call = op::OperatorCall::Axis(op::AxisArguments {
+        let call = OperatorCall::Axis(AxisArguments {
             from: 0.into(),
             relation: 1.into(),
-            direction: op::Direction::Descendant,
+            direction: Direction::Descendant,
             domain: 2.into(),
-            exists: op::ExistsMark::Unmarked,
+            exists: ExistsMark::Unmarked,
         });
-        let prepared = crate::fixtures::restore_bound(
+        let prepared = fixtures::restore_bound(
             file_tree,
             dictionaries.clone(),
             &call,
             [
-                op::PlanInput::Supplied(0.into()),
-                op::PlanInput::Supplied(1.into()),
-                op::PlanInput::Supplied(2.into()),
+                PlanInput::Supplied(0.into()),
+                PlanInput::Supplied(1.into()),
+                PlanInput::Supplied(2.into()),
             ],
             &[starts_shape, edges_shape, domain_shape],
             vec![starts_table, edges_table, domain_table],
             kit,
         )
-        .map_err(crate::fixtures::err)?;
+        .map_err(fixtures::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -574,24 +578,24 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify(expected, actual, checks);
+        fixtures::verify(expected, actual, checks);
     }
 }
 
 /// Run a captured multi-key `Antijoin` with a heavily skewed first key column.
 pub(crate) struct AntijoinReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for AntijoinReplay
 {
     const OPERATION: OperationId = OperationId::new("antijoin");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
+        = Result<NodeTable<TestTable>, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -603,37 +607,31 @@ impl<
             .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
             != 1
         {
-            return Err(crate::fixtures::err(
-                "expected one original antijoin invocation",
-            ));
+            return Err(fixtures::err("expected one original antijoin invocation"));
         }
         let input: AntijoinCaptureInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::fixtures::err)?;
-        let expected = crate::fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::fixtures::err)?,
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let expected = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
         )?;
         let (left_shape, left_table) = input.left.to_table()?;
         let (right_shape, right_table) = input.right.to_table()?;
-        let call = op::OperatorCall::Antijoin(op::AntijoinArguments {
+        let call = OperatorCall::Antijoin(AntijoinArguments {
             left: 0.into(),
             right: 1.into(),
             left_on: input.left_on.into_iter().map(Into::into).collect(),
             right_on: input.right_on.into_iter().map(Into::into).collect(),
         });
-        let prepared = crate::fixtures::restore_bound(
+        let prepared = fixtures::restore_bound(
             file_tree,
             dictionaries.clone(),
             &call,
-            [
-                op::PlanInput::Supplied(0.into()),
-                op::PlanInput::Supplied(1.into()),
-            ],
+            [PlanInput::Supplied(0.into()), PlanInput::Supplied(1.into())],
             &[left_shape, right_shape],
             vec![left_table, right_table],
             kit,
         )
-        .map_err(crate::fixtures::err)?;
+        .map_err(fixtures::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -643,17 +641,17 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify(expected, actual, checks);
+        fixtures::verify(expected, actual, checks);
     }
 }
 
 /// Decode one interned symbol word from `dictionary` into UTF-8 text.
 fn decode_symbol(dictionary: &Dictionary, word: u64) -> Result<String, ReplayError> {
-    let id = u32::try_from(word).map_err(crate::fixtures::err)?;
-    let bytes: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&dictionary[id.into()]).into();
+    let id = u32::try_from(word).map_err(fixtures::err)?;
+    let bytes: &[u8] = TextBytes::from(&dictionary[id.into()]).into();
     std::str::from_utf8(bytes)
         .map(str::to_owned)
-        .map_err(crate::fixtures::err)
+        .map_err(fixtures::err)
 }
 
 /// Decode one expanded capture output row into its comparable string/integer record.
@@ -662,7 +660,7 @@ fn decode_capture_row(
     dictionary: &Dictionary,
 ) -> Result<CaptureExpectedRow, ReplayError> {
     let &[id, path_word, file, prefix_word, middle_word, leaf_word] = row else {
-        return Err(crate::fixtures::err("unexpected capture output width"));
+        return Err(fixtures::err("unexpected capture output width"));
     };
     Ok(CaptureExpectedRow {
         id,
@@ -677,17 +675,17 @@ fn decode_capture_row(
 /// Run a captured 1-to-many pattern `Capture` and verify every decoded capture spelling.
 pub(crate) struct CaptureReplay;
 impl<
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     I: Instruments,
 > ReplayCase<I, (I, Words, (Tree, Prefix))> for CaptureReplay
 {
     const OPERATION: OperationId = OperationId::new("capture");
-    type Prepared = builder::Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<I, Tree, Words, Prefix>;
     type Expected = CaptureExpected;
     type Output<'a>
-        = Result<(NodeTable<TestTable>, &'a Dictionary), op::OperatorFault>
+        = Result<(NodeTable<TestTable>, &'a Dictionary), OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -699,16 +697,14 @@ impl<
             .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
             != 1
         {
-            return Err(crate::fixtures::err(
-                "expected one original capture invocation",
-            ));
+            return Err(fixtures::err("expected one original capture invocation"));
         }
         let input: CaptureReplayInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::fixtures::err)?;
-        let expected: CaptureExpected = serde_json::from_slice(capture.file("expected.capture")?)
-            .map_err(crate::fixtures::err)?;
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let expected: CaptureExpected =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?;
         let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
-        let shape = ryo_table::table::schema::Shape::from(vec![
+        let shape = Shape::from(vec![
             ryo_table::table::types::ShapeColumn {
                 name: "id".to_owned().into(),
                 kind: ryo_table::table::types::CellKind::Node,
@@ -737,18 +733,18 @@ impl<
                 .collect::<Vec<_>>(),
         );
         let separator = if input.separator.is_empty() {
-            op::CaptureSeparator::Unwritten
+            CaptureSeparator::Unwritten
         } else {
-            op::CaptureSeparator::Written(input.separator.into())
+            CaptureSeparator::Written(input.separator.into())
         };
-        let call = op::OperatorCall::Capture(op::CaptureArguments {
+        let call = OperatorCall::Capture(CaptureArguments {
             from: 0.into(),
             path: "path".to_owned().into(),
             pattern: input.pattern.into(),
             captures: input.captures.into_iter().map(Into::into).collect(),
             separator,
         });
-        let sources = [op::PlanInput::Supplied(0.into())];
+        let sources = [PlanInput::Supplied(0.into())];
         let prepared = builder::using_dictionary_bound(
             file_tree,
             dictionaries.clone(),
@@ -758,7 +754,7 @@ impl<
             kit,
             dictionary,
         )
-        .map_err(crate::fixtures::err)?;
+        .map_err(fixtures::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -769,11 +765,10 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
         let Ok((NodeTable::Materialized(table), dictionary)) = actual else {
             checks.check(
                 "nonempty-output",
-                Err(crate::fixtures::err("capture returned nonempty table")),
+                Err(fixtures::err("capture returned nonempty table")),
             );
             return;
         };
@@ -781,7 +776,7 @@ impl<
             if holds {
                 Ok(())
             } else {
-                Err(crate::fixtures::err(label))
+                Err(fixtures::err(label))
             }
         };
         checks.check(
@@ -810,29 +805,29 @@ impl<
     }
 }
 /// Exercise the operation selected by the catalog through Run with warm file-local storage.
-pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::OperatorName) {
-    let mut work = crate::fixtures::checked(
+pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
+    let mut work = fixtures::checked(
         crate::test_operations::workload(kind, size, Off),
         "registered kernel binds",
     );
-    let check = crate::fixtures::checked(builder::execute(&mut work), "registered kernel executes");
+    let check = fixtures::checked(builder::execute(&mut work), "registered kernel executes");
     assert!(
         !matches!(check, NodeTable::Absent),
         "registered kernel produced no result"
     );
     drop(check);
     op::run::service::ended(&mut work.worker);
-    let wrapped = op::RunService::new(
-        crate::fixtures::DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
-        op::StopsService::new(
-            op::FunctionItems::all(),
+    let wrapped = RunService::new(
+        DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
+        StopsService::new(
+            FunctionItems::all(),
             builder::prefix(Off, &work.input.tree),
             Off,
         ),
         Off,
     );
-    crate::fixtures::checked(
-        op::Run::run(
+    fixtures::checked(
+        Run::run(
             &wrapped,
             &work.plan,
             work.node,
@@ -844,15 +839,15 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
     );
     op::run::service::ended(&mut work.worker);
     bencher.bench_local(|| {
-        let rows = crate::fixtures::checked(builder::execute(&mut work), "checked kernel executes");
+        let rows = fixtures::checked(builder::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));
         op::run::service::ended(&mut work.worker);
     });
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for CaptureExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for CaptureExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;
         Ok(())
     }
 }
@@ -929,18 +924,17 @@ physical_operation!(
     "ryo_operators::run::service::install"
 );
 /// Run the measured production body below the regular kernel dispatch.
-pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
+pub(crate) struct IsolatedReplay<T, Scope = Item>(PhantomData<(T, Scope)>);
 impl<
-    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
-    T: ReplayCase<ryo_replay::ComponentKit, (ryo_replay::ComponentKit, Words, (Tree, Prefix))>,
+    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    T: ReplayCase<ComponentKit, (ComponentKit, Words, (Tree, Prefix))>,
     Scope: PhysicalOperation<T>,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
-    for IsolatedReplay<T, Scope>
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for IsolatedReplay<T, Scope>
 where
-    T::Expected: ryo_replay::Counterexample<Self>,
+    T::Expected: Counterexample<Self>,
 {
     const OPERATION: OperationId = Scope::ISOLATED;
     type Prepared = T::Prepared;
@@ -951,7 +945,7 @@ where
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
+        kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
         let observer = Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));

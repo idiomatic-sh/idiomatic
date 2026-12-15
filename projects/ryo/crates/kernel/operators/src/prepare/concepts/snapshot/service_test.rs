@@ -1,16 +1,15 @@
 //! Round-trip parity and fail-closed validation tests for [`PreparedSnapshot`].
-
 use super::interface::SnapshotServicePort;
-use super::types::EmissionModeSnapshot;
 use super::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
-    CandidatesSnapshot, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot, FloatBitPattern,
-    GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot,
-    MultiplicitySnapshot, NodeProfileSnapshot, OptionalAdmission, OptionalFloatBits,
-    OptionalNodeFault, OptionalPreparedStep, PatternString, PreparedRestoreFault, PreparedSnapshot,
-    PreparedStepSnapshot, ProbeReachabilitySnapshot, RecipeScopeSnapshot, RelationDepsMask,
-    RelationOverflowSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot,
-    ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
+    CandidatesSnapshot, ConsumersSnapshot, EmissionModeSnapshot, FaultRiskSnapshot,
+    FileDomainSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot,
+    MultiplicityBlindnessSnapshot, MultiplicitySnapshot, NodeProfileSnapshot, OptionalAdmission,
+    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, PatternString,
+    PreparedRestoreFault, PreparedSnapshot, PreparedStepSnapshot, ProbeReachabilitySnapshot,
+    ProducerSnapshot, RecipeScopeSnapshot, RelationDepsMask, RelationOverflowSnapshot,
+    RuleDemandSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId,
+    StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
 };
 use crate::compare::service::CompareService;
 use crate::compare::types::{
@@ -19,8 +18,7 @@ use crate::compare::types::{
 };
 use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
-use crate::operator_catalog::types::OperatorName;
-use crate::operator_catalog::types::{OperatorCall, SelectArguments};
+use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use crate::prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
     ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, FieldConditionSnapshot, GlobPoolId,
@@ -34,22 +32,26 @@ use crate::prepare::concepts::prefix_snapshot::types::{
 };
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{PrepareService, emit, input, logical_program, node};
-use crate::prepare::types::EmissionMode;
+use crate::prepare::service as prepare;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
-    Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram, RowFailure, RuleOrdinal,
-    StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
+    BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
+    RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
-use crate::steps::types::{RelationInput, StepNumber};
-use instrumentation::Off;
+use crate::steps::types::{PlanNodeId, RelationInput, StepNumber};
+use crate::worker::interface::WorkerServicePort as _;
+use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextCount};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 /// Build a canonical `Elements` schema for syntax prefix tests.
 fn elements_shape() -> Shape {
@@ -141,8 +143,8 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let prepare = PrepareService::new(
         KernelsService::new(
-            &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
-            CompareService::new(crate::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
@@ -168,9 +170,9 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         form: TreeForm::Elements,
         columns: &tree_cols,
     })];
-    let mut logical = logical_program();
-    input(&mut logical, base_inputs[0], elements_shape());
-    let base_id = node(
+    let mut logical = prepare::logical_program();
+    prepare::input(&mut logical, base_inputs[0], elements_shape());
+    let base_id = prepare::node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -179,7 +181,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         },
     );
     let sel_inputs = [PlanInput::Node(base_id)];
-    let sel_id = node(
+    let sel_id = prepare::node(
         &mut logical,
         LogicalNode {
             call: &filter_call,
@@ -187,7 +189,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
             scope: StepScope::PerFile,
         },
     );
-    emit(
+    prepare::emit(
         &mut logical,
         RuleOrdinal::from(0_u32),
         sel_id,
@@ -198,8 +200,8 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
     let prepared = prepare
         .prepare(&logical, &kind_words, &mut dict)
         .expect("prepare succeeds");
-    let kit = instrumentation::recording::Recorder::default();
-    let initial_words = ryo_symbols::lookup::types::TextCount::from(&dict);
+    let kit = Recorder::default();
+    let initial_words = TextCount::from(&dict);
     let snapshots = plan_snapshots(kit.clone());
     let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
@@ -228,10 +230,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         restored.as_ref().prefix.kind_entries.as_ref(),
         prepared.as_ref().prefix.kind_entries.as_ref()
     );
-    assert_eq!(
-        ryo_symbols::lookup::types::TextCount::from(&dict),
-        initial_words
-    );
+    assert_eq!(TextCount::from(&dict), initial_words);
 }
 
 /// Builds a 6-register Wave D3 `TreePattern` matcher with `ChildCountSpec`, `ChildCountLit`, and `seed`.
@@ -384,11 +383,10 @@ fn prefix_with_union() -> PreparedSnapshot {
 }
 #[test]
 fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
-    use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
     let mut snap = prefix_with_union();
-    let step_kit = instrumentation::recording::Recorder::default();
-    let pattern_kit = instrumentation::recording::Recorder::default();
-    let prefix_kit = instrumentation::recording::Recorder::default();
+    let step_kit = Recorder::default();
+    let pattern_kit = Recorder::default();
+    let prefix_kit = Recorder::default();
     let steps = step_snapshot::factory::new(step_kit.clone());
     let patterns = prefix_pattern_snapshot::factory::new(pattern_kit.clone());
     let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, prefix_kit.clone());
@@ -498,7 +496,7 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
-    let recorder = instrumentation::recording::Recorder::default();
+    let recorder = Recorder::default();
     let selected = plan_snapshots(recorder.clone());
     let restore_point = "ryo_operators::prepare::concepts::snapshot::service::restore_prepared";
     let mut bad_regex_pool = empty_snapshot();
@@ -598,10 +596,6 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
 
 #[test]
 fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
-    use super::types::{ProducerSnapshot, RuleDemandSnapshot};
-    use crate::prepare::types::BoundSource;
-    use crate::steps::types::PlanNodeId;
-
     let selected = plan_snapshots(Off);
     let mut self_cycle = empty_snapshot();
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
@@ -714,16 +708,8 @@ fn check(service: &impl SnapshotServicePort) {
 }
 
 /// Use the same worker configuration for the graph and both codec directions.
-fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl SnapshotServicePort + Clone + Send + Sync {
-    use crate::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     crate::factory::new(kit, trees.lookup().clone()).snapshots()
 }

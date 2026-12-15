@@ -2,20 +2,14 @@
 use super::schema::{GraphColumns, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::service::{enter_partition, lookup_partition};
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
-
-use crate::operator_catalog::concepts::columns::service::{
-    clear_partitions, enter_partition, lookup_partition,
-};
 use crate::test_tables::{Store, TestTable};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 #[test]
 fn enters_looks_up_and_emits_partitioned_graph_rows() {
@@ -83,7 +77,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
         vec![vec![10, 5, 8]]
     );
 
-    clear_partitions(&mut partitions);
+    columns::clear_partitions(&mut partitions);
     assert_eq!(
         lookup_partition(&partitions, columns.keys.as_ref(), &[10.into()]),
         None

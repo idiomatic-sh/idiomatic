@@ -1,8 +1,18 @@
 //! Original Unicode width, tab stop, newline and invalid-source cases.
-use super::item::{LineFit, LineWidth, fits};
-use crate::OperatorFault;
+use super::item;
+use super::item::{LineFit, LineWidth};
+use crate::cases::Recipe;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::test_tables::{TestTable, TestWriter};
+use crate::test_worker::Context;
+use crate::{FitsRenderedArguments, OperatorFault, OperatorName};
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::collections::BTreeMap;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/fits_rendered/service_test.rs";
 
@@ -44,7 +54,7 @@ fn domain_fits_rendered_service_test_succeeds() {
             } else {
                 LineFit::Exceeds
             }),
-            &fits(
+            &item::fits(
                 text.chars(),
                 prefix.chars(),
                 LineWidth(maximum),
@@ -60,21 +70,19 @@ fn refuses() {
         SOURCE,
         "a_zero_tab_width_is_not_an_operation",
         &Err(OperatorFault::WrongOperation),
-        &fits("x".chars(), "".chars(), LineWidth(5), LineWidth(0)),
+        &item::fits("x".chars(), "".chars(), LineWidth(5), LineWidth(0)),
     );
 }
 
 #[test]
 fn source_not_text_before_rows() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let shape: ryo_table::table::schema::Shape = vec![ryo_table::table::types::ShapeColumn {
+    let shape: Shape = vec![ryo_table::table::types::ShapeColumn {
         name: "span".to_owned().into(),
         kind: ryo_table::table::types::CellKind::Span,
     }]
     .into();
-    let source = crate::test_tables::TestTable::from_rows(&shape, &[]);
-    let arguments = crate::FitsRenderedArguments {
+    let source = TestTable::from_rows(&shape, &[]);
+    let arguments = FitsRenderedArguments {
         from: 0.into(),
         texts: Vec::new(),
         literals: vec![String::new().into()],
@@ -82,14 +90,14 @@ fn source_not_text_before_rows() {
         max_line: 80.into(),
         tab_width: 4.into(),
     };
-    let mut writer = crate::test_tables::TestWriter::new(&shape);
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-    let symbols = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let worker = crate::test_worker::kernels(dictionaries, instrumentation::Off);
-    let mut file = crate::test_worker::Context {
-        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
+    let mut writer = TestWriter::new(&shape);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let symbols = dictionaries.layer(&FrozenDictionary::default());
+    let worker = crate::test_worker::kernels(dictionaries, Off);
+    let mut file = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         dictionary: symbols,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: vec![0xff],
     };
     let actual = worker
@@ -108,9 +116,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(FitsRendered, super::factory::new),
-        crate::OperatorName::FitsRendered,
+        OperatorName::FitsRendered,
         &[0],
         crate::test_operations::schema(),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

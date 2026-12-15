@@ -1,16 +1,32 @@
 //! Verify demanded node evaluation helpers and step counts.
-use super::service::{cached_recipe, node_lifetime, output_rows, release_temporaries};
+use super::service;
+use super::service::{node_lifetime, output_rows};
+use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
+use crate::prepare::service as preparing;
+use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::interface::Run as _;
-use crate::run::service::counts;
-use crate::run::types::{NodeTable, RunPhase};
-use crate::test_operations::workload;
-use crate::{OperatorName, StepScope};
+use crate::run::service as run;
+use crate::run::service::{counts, rows};
+use crate::run::types::{NodeRows, NodeTable, RunPhase};
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker::{Context, Inputs};
+use crate::{
+    FileBuffers, FunctionItems, NativeExtent, OperatorName, PlanNodeId, Prepare as _,
+    PrepareService, PreparedProgram, Resources as _, RunService, StepScope, StopsService,
+    test_operations, test_worker,
+};
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::collections::BTreeMap;
 
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
-    let mut work = workload(OperatorName::Project, 3, Off).expect("project workload");
+    let mut work =
+        test_operations::workload(OperatorName::Project, 3, Off).expect("project workload");
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     assert_eq!(
         node_lifetime(bound, &RunPhase::File(0.into())),
@@ -23,9 +39,9 @@ fn evaluates_demanded_node_and_records_step_counts() {
         ),
         StepScope::CrossFile
     );
-    let _recipe = cached_recipe(&mut work.worker, work.node, bound);
+    let _recipe = service::cached_recipe(&mut work.worker, work.node, bound);
     assert_eq!(usize::from(output_rows(&work.worker, &NodeTable::Empty)), 0);
-    release_temporaries(&mut work.worker, 0.into());
+    service::release_temporaries(&mut work.worker, 0.into());
     work.driver
         .run(
             &work.plan,
@@ -42,20 +58,6 @@ fn evaluates_demanded_node_and_records_step_counts() {
 
 #[test]
 fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protected() {
-    use crate::operator_catalog::types::OperatorCall;
-    use crate::operator_catalog::types::ProjectArguments;
-    use crate::prepare::service as preparing;
-    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-    use crate::run::service::{protect, rows};
-    use crate::run::types::NodeRows;
-    use crate::test_tables::{Store, TestTable};
-    use crate::test_worker::{self, Context, Inputs};
-    use crate::{Prepare as _, Resources as _};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
         kind: CellKind::Number,
@@ -100,26 +102,25 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        rendered: BTreeMap::new(),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = crate::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
+    let plan = PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("chain prepares");
     let tree = crate::builder::empty_tree();
-    let driver = crate::RunService::new(
+    let driver = RunService::new(
         kernels,
-        crate::StopsService::new(
-            crate::FunctionItems::all(),
+        StopsService::new(
+            FunctionItems::all(),
             crate::builder::prefix(Off, &tree),
             Off,
         ),
         Off,
     );
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut inputs = Inputs {
         tables: vec![table.clone()],
         hosted: Vec::new(),
@@ -130,7 +131,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
-        extent: crate::NativeExtent::Filled,
+        extent: NativeExtent::Filled,
     };
 
     driver
@@ -143,7 +144,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     crate::run::service::ended(&mut buffers);
 
     // Protecting n0 keeps n0 materialized while still releasing unprotected n1!
-    protect(&mut buffers, &[n0]);
+    run::protect(&mut buffers, &[n0]);
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("protected chain runs");
@@ -153,21 +154,13 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 }
 
 fn prepare_cross_file_chain<K>(
-    shape: &ryo_table::table::schema::Shape,
+    shape: &Shape,
     kernels: K,
-    context: &mut crate::test_worker::Context<
-        impl ryo_symbols::intern::interface::InternServicePort,
-    >,
-) -> (crate::PreparedProgram, [crate::PlanNodeId; 3])
+    context: &mut Context<impl InternServicePort>,
+) -> (PreparedProgram, [PlanNodeId; 3])
 where
-    K: crate::kernels::concepts::binding::interface::KernelPrepare,
+    K: KernelPrepare,
 {
-    use crate::operator_catalog::types::OperatorCall;
-    use crate::operator_catalog::types::ProjectArguments;
-    use crate::prepare::service as preparing;
-    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-    use crate::{Prepare as _, Resources as _};
-
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["x".to_owned().into()],
@@ -202,7 +195,7 @@ where
         },
     );
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = crate::PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off)
+    let plan = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("cross-file chain prepares");
     (plan, [n0, n1, n2])
@@ -210,15 +203,6 @@ where
 
 #[test]
 fn releases_cross_file_single_consumer_constants_unless_protected() {
-    use crate::run::service::{protect, request_ended, rows};
-    use crate::run::types::NodeRows;
-    use crate::test_tables::{Store, TestTable};
-    use crate::test_worker::{self, Context, Inputs};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
         kind: CellKind::Number,
@@ -230,24 +214,23 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
 
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        rendered: BTreeMap::new(),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let tree = crate::builder::empty_tree();
-    let driver = crate::RunService::new(
+    let driver = RunService::new(
         kernels,
-        crate::StopsService::new(
-            crate::FunctionItems::all(),
+        StopsService::new(
+            FunctionItems::all(),
             crate::builder::prefix(Off, &tree),
             Off,
         ),
         Off,
     );
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut inputs = Inputs {
         tables: vec![small_table],
         hosted: Vec::new(),
@@ -258,7 +241,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
-        extent: crate::NativeExtent::Filled,
+        extent: NativeExtent::Filled,
     };
 
     // Tiny tables (<= 128 cells) stay materialized until request_ended so caller reuse memos can inspect them.
@@ -268,7 +251,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
     assert!(matches!(rows(&buffers, n1), NodeRows::Materialized(_)));
     assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
-    request_ended(&mut buffers);
+    run::request_ended(&mut buffers);
 
     // Larger (> 128 cells) unprotected single-consumer intermediates are released promptly; root n2 stays live!
     inputs.tables = vec![large_table];
@@ -278,17 +261,17 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
     assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
     assert!(matches!(rows(&buffers, n0), NodeRows::Absent));
-    request_ended(&mut buffers);
+    run::request_ended(&mut buffers);
 
     // Protected (explicitly pinned via protect): n0 stays live while unprotected n1 is released!
-    protect(&mut buffers, &[n0]);
+    run::protect(&mut buffers, &[n0]);
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("protected cross-file chain runs");
     assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
     assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
     assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
-    request_ended(&mut buffers);
+    run::request_ended(&mut buffers);
 
     // In per-file phase, CrossFile constants must NOT be released (shared across files!).
     inputs.closed = false;

@@ -1,29 +1,36 @@
 //! The host's actual token, number of reads, ordered rows and dictionary spellings.
 #![cfg(test)]
-use crate::run::service::table;
-use crate::test_streams::{all_selected, node, output, text};
+use crate::run::service as run;
+use crate::test_observed::{Observed, Supply};
+use crate::test_streams::number;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker;
+use crate::test_worker::Inputs;
 use crate::{
     BoundObservationPlace, ConstantRow, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace,
-    HeldRows, HostedNumber, InputNumber, NativeExtent, OperatorCall, OperatorFault, PlanInput,
-    PlanInputs, RelationInput, RowsArguments, Run as _, RunPhase, TextCarriage,
+    HeldRows, HostedNumber, InputNumber, NativeExtent, NodeTable, OperatorCall, OperatorFault,
+    PlanInput, PlanInputs, RelationInput, RowsArguments, Run as _, RunPhase, TextCarriage,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{schema::Shape, types::CellWord};
-use std::cell::Cell;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use std::cell::{Cell, RefCell};
+
 const HELD: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/test.rs";
 const VALUE: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/held_rows/value_test.rs";
 
 pub(super) struct Host<'a, Tree, const COUNTED: bool = false> {
-    pub original: &'a mut test_worker::Inputs<Tree, COUNTED>,
+    pub original: &'a mut Inputs<Tree, COUNTED>,
     pub calls: Cell<usize>,
     pub frontier: HeldRows<TestTable>,
 }
-impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
-    PlanInputs<Store<COUNTED>> for Host<'_, Tree, COUNTED>
+impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputs<Store<COUNTED>>
+    for Host<'_, Tree, COUNTED>
 {
     type TreeReader = Tree::Lookup;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
@@ -46,7 +53,7 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<Store<COUNTED>>,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         self.original.fill(relation, demand, buffers, symbols)
     }
@@ -60,7 +67,7 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
     fn tree_reader(&self) -> &Self::TreeReader {
         self.original.tree_reader()
     }
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.original.tree()
     }
     fn phase(&self) -> RunPhase<'_> {
@@ -84,13 +91,13 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
 fn hosted_rows() {
     let shape = crate::test_dispatch::numeric_shape(1);
     let original = TestTable::from_rows(&shape, &[&[2], &[1]]);
-    let plain = all_selected();
+    let plain = test_streams::all_selected();
     let mut worker = test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&plain, &[PlanInput::Hosted(0.into())]),
-            (&plain, &[node(0)]),
+            (&plain, &[test_streams::node(0)]),
         ],
         &[shape],
         Vec::new(),
@@ -116,7 +123,7 @@ fn hosted_rows() {
             )
             .unwrap();
     }
-    let crate::NodeTable::Materialized(rows) = table(&worker.worker, 1.into()) else {
+    let NodeTable::Materialized(rows) = run::table(&worker.worker, 1.into()) else {
         panic!("missing host rows")
     };
     assert_eq!(rows.rows_as_words(), [vec![2], vec![1]]);
@@ -136,7 +143,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
     let mut worker = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &all_selected(),
+        &test_streams::all_selected(),
         [PlanInput::Frontier(place)],
         std::slice::from_ref(shape),
         Vec::new(),
@@ -155,10 +162,10 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         &mut host,
         &mut worker.context,
     )?;
-    match table(&worker.worker, 0.into()) {
-        crate::NodeTable::Materialized(rows) => Ok(rows.rows_as_words()),
-        crate::NodeTable::Empty => Ok(Vec::new()),
-        crate::NodeTable::Absent => Err(OperatorFault::NotRun),
+    match run::table(&worker.worker, 0.into()) {
+        NodeTable::Materialized(rows) => Ok(rows.rows_as_words()),
+        NodeTable::Empty => Ok(Vec::new()),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 #[test]
@@ -246,12 +253,12 @@ fn rows_by_key() {
             .collect::<Vec<_>>(),
         keys
     );
-    let rows = output(&mut worker, 0)
+    let rows = test_streams::output(&mut worker, 0)
         .unwrap()
         .into_iter()
         .map(|row| {
             row.into_iter()
-                .map(|word| text(&mut worker, word))
+                .map(|word| test_streams::text(&mut worker, word))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -271,7 +278,6 @@ const FACT_SCAN: &str = "crates/ryo/crates/operators/src/domain/physical_plan/co
 const NODE_SCAN: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/scan_node/item_test.rs";
 #[test]
 fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
-    use crate::test_observed::{Observed, Supply};
     let shape = crate::test_dispatch::numeric_shape(1);
     let rows = vec![vec![5], vec![2]];
     let supplied = TestTable::from_rows(&shape, &[&[5], &[2]]);
@@ -281,7 +287,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
         &rows,
         &frontier(HeldRows::Held(supplied.clone()), &shape)?,
     );
-    let scan = all_selected();
+    let scan = test_streams::all_selected();
     for (source, group, label) in [
         (
             PlanInput::Relation(0.into()),
@@ -306,7 +312,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
         worker.input.hosted.push(supplied.clone());
         let mut trace = Observed {
             input: &mut worker.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: Vec::new(),
             external: Cell::default(),
             supply: Supply::All,
@@ -318,7 +324,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
             &mut trace,
             &mut worker.context,
         )?;
-        let crate::NodeTable::Materialized(table) = table(&worker.worker, worker.node) else {
+        let NodeTable::Materialized(table) = run::table(&worker.worker, worker.node) else {
             panic!("source rows expected")
         };
         assert_eq!(table.rows_as_words(), rows);
@@ -347,17 +353,15 @@ fn verify_seeded(
     supplied: &TestTable,
     rows: Vec<Vec<u64>>,
 ) -> Result<(), OperatorFault> {
-    use crate::test_observed::{Observed, Supply};
-    use crate::test_streams::{extend, number};
-    let scan = all_selected();
-    let append = extend(vec![("new", number(8))]);
+    let scan = test_streams::all_selected();
+    let append = test_streams::extend(vec![("new", number(8))]);
     for (call, expected) in [(&scan, rows), (&append, vec![vec![5, 8], vec![2, 8]])] {
         let mut worker = test_worker::restore_graph(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[
                 (&scan, &[PlanInput::Relation(0.into())]),
-                (call, &[node(0)]),
+                (call, &[test_streams::node(0)]),
             ],
             std::slice::from_ref(shape),
             vec![supplied.clone()],
@@ -366,7 +370,7 @@ fn verify_seeded(
         crate::run::service::seed(&mut worker.worker, 0.into(), supplied.clone());
         let mut trace = Observed {
             input: &mut worker.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: Vec::new(),
             external: Cell::default(),
             supply: Supply::Refuse(0.into()),
@@ -378,7 +382,7 @@ fn verify_seeded(
             &mut trace,
             &mut worker.context,
         )?;
-        let crate::NodeTable::Materialized(table) = table(&worker.worker, worker.node) else {
+        let NodeTable::Materialized(table) = run::table(&worker.worker, worker.node) else {
             panic!("cached source expected")
         };
         assert_eq!(table.rows_as_words(), expected);

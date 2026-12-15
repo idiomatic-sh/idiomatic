@@ -1,11 +1,12 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
-
-use crate::compare::types::LiteralWord;
-use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
+use super::interface::PrefixExpandServicePort;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::types::{Comparator, LiteralWord, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::types::ExtendArguments;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
@@ -18,28 +19,24 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, PrefixTextId, UnionBranch,
 };
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort as _;
-use crate::prepare::concepts::prefix_fields::service::{
-    build_node_check, is_pure_single_node, is_selective_seed_condition, promote_rhs_to_upstream,
-};
-use crate::prepare::concepts::prefix_patterns::service::output_determines_all_regs;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort as _;
-use crate::prepare::concepts::prefix_predicates::service::{
-    and_expr, condition_needs, extract_kinds, intern_predicate,
-};
-use crate::prepare::types::{BoundNode, Producer};
-use crate::steps::types::RelationInput;
-
-use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord},
-};
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
+use crate::prepare::types::{BoundNode, FaultRisk, Producer};
+use crate::steps::types::{PlanNodeId, RelationInput};
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName};
 use ryo_tree::tree_read::types::Presence;
 
 /// Intern or reuse a constant UTF-8 text literal in `compiler.texts` for lazy materialization.
 pub(crate) fn intern_text(
     compiler: &mut PrefixCompiler,
-    bytes: ryo_symbols::lookup::types::TextBytes<'_>,
+    bytes: TextBytes<'_>,
 ) -> Option<PrefixTextId> {
     let key = PrefixPatternBytes(<&[u8]>::from(bytes).into());
     if let Some(&existing) = compiler.text_index.get(&key) {
@@ -58,7 +55,7 @@ pub(crate) fn intern_text(
 fn collect_group_count_keys(
     prev: &ChainState,
     source_shape: &Shape,
-    keys: &[ryo_table::table::types::ColumnName],
+    keys: &[ColumnName],
     parent_reg: PrefixReg,
 ) -> Option<Vec<PrefixOutCol>> {
     let mut output_cols = Vec::with_capacity(keys.len() + 1);
@@ -130,7 +127,7 @@ fn split_group_count_guards(
 
 /// Compile a direct child-count `GroupCount` over a 2-register `ParentChild(parent, child)` chain.
 fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainState> {
-    let crate::operator_catalog::types::OperatorCall::GroupCount(args) = &bound.call else {
+    let OperatorCall::GroupCount(args) = &bound.call else {
         return None;
     };
     if prev.mode != PrefixMaterializeMode::Direct
@@ -177,9 +174,9 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     let output_cols = collect_group_count_keys(prev, source_shape, &args.keys, parent_reg)?;
     let parent_state = prev.regs.get(usize::from(parent_reg.0))?.clone();
     let child_state = prev.regs.get(usize::from(child_reg.0))?;
-    let child_check = build_node_check(child_state)?;
+    let child_check = prefix_fields::build_node_check(child_state)?;
     let mut upstream = prev.clone();
-    promote_rhs_to_upstream(&mut upstream);
+    prefix_fields::promote_rhs_to_upstream(&mut upstream);
     let mut upstream_text_kinds = upstream.upstream_text_kinds;
     let upstream_text_fields = upstream.upstream_text_fields;
     let mut upstream_all_spans = upstream.upstream_all_spans;
@@ -240,7 +237,7 @@ fn align_union_branch(branch: &ChainState, mapping: Option<&[ColumnNumber]>) -> 
         next.output_cols = aligned.into_boxed_slice();
     }
     next.dedup = if branch.dedup == PrefixDedup::None
-        && output_determines_all_regs(&next) == Presence::Present
+        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
     {
         PrefixDedup::None
     } else {
@@ -295,7 +292,7 @@ pub(crate) fn compile_union(
             }
             Some(slice)
         };
-        let src_idx = plan_index(*src_id).0;
+        let src_idx = demands::plan_index(*src_id).0;
         if let Some(single) = chains.get(src_idx).and_then(Option::as_ref) {
             if single.output_cols.len() != src_cols.len() {
                 return None;
@@ -341,7 +338,7 @@ fn intern_single_node_matcher(
         return None;
     };
     let id = PrefixMatcherId(raw_id);
-    let needs = condition_needs(&condition);
+    let needs = prefix_predicates::condition_needs(&condition);
     compiler.matchers.push(PrefixMatcher {
         relation,
         edges_relation: None,
@@ -357,21 +354,18 @@ fn intern_single_node_matcher(
     Some(id)
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::interface::PrefixExpandServicePort for Owner
-{
+impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServicePort for Owner {
     /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
     fn register_chain_matcher(
         &self,
         chain: &ChainState,
         compiler: &mut PrefixCompiler,
     ) -> Option<PrefixNodeBinding> {
-        if is_pure_single_node(chain) == Presence::Present {
+        if prefix_fields::is_pure_single_node(chain) == Presence::Present {
             let relation = chain.elements_rel?;
             let reg = chain.regs.first()?;
-            let KindConstraint::Only(required) = extract_kinds(&reg.expr, reg.reads_base_text)
+            let KindConstraint::Only(required) =
+                prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text)
             else {
                 return None;
             };
@@ -395,7 +389,7 @@ impl<
         let mut built = self.build_tree_pattern(chain)?;
         for node in &mut built.pattern.nodes {
             if !node.required_kinds.is_empty()
-                && is_selective_seed_condition(&node.condition, &compiler.predicates)
+                && prefix_fields::is_selective_seed_condition(&node.condition, &compiler.predicates)
                     == Presence::Present
             {
                 node.seed = intern_single_node_matcher(
@@ -441,7 +435,6 @@ impl<
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
     ) -> Option<PrefixNodeBinding> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::register_union_matcher)).into();
         let start = kit.enter(point);
@@ -459,7 +452,7 @@ impl<
                     return None;
                 }
                 let dedup = if binding.dedup == PrefixDedup::None
-                    && output_determines_all_regs(branch) == Presence::Present
+                    && prefix_patterns::output_determines_all_regs(branch) == Presence::Present
                 {
                     PrefixDedup::None
                 } else {
@@ -513,7 +506,7 @@ impl<
     fn compile_extend_values(
         &self,
         args: &ExtendArguments,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<PrefixOutCol>> {
         let mut added = Vec::with_capacity(args.values.len());
@@ -557,7 +550,7 @@ impl<
         &self,
         prev: &ChainState,
         args: &ExtendArguments,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         if prev.mode != PrefixMaterializeMode::Direct {
@@ -575,7 +568,7 @@ impl<
         &self,
         branches: &[ChainState],
         args: &ExtendArguments,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
         let added = self.compile_extend_values(args, symbols, compiler)?;
@@ -596,15 +589,13 @@ impl<
     fn compile_unary_step(
         &self,
         bound: &BoundNode,
-        src_id: crate::steps::types::PlanNodeId,
+        src_id: PlanNodeId,
         chains: &[Option<ChainState>],
         unions: &[Option<Vec<ChainState>>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<StepResult> {
-        use crate::operator_catalog::types::OperatorCall;
-        use crate::prepare::types::FaultRisk;
-        let src_idx = plan_index(src_id).0;
+        let src_idx = demands::plan_index(src_id).0;
         match &bound.call {
             OperatorCall::SourceMatches(_) => chains
                 .get(src_idx)
@@ -707,7 +698,7 @@ fn compile_source_matches(
     bound: &BoundNode,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
-    let crate::operator_catalog::types::OperatorCall::SourceMatches(args) = &bound.call else {
+    let OperatorCall::SourceMatches(args) = &bound.call else {
         return None;
     };
     if prev.mode != PrefixMaterializeMode::Direct {
@@ -754,15 +745,15 @@ fn compile_source_matches(
             return None;
         };
     }
-    let pred_id = intern_predicate(
+    let pred_id = prefix_predicates::intern_predicate(
         compiler,
         PredKey::Regex(regex.as_str().into()),
         BytePredicate::Regex(regex.clone()),
     )?;
     let mut next = prev.clone();
-    promote_rhs_to_upstream(&mut next);
+    prefix_fields::promote_rhs_to_upstream(&mut next);
     let reg = next.regs.get_mut(usize::from(span_reg.0))?;
-    reg.expr = and_expr(
+    reg.expr = prefix_predicates::and_expr(
         reg.expr.clone(),
         CompiledExpr::Atom(PrefixAtom::SpanRegex(pred_id)),
         Presence::Absent,
@@ -783,7 +774,7 @@ fn compile_project(prev: &ChainState, col_ordinals: &[ColumnNumber]) -> Option<C
     let mut next = prev.clone();
     next.output_cols = output_cols.into_boxed_slice();
     next.dedup = if prev.dedup == PrefixDedup::None
-        && output_determines_all_regs(&next) == Presence::Present
+        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
     {
         PrefixDedup::None
     } else {
@@ -792,5 +783,3 @@ fn compile_project(prev: &ChainState, col_ordinals: &[ColumnNumber]) -> Option<C
     next.mode = PrefixMaterializeMode::Direct;
     Some(next)
 }
-
-use ryo_symbols::lookup::interface::LookupServicePort as _;

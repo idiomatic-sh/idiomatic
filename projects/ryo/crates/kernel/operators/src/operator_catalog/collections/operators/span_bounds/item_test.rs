@@ -1,13 +1,17 @@
 //! Original named span contracts, executed through the destination’s column writer.
-use crate::OperatorFault;
+use crate::cases::Recipe;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
+use crate::{
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments,
+    SpanBoundsArguments,
 };
+use Cell::{Number as number, Span as span};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
 const ORIGIN: &str = "crates/ryo/crates/operators/src/domain/span_bounds/service_test.rs";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
@@ -16,7 +20,6 @@ enum Cell {
     /// A whole number.
     Number(u64),
 }
-use Cell::{Number as number, Span as span};
 
 fn shape(kinds: impl IntoIterator<Item = CellKind>) -> Shape {
     kinds
@@ -119,7 +122,6 @@ fn refuses() {
 
 #[test]
 fn physical_text_map_dispatch() {
-    use crate::{NodeTable, OperatorCall, PlanInput, ProjectArguments, SpanBoundsArguments};
     let schema = shape([CellKind::Span]);
     let data = TestTable::from_rows(&schema, &[&[(2_u64 << u32::BITS) | 7]]);
     let origin = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/text_map/item_test.rs";
@@ -146,10 +148,10 @@ fn physical_text_map_dispatch() {
         ),
     ];
     for (label, point, call, row) in calls {
-        let recorder = instrumentation::recording::Recorder::default();
+        let recorder = Recorder::default();
         let mut worker = crate::test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(instrumentation::Off),
+            ryo_symbols::factory::new(Off),
             &call,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&schema),
@@ -179,12 +181,12 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(SpanBounds, super::factory::new),
-        crate::OperatorName::SpanBounds,
+        OperatorName::SpanBounds,
         &[0],
         crate::cases::appended(&[
             ("start_output", CellKind::Number),
             ("end_output", CellKind::Number),
         ]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

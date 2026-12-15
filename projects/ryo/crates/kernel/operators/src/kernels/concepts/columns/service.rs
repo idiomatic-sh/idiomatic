@@ -1,21 +1,18 @@
 //! Row and single-row column cursor trait implementations.
-use super::schema::{OpenedColumns, ProjectedColumn};
-use super::schema::{Pick, Row, Single};
-use crate::operands::types::OutputColumn;
-use crate::operands::types::Side;
+use super::interface::ColumnsServicePort;
+use super::schema::{OpenedColumns, Pick, ProjectedColumn, Row, Single};
+use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::service::ordinal;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-};
+use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 impl<K, V> StoredRead for Row<K, V>
 where
@@ -43,8 +40,8 @@ where
     fn at(&self, _: RowNumber) -> CellWord {
         (self.read)(self.column)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
@@ -65,9 +62,7 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::ColumnsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> ColumnsServicePort for Owner {
     fn bind_projection<'a, Rows>(
         &self,
         left: &Input<'a, Rows>,
@@ -79,7 +74,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         Rows: TableColumns,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::bind_projection)).into(),
             || {
@@ -87,14 +81,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 for column in output {
                     let (kind, source) = match column.side {
                         Side::Left => {
-                            let at = ordinal(left.shape, &column.column)?;
+                            let at = columns::ordinal(left.shape, &column.column)?;
                             (
                                 left.rows.kind(at),
                                 Pick::Left(left.rows.open_column(left_opened, at)),
                             )
                         }
                         Side::Right => {
-                            let at = ordinal(right.shape, &column.column)?;
+                            let at = columns::ordinal(right.shape, &column.column)?;
                             (
                                 right.rows.kind(at),
                                 Pick::Right(right.rows.open_column(right_opened, at)),

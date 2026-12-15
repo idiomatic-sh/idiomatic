@@ -1,19 +1,18 @@
 //! The historical file-three fixture using the worker's physical native table reader.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, Resources as _, TextCarriage,
-    TreeForm, TreeInput, test_worker,
+    NativeExtent, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, Resources as _,
+    TextCarriage, TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{FactForm, Relation},
-};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ShapeColumn},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{FactForm, Relation};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
 
@@ -81,8 +80,7 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
     let token_kind = atom(b"word");
     let other = atom(b"other");
     let empty = atom(b"");
-    work.input.grammar_kinds =
-        crate::test_tables::TestTable::vocabulary([empty, file, token_kind, other]);
+    work.input.grammar_kinds = TestTable::vocabulary([empty, file, token_kind, other]);
     work.input.text_policy = vec![
         TextCarriage::Omitted,
         TextCarriage::Omitted,
@@ -144,11 +142,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Base, super::factory::new),
-        crate::OperatorName::Base,
+        OperatorName::Base,
         &[],
         crate::test_operations::schema(),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

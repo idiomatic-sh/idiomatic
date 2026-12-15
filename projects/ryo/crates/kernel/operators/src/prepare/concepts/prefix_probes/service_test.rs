@@ -1,21 +1,30 @@
 //! Unit proofs for `prepare::concepts::prefix_probes::service` existential and sibling probes.
 #![cfg(test)]
-
-use super::service::chain_to_existential_check;
-use crate::compare::types::{Comparator, LiteralWord};
-use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
+use super::interface::PrefixProbesServicePort as _;
+use super::schema::SiblingSide;
+use super::service;
+use crate::PrepareService;
+use crate::compare::types::{Comparator, LiteralWord, Scalar};
+use crate::prepare::concepts::prefix::schema::{
+    ChainLink, ChainState, CompiledExpr, PrefixColMap, RegState,
+};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PatternGuard, PrefixAtom, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn converts_linear_and_sibling_chains_into_existential_checks() {
     let reg = |expr: CompiledExpr, must_have_parent: Presence| RegState {
         expr,
-        field: field_always(),
+        field: prefix_fields::field_always(),
         must_have_parent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
@@ -61,7 +70,7 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    let check = chain_to_existential_check(
+    let check = service::chain_to_existential_check(
         &sibling_chain,
         PrefixReg(1),
         PrefixReg(0),
@@ -81,17 +90,9 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
 
 #[test]
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
-    use super::{interface::PrefixProbesServicePort as _, schema::SiblingSide};
-    use crate::compare::types::Scalar;
-    use crate::prepare::concepts::prefix::schema::PrefixColMap;
-    use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let owner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
@@ -99,7 +100,7 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let chain = edges_source_chain(0.into(), &[2.into()], &shape).unwrap();
+    let chain = prefix_patterns::edges_source_chain(0.into(), &[2.into()], &shape).unwrap();
     let side = |slot: usize| SiblingSide {
         chain: &chain,
         parent: PrefixReg(0),

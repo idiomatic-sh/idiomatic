@@ -1,7 +1,28 @@
 //! Check a historical operator observation before emitting its ledger receipt.
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort as _;
+use crate::compare::collections::functions::interface::{
+    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
+};
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::service::{CompareService, holds};
+use crate::compare::types::MadeText;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operator_catalog::collections::operators::interface::{
+    OperatorRecipeServicePort as _, OperatorsItem,
+};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::{
+    CompareServicePort as _, Function, FunctionItems, OperatorCall, OperatorCatalog as _,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PredicateOutcome,
+    RowsArguments, StepInputs,
+};
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::fmt::Debug;
+use std::panic::AssertUnwindSafe;
 
 /// A value or refusal emitted by the destination operator for the original named input.
 pub(crate) fn check<T>(origin: &str, label: &str, expected: &T, actual: &T)
@@ -35,7 +56,7 @@ fn historical_receipts_follow_the_assertion() {
         ("wrong-value", Ok(20_u32), Ok(19_u32)),
         ("wrong-refusal", Err("other"), Err("missing input")),
     ] {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             checked(
                 "harness control",
                 label,
@@ -51,16 +72,6 @@ fn historical_receipts_follow_the_assertion() {
     }
     assert_eq!(emitted, ["value", "refusal"]);
 }
-
-use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::interface::OperatorsItem;
-use crate::{
-    OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorName,
-};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
 
 /// Expected new columns following the entire input schema, in declaration order.
 pub(crate) fn appended(fields: &[(&str, CellKind)]) -> Shape {
@@ -112,6 +123,7 @@ macro_rules! sample {
         }
     };
 }
+
 pub(crate) use sample;
 
 /// Authored calls and a malformed literal row for the negative preparation check.
@@ -129,7 +141,7 @@ pub(crate) fn operator_calls() -> OperatorCalls {
         }
     }
     let invalid = OperatorCall::Rows(
-        crate::RowsArguments {
+        RowsArguments {
             columns: vec!["key".to_owned().into()],
             rows: vec![crate::ConstantRow { cells: Vec::new() }],
         }
@@ -160,11 +172,11 @@ pub(crate) fn check_operator<'a, T>(
         .next()
         .expect("one authored fixture for this member");
     assert!(selected.next().is_none(), "ambiguous authored fixture");
-    let kit = instrumentation::recording::Recorder::default();
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), kit.clone());
+    let kit = Recorder::default();
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
     assert_eq!(subject.name(), expected, "concrete operator identity");
     assert_eq!(catalog.name(call), expected);
-    let ids = crate::StepInputs(sources.iter().copied().map(Into::into).collect());
+    let ids = StepInputs(sources.iter().copied().map(Into::into).collect());
     assert_eq!(subject.inputs(), ids, "ordered producer references");
     assert_eq!(catalog.inputs(call), ids);
     let input = crate::test_operations::schema();
@@ -181,7 +193,7 @@ pub(crate) fn check_operator<'a, T>(
     assert_eq!(subject.shape(&shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
     let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let mut symbols = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = dictionaries.layer(&FrozenDictionary::default());
     let binder = crate::test_worker::kernels(dictionaries, kit.clone());
     let selection = subject.prepare(&shapes).expect("selected operator");
     let bound = binder
@@ -212,11 +224,7 @@ pub(crate) fn check_operator<'a, T>(
 }
 
 /// Inspect prepared values independently of catalog dispatch and execution.
-fn check_recipe(
-    expected: Recipe,
-    bound: &BoundOperation,
-    symbols: &ryo_symbols::intern::types::Dictionary,
-) {
+fn check_recipe(expected: Recipe, bound: &BoundOperation, symbols: &Dictionary) {
     match (expected, bound) {
         (Recipe::Read, BoundOperation::Read) => {}
         (Recipe::Columns(indices), BoundOperation::Columns(actual)) => {
@@ -294,14 +302,6 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
     );
 }
 
-use crate::compare::collections::functions::interface::{
-    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput,
-};
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
-use crate::compare::service::{CompareService, holds};
-use crate::compare::types::MadeText;
-use crate::{Function, PredicateOutcome};
-
 /// Independent arguments and expected answers supplied by the member test.
 pub(crate) enum ScalarCase<'a> {
     /// The predicate must accept and reject distinct subjects for one bound value.
@@ -323,9 +323,7 @@ pub(crate) enum ScalarCase<'a> {
 }
 
 /// Use a recorder directly as the observer for the independent member invocation.
-impl crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-    for instrumentation::recording::Recorder
-{
+impl ObservationServicePort for Recorder {
     type Kit = Self;
     fn operation_observer(&self) -> &Self::Kit {
         self
@@ -335,8 +333,6 @@ impl crate::operator_catalog::concepts::observation::interface::ObservationServi
 /// Check the public binder against the independent scalar vocabulary, including
 /// text makers whose attempted use as predicates must still be observed.
 fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str) {
-    use crate::CompareServicePort as _;
-    use crate::compare::collections::functions::interface::PredicateMode;
     let (member, mode) = match name {
         Function::Camel => ("camel", PredicateMode::Direct),
         Function::Concat => ("concat", PredicateMode::Direct),
@@ -358,8 +354,8 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
         format!("ryo_operators::compare::collections::functions::{member}::item")
     );
     assert_eq!(PredicateMode::from(name), mode);
-    let kit = instrumentation::recording::Recorder::default();
-    let binder = CompareService::new(crate::FunctionItems::all(), kit.clone());
+    let kit = Recorder::default();
+    let binder = CompareService::new(FunctionItems::all(), kit.clone());
     match case {
         ScalarCase::Predicate {
             right,
@@ -411,15 +407,11 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
 }
 
 /// Exercise the member directly and via the production scalar dispatch table.
-pub(crate) fn check_function<T>(
-    subject: &T,
-    kit: &instrumentation::recording::Recorder,
-    name: Function,
-    case: &ScalarCase<'_>,
-) where
+pub(crate) fn check_function<T>(subject: &T, kit: &Recorder, name: Function, case: &ScalarCase<'_>)
+where
     T: FunctionsItem,
 {
-    let functions = CompareService::new(crate::FunctionItems::all(), kit.clone());
+    let functions = CompareService::new(FunctionItems::all(), kit.clone());
     let registered = functions.scalar_function(name).expect("valid registration");
     assert_eq!(registered, name);
     let (module, _) = std::any::type_name::<T>()

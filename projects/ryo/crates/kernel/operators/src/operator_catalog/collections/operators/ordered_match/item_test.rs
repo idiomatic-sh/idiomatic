@@ -1,17 +1,15 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
-use super::types::Input;
-use super::types::Pairing;
+use super::types::{Input, Pairing};
+use crate::cases::Recipe;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorFault, OutputColumn, Side};
+use crate::{OperatorFault, OperatorName, OutputColumn, Side};
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, ColumnName, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 /// Exercise the actual two-sided join over public column readers and a separate writer.
 pub(crate) fn outcomes(
@@ -76,11 +74,7 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .pair_rows(
+    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off).pair_rows(
         &left_input,
         &right_input,
         &output,
@@ -106,8 +100,7 @@ fn ordered_match_succeeds() {
 }
 
 fn signed_orders() {
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -188,8 +181,7 @@ fn signed_orders() {
 }
 
 fn grouped_orders() {
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
         "input_permutation_has_no_effect",
@@ -266,8 +258,7 @@ fn grouped_orders() {
 
 #[test]
 fn ordered_match_refuses() {
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -342,13 +333,8 @@ fn distinct_ordinals(
         },
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .pair_rows(
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off).pair_rows(
         &Input {
             rows: &lhs.reader(),
             shape: &left,
@@ -417,9 +403,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(OrderedMatch, super::factory::new),
-        crate::OperatorName::OrderedMatch,
+        OperatorName::OrderedMatch,
         &[0, 1],
         crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

@@ -1,16 +1,19 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
+use crate::run::service_test::graphs::test;
+use crate::test_observed::{Observed, Supply};
+use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, Comparator, CyclesArguments, NodeTable, OperatorCall, OperatorFault,
-    OrderedDfsArguments, PlanExpression, PlanInput, RowComparison, cases::check, test_streams,
-    test_tables::TestTable, test_worker,
+    AntijoinArguments, Comparator, CyclesArguments, NoColumnNamedFault, NodeTable, OperatorCall,
+    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison, Run as _, cases,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::cell::{Cell, RefCell};
 
 const ORIGIN: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/kinds/test.rs";
@@ -102,7 +105,7 @@ fn succeeds() -> Result<(), OperatorFault> {
         [3, 2, 3, 0, 2],
         [3, 1, 3, 2, 3],
     ];
-    check(
+    cases::check(
         ORIGIN,
         "an_ordered_walk_follows_the_order_column",
         &expected.map(Vec::from).to_vec(),
@@ -124,19 +127,19 @@ fn succeeds() -> Result<(), OperatorFault> {
         [8, 9, 0],
         [9, 10, 0],
     ];
-    check(
+    cases::check(
         ORIGIN,
         "cycles_are_marked_by_tarjan",
         &[1, 2, 3, 7, 8, 9].map(|n| vec![n, n]).to_vec(),
         &execute(&cycle, &graph)?,
     );
-    check(
+    cases::check(
         ORIGIN,
         "a_second_ordered_walk_numbers_texts_as_the_first_interned_them",
         &vec![9, 7],
         &two_walks()?,
     );
-    check(
+    cases::check(
         ORIGIN,
         "an_antijoin_of_a_later_row_keeps_each_partition_s_extremum",
         &[
@@ -158,26 +161,24 @@ fn succeeds() -> Result<(), OperatorFault> {
 #[test]
 fn refuses() {
     let call = walk("parent", "parent", "child", "ordinal");
-    check(
+    cases::check(
         ORIGIN,
         "an_ordered_walk_over_two_edges_of_one_source_of_equal_order_is_refused",
         &Err(OperatorFault::DuplicateDfsOrder),
         &execute(&call, &[[1, 2, 0], [1, 3, 0]]),
     );
     let missing = walk("absent", "parent", "child", "ordinal");
-    check(
+    cases::check(
         ORIGIN,
         "a_root_row_without_its_root_column_is_refused",
-        &Err(OperatorFault::NoColumnNamed(Box::new(
-            crate::NoColumnNamedFault {
-                name: name("absent"),
-                shape: schema(),
-            },
-        ))),
+        &Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: name("absent"),
+            shape: schema(),
+        }))),
         &execute(&missing, &WALKED),
     );
     let text = walk("parent", "parent", "child", "field");
-    check(
+    cases::check(
         ORIGIN,
         "an_ordered_walk_over_an_order_that_is_not_a_number_is_refused",
         &Err(OperatorFault::DuplicateDfsOrder),
@@ -186,7 +187,7 @@ fn refuses() {
 }
 fn two_walks() -> Result<Vec<u64>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let [string, integer] = ["string", "integer"].map(|word| {
         u64::from(u32::from(
             fixture_words.intern(&mut dict, word.as_bytes().into()),
@@ -287,19 +288,16 @@ fn extrema() -> Result<Vec<Vec<u64>>, OperatorFault> {
 /// needs no edge table, independently of whether the whole reach is retained.
 #[test]
 fn closure_join_drives_before_asking_for_edges() -> Result<(), OperatorFault> {
-    use crate::Run as _;
-    use crate::run::service_test::graphs::test::joined;
-    use crate::test_observed::{Observed, Supply};
     for protect in [false, true] {
-        let mut run = joined(&[[1, 2, 0]], &[[1, 0, 0]], false, protect)?;
+        let mut run = test::joined(&[[1, 2, 0]], &[[1, 0, 0]], false, protect)?;
         let malformed = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1]]);
         run.input.tables[1] = malformed;
         let mut provider = Observed {
             input: &mut run.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: Vec::new(),
             supply: Supply::Refuse(0.into()),
-            external: std::cell::Cell::default(),
+            external: Cell::default(),
         };
         let ask = run.driver.run(
             &run.plan,
@@ -310,8 +308,7 @@ fn closure_join_drives_before_asking_for_edges() -> Result<(), OperatorFault> {
         );
         assert_eq!(ask, Err(OperatorFault::NotRun), "protected={protect}");
         assert_eq!(provider.fills, [0], "did not ask for malformed edges");
-        provider.input.tables[0] =
-            TestTable::from_rows(&crate::run::service_test::graphs::test::shape(), &[]);
+        provider.input.tables[0] = TestTable::from_rows(&test::shape(), &[]);
         provider.supply = Supply::All;
         run.driver.run(
             &run.plan,

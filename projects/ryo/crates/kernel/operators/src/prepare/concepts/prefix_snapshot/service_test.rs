@@ -1,5 +1,4 @@
 //! Unit tests for [`SyntaxPrefixProgram`] snapshot and validated restore.
-
 use super::interface::PrefixSnapshotServicePort;
 use super::types::{
     BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
@@ -21,7 +20,10 @@ use crate::prepare::types::{
     StopFlags, SubjectScope,
 };
 use crate::steps::types::RelationInput;
-use ryo_table::table::{schema::Shape, types::Count};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 
 /// Build one minimal [`BoundNode`] so `restore_prefix` can recompute the topology fingerprint.
@@ -82,7 +84,7 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
     };
 
     let nodes = [dummy_bound_node()];
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let owner = super::factory::new(
         step_snapshot::factory::new(kit.clone()),
         prefix_pattern_snapshot::factory::new(kit.clone()),
@@ -123,7 +125,7 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
 
 #[test]
 fn single_kind_matcher_survives_encoding_and_rejects_unmatched_nodes() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     check(&super::factory::new(
         step_snapshot::factory::new(kit),
         prefix_pattern_snapshot::factory::new(kit),

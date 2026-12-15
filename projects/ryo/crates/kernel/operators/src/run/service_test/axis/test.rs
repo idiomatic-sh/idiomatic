@@ -1,15 +1,15 @@
 //! The public worker walks materialized edges in their stored order.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NodeTable, OperatorCall, PlanInput,
-    test_tables::TestTable, test_worker,
+    AxisArguments, Direction, ExistsMark, NodeTable, OperatorCall, PlanInput, test_worker,
 };
 use instrumentation::Off;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 const OTHER_FILE: u64 = 1_u64 << 32;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+
 const COMPUTED: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/axis/test.rs";
 const ORIGINAL: &str =

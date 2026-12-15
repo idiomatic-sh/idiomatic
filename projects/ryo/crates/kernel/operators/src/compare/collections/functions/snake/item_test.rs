@@ -1,10 +1,14 @@
 //! Original query spelling examples through the destination implementation.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _};
+use crate::Function;
+use crate::cases::ScalarCase;
+use crate::compare::types::MadeText;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_functions_service_test_succeeds() {
-    let item = super::factory::new(instrumentation::recording::Recorder::default());
-    let mut buffer = crate::compare::types::MadeText(b"left over".to_vec());
+    let item = super::factory::new(Recorder::default());
+    let mut buffer = MadeText(b"left over".to_vec());
     assert!(matches!(
         item.apply(FunctionInput::Write(
             &["TodoLists".as_bytes().into()],
@@ -47,12 +51,12 @@ fn domain_functions_service_test_succeeds() {
 
 #[test]
 fn function_contract() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
         &kit,
-        crate::Function::Snake,
-        &crate::cases::ScalarCase::Text {
+        Function::Snake,
+        &ScalarCase::Text {
             operands: &[b"TodoLists"],
             expected: b"todo_lists",
         },

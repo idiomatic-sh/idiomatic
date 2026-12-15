@@ -1,7 +1,11 @@
 //! Catalog operations and row dispatch for select.
+use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort;
+use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
+use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
 
 /// The input steps read by this call, in written order.
@@ -16,16 +20,8 @@ fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 
 item!(SelectItem, Select, SelectArguments);
 
-impl<
-    'scan,
-    Worker: crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort<'scan>,
-> crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort<'scan> for Worker
-{
-    fn select_rows(
-        self,
-        spec: crate::kernels::concepts::selection_scan::types::SelectSpec<'_>,
-    ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
+impl<'scan, Worker: SelectionScanServicePort<'scan>> SelectKernelServicePort<'scan> for Worker {
+    fn select_rows(self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
         self.observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 if self.empty_input().is_some() {

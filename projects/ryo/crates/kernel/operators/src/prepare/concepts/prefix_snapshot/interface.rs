@@ -1,11 +1,11 @@
 //! Encoding a compiled prefix into the graph's shared pools.
 use super::types::{PrefixMatcherSnapshot, SyntaxPrefixSnapshot};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
-use crate::prepare::concepts::prefix::types::PrefixMatcher;
-use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
+use crate::prepare::concepts::prefix::types::{PrefixMatcher, SyntaxPrefixProgram};
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
+use regex::bytes::Regex;
 
 /// Project compiled matchers into their persistent representation.
 pub(crate) trait PrefixSnapshotServicePort {
@@ -22,7 +22,7 @@ pub(crate) trait PrefixSnapshotServicePort {
     fn restore_prefix(
         &self,
         snap: SyntaxPrefixSnapshot,
-        regexes: &[regex::bytes::Regex],
+        regexes: &[Regex],
         globs: &[TextGlobProgram],
         nodes: &[BoundNode],
     ) -> Result<SyntaxPrefixProgram, PreparedRestoreFault>;

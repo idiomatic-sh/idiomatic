@@ -1,8 +1,13 @@
 //! Collect physical provider demands from reachable inputs.
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::types::PlanExpression;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::{LogicalProgram, PreparedProgram};
+use crate::operator_catalog::types::{OperatorCall, SelectArguments};
+use crate::prepare::types::{LogicalProgram, PreparedProgram, StepScope, StepSummary, StepTest};
 use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
 
 /// Summarize each step and collect the input columns needed by emitted rules.
 pub(crate) trait DemandsServicePort {
@@ -16,22 +21,22 @@ pub(crate) trait DemandsServicePort {
     /// Retain conservative literal tests for screening an input before execution.
     fn tests(
         &self,
-        select: &crate::operator_catalog::types::SelectArguments,
-        shapes: &[&ryo_table::table::schema::Shape],
-        expr: &crate::compare::types::PlanExpression,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        output: &mut Vec<crate::prepare::types::StepTest>,
+        select: &SelectArguments,
+        shapes: &[&Shape],
+        expr: &PlanExpression,
+        symbols: &mut Dictionary,
+        output: &mut Vec<StepTest>,
     ) where
-        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+        Self: BindingWordsServicePort;
     /// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
     fn describe(
         &self,
-        call: &crate::operator_catalog::types::OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-        output: &ryo_table::table::schema::Shape,
-        scope: crate::prepare::types::StepScope,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary
+        call: &OperatorCall,
+        inputs: &[&Shape],
+        output: &Shape,
+        scope: StepScope,
+        symbols: &mut Dictionary,
+    ) -> StepSummary
     where
-        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+        Self: BindingWordsServicePort;
 }

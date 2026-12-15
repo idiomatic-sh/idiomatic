@@ -1,16 +1,28 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
+use super::interface::BindingServicePort;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::{intern_shape, plan_index};
+use crate::prepare::concepts::demands::interface::DemandsServicePort;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
-    BoundNode, BoundSource, Consumers, LogicalProgram, NodeProfile, PlanInput, PreparedProgram,
-    Producer, RowFailure,
+    BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapes, LogicalProgram,
+    MultiplicityBlindness, NodeProfile, PlanInput, PreparedProgram, ProbeReachability, Producer,
+    RelationDeps, RelationMask, RelationOverflow, RowFailure, ScanSelectivity, StepScope, StopDeps,
+    StopFlags, SubgraphWeight, TraversalCost,
 };
-use crate::steps::types::PlanNodeId;
-
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments as _;
+use rustc_hash::FxHashSet;
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::RowScope;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
 
 /// Translate a borrowed plan source to the owned reference kept by a worker.
 fn producer(source: PlanInput<'_>) -> Producer {
@@ -54,7 +66,7 @@ fn source_shape<'a>(
         let bound = graph
             .as_ref()
             .nodes
-            .get(plan_index(node).0)
+            .get(demands::plan_index(node).0)
             .ok_or(OperatorFault::MissingInput)?;
         return match &bound.fault {
             Some(fault) => Err(fault.clone()),
@@ -75,15 +87,13 @@ fn is_unfiltered_scan(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
     graph: &PreparedProgram,
-) -> crate::prepare::types::ScanSelectivity {
-    use crate::operands::types::RowCondition;
-    use crate::prepare::types::ScanSelectivity;
+) -> ScanSelectivity {
     let input_is_unfiltered = |input: PlanInput<'_>| match input {
         PlanInput::Tree(_) | PlanInput::Catalog { .. } | PlanInput::Relation(_) => true,
         PlanInput::Node(id) => graph
             .as_ref()
             .nodes
-            .get(plan_index(id).0)
+            .get(demands::plan_index(id).0)
             .is_some_and(|up| up.profile.unfiltered_scan == ScanSelectivity::Unfiltered),
         PlanInput::Frontier(_)
         | PlanInput::Hosted(_)
@@ -141,16 +151,13 @@ fn is_unfiltered_scan(
 /// Combined traversal and structural weight derived for one bound node.
 struct SubgraphProfile {
     /// Whether this node or an upstream producer runs a heavy graph/tree traversal.
-    heavy_traversal: crate::prepare::types::TraversalCost,
+    heavy_traversal: TraversalCost,
     /// Saturated structural weight of this node's upstream subgraph.
-    subgraph_weight: crate::prepare::types::SubgraphWeight,
+    subgraph_weight: SubgraphWeight,
 }
 
 /// Per-operator structural cost contribution for unique-DAG subgraph weight estimation.
-fn operator_self_weight(
-    call: &OperatorCall,
-    input_count: ryo_table::table::types::Count,
-) -> crate::prepare::types::SubgraphWeight {
+fn operator_self_weight(call: &OperatorCall, input_count: Count) -> SubgraphWeight {
     let weight = if matches!(
         call,
         OperatorCall::Closure(_)
@@ -178,7 +185,7 @@ fn operator_self_weight(
     } else {
         1
     };
-    crate::prepare::types::SubgraphWeight(weight)
+    SubgraphWeight(weight)
 }
 
 /// Classify the static structural weight of `call` over unique upstream DAG nodes (preventing
@@ -203,13 +210,13 @@ fn compute_subgraph_cost(
         if graph
             .as_ref()
             .nodes
-            .get(plan_index(*id).0)
+            .get(demands::plan_index(*id).0)
             .is_some_and(|up| {
-                up.profile.heavy_traversal == crate::prepare::types::TraversalCost::Heavy
+                up.profile.heavy_traversal == TraversalCost::Heavy
             }))
     });
     let mut total_weight = operator_self_weight(call, inputs.len().into()).0;
-    let mut visited = rustc_hash::FxHashSet::default();
+    let mut visited = FxHashSet::default();
     let mut stack = Vec::new();
     for input in inputs {
         if let PlanInput::Node(id) = *input
@@ -219,7 +226,7 @@ fn compute_subgraph_cost(
         }
     }
     while let Some(id) = stack.pop() {
-        let Some(up) = graph.as_ref().nodes.get(plan_index(id).0) else {
+        let Some(up) = graph.as_ref().nodes.get(demands::plan_index(id).0) else {
             continue;
         };
         total_weight = total_weight
@@ -235,20 +242,16 @@ fn compute_subgraph_cost(
     }
     SubgraphProfile {
         heavy_traversal: if is_heavy_op || upstream_heavy {
-            crate::prepare::types::TraversalCost::Heavy
+            TraversalCost::Heavy
         } else {
-            crate::prepare::types::TraversalCost::Light
+            TraversalCost::Light
         },
-        subgraph_weight: crate::prepare::types::SubgraphWeight(total_weight),
+        subgraph_weight: SubgraphWeight(total_weight),
     }
 }
 
 /// Compute the bitmask of upstream `RelationInput` dependencies feeding `inputs`.
-fn compute_relation_deps(
-    inputs: &[PlanInput<'_>],
-    graph: &PreparedProgram,
-) -> crate::prepare::types::RelationDeps {
-    use crate::prepare::types::{RelationDeps, RelationMask, RelationOverflow};
+fn compute_relation_deps(inputs: &[PlanInput<'_>], graph: &PreparedProgram) -> RelationDeps {
     let mut rel_mask: u64 = 0;
     let mut rel_overflow = RelationOverflow::Bounded;
     for input in inputs {
@@ -270,7 +273,7 @@ fn compute_relation_deps(
                 }
             }
             PlanInput::Node(id) => {
-                if let Some(up) = graph.as_ref().nodes.get(plan_index(id).0) {
+                if let Some(up) = graph.as_ref().nodes.get(demands::plan_index(id).0) {
                     rel_mask |= up.profile.relation_deps.mask.0;
                     if up.profile.relation_deps.overflow == RelationOverflow::Overflow {
                         rel_overflow = RelationOverflow::Overflow;
@@ -293,30 +296,27 @@ fn compute_relation_deps(
 fn compute_node_profile(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
-    scope: crate::prepare::types::StepScope,
+    scope: StepScope,
     fault: Option<&OperatorFault>,
     fails: &RowFailure,
     graph: &PreparedProgram,
 ) -> NodeProfile {
-    use crate::operands::types::FileDomain;
-    use ryo_relations::catalog::interface::Catalog as _;
     let SubgraphProfile {
         heavy_traversal,
         subgraph_weight,
     } = compute_subgraph_cost(call, inputs, graph);
     let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
-    let is_clean = scope == crate::prepare::types::StepScope::PerFile
+    let is_clean = scope == StepScope::PerFile
         && !inputs.is_empty()
         && inputs.iter().all(|input| match input {
             PlanInput::Tree(_) => true,
             PlanInput::Catalog { relation, .. } => {
-                ryo_relations::CatalogService.scope_of(*relation)
-                    == ryo_relations::catalog::types::RowScope::File
+                CatalogService.scope_of(*relation) == RowScope::File
             }
             PlanInput::Node(id) => graph
                 .as_ref()
                 .nodes
-                .get(plan_index(*id).0)
+                .get(demands::plan_index(*id).0)
                 .is_some_and(|up| up.profile.file_domain == FileDomain::SingleFileClean),
             PlanInput::Relation(_)
             | PlanInput::Frontier(_)
@@ -330,10 +330,8 @@ fn compute_node_profile(
             PlanInput::Node(id) => graph
                 .as_ref()
                 .nodes
-                .get(plan_index(*id).0)
-                .is_none_or(|up| {
-                    up.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::MayFault
-                }),
+                .get(demands::plan_index(*id).0)
+                .is_none_or(|up| up.profile.subgraph_may_fault == FaultRisk::MayFault),
             PlanInput::Hosted(_) => true,
             PlanInput::Tree(_)
             | PlanInput::Catalog { .. }
@@ -348,34 +346,33 @@ fn compute_node_profile(
         subgraph_weight,
         unfiltered_scan,
         subgraph_may_fault: if subgraph_may_fault {
-            crate::prepare::types::FaultRisk::MayFault
+            FaultRisk::MayFault
         } else {
-            crate::prepare::types::FaultRisk::Clean
+            FaultRisk::Clean
         },
         file_domain: if is_clean {
             FileDomain::SingleFileClean
         } else {
             FileDomain::General
         },
-        multiplicity_blind: crate::prepare::types::MultiplicityBlindness::Observing,
+        multiplicity_blind: MultiplicityBlindness::Observing,
         relation_deps,
-        probe_reachable: crate::prepare::types::ProbeReachability::None,
+        probe_reachable: ProbeReachability::None,
     }
 }
 
 impl<
     Owner: ObservationServicePort
         + OperatorShape<OperatorCall>
-        + crate::prepare::concepts::demands::interface::DemandsServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::interface::BindingServicePort for Owner
+        + DemandsServicePort
+        + BindingWordsServicePort,
+> BindingServicePort for Owner
 {
     fn build_graph(
         &self,
         logical: &LogicalProgram<'_>,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::build_graph)).into(),
             || {
@@ -386,12 +383,13 @@ impl<
                     .nodes
                     .reserve_exact(logical.as_ref().nodes.len());
                 graph.as_mut().emission = if logical.as_ref().emits.is_empty() {
-                    crate::prepare::types::EmissionMode::AdHoc
+                    EmissionMode::AdHoc
                 } else {
-                    crate::prepare::types::EmissionMode::Declared
+                    EmissionMode::Declared
                 };
-                let mut interned_shapes = crate::prepare::types::InternedShapes::default();
-                let empty_shape = intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
+                let mut interned_shapes = InternedShapes::default();
+                let empty_shape =
+                    demands::intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
                 for (node, scope) in logical
                     .as_ref()
                     .nodes
@@ -409,7 +407,11 @@ impl<
                     // source instead invalidates the entire input list and its consumers.
                     let (source_shapes, output, fault) = match sources {
                         Ok(inputs) => match self.shape_of(node.call, &inputs) {
-                            Ok(shape) => (inputs, intern_shape(&mut interned_shapes, shape), None),
+                            Ok(shape) => (
+                                inputs,
+                                demands::intern_shape(&mut interned_shapes, shape),
+                                None,
+                            ),
                             Err(fault) => (inputs, empty_shape.clone(), Some(fault)),
                         },
                         Err(fault) => (Vec::new(), empty_shape.clone(), Some(fault)),
@@ -432,7 +434,9 @@ impl<
                     }
                     let owned_source_shapes = source_shapes
                         .into_iter()
-                        .map(|shape_ref| intern_shape(&mut interned_shapes, shape_ref.clone()))
+                        .map(|shape_ref| {
+                            demands::intern_shape(&mut interned_shapes, shape_ref.clone())
+                        })
                         .collect();
                     graph.as_mut().nodes.push(BoundNode {
                         call: node.call.clone(),
@@ -448,15 +452,15 @@ impl<
                             .collect(),
                         scope: *scope,
                         consumers: Consumers::Unused,
-                        consumer_count: ryo_table::table::types::Count::from(0),
+                        consumer_count: Count::from(0),
                         producers: node.inputs.0.iter().copied().map(producer).collect(),
                         lifetime: node.scope,
                         source_shapes: owned_source_shapes,
                         binding: None,
                         fault,
                         profile,
-                        stop_flags: crate::prepare::types::StopFlags(0_u8),
-                        stop_deps: crate::prepare::types::StopDeps::None,
+                        stop_flags: StopFlags(0_u8),
+                        stop_deps: StopDeps::None,
                     });
                 }
                 count_consumers(&mut graph, logical)?;
@@ -482,16 +486,14 @@ struct ConsumerEdge {
     /// Consumer plan node reading the producer.
     consumer: PlanNodeId,
     /// Input ordinal on `consumer` at which the producer is read.
-    ordinal: crate::steps::types::SourceOrdinal,
+    ordinal: SourceOrdinal,
 }
 
 /// Classify whether `consumer` ignores duplicate rows received on input `ordinal`.
 fn consumer_multiplicity_view(
     consumer: &BoundNode,
-    ordinal: crate::steps::types::SourceOrdinal,
-) -> crate::prepare::types::MultiplicityBlindness {
-    use crate::operands::types::{CountMark, CountedRows};
-    use crate::prepare::types::MultiplicityBlindness;
+    ordinal: SourceOrdinal,
+) -> MultiplicityBlindness {
     let ord = usize::from(ordinal);
     match &consumer.call {
         OperatorCall::Antijoin(_) if ord == 1 => MultiplicityBlindness::Blind,
@@ -573,15 +575,13 @@ fn consumer_multiplicity_view(
 
 /// Propagate `MultiplicityBlindness` backwards across declared-emission graphs.
 fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
-    use crate::prepare::types::{EmissionMode, MultiplicityBlindness};
-    use crate::steps::types::SourceOrdinal;
     if graph.as_ref().emission != EmissionMode::Declared {
         return;
     }
     let count = graph.as_ref().nodes.len();
     let mut emitted = vec![NodeEmission::Internal; count];
     for output in &logical.as_ref().emits {
-        if let Some(slot) = emitted.get_mut(plan_index(output.node).0) {
+        if let Some(slot) = emitted.get_mut(demands::plan_index(output.node).0) {
             *slot = NodeEmission::Emitted;
         }
     }
@@ -593,7 +593,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
         let consumer = PlanNodeId::from(consumer_u32);
         for (ord, producer) in node.producers.iter().enumerate() {
             if let Producer::Node(up_id) = producer
-                && let Some(list) = edges.get_mut(plan_index(*up_id).0)
+                && let Some(list) = edges.get_mut(demands::plan_index(*up_id).0)
             {
                 list.push(ConsumerEdge {
                     consumer,
@@ -616,7 +616,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
         let mut combined = MultiplicityBlindness::BlindDirectDedup;
         for edge in readers {
             let view = nodes
-                .get(plan_index(edge.consumer).0)
+                .get(demands::plan_index(edge.consumer).0)
                 .map_or(MultiplicityBlindness::Observing, |consumer| {
                     consumer_multiplicity_view(consumer, edge.ordinal)
                 });
@@ -661,10 +661,9 @@ fn count_consumers(
         let node = graph
             .as_mut()
             .nodes
-            .get_mut(plan_index(*id).0)
+            .get_mut(demands::plan_index(*id).0)
             .ok_or(OperatorFault::MissingInput)?;
-        node.consumer_count =
-            ryo_table::table::types::Count::from(usize::from(node.consumer_count) + 1);
+        node.consumer_count = Count::from(usize::from(node.consumer_count) + 1);
         node.consumers = match node.consumers {
             Consumers::Unused => Consumers::Single,
             Consumers::Single | Consumers::Shared => Consumers::Shared,
@@ -684,13 +683,13 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
             node.inputs
                 .0
                 .iter()
-                .any(|input| matches!(input,PlanInput::Node(id) if plan_index(*id).0 >= ordinal))
+                .any(|input| matches!(input,PlanInput::Node(id) if demands::plan_index(*id).0 >= ordinal))
         })
         || logical
             .as_ref()
             .emits
             .iter()
-            .any(|output| plan_index(output.node).0 >= logical.as_ref().nodes.len())
+            .any(|output| demands::plan_index(output.node).0 >= logical.as_ref().nodes.len())
     {
         return Err(OperatorFault::WrongOperation);
     }

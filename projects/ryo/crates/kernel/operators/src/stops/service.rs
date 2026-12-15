@@ -1,39 +1,49 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
-use crate::compare::types::Comparator;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::service::FunctionItems;
+use crate::compare::types::{BoundComparison, Comparator, Function, Membership, Scalar, SymbolSet};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prepare::concepts::stop_meta::service::{frame_gate_producer, has_stop_flag};
+use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
-use crate::prepare::types::PreparedProgram;
-use crate::prepare::types::Producer;
-use crate::prepare::types::{BoundSource, StepScope, StopDeps, StopFlags, TreeForm};
+use crate::prepare::types::{
+    BoundNode, BoundSource, PreparedProgram, Producer, RelationOverflow, StepScope, StopDeps,
+    StopFlags, TreeForm,
+};
+use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
-use crate::run::types::FileBuffers;
-use crate::run::types::{NativeExtent, NodeTable, RunPhase};
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use crate::stops::concepts::sets::interface::SetsServicePort as _;
-use crate::stops::concepts::sets::service::{
-    absent_field, absent_field_items, absent_field_set, physical_column, symbol_set_contains,
+use crate::run::schema::FactSource;
+use crate::run::types::{
+    EmptyRelationMask, FileBuffers, KnownStop, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
+    StopEpoch,
 };
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::stops::concepts::sets::interface::SetsServicePort as _;
+use crate::stops::concepts::sets::service as sets;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
-
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::compare::types::Scalar;
-use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::{
-    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::types::CellKind::Symbol;
+use ryo_table::table::types::CellWord;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+use std::cell::OnceCell;
 
 /// Parameters identifying one symbol column and literal word to probe for early emptiness.
 #[derive(Clone, Copy)]
@@ -41,7 +51,7 @@ struct FactProbe<'a> {
     /// Prepared graph supplying relation demands.
     program: &'a PreparedProgram,
     /// Bound node whose source is being probed.
-    bound: &'a crate::prepare::types::BoundNode,
+    bound: &'a BoundNode,
     /// Source ordinal on `bound`.
     source: SourceOrdinal,
     /// Column within the probed source.
@@ -52,7 +62,7 @@ struct FactProbe<'a> {
 
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
-pub struct StopsService<I, Prefix, Fns = crate::compare::service::FunctionItems> {
+pub struct StopsService<I, Prefix, Fns = FunctionItems> {
     /// Observer supplied by the composition root.
     instruments: I,
     /// Scalar selection supplied by the caller for this worker.
@@ -61,17 +71,14 @@ pub struct StopsService<I, Prefix, Fns = crate::compare::service::FunctionItems>
     prefix: Prefix,
 }
 impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
-    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-    for StopsService<I, Prefix, Fns>
+    ObservationServicePort for StopsService<I, Prefix, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I, Prefix, Fns> crate::compare::collections::functions::interface::ScalarFamily
-    for StopsService<I, Prefix, Fns>
-{
+impl<I, Prefix, Fns> ScalarFamily for StopsService<I, Prefix, Fns> {
     type Selection = Fns;
 }
 impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
@@ -105,11 +112,9 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         match crate::run::concepts::inputs::service::stored(buffers, node) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
-                return if usize::from(
-                    ryo_table::stored_read::interface::StoredReadServicePort::rows(
-                        &buffers.store.read(table.as_ref()),
-                    ),
-                ) == 0
+                return if usize::from(StoredReadServicePort::rows(
+                    &buffers.store.read(table.as_ref()),
+                )) == 0
                 {
                     StopAnswer::Empty
                 } else {
@@ -155,7 +160,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             let deps = bound.profile.relation_deps;
             let mask_clean =
                 (deps.mask.0 & (after.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
-            let overflow_clean = deps.overflow == crate::prepare::types::RelationOverflow::Bounded
+            let overflow_clean = deps.overflow == RelationOverflow::Bounded
                 || entry.seen_overflow == after.empty_fills_overflow;
             if mask_clean && overflow_clean {
                 return StopAnswer::Proceed;
@@ -163,17 +168,17 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         }
         let flags = bound.stop_flags;
         let select_mask = StopFlags(STOP_FLAG_KIND.0 | STOP_FLAG_FILE.0 | STOP_FLAG_FACT_WORDS.0);
-        let select = if has_stop_flag(flags, select_mask) == Presence::Present {
+        let select = if stop_meta::has_stop_flag(flags, select_mask) == Presence::Present {
             condition(bound)
         } else {
             None
         };
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
-        let known_empty = (has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
+        let known_empty = (stop_meta::has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
             && select.is_some_and(|test| {
                 self.excludes_kinds(program, buffers, bound, inputs, test) == StopAnswer::Empty
             }))
-            || (has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
+            || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
                     self.evaluation(resources)
                         .file_rejection(test, file, bound.profile.file_domain)
@@ -181,7 +186,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
                 }))
             || self.needs_known(program, bound, file, buffers, inputs, resources)
                 == StopAnswer::Empty
-            || (has_stop_flag(flags, fact_mask) == Presence::Present
+            || (stop_meta::has_stop_flag(flags, fact_mask) == Presence::Present
                 && Self::empty_from_facts(program, bound, select, buffers, inputs, resources)
                     == StopAnswer::Empty);
         let decision = if known_empty {
@@ -200,7 +205,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
         let writable = &mut buffers.scratch;
-        let entry = crate::run::types::KnownStop {
+        let entry = KnownStop {
             epoch: writable.known_epoch,
             seen_empty_mask: writable.empty_fills_mask,
             seen_overflow: writable.empty_fills_overflow,
@@ -211,10 +216,10 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         } else {
             writable.known.resize(
                 index,
-                crate::run::types::KnownStop {
-                    epoch: crate::run::types::StopEpoch(0),
-                    seen_empty_mask: crate::run::types::EmptyRelationMask(0),
-                    seen_overflow: crate::run::types::OverflowEpoch(0),
+                KnownStop {
+                    epoch: StopEpoch(0),
+                    seen_empty_mask: EmptyRelationMask(0),
+                    seen_overflow: OverflowEpoch(0),
                     answer: StopAnswer::Proceed,
                 },
             );
@@ -226,7 +231,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn needs_known<S>(
         &self,
         program: &PreparedProgram,
-        bound: &crate::prepare::types::BoundNode,
+        bound: &BoundNode,
         file: CellWord,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
@@ -281,8 +286,8 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn read_already_filled_fact<'t, S>(
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        source: crate::run::schema::FactSource<'_>,
-        slot: &'t std::cell::OnceCell<S::Table>,
+        source: FactSource<'_>,
+        slot: &'t OnceCell<S::Table>,
     ) -> Result<Option<S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
@@ -304,7 +309,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use ryo_table::table_read::interface::TableReadServicePort as _;
         if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
             probe.program,
             buffers,
@@ -314,14 +318,14 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
-            let physical = physical_column(resolved.columns, probe.column);
+            let physical = sets::physical_column(resolved.columns, probe.column);
             if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
                 return StopAnswer::Proceed;
             }
             if empty_word == Some(probe.word) {
                 return StopAnswer::Proceed;
             }
-            return absent_field(inputs, probe.word);
+            return sets::absent_field(inputs, probe.word);
         }
         let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
         else {
@@ -330,11 +334,11 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
             return StopAnswer::Proceed;
         };
-        let slot = std::cell::OnceCell::new();
+        let slot = OnceCell::new();
         match Self::read_already_filled_fact(
             buffers,
             inputs,
-            crate::run::schema::FactSource {
+            FactSource {
                 program: probe.program,
                 relation: *id,
                 shape,
@@ -351,7 +355,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     /// Check whether every literal symbol word in `set` is absent from `(source, column)` in one pass.
     fn all_fact_words_missing<S>(
         probe: FactProbe<'_>,
-        set: &crate::compare::types::SymbolSet,
+        set: &SymbolSet,
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         empty_word: Option<CellWord>,
@@ -359,7 +363,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use ryo_table::table_read::interface::TableReadServicePort as _;
         if set.words.is_empty() {
             return StopAnswer::Empty;
         }
@@ -372,15 +375,16 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
-            let physical = physical_column(resolved.columns, probe.column);
+            let physical = sets::physical_column(resolved.columns, probe.column);
             if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
                 return StopAnswer::Proceed;
             }
-            if empty_word.is_some_and(|empty| symbol_set_contains(set, empty) == Presence::Present)
+            if empty_word
+                .is_some_and(|empty| sets::symbol_set_contains(set, empty) == Presence::Present)
             {
                 return StopAnswer::Proceed;
             }
-            return absent_field_set(inputs, set);
+            return sets::absent_field_set(inputs, set);
         }
         let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
         else {
@@ -389,11 +393,11 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
             return StopAnswer::Proceed;
         };
-        let slot = std::cell::OnceCell::new();
+        let slot = OnceCell::new();
         let Ok(Some(reader)) = Self::read_already_filled_fact(
             buffers,
             inputs,
-            crate::run::schema::FactSource {
+            FactSource {
                 program: probe.program,
                 relation: *id,
                 shape,
@@ -421,8 +425,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use ryo_table::table::types::CellKind::Symbol;
-        use ryo_table::table_read::interface::TableReadServicePort as _;
         if items.is_empty() {
             return StopAnswer::Empty;
         }
@@ -441,7 +443,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
-            let physical = physical_column(resolved.columns, probe.column);
+            let physical = sets::physical_column(resolved.columns, probe.column);
             if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
                 return StopAnswer::Proceed;
             }
@@ -452,7 +454,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             }) {
                 return StopAnswer::Proceed;
             }
-            return absent_field_items(inputs, items);
+            return sets::absent_field_items(inputs, items);
         }
         let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
         else {
@@ -461,11 +463,11 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
             return StopAnswer::Proceed;
         };
-        let slot = std::cell::OnceCell::new();
+        let slot = OnceCell::new();
         let Ok(Some(reader)) = Self::read_already_filled_fact(
             buffers,
             inputs,
-            crate::run::schema::FactSource {
+            FactSource {
                 program: probe.program,
                 relation: *id,
                 shape,
@@ -488,7 +490,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn excludes_from_facts<S>(
         test: &Scalar,
         program: &PreparedProgram,
-        bound: &crate::prepare::types::BoundNode,
+        bound: &BoundNode,
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         empty_word: Option<CellWord>,
@@ -496,7 +498,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use ryo_table::table::types::CellKind::Symbol;
         match test {
             Scalar::And(left, right) => {
                 match Self::excludes_from_facts(left, program, bound, buffers, inputs, empty_word) {
@@ -534,7 +535,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
                     _ => StopAnswer::Proceed,
                 }
             }
-            Scalar::Member(left, items, crate::compare::types::Membership::Inside)
+            Scalar::Member(left, items, Membership::Inside)
                 if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
             {
                 Self::all_fact_items_missing(
@@ -551,7 +552,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
                     empty_word,
                 )
             }
-            Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
+            Scalar::MemberSet(left, Symbol, set, Membership::Inside)
                 if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
             {
                 Self::all_fact_words_missing(
@@ -583,7 +584,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     /// Check whether an already-filled base relation or its indexed literal leaves prove emptiness.
     fn empty_from_facts<S>(
         program: &PreparedProgram,
-        bound: &crate::prepare::types::BoundNode,
+        bound: &BoundNode,
         select: Option<&Scalar>,
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
@@ -597,28 +598,26 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
                 if !matches!(bound.sources.as_slice(), [BoundSource::Tree { .. }])
                     && let [shape] = bound.source_shapes.as_slice() =>
             {
-                let slot = std::cell::OnceCell::new();
+                let slot = OnceCell::new();
                 matches!(
                     Self::read_already_filled_fact(
                         buffers,
                         inputs,
-                        crate::run::schema::FactSource {
+                        FactSource {
                             program,
                             relation: *id,
                             shape,
                         },
                         &slot,
                     ),
-                    Ok(Some(reader)) if usize::from(ryo_table::stored_read::interface::StoredReadServicePort::rows(&reader)) == 0
+                    Ok(Some(reader)) if usize::from(StoredReadServicePort::rows(&reader)) == 0
                 )
             }
             _ => match select {
                 Some(test) => {
                     let empty_word = match resources.find_word([].as_slice().into()) {
-                        ryo_symbols::lookup::types::TextLookup::Found(id) => {
-                            Some(CellWord::from(u64::from(u32::from(id))))
-                        }
-                        ryo_symbols::lookup::types::TextLookup::Missing => None,
+                        TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
+                        TextLookup::Missing => None,
                     };
                     Self::excludes_from_facts(test, program, bound, buffers, inputs, empty_word)
                         == StopAnswer::Empty
@@ -667,11 +666,9 @@ impl<
                 match crate::run::concepts::inputs::service::stored(buffers, node) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
-                        if usize::from(
-                            ryo_table::stored_read::interface::StoredReadServicePort::rows(
-                                &buffers.store.read(table.as_ref()),
-                            ),
-                        ) == 0
+                        if usize::from(StoredReadServicePort::rows(
+                            &buffers.store.read(table.as_ref()),
+                        )) == 0
                         {
                             StopAnswer::Empty
                         } else {
@@ -712,33 +709,32 @@ impl<
 /// reads the select's source instead of first materializing the select.
 pub(crate) fn frame_gate(program: &PreparedProgram, node: PlanNodeId) -> Option<PlanNodeId> {
     let bound = crate::prepare::service::bound_node(program, node);
-    match frame_gate_producer(program, bound) {
+    match stop_meta::frame_gate_producer(program, bound) {
         Some(Producer::Node(producer)) => Some(*producer),
         _ => None,
     }
 }
 
 /// Check precomputed upstream stop dependencies against already-stored per-file tables.
-fn needs_stored<S>(bound: &crate::prepare::types::BoundNode, buffers: &FileBuffers<S>) -> StopAnswer
+fn needs_stored<S>(bound: &BoundNode, buffers: &FileBuffers<S>) -> StopAnswer
 where
     S: Tables,
 {
-    use crate::run::concepts::inputs::service::stored_stop;
     let empty = match &bound.stop_deps {
         StopDeps::None => false,
-        StopDeps::One(id) => stored_stop(buffers, *id) == StopAnswer::Empty,
+        StopDeps::One(id) => inputs::stored_stop(buffers, *id) == StopAnswer::Empty,
         StopDeps::AnyTwo(first, second) => {
-            stored_stop(buffers, *first) == StopAnswer::Empty
-                || stored_stop(buffers, *second) == StopAnswer::Empty
+            inputs::stored_stop(buffers, *first) == StopAnswer::Empty
+                || inputs::stored_stop(buffers, *second) == StopAnswer::Empty
         }
         StopDeps::AnyMany(ids) => ids
             .iter()
-            .any(|&id| stored_stop(buffers, id) == StopAnswer::Empty),
+            .any(|&id| inputs::stored_stop(buffers, id) == StopAnswer::Empty),
         StopDeps::AllOf(ids) => {
             !ids.is_empty()
                 && ids
                     .iter()
-                    .all(|&id| stored_stop(buffers, id) == StopAnswer::Empty)
+                    .all(|&id| inputs::stored_stop(buffers, id) == StopAnswer::Empty)
         }
     };
     if empty {
@@ -749,38 +745,34 @@ where
 }
 
 /// Inspect only a Select's prepared predicate when proving a node empty.
-fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&Scalar> {
+fn condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
-        crate::kernels::concepts::recipe::types::BoundOperation::Select(select) => {
+        BoundOperation::Select(select) => {
             Some(crate::operator_catalog::concepts::select_execution::service::condition(select))
         }
-        crate::kernels::concepts::recipe::types::BoundOperation::Read
-        | crate::kernels::concepts::recipe::types::BoundOperation::Pattern(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Ranks(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Columns(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Rows(_) => None,
+        BoundOperation::Read
+        | BoundOperation::Pattern(_)
+        | BoundOperation::Ranks(_)
+        | BoundOperation::Columns(_)
+        | BoundOperation::Rows(_) => None,
     }
 }
 
-impl<I, Prefix, Fns> crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort
-    for StopsService<I, Prefix, Fns>
-{
+impl<I, Prefix, Fns> ScalarBindingsServicePort for StopsService<I, Prefix, Fns> {
     fn selected_functions(&self) -> &Fns {
         &self.items
     }
 }
 
-use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     ExpressionBindingServicePort for StopsService<I, Prefix, Fns>
 {
     fn bind_expression(
         &self,
-        function: crate::compare::types::Function,
-        right: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Result<crate::compare::types::BoundComparison, OperatorFault> {
-        use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+        function: Function,
+        right: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
         self.bind_literal(function, right)
     }
 }

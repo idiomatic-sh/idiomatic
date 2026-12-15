@@ -1,40 +1,39 @@
 //! Catalog and execution behavior for the capture operator.
+use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
+use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::operands::types::{CaptureSeparator, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-
-use crate::operands::types::CaptureSeparator;
-use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::service as columns_service;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::CaptureArguments;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
-
+use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
-use ryo_table::{column_read::interface::ColumnReadServicePort as _, table::types::CellWord};
-
-use crate::operator_catalog::types::CaptureArguments;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use std::collections::VecDeque;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &CaptureArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
-use crate::operator_catalog::concepts::columns::service::{
-    append, field, first, ordinal, row_numbers,
-};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
+    Ok(columns_service::append(
+        columns_service::first(shapes)?,
         arguments
             .captures
             .iter()
-            .map(|name| field(name, CellKind::Symbol)),
+            .map(|name| columns_service::field(name, CellKind::Symbol)),
     ))
 }
 
@@ -92,7 +91,7 @@ pub(super) fn walk<F>(
             .find(|(_, character)| sep.contains(*character))
             .map_or(from.len(), |(offset, _)| offset)
     };
-    let mut visit = |offset: ryo_table::table::types::Count| {
+    let mut visit = |offset: Count| {
         let end = usize::from(offset);
         let Some(next_path) = from.get(end..) else {
             return;
@@ -182,10 +181,9 @@ fn match_groups(
 
 item!(CaptureItem, Capture, CaptureArguments);
 
-impl<'scan, Session> crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort
-    for Session
+impl<'scan, Session> CaptureKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session: UnaryServicePort<'scan>,
 {
     type Arguments = CaptureArguments;
     type Phase<'a> = RunPhase<'a>;
@@ -208,15 +206,15 @@ where
                     CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
-                let path_column = ordinal(shape, &arguments.path)?;
+                let path_column = columns_service::ordinal(shape, &arguments.path)?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
                 let output_columns = source.all_columns()?;
-                let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
-                let mut recent = std::collections::VecDeque::with_capacity(2);
+                let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
+                let mut recent = VecDeque::with_capacity(2);
                 let mut slots = Vec::new();
                 let mut spelling = Vec::new();
-                for at in row_numbers(source.rows())? {
+                for at in columns_service::row_numbers(source.rows())? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
                         continue;

@@ -1,5 +1,9 @@
 //! Operator failures and the exact diagnostics carried back to their caller.
-use crate::compare::types::RegexReason;
+use crate::compare::types::{LiteralText, RegexReason};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::ColumnName;
 
 /// One portable semantic fault vocabulary for every borrowed operator call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,7 +44,7 @@ pub enum OperatorFault {
     InvalidSpanBounds,
     /// A required named regular-expression capture is absent.
     #[error("missing capture {}", AsRef::<str>::as_ref(.0.as_ref()))]
-    MissingCapture(Box<crate::compare::types::LiteralText>),
+    MissingCapture(Box<LiteralText>),
     /// A required producer or input is unavailable.
     #[error("missing input")]
     MissingInput,
@@ -48,7 +52,7 @@ pub enum OperatorFault {
     #[error("no column {}", u32::from(*.index))]
     NoSuchColumn {
         /// Column ordinal that could not be read.
-        index: ryo_table::table::schema::ColumnNumber,
+        index: ColumnNumber,
     },
     /// The lattice rows of a dataflow make no lattice: their order has a cycle, no least state, or two
     /// states with no one least upper bound; or a root or edge names a state they do not hold.
@@ -103,15 +107,15 @@ pub enum OperatorFault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoColumnNamedFault {
     /// Requested column name.
-    pub name: ryo_table::table::types::ColumnName,
+    pub name: ColumnName,
     /// Schema searched for that name.
-    pub shape: ryo_table::table::schema::Shape,
+    pub shape: Shape,
 }
 
-impl core::fmt::Display for NoColumnNamedFault {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(
-            &ryo_table::table::errors::TableError::NoSuchColumn {
+impl Display for NoColumnNamedFault {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(
+            &TableError::NoSuchColumn {
                 name: self.name.clone(),
                 shape: self.shape.clone(),
             },
@@ -124,7 +128,7 @@ impl core::fmt::Display for NoColumnNamedFault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidPatternFault {
     /// Original expression supplied by the query.
-    pub pattern: crate::compare::types::LiteralText,
+    pub pattern: LiteralText,
     /// Diagnostic returned by the failed operation.
     pub reason: RegexReason,
 }

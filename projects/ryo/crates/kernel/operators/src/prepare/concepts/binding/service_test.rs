@@ -3,31 +3,31 @@ use super::interface::BindingServicePort as _;
 use crate::compare::service::CompareService;
 use crate::kernels::service::KernelsService;
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{PrepareService, emit, input, logical_program, node, shape};
+use crate::prepare::service as prepare;
+use crate::prepare::service::{PrepareService, shape};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::{OperatorCall, ProjectArguments};
+use crate::{FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems, ProjectArguments};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 #[test]
 fn binds_logical_projection_graph() {
-    let mut logical = logical_program();
+    let mut logical = prepare::logical_program();
     let src_shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    input(&mut logical, PlanInput::Relation(0.into()), src_shape);
+    prepare::input(&mut logical, PlanInput::Relation(0.into()), src_shape);
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![String::from("id").into()],
     });
     let inputs = [PlanInput::Relation(0.into())];
-    let n = node(
+    let n = prepare::node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -35,10 +35,10 @@ fn binds_logical_projection_graph() {
             scope: StepScope::PerFile,
         },
     );
-    emit(&mut logical, 0.into(), n, 0.into());
+    prepare::emit(&mut logical, 0.into(), n, 0.into());
     let kernels = KernelsService::new(
-        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
-        CompareService::new(crate::FunctionItems::all(), Off),
+        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
     );
@@ -56,7 +56,7 @@ fn binds_logical_projection_graph() {
 
 #[test]
 fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let service = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
@@ -67,8 +67,8 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
         columns: vec![String::from("id").into()],
     });
     let inputs = [PlanInput::Node(1.into())];
-    let mut forward = logical_program();
-    let _node = node(
+    let mut forward = prepare::logical_program();
+    let _node = prepare::node(
         &mut forward,
         LogicalNode {
             call: &call,
@@ -76,8 +76,8 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
             scope: StepScope::PerFile,
         },
     );
-    let mut missing_output = logical_program();
-    emit(&mut missing_output, 0.into(), 0.into(), 0.into());
+    let mut missing_output = prepare::logical_program();
+    prepare::emit(&mut missing_output, 0.into(), 0.into(), 0.into());
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     for program in [&forward, &missing_output] {
         assert!(matches!(
@@ -99,7 +99,7 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     let words = ryo_symbols::factory::new(Off);
     let mut symbols = words.layer(&FrozenDictionary::default());
     let service = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
-    let requested = ryo_table::table::types::ColumnName::from("absent".to_owned());
+    let requested = ColumnName::from("absent".to_owned());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![requested.clone()],
@@ -110,10 +110,10 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let mut logical = logical_program();
-    input(&mut logical, supplied[0], shape.clone());
+    let mut logical = prepare::logical_program();
+    prepare::input(&mut logical, supplied[0], shape.clone());
     for inputs in [&supplied, &absent] {
-        let _node = node(
+        let _node = prepare::node(
             &mut logical,
             LogicalNode {
                 call: &project,

@@ -1,17 +1,17 @@
 //! Compile flattened `Scalar` predicates and projections into tight zero-recursion inner loops.
+use super::interface::FlatEvalServicePort;
 use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict};
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::{MembershipHit, symbol_set_contains, verdict};
+use crate::compare::service as compare;
+use crate::compare::service::MembershipHit;
 use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, RowNumber},
-    },
-};
+use instrumentation::{Instruments as _, MeasurementCount};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
 use std::cmp::Ordering;
 
 /// Reverse an ordering comparator when swapping its operands.
@@ -54,14 +54,14 @@ where
     };
     let bound = columns.get(usize::from(source))?.get(col_idx)?;
     Some(match bound.direct_slice() {
-        ryo_table::table::types::DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
-        ryo_table::table::types::DirectSlice::Translated => FlatCol::Cursor(bound),
+        DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
+        DirectSlice::Translated => FlatCol::Cursor(bound),
     })
 }
 
 /// Read one cell word from a hoisted `FlatCol` accessor.
 #[inline]
-fn read_flat<C>(col: FlatCol<'_, C>, row: RowNumber) -> ryo_table::table::types::CellWord
+fn read_flat<C>(col: FlatCol<'_, C>, row: RowNumber) -> CellWord
 where
     C: ColumnRead,
 {
@@ -236,7 +236,7 @@ where
     for &pred in preds {
         match pred {
             Scalar::Value(kind, word) => {
-                if verdict(ScalarCell(*kind, *word)) != PredicateOutcome::Holds {
+                if compare::verdict(ScalarCell(*kind, *word)) != PredicateOutcome::Holds {
                     out.push(FlatCheck::AlwaysFails);
                 }
             }
@@ -282,9 +282,7 @@ where
     out
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::FlatEvalServicePort for Owner
-{
+impl<Owner: ObservationServicePort> FlatEvalServicePort for Owner {
     fn compile_projections<'a, C>(
         &self,
         values: &'a [Scalar],
@@ -293,7 +291,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         C: ColumnRead,
     {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_projections)).into();
         let start = kit.enter(point);
@@ -324,7 +321,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         }
         kit.leave(
             start,
-            &[instrumentation::MeasurementCount {
+            &[MeasurementCount {
                 name: stringify!(columns).into(),
                 value: u64::try_from(out.len()).unwrap_or(u64::MAX).into(),
             }],
@@ -381,15 +378,18 @@ where
             }
             FlatCheck::InSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX && symbol_set_contains(set, w) == MembershipHit::Present
+                u64::from(w) != u64::MAX
+                    && compare::symbol_set_contains(set, w) == MembershipHit::Present
             }
             FlatCheck::NotInSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) == u64::MAX || symbol_set_contains(set, w) == MembershipHit::Absent
+                u64::from(w) == u64::MAX
+                    || compare::symbol_set_contains(set, w) == MembershipHit::Absent
             }
             FlatCheck::NotEqSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX && symbol_set_contains(set, w) == MembershipHit::Absent
+                u64::from(w) != u64::MAX
+                    && compare::symbol_set_contains(set, w) == MembershipHit::Absent
             }
             FlatCheck::SignedCC {
                 op,
@@ -430,7 +430,9 @@ where
                     && ord_verdict(*op, word.cmp(&u64::from(*val))) == FlatVerdict::Holds
             }
             FlatCheck::AlwaysFails => false,
-            FlatCheck::Fallback(expr) => verdict(eval(expr, rows)?) == PredicateOutcome::Holds,
+            FlatCheck::Fallback(expr) => {
+                compare::verdict(eval(expr, rows)?) == PredicateOutcome::Holds
+            }
         };
         if !holds {
             return Ok(FlatVerdict::Fails);
@@ -445,7 +447,7 @@ pub(crate) fn eval_proj<C>(
     proj: &FlatProj<'_, C>,
     rows: &[RowNumber],
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<ryo_table::table::types::CellWord, OperatorFault>
+) -> Result<CellWord, OperatorFault>
 where
     C: ColumnRead,
 {

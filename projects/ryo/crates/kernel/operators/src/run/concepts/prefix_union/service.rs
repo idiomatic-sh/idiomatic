@@ -1,36 +1,30 @@
 //! Runtime prescreening, lazy stop checks, and materialization for [`MatcherPlan::Union`].
-
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
-use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixOutCol, PrefixPhysicalCol, SyntaxPrefixProgram,
-    UnionBranch,
+    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol,
+    SyntaxPrefixProgram, UnionBranch,
+};
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
+use crate::run::concepts::prefix_materialize::service as prefix_materialize;
+use crate::run::concepts::prefix_materialize::types::{
+    HitColumns, PendingMatcher, ProjectedWord, WriteSpec,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::types::PrefixPassInput;
-
-use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
-use crate::run::concepts::prefix_materialize::service::{
-    matcher_child_counts, matcher_hit_stride, slice_for_extent,
-};
-use crate::run::concepts::prefix_materialize::types::WriteSpec;
-use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::temporary_writer;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable, WriterSlot};
+use crate::run::concepts::writers::service as writers;
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, WriterSlot};
 use crate::steps::types::RelationInput;
+use instrumentation::Instruments;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, Position};
 use ryo_table::table_fill::interface::TableFillServicePort;
-use ryo_table::{
-    table::types::{Count, Position},
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::FileSummary;
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::{FileSummary, KindBits, Presence};
 
 /// Resolve the agreed native extent (`Own` or `Whole`) for one `(elements, edges)` pair.
 fn pair_extent(
@@ -171,8 +165,8 @@ fn collect_kind_positions(
             .is_ok()
             && let Ok(code) = u16::try_from(code_idx)
         {
-            let slice = slice_for_extent(
-                &tree[ryo_tree::tree_read::types::KindBits::from(code)],
+            let slice = prefix_materialize::slice_for_extent(
+                &tree[KindBits::from(code)],
                 extent,
                 own_end,
                 has_embedded,
@@ -193,7 +187,7 @@ fn collect_kind_positions(
 /// Build the per-branch [`WriteSpec`] for one union branch.
 fn branch_write_spec<'a>(
     ctx: &'a UnionMaterialize<'a>,
-    shape: &'a ryo_table::table::schema::Shape,
+    shape: &'a Shape,
     branch: &'a UnionBranch,
     sub_matcher: &'a PrefixMatcher,
 ) -> WriteSpec<'a> {
@@ -212,8 +206,8 @@ fn branch_write_spec<'a>(
         node: ctx.node,
         shape,
         output: &branch.output,
-        child_counts: matcher_child_counts(sub_matcher),
-        stride: matcher_hit_stride(sub_matcher),
+        child_counts: prefix_materialize::matcher_child_counts(sub_matcher),
+        stride: prefix_materialize::matcher_hit_stride(sub_matcher),
         dedup: PrefixDedup::Distinct,
         validate_base_text: if single_reads_base_text == Presence::Present && !output_has_text {
             Presence::Present
@@ -279,7 +273,7 @@ pub(super) struct PrefixUnionService<I, P, U> {
 }
 impl<I, P, U> PrefixUnionService<I, P, U>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, patterns: P, tables: U) -> Self {
@@ -291,11 +285,8 @@ where
     }
 }
 
-impl<
-    I: instrumentation::Instruments,
-    P: PrefixPatternEvalServicePort,
-    U: PrefixMaterializeServicePort,
-> PrefixUnionServicePort for PrefixUnionService<I, P, U>
+impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServicePort>
+    PrefixUnionServicePort for PrefixUnionService<I, P, U>
 {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
@@ -325,7 +316,7 @@ impl<
                 entry
             };
             let state = self.tables.resolve_pending_state(
-                crate::run::concepts::prefix_materialize::types::PendingMatcher {
+                PendingMatcher {
                     program: &ctx.program.as_ref().prefix,
                     matcher_id: branch.matcher,
                 },
@@ -378,7 +369,7 @@ impl<
     fn finish_union_table<S>(
         &self,
         ctx: &UnionMaterialize<'_>,
-        shape: &ryo_table::table::schema::Shape,
+        shape: &Shape,
         buffers: &mut FileBuffers<S>,
         raw_table: S::Table,
         rows_emitted: Result<Count, OperatorFault>,
@@ -448,7 +439,8 @@ impl<
                 } else {
                     WriterSlot::Source
                 };
-                let mut out = temporary_writer(buffers, slot, &bound.shape, 0_usize.into())?;
+                let mut out =
+                    writers::temporary_writer(buffers, slot, &bound.shape, 0_usize.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(bound.shape.as_ref().len())

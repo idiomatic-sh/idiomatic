@@ -1,13 +1,16 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
+use super::interface::OrderedMatchKeysServicePort as _;
 use super::schema::Key;
-use super::service::{checked_semantic_key, part};
+use super::service;
+use super::service::part;
+use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellKind, CellWord, RowNumber},
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
 
 #[derive(Clone, Copy)]
 struct SliceColumn<'a>(&'a [CellWord]);
@@ -16,14 +19,14 @@ impl ColumnRead for SliceColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).unwrap_or_default()]
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
 #[test]
 fn orders_symbols_lexically_and_numbers_signed() {
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let zebra = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"zebra".as_slice().into()),
@@ -40,7 +43,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let words = [zebra, alpha];
     let columns = [SliceColumn(&words)];
     let kinds = [CellKind::Symbol];
-    let first = checked_semantic_key(
+    let first = service::checked_semantic_key(
         Key {
             columns: &columns,
             row: 0.into(),
@@ -49,7 +52,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
         &kinds,
     )
     .expect("valid symbol");
-    let second = checked_semantic_key(
+    let second = service::checked_semantic_key(
         Key {
             columns: &columns,
             row: 1.into(),
@@ -63,7 +66,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let bad_words = [CellWord::from(999_u64)];
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
-        checked_semantic_key(
+        service::checked_semantic_key(
             Key {
                 columns: &bad_cols,
                 row: 0.into(),
@@ -78,11 +81,8 @@ fn orders_symbols_lexically_and_numbers_signed() {
 
 #[test]
 fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
-    use super::interface::OrderedMatchKeysServicePort as _;
-    use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
-    let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let entry = |row: u32, order| OrderedKey {
         key: 7_i64,
         point: (order, row.into()),

@@ -1,14 +1,22 @@
 //! Verify frame input resolution supplies relation and producer rows.
+use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
+use crate::kernels::types::Evaluation;
+use crate::prepare::types::Producer;
 use crate::run::interface::Run as _;
+use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
-use crate::test_operations::workload;
-use crate::{NodeTable, OperatorName};
+use crate::{
+    FunctionItems, NodeTable, OperatorFault, OperatorName, RunService, StopsService,
+    test_operations,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use std::cell::OnceCell;
 
 #[test]
 fn reads_lent_relation_inputs_for_union() {
-    let mut work = workload(OperatorName::Union, 3, Off).expect("union workload");
+    let mut work = test_operations::workload(OperatorName::Union, 3, Off).expect("union workload");
     assert!(
         lent_relation(
             &work.plan,
@@ -19,10 +27,10 @@ fn reads_lent_relation_inputs_for_union() {
         .is_none()
     );
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let driver = crate::RunService::new(
+    let driver = RunService::new(
         kernels,
-        crate::StopsService::new(
-            crate::FunctionItems::all(),
+        StopsService::new(
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
@@ -43,16 +51,11 @@ fn reads_lent_relation_inputs_for_union() {
 
 #[test]
 fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
-    use super::interface::InputsServicePort as _;
-    use crate::OperatorFault;
-    use crate::run::schema::ResolvedInput;
-
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let mut work = workload(OperatorName::Words, 2, Off).unwrap();
-    work.plan.as_mut().nodes.last_mut().unwrap().producers[0] =
-        crate::prepare::types::Producer::Supplied(0.into());
-    let mut run = crate::kernels::types::Evaluation {
+    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    work.plan.as_mut().nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
+    let mut run = Evaluation {
         driver: &work.driver,
         program: &work.plan,
         node: work.node,
@@ -60,12 +63,12 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,
-        frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+        frame_slots: &[const { OnceCell::new() }; 2],
         primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let slot = std::cell::OnceCell::new();
+    let slot = OnceCell::new();
     assert!(matches!(
         kernels.resolve_input(&mut run, u32::MAX.into(), 0.into(), &slot),
         Err(OperatorFault::NotRun)
@@ -85,7 +88,7 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
         Err(OperatorFault::WrongBinding)
     ));
     run.inputs.tables.clear();
-    let fresh = std::cell::OnceCell::new();
+    let fresh = OnceCell::new();
     assert_eq!(
         kernels
             .resolve_input(&mut run, work.node, 0.into(), &fresh)

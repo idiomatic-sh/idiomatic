@@ -1,22 +1,28 @@
 //! Demand-driven early empty decisions.
+use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::resources::interface::Resources;
+use crate::run::interface::PlanInputs;
+use crate::run::types::FileBuffers;
+use crate::steps::types::PlanNodeId;
+use crate::stops::types::StopAnswer;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
-pub trait Stops<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>:
-    Send + Sync
-{
+pub trait Stops<S: WorkerTablesServicePort>: Send + Sync {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
-    type Prefix: crate::prefix::interface::PrefixServicePort;
+    type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Decide whether execution can stop before making any producer.
     fn stopped<P, R>(
         &self,
-        program: &crate::prepare::types::PreparedProgram,
-        node: crate::steps::types::PlanNodeId,
-        buffers: &mut crate::run::types::FileBuffers<S>,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
         inputs: &mut P,
         resources: &mut R,
-    ) -> crate::stops::types::StopAnswer
+    ) -> StopAnswer
     where
-        P: crate::run::interface::PlanInputs<S>,
-        R: crate::run::concepts::resources::interface::Resources;
+        P: PlanInputs<S>,
+        R: Resources;
 }

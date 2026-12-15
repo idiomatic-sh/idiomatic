@@ -6,14 +6,16 @@ use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::run::concepts::writers::service as writers;
 use crate::run::types::{TableHandle, WriterSlot};
-use crate::test_operations;
 use crate::test_tables::{PORTS, PortCall, Store};
-use crate::test_worker::{self, Inputs};
-use crate::{FileBuffers, OperatorCall, OperatorFault};
-use crate::{NodeTable, OperatorName};
+use crate::test_worker::Inputs;
+use crate::{
+    FileBuffers, NodeTable, OperatorCall, OperatorFault, OperatorName, test_operations, test_worker,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::{cell::OnceCell, sync::Arc};
+use std::cell::OnceCell;
+use std::sync::Arc;
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
@@ -75,7 +77,7 @@ fn rows_and_ordered_pairs_publish_their_written_columns() {
             vec![vec![1], vec![2], vec![3], vec![4]],
         ),
     ] {
-        let kit = instrumentation::recording::Recorder::default();
+        let kit = Recorder::default();
         let mut work = test_operations::workload(name, 4, kit.clone()).expect("workload binds");
         let NodeTable::Materialized(table) =
             test_worker::execute(&mut work).expect("worker succeeds")

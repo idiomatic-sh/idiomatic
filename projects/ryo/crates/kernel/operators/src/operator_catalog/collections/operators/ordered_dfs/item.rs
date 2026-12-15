@@ -1,47 +1,47 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
+use super::types::{EdgeRange, EdgeRun, VertexHash, Walk};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
-
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
+use hashbrown::HashTable;
+use instrumentation::Instruments as _;
+use rustc_hash::FxHasher;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, RowCount, RowHit, RowNumber};
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use std::cmp::Ordering;
+use std::hash::Hasher as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
     StepInputs(vec![arguments.from, arguments.edges])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, named, pick};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [roots, edges] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    let mut output = pick(roots, &arguments.keys)?;
-    output.push(named(roots, &arguments.root)?.clone());
+    let mut output = columns::pick(roots, &arguments.keys)?;
+    output.push(columns::named(roots, &arguments.root)?.clone());
     for column in [&arguments.source, &arguments.destination, &arguments.edge] {
-        output.push(named(edges, column)?.clone());
+        output.push(columns::named(edges, column)?.clone());
     }
-    output.push(field(&arguments.output, CellKind::Number));
+    output.push(columns::field(&arguments.output, CellKind::Number));
     Ok(output.into())
 }
 
-use super::types::{EdgeRange, EdgeRun, VertexHash};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellWord, RowNumber},
-    table_write::interface::TableWriteServicePort as TableWrite,
-};
-use std::hash::Hasher as _;
-
-use super::types::Walk;
-
 /// Hash a prefix once so visits to further vertices only need to add their source cell.
-fn hash_prefix(columns: &[impl ColumnRead], row: RowNumber) -> rustc_hash::FxHasher {
-    let mut hash = rustc_hash::FxHasher::default();
+fn hash_prefix(columns: &[impl ColumnRead], row: RowNumber) -> FxHasher {
+    let mut hash = FxHasher::default();
     for column in columns {
         hash.write_u64(u64::from(column.at(row)));
     }
@@ -49,14 +49,14 @@ fn hash_prefix(columns: &[impl ColumnRead], row: RowNumber) -> rustc_hash::FxHas
 }
 
 /// Complete a partition prefix with the vertex whose outgoing edge range is requested.
-fn vertex_hash(mut prefix: rustc_hash::FxHasher, source: CellWord) -> VertexHash {
+fn vertex_hash(mut prefix: FxHasher, source: CellWord) -> VertexHash {
     prefix.write_u64(u64::from(source));
     VertexHash(prefix.finish())
 }
 
 /// Sort order makes each range contiguous. Reuse the buckets across calls and store no edge cells.
 fn index_runs(
-    groups: &mut hashbrown::HashTable<EdgeRun>,
+    groups: &mut HashTable<EdgeRun>,
     ordered: &[RowNumber],
     columns: &[impl ColumnRead],
     source: &impl ColumnRead,
@@ -86,17 +86,17 @@ fn index_runs(
 
 /// Check the original first edge as well as its cached hash on a bucket hit.
 fn edge_range(
-    groups: &hashbrown::HashTable<EdgeRun>,
+    groups: &HashTable<EdgeRun>,
     ordered: &[RowNumber],
     hash: VertexHash,
-    accepts: impl Fn(RowNumber) -> ryo_table::table::types::RowHit,
+    accepts: impl Fn(RowNumber) -> RowHit,
 ) -> EdgeRange {
     groups
         .find(hash.0, |group| {
             group.hash == hash
                 && ordered
                     .get(group.rows.0.start)
-                    .is_some_and(|&first| accepts(first) == ryo_table::table::types::RowHit::Hit)
+                    .is_some_and(|&first| accepts(first) == RowHit::Hit)
         })
         .map_or_else(EdgeRange::default, |group| group.rows.clone())
 }
@@ -104,8 +104,8 @@ fn edge_range(
 /// Order a partition's outgoing edges by source and signed rank, rejecting ambiguous visits.
 fn sort_edges(
     ordered: &mut Vec<RowNumber>,
-    outgoing: &mut hashbrown::HashTable<EdgeRun>,
-    count: ryo_table::table::types::RowCount,
+    outgoing: &mut HashTable<EdgeRun>,
+    count: RowCount,
     partitions: &[impl ColumnRead],
     source: &impl ColumnRead,
     rank: &impl ColumnRead,
@@ -123,7 +123,7 @@ fn sort_edges(
             })
     };
     ordered.clear();
-    for row in row_numbers(count)? {
+    for row in columns::row_numbers(count)? {
         if u64::from(rank.at(row)) == u64::MAX {
             return Err(OperatorFault::MissingDfsOrder);
         }
@@ -150,10 +150,10 @@ fn bind_partitions(
     walk.root_columns.clear();
     walk.edge_columns.clear();
     for name in &arguments.keys {
-        walk.root_columns.push(ordinal(root_shape, name)?);
-        walk.edge_columns.push(ordinal(edge_shape, name)?);
+        walk.root_columns.push(columns::ordinal(root_shape, name)?);
+        walk.edge_columns.push(columns::ordinal(edge_shape, name)?);
     }
-    let root_number = ordinal(root_shape, &arguments.root)?;
+    let root_number = columns::ordinal(root_shape, &arguments.root)?;
     walk.root_columns.push(root_number);
     Ok(())
 }
@@ -164,17 +164,17 @@ fn matches_source(
     first: RowNumber,
     root_columns: &[impl ColumnRead],
     root: RowNumber,
-    source: std::cmp::Ordering,
-) -> ryo_table::table::types::RowHit {
+    source: Ordering,
+) -> RowHit {
     if source.is_eq()
         && edge_columns
             .iter()
             .zip(root_columns)
             .all(|(&edge_col, &root_col)| edge_col.at(first) == root_col.at(root))
     {
-        ryo_table::table::types::RowHit::Hit
+        RowHit::Hit
     } else {
-        ryo_table::table::types::RowHit::Miss
+        RowHit::Miss
     }
 }
 
@@ -220,9 +220,6 @@ fn emit_visit(
     );
 }
 
-use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
-use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
-
 /// Skip exhausted ranges and resume the parent frame in place.
 fn next_edge(
     stack: &mut Vec<EdgeRange>,
@@ -242,8 +239,7 @@ fn next_edge(
 }
 item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
-impl<'scan, Session>
-    crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort for Session
+impl<'scan, Session> OrderedDfsKernelServicePort for Session
 where
     Session: ColumnsServicePort<'scan, 0>,
     Session::Writer: TableWrite,
@@ -258,8 +254,6 @@ where
         edge_shape: &Shape,
         walk: &mut Walk,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 let PairIo {
@@ -275,15 +269,17 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let edge_outputs = [
-                    ordinal(edge_shape, &arguments.source)?,
-                    ordinal(edge_shape, &arguments.destination)?,
-                    ordinal(edge_shape, &arguments.edge)?,
+                    columns::ordinal(edge_shape, &arguments.source)?,
+                    columns::ordinal(edge_shape, &arguments.destination)?,
+                    columns::ordinal(edge_shape, &arguments.edge)?,
                 ];
                 let mut edge_opened = OpenedColumns::default();
                 let [source, destination, edge] =
                     edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
-                let order =
-                    edges.open_column(&mut edge_opened, ordinal(edge_shape, &arguments.order)?);
+                let order = edges.open_column(
+                    &mut edge_opened,
+                    columns::ordinal(edge_shape, &arguments.order)?,
+                );
                 let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();
                 walk.output_kinds.clear();
@@ -302,10 +298,12 @@ where
                     &source,
                     &order,
                 )?;
-                clear_partitions(&mut walk.roots_seen);
-                for row in row_numbers(roots.rows())? {
+                columns::clear_partitions(&mut walk.roots_seen);
+                for row in columns::row_numbers(roots.rows())? {
                     let origin = root.at(row);
-                    if enter_partition(&mut walk.roots_seen, bound_roots.as_ref(), row) != row {
+                    if columns::enter_partition(&mut walk.roots_seen, bound_roots.as_ref(), row)
+                        != row
+                    {
                         continue;
                     }
                     let partition_hash = hash_prefix(root_partitions, row);

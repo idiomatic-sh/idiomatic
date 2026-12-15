@@ -1,4 +1,5 @@
 //! Stateful lazy writer handle that defers `Tables::write` until the first emitted row.
+use ryo_table::table::types::RowCount;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Output writer that defers `Tables::write` until the first row or non-empty batch is emitted.
@@ -12,7 +13,7 @@ where
     /// Prepared output schema borrowed from `WorkerStorage::prepared_shapes`.
     pub(crate) shape: &'a S::Prepared,
     /// Initial row capacity hint passed to `Tables::write` if opened.
-    pub(crate) room: ryo_table::table::types::RowCount,
+    pub(crate) room: RowCount,
     /// Underlying store writer, opened lazily on first emitted row.
     pub(crate) inner: Option<S::Writer>,
 }

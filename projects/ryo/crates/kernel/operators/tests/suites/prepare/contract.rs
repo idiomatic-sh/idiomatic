@@ -1,25 +1,31 @@
 //! Refusals belong to emitted rules whose source shapes cannot be resolved.
 use instrumentation::Off;
-use ryo_operators::{self as ops, Prepare as _, prepare::service as plan};
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
+use ryo_operators as ops;
+use ryo_operators::prepare::service as plan;
+use ryo_operators::{
+    Demand, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
+    ProjectArguments, StepScope,
+};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 #[test]
 fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = ops::PrepareService::new(crate::builder::kernels(words.clone(), Off), words, Off);
+    let prepare = PrepareService::new(crate::builder::kernels(words.clone(), Off), words, Off);
     let mut logical = plan::logical_program();
-    let source = ops::PlanInput::Relation(3.into());
+    let source = PlanInput::Relation(3.into());
     let expected = crate::operations::schema();
     plan::input(&mut logical, source, expected.clone());
-    let missing = ops::OperatorCall::Base(4.into());
-    let good = ops::OperatorCall::Base(3.into());
-    let project = ops::OperatorCall::Project(ops::ProjectArguments {
+    let missing = OperatorCall::Base(4.into());
+    let good = OperatorCall::Base(3.into());
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["id".to_owned().into()],
     });
-    let bad_input = [ops::PlanInput::Relation(4.into())];
-    let via_bad = [ops::PlanInput::Node(0.into())];
+    let bad_input = [PlanInput::Relation(4.into())];
+    let via_bad = [PlanInput::Node(0.into())];
     let declared = [source];
     for (rule, call, inputs) in [
         (7_u32, &missing, &bad_input),
@@ -28,10 +34,10 @@ fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     ] {
         let id = plan::node(
             &mut logical,
-            ops::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: ops::PlanInputList(inputs),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
             },
         );
         plan::emit(&mut logical, rule.into(), id, 0.into());
@@ -51,7 +57,7 @@ fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     for demands in [plan::rule_demands(&bound, 19.into()), plan::demands(&bound)] {
         assert_eq!(demands.len(), 1_usize);
         assert_eq!(demands[0].input, 3.into());
-        let ops::Demand::Columns(columns) = &demands[0].demand else {
+        let Demand::Columns(columns) = &demands[0].demand else {
             panic!("expected a physical column demand")
         };
         assert_eq!(

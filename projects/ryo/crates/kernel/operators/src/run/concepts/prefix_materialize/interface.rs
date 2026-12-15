@@ -1,28 +1,24 @@
 //! Operations that publish materialized syntax matches.
-
-use super::types::WriteSpec;
+use super::types::{MatchSource, PendingMatcher, ProjectedWord, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::MatcherFileState;
-use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixOutCol};
+use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixMatcher, PrefixOutCol};
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::FileBuffers;
-use crate::run::types::NativeExtent;
-use crate::run::types::NodeTable;
-
+use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling};
 use crate::steps::types::PlanNodeId;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Position;
-use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{CellWord, Position, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
 /// Materialize and deduplicate tables directly from syntax matches.
 pub(crate) trait PrefixMaterializeServicePort {
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
     fn resolve_pending_state<S>(
         &self,
-        matcher: super::types::PendingMatcher<'_>,
+        matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         state: MatcherFileState,
         buffers: &mut FileBuffers<S>,
@@ -67,7 +63,7 @@ pub(crate) trait PrefixMaterializeServicePort {
     /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or `Ok(None)` on fallback).
     fn materialize_resolved_state<S>(
         &self,
-        matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
+        matcher: &PrefixMatcher,
         state: MatcherFileState,
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
@@ -82,7 +78,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        source: super::types::MatchSource<'_>,
+        source: MatchSource<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
@@ -93,7 +89,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         spec: &WriteSpec<'_>,
         at: Position,
         count_spec: &ChildCountSpec,
-        input: &crate::run::types::PrefixPassInput<'_>,
+        input: &PrefixPassInput<'_>,
     ) -> Result<CellWord, OperatorFault>;
 
     /// Check base text even if the output omits the token.
@@ -102,7 +98,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         spec: &WriteSpec<'_>,
         tuple: &[Position],
         columns: &HitColumns<'_>,
-        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+        source: OpenFileBytes<'_>,
     ) -> Result<(), OperatorFault>;
     /// Decode a matched value without mutating the file dictionary.
     fn project_hit<'a>(
@@ -111,7 +107,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         col: PrefixOutCol,
         tuple: &[Position],
         columns: &HitColumns<'a>,
-        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
-        spelling: &'a mut crate::run::types::SourceSpelling,
-    ) -> Result<super::types::ProjectedWord<'a>, OperatorFault>;
+        source: OpenFileBytes<'_>,
+        spelling: &'a mut SourceSpelling,
+    ) -> Result<ProjectedWord<'a>, OperatorFault>;
 }

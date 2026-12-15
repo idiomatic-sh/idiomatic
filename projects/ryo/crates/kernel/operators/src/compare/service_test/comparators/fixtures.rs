@@ -1,13 +1,12 @@
 //! Shared worker fixture for comparator unit tests.
-use crate::{OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources};
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes, TextId},
+use crate::{
+    CapturePath, OpenFileBytes, OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources,
 };
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellWord, RowNumber},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::types::{CellWord, DirectSlice, RowNumber};
 
 /// Literal expressions never request a table cursor or a rendered document.
 #[derive(Clone, Copy)]
@@ -16,8 +15,8 @@ impl ColumnRead for Unread {
     fn at(&self, _row: RowNumber) -> CellWord {
         match *self {}
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 impl RenderRows for Unread {
@@ -31,7 +30,7 @@ impl RenderRows for Unread {
 }
 /// A worker that supplies the real symbol spelling for every interned word.
 pub(super) struct Worker<Words>(Dictionary, Words);
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Worker<Words> {
+impl<Words: InternServicePort> Worker<Words> {
     /// Start with the standard reserved IDs and no ordinary words.
     pub(super) fn empty(dictionaries: Words) -> Self {
         Self(
@@ -40,8 +39,8 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Worker<Words> {
         )
     }
 }
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Worker<Words> {
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+impl<Words: InternServicePort> Resources for Worker<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.1.find(&self.0, text)
     }
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
@@ -55,7 +54,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Wor
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         panic!("no path operand")
     }
-    fn capture_path(&self, _file: CellWord) -> Result<crate::CapturePath, OperatorFault> {
+    fn capture_path(&self, _file: CellWord) -> Result<CapturePath, OperatorFault> {
         panic!("no captures")
     }
     fn absent_word(&self) -> TextId {
@@ -64,7 +63,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Wor
     fn renderer(&mut self) -> Self::Render<'_> {
         panic!("scalar comparison cannot render")
     }
-    fn source(&self) -> crate::OpenFileBytes<'_> {
+    fn source(&self) -> OpenFileBytes<'_> {
         panic!("scalar comparison cannot read the source file")
     }
     fn symbols(&mut self) -> &mut Dictionary {

@@ -1,14 +1,31 @@
 //! Original bounded workloads and controls measured on the actual prepared worker.
-use crate::graph_allocations::{graph, seeded_closure};
-use crate::row_allocations::{all_emitted, intervals, keyed, name, sets, shape};
-use crate::{builder, tables::TestTable};
+use crate::builder::{Context, Inputs, Work};
+use crate::tables::{Store, TestTable};
+use crate::{builder, graph_allocations, row_allocations};
+use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
+use ops::Prepare as _;
+use ops::prepare::service as preparing;
+use ops::prepare::service::PrepareService;
+use ops::run::service::RunService;
 use ryo_operators as ops;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::{
+    AntijoinArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark, CountedRows,
+    ExpressionColumn, FileBuffers, FunctionItems, GroupCountArguments, GroupOrderArguments,
+    LogicalNode, NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, PlanInputList,
+    PlanNodeId, PlanNumber, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
+    SelectArguments, SelectedColumns, SourceAlias, StepScope, StopsService,
 };
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::BTreeMap;
 use std::io::Write as _;
 
 #[test]
@@ -20,11 +37,11 @@ fn allocations_independent_of_cell_count() {
     )) {
         return;
     }
-    let _session = dhat::Profiler::builder().testing().build();
+    let _session = Profiler::builder().testing().build();
     let measurements: [(&str, Price); 3] = [
-        ("two keyed selects", keyed),
-        ("union, intersection and project", sets),
-        ("span bounds and between", intervals),
+        ("two keyed selects", row_allocations::keyed),
+        ("union, intersection and project", row_allocations::sets),
+        ("span bounds and between", row_allocations::intervals),
     ];
     for (name, measure) in measurements {
         let blocks = [256, 1024, 1_000, 100_000].map(|size| measure(size, false));
@@ -36,8 +53,8 @@ fn allocations_independent_of_cell_count() {
         .unwrap();
         assert_eq!(blocks, [blocks[0]; 4], "{name}");
     }
-    let growing_sets = [1_000, 100_000].map(|size| sets(size, true));
-    let growing_words = [1_000, 100_000].map(|size| intervals(size, true));
+    let growing_sets = [1_000, 100_000].map(|size| row_allocations::sets(size, true));
+    let growing_words = [1_000, 100_000].map(|size| row_allocations::intervals(size, true));
     writeln!(
         std::io::stderr().lock(),
         "uncollapsed sets {} {}, preinterned words {} {}",
@@ -56,7 +73,7 @@ fn allocations_independent_of_cell_count() {
     // The uncollapsed distinct-row and protected-closure controls above/below
     // independently exercise growing allocations on the same worker.
     assert_eq!(growing_words[0], growing_words[1], "preinterned words");
-    let answering = [1_000, 100_000].map(|size| keyed(size, true));
+    let answering = [1_000, 100_000].map(|size| row_allocations::keyed(size, true));
     writeln!(
         std::io::stderr().lock(),
         "two shared selects with growing answers {} {}",
@@ -73,9 +90,9 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
     )) {
         return;
     }
-    let _session = dhat::Profiler::builder().testing().build();
-    let seeded = [100, 10_000].map(|chains| seeded_closure(chains, false));
-    let whole = [100, 10_000].map(|chains| seeded_closure(chains, true));
+    let _session = Profiler::builder().testing().build();
+    let seeded = [100, 10_000].map(|chains| graph_allocations::seeded_closure(chains, false));
+    let whole = [100, 10_000].map(|chains| graph_allocations::seeded_closure(chains, true));
     writeln!(
         std::io::stderr().lock(),
         "seeded closure warm {} {}, whole closure {} {}",
@@ -93,7 +110,7 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
         whole[1] > whole[0],
         "fully materialized closure grows with chain count"
     );
-    let graphs = graph();
+    let graphs = graph_allocations::graph();
     for (name, [cold, warm]) in graphs {
         writeln!(std::io::stderr().lock(), "{name} cold {cold}, warm {warm}").unwrap();
         assert!(cold > 0, "{name} cold control");
@@ -108,9 +125,9 @@ fn groups_hold_no_cell() {
     if !crate::isolated(concat!(module_path!(), "::groups_hold_no_cell")) {
         return;
     }
-    let _session = dhat::Profiler::builder().testing().build();
+    let _session = Profiler::builder().testing().build();
     let measure = |size: usize, distinct: bool| {
-        let shape = shape(&["first", "second", "third"]);
+        let shape = row_allocations::shape(&["first", "second", "third"]);
         let key_rows = (0..size)
             .map(|n| {
                 let group = u64::try_from(n % 7).unwrap();
@@ -121,27 +138,31 @@ fn groups_hold_no_cell() {
             &shape,
             &key_rows.iter().map(<[_; 3]>::as_slice).collect::<Vec<_>>(),
         );
-        let call = ops::OperatorCall::GroupCount(ops::GroupCountArguments {
+        let call = OperatorCall::GroupCount(GroupCountArguments {
             from: 0.into(),
-            keys: vec![name("first"), name("second"), name("third")],
-            count: name("total"),
+            keys: vec![
+                row_allocations::name("first"),
+                row_allocations::name("second"),
+                row_allocations::name("third"),
+            ],
+            count: row_allocations::name("total"),
             distinct: if distinct {
-                ops::CountedRows::Distinct(name("second"))
+                CountedRows::Distinct(row_allocations::name("second"))
             } else {
-                ops::CountedRows::Every
+                CountedRows::Every
             },
         });
         let mut work = builder::restore(
             builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &call,
-            [ops::PlanInput::Relation(0.into())],
+            [PlanInput::Relation(0.into())],
             &[shape],
             vec![table],
             Off,
         )
         .unwrap();
-        all_emitted(&mut work, &[7], |_, output| {
+        row_allocations::all_emitted(&mut work, &[7], |_, output| {
             let expected = (0..7)
                 .map(|n| {
                     let key = u64::try_from(n).unwrap();
@@ -177,7 +198,6 @@ fn groups_hold_no_cell() {
 
 #[test]
 fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
     if !crate::isolated(concat!(
         module_path!(),
         "::capturing_two_groups_does_not_copy_the_resident_vocabulary"
@@ -187,13 +207,12 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
 
     let fixture_words = ryo_symbols::factory::new(Off);
     let schema: Shape = vec![ShapeColumn {
-        name: name("path"),
+        name: row_allocations::name("path"),
         kind: CellKind::Symbol,
     }]
     .into();
     let resident = vec![b'r'; 1024 * 1024];
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let _held = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let values = ["django/é/γ.rs", "django/β/δ.rs", "django/é/γ.rs"].map(|spelling| {
         [u64::from(u32::from(
@@ -201,29 +220,29 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
         ))]
     });
     let input = TestTable::from_rows(&schema, &values.each_ref().map(<[_; 1]>::as_slice));
-    let op = ops::OperatorCall::Capture(ops::CaptureArguments {
+    let op = OperatorCall::Capture(CaptureArguments {
         from: 0.into(),
-        path: name("path"),
+        path: row_allocations::name("path"),
         pattern: "django/{a}/{b}.rs".to_owned().into(),
-        captures: vec![name("a"), name("b")],
-        separator: ops::CaptureSeparator::Written("/".to_owned().into()),
+        captures: vec![row_allocations::name("a"), row_allocations::name("b")],
+        separator: CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(&op, &[ops::PlanInput::Relation(0.into())])],
+        &[(&op, &[PlanInput::Relation(0.into())])],
         &[schema],
         vec![input],
         Off,
         dictionary,
     )
     .unwrap();
-    let _session = dhat::Profiler::builder().testing().build();
-    let before = dhat::HeapStats::get();
+    let _session = Profiler::builder().testing().build();
+    let before = HeapStats::get();
     let result = builder::execute(&mut work).unwrap();
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     let allocated = after.total_bytes - before.total_bytes;
-    let ops::NodeTable::Materialized(table) = result else {
+    let NodeTable::Materialized(table) = result else {
         panic!("expected capture rows")
     };
     assert_eq!(
@@ -263,69 +282,64 @@ struct ScaleMetrics {
 /// Build an emitted `Work<Off,impl ryo_tree::tree_read::interface::TreeReadServicePort,impl ryo_symbols::intern::interface::InternServicePort, impl ryo_operators::prefix::interface::PrefixServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
 /// enables `MultiplicityBlindness::Blind` and static `HeavyPartition` pushdown precomputation.
 fn build_declared_work<'plan>(
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> builder::Work<
+    dictionary: Dictionary,
+) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
-    use ops::{Prepare as _, prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
     for (index, table_shape) in shapes.iter().enumerate() {
         preparing::input(
             &mut logical,
-            ops::PlanInput::Relation(u32::try_from(index).unwrap().into()),
+            PlanInput::Relation(u32::try_from(index).unwrap().into()),
             table_shape.clone(),
         );
     }
     for (_, inputs) in steps {
         for &source in *inputs {
-            if let ops::PlanInput::Catalog { input, .. } = source {
+            if let PlanInput::Catalog { input, .. } = source {
                 let idx = usize::try_from(u32::from(input)).unwrap();
                 preparing::input(&mut logical, source, shapes[idx].clone());
             }
         }
     }
-    let mut last_node = ops::PlanNodeId::from(0_u32);
+    let mut last_node = PlanNodeId::from(0_u32);
     for &(call, inputs) in steps {
         last_node = preparing::node(
             &mut logical,
-            ops::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: ops::PlanInputList(inputs),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
             },
         );
     }
     preparing::emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
-    let mut context = builder::Context {
+    let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = preparing::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
-        .prepare(&logical, &[], ops::Resources::symbols(&mut context))
+    let plan = PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
+        .prepare(&logical, &[], Resources::symbols(&mut context))
         .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
-    builder::Work {
-        driver: running::RunService::new(
+    Work {
+        driver: RunService::new(
             kernels,
-            ops::StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                builder::prefix(Off, &tree),
-                Off,
-            ),
+            StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
             Off,
         ),
         plan,
-        worker: ops::FileBuffers::from(crate::tables::Store::<false>::default()),
-        input: builder::Inputs {
+        worker: FileBuffers::from(Store::<false>::default()),
+        input: Inputs {
             tables,
             hosted: Vec::new(),
             closed: false,
@@ -335,7 +349,7 @@ fn build_declared_work<'plan>(
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
-            extent: ops::NativeExtent::Filled,
+            extent: NativeExtent::Filled,
         },
         context,
         node: last_node,
@@ -345,23 +359,17 @@ fn build_declared_work<'plan>(
 /// Measure one cold execution window (peak bytes, total bytes, total blocks) and verify warm zero-leak
 /// inside the same `dhat::Profiler` session so pooled buffer replacements track frees accurately.
 fn measure_declared_run(
-    work: &mut builder::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     expected_rows: usize,
 ) -> ScaleMetrics {
-    use ryo_table::stored_read::interface::StoredReadServicePort as _;
-    let _profiler = dhat::Profiler::builder().testing().build();
-    let cold_before = dhat::HeapStats::get();
+    let _profiler = Profiler::builder().testing().build();
+    let cold_before = HeapStats::get();
     let cold_rows = match builder::execute(work).expect("cold operator execution succeeds") {
-        ops::NodeTable::Materialized(table) => usize::from(table.reader().rows()),
-        ops::NodeTable::Empty => 0_usize,
-        ops::NodeTable::Absent => panic!("emitted node did not execute"),
+        NodeTable::Materialized(table) => usize::from(table.reader().rows()),
+        NodeTable::Empty => 0_usize,
+        NodeTable::Absent => panic!("emitted node did not execute"),
     };
-    let cold_mid = dhat::HeapStats::get();
+    let cold_mid = HeapStats::get();
     assert_eq!(cold_rows, expected_rows, "cold output row count mismatch");
     ops::run::service::ended(&mut work.worker);
     let cold = ScaleMetrics {
@@ -372,15 +380,15 @@ fn measure_declared_run(
 
     // Warm round 1 primes Store's free-list pool; warm round 2 must retain zero additional heap bytes.
     for round in 0_u8..2_u8 {
-        let warm_before = dhat::HeapStats::get();
+        let warm_before = HeapStats::get();
         let warm_rows = match builder::execute(work).expect("warm operator execution succeeds") {
-            ops::NodeTable::Materialized(table) => usize::from(table.reader().rows()),
-            ops::NodeTable::Empty => 0_usize,
-            ops::NodeTable::Absent => panic!("emitted node did not execute on warm round"),
+            NodeTable::Materialized(table) => usize::from(table.reader().rows()),
+            NodeTable::Empty => 0_usize,
+            NodeTable::Absent => panic!("emitted node did not execute on warm round"),
         };
         assert_eq!(warm_rows, expected_rows, "warm output row count mismatch");
         ops::run::service::ended(&mut work.worker);
-        let warm_after = dhat::HeapStats::get();
+        let warm_after = HeapStats::get();
         if round == 1 {
             assert_eq!(
                 warm_after.curr_bytes, warm_before.curr_bytes,
@@ -447,10 +455,10 @@ fn assert_linear_scaling(
 }
 
 /// Build an `ExpressionColumn` helper for scaling fixtures.
-fn expr_col(alias: ops::SourceAlias, col: &str) -> ops::PlanExpression {
-    ops::PlanExpression::Column(ops::ExpressionColumn {
+fn expr_col(alias: SourceAlias, col: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
         alias,
-        column: name(col),
+        column: row_allocations::name(col),
     })
 }
 
@@ -468,15 +476,15 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
     }
     let schema = Shape::from(vec![
         ShapeColumn {
-            name: name("grp"),
+            name: row_allocations::name("grp"),
             kind: CellKind::Node,
         },
         ShapeColumn {
-            name: name("item"),
+            name: row_allocations::name("item"),
             kind: CellKind::Number,
         },
         ShapeColumn {
-            name: name("tag"),
+            name: row_allocations::name("tag"),
             kind: CellKind::Number,
         },
     ]);
@@ -508,19 +516,22 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
                 .map(<[u64; 3]>::as_slice)
                 .collect::<Vec<_>>(),
         );
-        let keys = vec![name("grp"), name("item"), name("tag")];
-        let anti = ops::OperatorCall::Antijoin(ops::AntijoinArguments {
+        let keys = vec![
+            row_allocations::name("grp"),
+            row_allocations::name("item"),
+            row_allocations::name("tag"),
+        ];
+        let anti = OperatorCall::Antijoin(AntijoinArguments {
             left: 0_usize.into(),
             right: 1_usize.into(),
             left_on: keys.clone(),
             right_on: keys,
         });
         let inputs = [
-            ops::PlanInput::Relation(0_u32.into()),
-            ops::PlanInput::Relation(1_u32.into()),
+            PlanInput::Relation(0_u32.into()),
+            PlanInput::Relation(1_u32.into()),
         ];
-        let dict = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let mut work = build_declared_work(
             &[(&anti, &inputs)],
             &[schema.clone(), schema.clone()],
@@ -535,15 +546,15 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
 }
 
 /// Build the two-source equijoin `Select` calls for the blind key-dropping scaling workload.
-fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
-    let alias_p = ops::SourceAlias::Written("p".to_owned().into());
-    let alias_c = ops::SourceAlias::Written("c".to_owned().into());
-    let step1_cond = ops::PlanExpression::Compare(ops::RowComparison {
-        comparator: ops::Comparator::Equal,
+fn blind_select_operators() -> (OperatorCall, OperatorCall) {
+    let alias_p = SourceAlias::Written("p".to_owned().into());
+    let alias_c = SourceAlias::Written("c".to_owned().into());
+    let step1_cond = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
         left: Box::new(expr_col(alias_p.clone(), "parent")),
         right: Box::new(expr_col(alias_c.clone(), "parent")),
     });
-    let drop_witness_join = ops::OperatorCall::Select(ops::SelectArguments {
+    let drop_witness_join = OperatorCall::Select(SelectArguments {
         sources: vec![
             ops::SelectSource {
                 step: 0_usize.into(),
@@ -554,31 +565,31 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
                 alias: alias_c.clone(),
             },
         ],
-        columns: ops::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
                 ops::SelectItem {
-                    name: name("parent"),
+                    name: row_allocations::name("parent"),
                     value: expr_col(alias_c.clone(), "parent"),
                 },
                 ops::SelectItem {
-                    name: name("kind"),
+                    name: row_allocations::name("kind"),
                     value: expr_col(alias_c, "kind"),
                 },
             ]
             .into(),
         ),
-        condition: ops::RowCondition::Tested(step1_cond.into()),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        condition: RowCondition::Tested(step1_cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let alias_pk = ops::SourceAlias::Written("pk".to_owned().into());
-    let alias_c2 = ops::SourceAlias::Written("c2".to_owned().into());
-    let step2_cond = ops::PlanExpression::Compare(ops::RowComparison {
-        comparator: ops::Comparator::Equal,
+    let alias_pk = SourceAlias::Written("pk".to_owned().into());
+    let alias_c2 = SourceAlias::Written("c2".to_owned().into());
+    let step2_cond = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
         left: Box::new(expr_col(alias_pk.clone(), "parent")),
         right: Box::new(expr_col(alias_c2.clone(), "parent")),
     });
-    let rejoin_children = ops::OperatorCall::Select(ops::SelectArguments {
+    let rejoin_children = OperatorCall::Select(SelectArguments {
         sources: vec![
             ops::SelectSource {
                 step: 0_usize.into(),
@@ -589,26 +600,26 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
                 alias: alias_c2.clone(),
             },
         ],
-        columns: ops::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
                 ops::SelectItem {
-                    name: name("parent"),
+                    name: row_allocations::name("parent"),
                     value: expr_col(alias_pk.clone(), "parent"),
                 },
                 ops::SelectItem {
-                    name: name("kind"),
+                    name: row_allocations::name("kind"),
                     value: expr_col(alias_pk, "kind"),
                 },
                 ops::SelectItem {
-                    name: name("child"),
+                    name: row_allocations::name("child"),
                     value: expr_col(alias_c2, "child"),
                 },
             ]
             .into(),
         ),
-        condition: ops::RowCondition::Tested(step2_cond.into()),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        condition: RowCondition::Tested(step2_cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
     (drop_witness_join, rejoin_children)
 }
@@ -618,7 +629,6 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
 /// guarantees dedup prevents quadratic blowup.
 #[test]
 fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
     if !crate::isolated(concat!(
         module_path!(),
         "::blind_key_dropping_select_scales_linearly_n_vs_4n"
@@ -629,47 +639,47 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let parent_schema = Shape::from(vec![
         ShapeColumn {
-            name: name("parent"),
+            name: row_allocations::name("parent"),
             kind: CellKind::Node,
         },
         ShapeColumn {
-            name: name("ptag"),
+            name: row_allocations::name("ptag"),
             kind: CellKind::Number,
         },
     ]);
     let child_schema = Shape::from(vec![
         ShapeColumn {
-            name: name("parent"),
+            name: row_allocations::name("parent"),
             kind: CellKind::Node,
         },
         ShapeColumn {
-            name: name("child"),
+            name: row_allocations::name("child"),
             kind: CellKind::Node,
         },
         ShapeColumn {
-            name: name("kind"),
+            name: row_allocations::name("kind"),
             kind: CellKind::Symbol,
         },
     ]);
     let (drop_witness_join, rejoin_children) = blind_select_operators();
-    let base_children = ops::OperatorCall::Base(0_u32.into());
-    let emit_project = ops::OperatorCall::Project(ops::ProjectArguments {
+    let base_children = OperatorCall::Base(0_u32.into());
+    let emit_project = OperatorCall::Project(ProjectArguments {
         from: 0_usize.into(),
-        columns: vec![name("parent"), name("kind"), name("child")],
+        columns: vec![
+            row_allocations::name("parent"),
+            row_allocations::name("kind"),
+            row_allocations::name("child"),
+        ],
     });
-    let in_children = [ops::PlanInput::Relation(1_u32.into())];
+    let in_children = [PlanInput::Relation(1_u32.into())];
     let in_step1 = [
-        ops::PlanInput::Relation(0_u32.into()),
-        ops::PlanInput::Node(0_u32.into()),
+        PlanInput::Relation(0_u32.into()),
+        PlanInput::Node(0_u32.into()),
     ];
-    let in_step2 = [
-        ops::PlanInput::Node(1_u32.into()),
-        ops::PlanInput::Node(0_u32.into()),
-    ];
-    let in_step3 = [ops::PlanInput::Node(2_u32.into())];
+    let in_step2 = [PlanInput::Node(1_u32.into()), PlanInput::Node(0_u32.into())];
+    let in_step3 = [PlanInput::Node(2_u32.into())];
     let run_size = |count: usize| -> ScaleMetrics {
-        let mut dict =
-            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut dict = fixture_words.layer(&FrozenDictionary::default());
         let kind_word = u64::from(u32::from(
             fixture_words.intern(&mut dict, b"stmt".as_slice().into()),
         ));
@@ -703,16 +713,16 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
 }
 
 /// Build a two-source `grp = grp` equijoin `Select` projecting `(grp, val)`.
-fn make_grp_pair_join(lhs_alias: &str, rhs_alias: &str, val_alias: &str) -> ops::OperatorCall {
-    let lhs_a = ops::SourceAlias::Written(lhs_alias.to_owned().into());
-    let rhs_a = ops::SourceAlias::Written(rhs_alias.to_owned().into());
-    let val_a = ops::SourceAlias::Written(val_alias.to_owned().into());
-    let cond = ops::PlanExpression::Compare(ops::RowComparison {
-        comparator: ops::Comparator::Equal,
+fn make_grp_pair_join(lhs_alias: &str, rhs_alias: &str, val_alias: &str) -> OperatorCall {
+    let lhs_a = SourceAlias::Written(lhs_alias.to_owned().into());
+    let rhs_a = SourceAlias::Written(rhs_alias.to_owned().into());
+    let val_a = SourceAlias::Written(val_alias.to_owned().into());
+    let cond = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
         left: Box::new(expr_col(lhs_a.clone(), "grp")),
         right: Box::new(expr_col(rhs_a.clone(), "grp")),
     });
-    ops::OperatorCall::Select(ops::SelectArguments {
+    OperatorCall::Select(SelectArguments {
         sources: vec![
             ops::SelectSource {
                 step: 0_usize.into(),
@@ -723,95 +733,93 @@ fn make_grp_pair_join(lhs_alias: &str, rhs_alias: &str, val_alias: &str) -> ops:
                 alias: rhs_a,
             },
         ],
-        columns: ops::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
                 ops::SelectItem {
-                    name: name("grp"),
+                    name: row_allocations::name("grp"),
                     value: expr_col(lhs_a, "grp"),
                 },
                 ops::SelectItem {
-                    name: name("val"),
+                    name: row_allocations::name("val"),
                     value: expr_col(val_a, "val"),
                 },
             ]
             .into(),
         ),
-        condition: ops::RowCondition::Tested(cond.into()),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        condition: RowCondition::Tested(cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     })
 }
 
 /// Build the 17-node `HeavyPartition` pushdown workload (`calls`, `inputs`) for a selective driver.
-fn build_pushdown_steps() -> (Vec<ops::OperatorCall>, Vec<Vec<ops::PlanInput<'static>>>) {
-    let filter_col = |col: &str, op: ops::Comparator, rhs: i64| -> ops::OperatorCall {
-        ops::OperatorCall::Select(ops::SelectArguments {
+fn build_pushdown_steps() -> (Vec<OperatorCall>, Vec<Vec<PlanInput<'static>>>) {
+    let filter_col = |col: &str, op: Comparator, rhs: i64| -> OperatorCall {
+        OperatorCall::Select(SelectArguments {
             sources: vec![ops::SelectSource {
                 step: 0_usize.into(),
-                alias: ops::SourceAlias::Unwritten,
+                alias: SourceAlias::Unwritten,
             }],
-            columns: ops::SelectedColumns::All,
-            condition: ops::RowCondition::Tested(
-                ops::PlanExpression::Compare(ops::RowComparison {
+            columns: SelectedColumns::All,
+            condition: RowCondition::Tested(
+                PlanExpression::Compare(RowComparison {
                     comparator: op,
-                    left: Box::new(expr_col(ops::SourceAlias::Unwritten, col)),
-                    right: Box::new(ops::PlanExpression::Number(ops::PlanNumber::Whole(
-                        rhs.into(),
-                    ))),
+                    left: Box::new(expr_col(SourceAlias::Unwritten, col)),
+                    right: Box::new(PlanExpression::Number(PlanNumber::Whole(rhs.into()))),
                 })
                 .into(),
             ),
-            probe: ops::ProbeMark::Unmarked,
-            count: ops::CountMark::Unmarked,
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
         })
     };
-    let data_cat = ops::PlanInput::Catalog {
+    let data_cat = PlanInput::Catalog {
         input: 0_u32.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0_usize.into(),
     };
-    let driver_cat = ops::PlanInput::Catalog {
+    let driver_cat = PlanInput::Catalog {
         input: 1_u32.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 1_usize.into(),
     };
     let mut calls = Vec::with_capacity(17);
-    let mut inputs: Vec<Vec<ops::PlanInput<'static>>> = Vec::with_capacity(17);
-    calls.push(filter_col("val", ops::Comparator::GreaterOrEqual, 0));
+    let mut inputs: Vec<Vec<PlanInput<'static>>> = Vec::with_capacity(17);
+    calls.push(filter_col("val", Comparator::GreaterOrEqual, 0));
     inputs.push(vec![data_cat]);
-    calls.push(filter_col("val", ops::Comparator::Equal, 999_999));
-    inputs.push(vec![ops::PlanInput::Node(0_u32.into())]);
-    let s_anti = ops::OperatorCall::Antijoin(ops::AntijoinArguments {
+    calls.push(filter_col("val", Comparator::Equal, 999_999));
+    inputs.push(vec![PlanInput::Node(0_u32.into())]);
+    let s_anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0_usize.into(),
         right: 1_usize.into(),
-        left_on: vec![name("grp"), name("val")],
-        right_on: vec![name("grp"), name("val")],
+        left_on: vec![row_allocations::name("grp"), row_allocations::name("val")],
+        right_on: vec![row_allocations::name("grp"), row_allocations::name("val")],
     });
     for step_idx in 2_u32..13_u32 {
         let prev = if step_idx == 2 { 0_u32 } else { step_idx - 1 };
         calls.push(s_anti.clone());
         inputs.push(vec![
-            ops::PlanInput::Node(prev.into()),
-            ops::PlanInput::Node(1_u32.into()),
+            PlanInput::Node(prev.into()),
+            PlanInput::Node(1_u32.into()),
         ]);
     }
     calls.push(make_grp_pair_join("a", "b", "a"));
     inputs.push(vec![
-        ops::PlanInput::Node(12_u32.into()),
-        ops::PlanInput::Node(12_u32.into()),
+        PlanInput::Node(12_u32.into()),
+        PlanInput::Node(12_u32.into()),
     ]);
-    calls.push(ops::OperatorCall::GroupMax(ops::GroupOrderArguments {
+    calls.push(OperatorCall::GroupMax(GroupOrderArguments {
         from: 0_usize.into(),
-        keys: vec![name("grp")],
-        order: name("val"),
+        keys: vec![row_allocations::name("grp")],
+        order: row_allocations::name("val"),
     }));
-    inputs.push(vec![ops::PlanInput::Node(13_u32.into())]);
-    calls.push(filter_col("grp", ops::Comparator::GreaterOrEqual, 0));
+    inputs.push(vec![PlanInput::Node(13_u32.into())]);
+    calls.push(filter_col("grp", Comparator::GreaterOrEqual, 0));
     inputs.push(vec![driver_cat]);
     calls.push(make_grp_pair_join("d", "h", "h"));
     inputs.push(vec![
-        ops::PlanInput::Node(15_u32.into()),
-        ops::PlanInput::Node(14_u32.into()),
+        PlanInput::Node(15_u32.into()),
+        PlanInput::Node(14_u32.into()),
     ]);
     (calls, inputs)
 }
@@ -829,20 +837,20 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
     }
     let data_schema = Shape::from(vec![
         ShapeColumn {
-            name: name("grp"),
+            name: row_allocations::name("grp"),
             kind: CellKind::Node,
         },
         ShapeColumn {
-            name: name("val"),
+            name: row_allocations::name("val"),
             kind: CellKind::Number,
         },
     ]);
     let driver_schema = Shape::from(vec![ShapeColumn {
-        name: name("grp"),
+        name: row_allocations::name("grp"),
         kind: CellKind::Node,
     }]);
     let (calls, inputs) = build_pushdown_steps();
-    let step_refs: Vec<(&ops::OperatorCall, &[ops::PlanInput<'static>])> = calls
+    let step_refs: Vec<(&OperatorCall, &[PlanInput<'static>])> = calls
         .iter()
         .zip(&inputs)
         .map(|(call, ins)| (call, ins.as_slice()))
@@ -860,8 +868,7 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
                 &rows.iter().map(<[u64; 2]>::as_slice).collect::<Vec<_>>(),
             );
             let driver_tbl = TestTable::from_rows(&driver_schema, driver_rows);
-            let dict = ryo_symbols::factory::new(Off)
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+            let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
             let mut work = build_declared_work(
                 &step_refs,
                 &[data_schema.clone(), driver_schema.clone()],

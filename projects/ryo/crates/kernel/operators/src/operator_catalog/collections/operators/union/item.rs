@@ -1,11 +1,20 @@
 //! Catalog and execution behavior for the union operator.
 use super::types::{UnionColumns, UnionSource};
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use instrumentation::Instruments as _;
-
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &UnionArguments) -> StepInputs {
@@ -16,8 +25,6 @@ fn inputs(arguments: &UnionArguments) -> StepInputs {
     StepInputs(all)
 }
 
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     if shapes.len() < 2 {
@@ -32,17 +39,15 @@ fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> 
 /// Append one aligned or column-reordered reader into `writer`.
 fn append_aligned<S>(
     writer: &mut S::Writer,
-    source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-    columns: Option<&[ryo_table::table::schema::ColumnNumber]>,
-    numbers: &mut Vec<ryo_table::table::types::RowNumber>,
+    source: &impl TableColumnsServicePort,
+    columns: Option<&[ColumnNumber]>,
+    numbers: &mut Vec<RowNumber>,
 ) -> Result<(), OperatorFault>
 where
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+    S: WorkerTablesServicePort,
 {
     let Some(order) = columns else {
-        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
-            writer, source,
-        );
+        RowWriteServicePort::append(writer, source);
         return Ok(());
     };
     let aligned = order
@@ -52,16 +57,12 @@ where
         .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
         && usize::from(source.width()) == order.len();
     if aligned {
-        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
-            writer, source,
-        );
+        RowWriteServicePort::append(writer, source);
     } else {
         let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
         numbers.clear();
         numbers.extend(rows);
-        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
-            writer, source, numbers, order,
-        );
+        RowWriteServicePort::gather(writer, source, numbers, order);
     }
     Ok(())
 }
@@ -72,7 +73,7 @@ item!(UnionItem, Union, UnionArguments, bind_recipe);
 fn bind_recipe(
     _arguments: &UnionArguments,
     inputs: &[&Shape],
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
+) -> Result<BoundOperation, OperatorFault> {
     let Some((&left, rest)) = inputs.split_first() else {
         return Err(OperatorFault::MissingInput);
     };
@@ -88,7 +89,7 @@ fn bind_recipe(
             );
         }
     }
-    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(mappings.into()))
+    Ok(BoundOperation::Columns(mappings.into()))
 }
 
 impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
@@ -99,10 +100,10 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
         prepared: &S::Prepared,
         sources: &[UnionSource<S::Reader<'_>>],
         layout: UnionColumns<'_>,
-        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
+        numbers: &mut Vec<RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
-        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+        S: WorkerTablesServicePort,
     {
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
@@ -117,10 +118,6 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
             ),
         };
         self.operation_observer().measure(point.into(), || {
-            use ryo_table::{
-                stored_read::interface::StoredReadServicePort as _,
-                table_write::interface::TableWriteServicePort as _,
-            };
             if let UnionColumns::Restricted(_) = layout {
                 match sources {
                     [] | [_] => return Err(OperatorFault::MissingInput),
@@ -131,7 +128,7 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
             }
             // Empty source tables can be absent. Use authored ordinals rather
             // than indices into the surviving readers for both passes.
-            let mapping_for = |ordinal: crate::steps::types::SourceOrdinal| {
+            let mapping_for = |ordinal: SourceOrdinal| {
                 let Some(offset) = usize::from(ordinal).checked_sub(1) else {
                     return Ok(None);
                 };

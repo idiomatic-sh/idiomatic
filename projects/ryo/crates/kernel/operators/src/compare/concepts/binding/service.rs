@@ -1,15 +1,42 @@
 // ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
+use super::schema::{
+    BindFrame, BoundColumns, BoundSelect, SelectBindStep, SelectBinder, SelectStage,
+};
+#[cfg(test)]
+use super::service_test::PureBinder;
+use crate::compare::collections::functions::interface::FunctionKind;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+#[cfg(test)]
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
+#[cfg(test)]
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
+#[cfg(test)]
+use crate::compare::concepts::glob_pattern::types::GlobText;
 #[cfg(test)]
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
+#[cfg(test)]
+use crate::compare::types::BoundPredicate;
 use crate::compare::types::{
-    ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
+    AnswerScope, BoundComparison, Comparator, ExpressionColumn, Function, FunctionCall,
+    LiteralText, LiteralWord, Membership, PlanConstant, PlanExpression, PlanNumber, Scalar,
+    SourceAlias,
 };
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operands::types::{ProbeMark, RowCondition, SelectedColumns};
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::service::Fallibility;
+use crate::operator_catalog::errors::{InvalidPatternFault, NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::types::SelectArguments;
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
-
-use ryo_table::table::{schema::Shape, types::CellKind};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, Count};
+use std::sync::Arc;
 
 /// Extract literal glob patterns from a `glob_any` argument list.
 fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
@@ -33,16 +60,12 @@ fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorF
 }
 
 /// Compile a membership predicate into a `SymbolSet` bitset when all items are homogeneous literals.
-fn build_member(
-    left: Scalar,
-    items: Vec<Scalar>,
-    membership: crate::compare::types::Membership,
-) -> Scalar {
+fn build_member(left: Scalar, items: Vec<Scalar>, membership: Membership) -> Scalar {
     if items.is_empty() {
         return Scalar::MemberSet(
             Box::new(left),
             CellKind::Symbol,
-            std::iter::empty::<crate::compare::types::LiteralWord>().collect(),
+            std::iter::empty::<LiteralWord>().collect(),
             membership,
         );
     }
@@ -71,7 +94,7 @@ fn build_member(
             kind,
             words
                 .into_iter()
-                .map(|word| crate::compare::types::LiteralWord(u64::from(word)))
+                .map(|word| LiteralWord(u64::from(word)))
                 .collect(),
             membership,
         )
@@ -81,9 +104,7 @@ fn build_member(
 }
 
 /// Transition `binder` to its post-condition columns stage.
-fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar) {
-    use super::schema::{BoundColumns, SelectStage};
-    use crate::operands::types::SelectedColumns;
+fn start_columns(binder: &mut SelectBinder<'_>, condition: Scalar) {
     match &binder.arguments.columns {
         SelectedColumns::All => {
             binder.pending = None;
@@ -113,12 +134,8 @@ fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar
 }
 
 /// Start resumable binding of a `SelectArguments` condition and projected columns.
-impl<'a> From<&'a crate::operator_catalog::types::SelectArguments>
-    for super::schema::SelectBinder<'a>
-{
-    fn from(arguments: &'a crate::operator_catalog::types::SelectArguments) -> Self {
-        use super::schema::{BindFrame, SelectBinder, SelectStage};
-        use crate::operands::types::{ProbeMark, RowCondition};
+impl<'a> From<&'a SelectArguments> for SelectBinder<'a> {
+    fn from(arguments: &'a SelectArguments) -> Self {
         let mut binder = SelectBinder {
             arguments,
             pending: None,
@@ -151,11 +168,9 @@ impl<'a> From<&'a crate::operator_catalog::types::SelectArguments>
 
 /// Apply a compiled predicate result from `CompareServicePort::bind` / `CompareServicePort::bind_globs` to the top frame.
 fn resume_compiled(
-    binder: &mut super::schema::SelectBinder<'_>,
-    compiled: Result<crate::compare::types::BoundComparison, OperatorFault>,
+    binder: &mut SelectBinder<'_>,
+    compiled: Result<BoundComparison, OperatorFault>,
 ) -> Result<Option<Scalar>, OperatorFault> {
-    use super::schema::BindFrame;
-    use crate::compare::types::Function;
     match binder.frames.pop() {
         Some(BindFrame::AwaitGlobs { target }) => {
             let test = compiled?;
@@ -174,17 +189,16 @@ fn resume_compiled(
                 Ok(None)
             }
             Err(OperatorFault::InvalidPattern(detail)) if function == Function::Matches => {
-                let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } =
-                    *detail;
+                let InvalidPatternFault { pattern, reason } = *detail;
                 let _first = binder.admission.get_or_insert_with(|| {
                     Box::new(OperatorFault::InvalidPattern(Box::new(
-                        crate::operator_catalog::errors::InvalidPatternFault {
+                        InvalidPatternFault {
                             pattern: pattern.clone(),
                             reason: reason.clone(),
                         },
                     )))
                 });
-                let reason = std::sync::Arc::new(reason);
+                let reason = Arc::new(reason);
                 if let Some((first, rest)) = arguments.split_first() {
                     binder.frames.push(BindFrame::RejectedArgs {
                         pattern,
@@ -221,11 +235,9 @@ fn resume_compiled(
 /// Fold a completed `Scalar` into pending continuation frames until either the expression completes
 /// or another sub-expression is queued in `binder.pending`.
 fn reduce_scalar(
-    binder: &mut super::schema::SelectBinder<'_>,
+    binder: &mut SelectBinder<'_>,
     mut value: Scalar,
 ) -> Result<Option<Scalar>, OperatorFault> {
-    use super::schema::BindFrame;
-    use crate::compare::types::AnswerScope;
     while let Some(frame) = binder.frames.pop() {
         match frame {
             BindFrame::CompareLeft { comparator, right } => {
@@ -292,11 +304,10 @@ fn reduce_scalar(
 
 /// Append one bound item to a list-accumulating frame (`MemberItems`, `CallArgs`, or `RejectedArgs`).
 fn reduce_list_frame<'a>(
-    binder: &mut super::schema::SelectBinder<'a>,
-    frame: super::schema::BindFrame<'a>,
+    binder: &mut SelectBinder<'a>,
+    frame: BindFrame<'a>,
     value: Scalar,
 ) -> Result<Option<Scalar>, OperatorFault> {
-    use super::schema::BindFrame;
     match frame {
         BindFrame::MemberItems {
             left,
@@ -388,12 +399,11 @@ impl<'a, I: Instruments, L: ScalarLiteralsServicePort> BindingService<'a, I, L> 
 impl<I: Instruments, L: ScalarLiteralsServicePort> BindingServicePort for BindingService<'_, I, L> {
     fn bind_select_step(
         &self,
-        binder: &mut super::schema::SelectBinder<'_>,
-        compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
+        binder: &mut SelectBinder<'_>,
+        compiled: Option<Result<BoundComparison, OperatorFault>>,
         shapes: &[&Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<super::schema::SelectBindStep, OperatorFault> {
-        use super::schema::SelectBindStep;
+        symbols: &mut Dictionary,
+    ) -> Result<SelectBindStep, OperatorFault> {
         let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::bind_select_step)).into();
         let start = kit.enter(point);
@@ -417,9 +427,9 @@ impl<I: Instruments, L: ScalarLiteralsServicePort> BindingServicePort for Bindin
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FoldColumn {
     /// Bound source ordinal.
-    source: crate::steps::types::SourceOrdinal,
+    source: SourceOrdinal,
     /// Column ordinal within `source`.
-    column: ryo_table::table::schema::ColumnNumber,
+    column: ColumnNumber,
     /// Homogeneous cell domain (`Symbol` or `Number`).
     kind: CellKind,
 }
@@ -429,9 +439,9 @@ struct FoldBucket {
     /// Target column identity.
     key: FoldColumn,
     /// Number of contributing leaves in the chain.
-    hits: ryo_table::table::types::Count,
+    hits: Count,
     /// Collected literal words from all contributing leaves.
-    words: Vec<crate::compare::types::LiteralWord>,
+    words: Vec<LiteralWord>,
     /// Whether the folded `MemberSet` has already been emitted in place of the first leaf.
     emitted: FoldEmitState,
 }
@@ -441,7 +451,7 @@ struct FoldContribution {
     /// Target column identity.
     key: FoldColumn,
     /// Literal words contributed by this leaf.
-    words: Vec<crate::compare::types::LiteralWord>,
+    words: Vec<LiteralWord>,
 }
 
 /// Whether a [`FoldBucket`] has already emitted its replacement `MemberSet`.
@@ -456,8 +466,8 @@ enum FoldEmitState {
 /// Extract a foldable [`FoldContribution`] from one leaf of an `Or` or `And` chain.
 fn extract_fold_leaf(
     leaf: &Scalar,
-    comparator: crate::compare::types::Comparator,
-    membership: crate::compare::types::Membership,
+    comparator: Comparator,
+    membership: Membership,
 ) -> Option<FoldContribution> {
     match leaf {
         Scalar::Compare(op, left, right) if *op == comparator => {
@@ -477,7 +487,7 @@ fn extract_fold_leaf(
                             column: *column,
                             kind: *col_kind,
                         },
-                        words: vec![crate::compare::types::LiteralWord(u64::from(*word))],
+                        words: vec![LiteralWord(u64::from(*word))],
                     });
                 }
             }
@@ -525,8 +535,6 @@ enum FoldChain {
 /// Fold `>= 2` pure `col = lit` leaves in an `Or` chain (or `col != lit` conjuncts in an `And` chain)
 /// targeting the same `(source, column, kind)` into one `Scalar::MemberSet`.
 fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
-    use crate::compare::types::{Comparator, Membership};
-    use crate::operator_catalog::concepts::select_execution::service::{Fallibility, has_fallible};
     let (comparator, membership) = match chain {
         FoldChain::Disjunction => (Comparator::Equal, Membership::Inside),
         FoldChain::Conjunction => (Comparator::NotEqual, Membership::OutsidePresent),
@@ -534,9 +542,9 @@ fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
 
     let all_pure = leaves
         .iter()
-        .all(|leaf| has_fallible(leaf) == Fallibility::Pure);
+        .all(|leaf| select_execution::has_fallible(leaf) == Fallibility::Pure);
     let mut buckets: Vec<FoldBucket> = Vec::new();
-    let mut leaf_bucket: Vec<Option<ryo_table::table::types::Count>> = Vec::new();
+    let mut leaf_bucket: Vec<Option<Count>> = Vec::new();
     if all_pure {
         leaf_bucket.reserve(leaves.len());
         for leaf in &leaves {
@@ -548,19 +556,18 @@ fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
                     .enumerate()
                     .find(|(_, bucket)| bucket.key == key)
                 {
-                    bucket.hits =
-                        ryo_table::table::types::Count::from(usize::from(bucket.hits) + 1);
+                    bucket.hits = Count::from(usize::from(bucket.hits) + 1);
                     bucket.words.extend(words);
-                    leaf_bucket.push(Some(ryo_table::table::types::Count::from(idx)));
+                    leaf_bucket.push(Some(Count::from(idx)));
                 } else {
                     let idx = buckets.len();
                     buckets.push(FoldBucket {
                         key,
-                        hits: ryo_table::table::types::Count::from(1),
+                        hits: Count::from(1),
                         words,
                         emitted: FoldEmitState::Pending,
                     });
-                    leaf_bucket.push(Some(ryo_table::table::types::Count::from(idx)));
+                    leaf_bucket.push(Some(Count::from(idx)));
                 }
             } else {
                 leaf_bucket.push(None);
@@ -688,10 +695,9 @@ fn fold_membership(expr: Scalar) -> Scalar {
 
 /// Complete one top-level expression (`Condition` or one `Values` item) and advance `binder.stage`.
 fn finish_stage_expr(
-    binder: &mut super::schema::SelectBinder<'_>,
+    binder: &mut SelectBinder<'_>,
     done_expr: Scalar,
-) -> Result<Option<super::schema::BoundSelect>, OperatorFault> {
-    use super::schema::{BoundColumns, BoundSelect, SelectStage};
+) -> Result<Option<BoundSelect>, OperatorFault> {
     let done_expr = fold_membership(done_expr);
     match std::mem::replace(&mut binder.stage, SelectStage::Condition) {
         SelectStage::Condition => {
@@ -725,24 +731,16 @@ fn finish_stage_expr(
 }
 
 #[cfg(test)]
-use super::service_test::PureBinder;
-
-#[cfg(test)]
-impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
-    PureBinder<I, Words>
-{
+impl<I: Instruments, Words: InternServicePort> PureBinder<I, Words> {
     /// Bind a call expression using pure literal compilation (for unit tests).
     fn bind_pure_call<'a>(
         &self,
-        expression: &crate::compare::types::FunctionCall,
+        expression: &FunctionCall,
         shapes: &[&Shape],
         aliases: &(impl Iterator<Item = &'a SourceAlias> + Clone),
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
-        use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
-        use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
-        use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, Function};
         let bound = if expression.function == Function::GlobAny
             && let [left, PlanExpression::List(items)] = &*expression.arguments
         {
@@ -750,19 +748,15 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
             let program = self
                 .functions
                 .glob_compiler()
-                .compile_globs(patterns.iter().map(|pattern| {
-                    crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
-                }));
+                .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref())));
             Ok(Scalar::Test(
                 BoundComparison::from(BoundPredicate::Globs(program)),
                 Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),
                 AnswerScope::Shared,
             ))
         } else if matches!(
-            crate::compare::collections::functions::interface::FunctionKind::from(
-                expression.function
-            ),
-            crate::compare::collections::functions::interface::FunctionKind::Predicate
+            FunctionKind::from(expression.function),
+            FunctionKind::Predicate
         ) && let [left, PlanExpression::Literal(PlanConstant::Text(right))] =
             &*expression.arguments
         {
@@ -798,11 +792,10 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
             Err(OperatorFault::InvalidPattern(detail))
                 if expression.function == Function::Matches =>
             {
-                let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } =
-                    *detail;
+                let InvalidPatternFault { pattern, reason } = *detail;
                 let _first = admission.get_or_insert_with(|| {
                     Box::new(OperatorFault::InvalidPattern(Box::new(
-                        crate::operator_catalog::errors::InvalidPatternFault {
+                        InvalidPatternFault {
                             pattern: pattern.clone(),
                             reason: reason.clone(),
                         },
@@ -820,7 +813,7 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
                 }
                 Ok(Scalar::RejectedPattern(
                     pattern,
-                    std::sync::Arc::new(reason),
+                    Arc::new(reason),
                     arguments,
                 ))
             }
@@ -833,7 +826,7 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
         expr: &PlanExpression,
         shapes: &[&Shape],
         aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
         self.bind_pure_raw(expr, shapes, aliases, symbols, admission)
@@ -845,10 +838,9 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
         expr: &PlanExpression,
         shapes: &[&Shape],
         aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
-        use crate::compare::types::{Membership, PlanNumber};
         Ok(match expr {
             PlanExpression::Column(reference) => {
                 return self.column(reference, shapes, aliases, symbols);
@@ -935,16 +927,13 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
     }
 }
 
-use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
-impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServicePort>
-    ScalarLiteralsServicePort for Owner
-{
+impl<Owner: BindingWordsServicePort> ScalarLiteralsServicePort for Owner {
     fn column<'a>(
         &self,
         column: &ExpressionColumn,
         shapes: &[&Shape],
         aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<Scalar, OperatorFault> {
         let mut matched = None;
         for (source_index, (alias, shape)) in aliases.zip(shapes).enumerate() {
@@ -953,10 +942,7 @@ impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServ
                 || (shapes.len() == 1 && matches!(alias, SourceAlias::Unwritten))
             {
                 matched = Some(*shape);
-                if let Ok(id) = ryo_table::table::schema::ColumnNumber::try_from((
-                    *shape,
-                    column.column.as_ref().into(),
-                )) {
+                if let Ok(id) = ColumnNumber::try_from((*shape, column.column.as_ref().into())) {
                     let index = usize::try_from(u32::from(id))
                         .map_err(|_overflow| OperatorFault::MissingInput)?;
                     let kind = shape
@@ -972,36 +958,32 @@ impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServ
             Ok(self.literal(symbols, column.column.as_ref().as_bytes().into()))
         } else {
             Err(match matched {
-                Some(shape) => OperatorFault::NoColumnNamed(Box::new(
-                    crate::operator_catalog::errors::NoColumnNamedFault {
-                        name: column.column.clone(),
-                        shape: shape.clone(),
-                    },
-                )),
+                Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                    name: column.column.clone(),
+                    shape: shape.clone(),
+                })),
                 None => OperatorFault::MissingInput,
             })
         }
     }
-    fn literal(
-        &self,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Scalar {
+    fn literal(&self, symbols: &mut Dictionary, text: TextBytes<'_>) -> Scalar {
         Scalar::Value(
             CellKind::Symbol,
-            u64::from(u32::from(self.literals().intern(symbols, text))).into(),
+            u64::from(u32::from(InternServicePort::intern(
+                self.literals(),
+                symbols,
+                text,
+            )))
+            .into(),
         )
     }
     fn descend_call<'a>(
         &self,
-        binder: &mut super::schema::SelectBinder<'a>,
-        expression: &'a crate::compare::types::FunctionCall,
+        binder: &mut SelectBinder<'a>,
+        expression: &'a FunctionCall,
         shapes: &[&Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
-        use super::schema::{BindFrame, SelectBindStep};
-        use crate::compare::collections::functions::interface::FunctionKind;
-        use crate::compare::types::{Function, PlanNumber};
+        symbols: &mut Dictionary,
+    ) -> Result<Option<Result<Scalar, SelectBindStep>>, OperatorFault> {
         let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
         if expression.function == Function::GlobAny
             && let [left, PlanExpression::List(items)] = &*expression.arguments
@@ -1086,13 +1068,11 @@ impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServ
     }
     fn descend_expression<'a>(
         &self,
-        binder: &mut super::schema::SelectBinder<'a>,
+        binder: &mut SelectBinder<'a>,
         expr: &'a PlanExpression,
         shapes: &[&Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
-        use super::schema::BindFrame;
-        use crate::compare::types::{Membership, PlanNumber};
+        symbols: &mut Dictionary,
+    ) -> Result<Option<Result<Scalar, SelectBindStep>>, OperatorFault> {
         let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
         match expr {
             PlanExpression::Column(reference) => {
@@ -1156,12 +1136,11 @@ impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServ
     }
     fn step_select_inner(
         &self,
-        binder: &mut super::schema::SelectBinder<'_>,
-        compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
+        binder: &mut SelectBinder<'_>,
+        compiled: Option<Result<BoundComparison, OperatorFault>>,
         shapes: &[&Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<super::schema::SelectBindStep, OperatorFault> {
-        use super::schema::{BoundSelect, SelectBindStep, SelectStage};
+        symbols: &mut Dictionary,
+    ) -> Result<SelectBindStep, OperatorFault> {
         let mut ready = if let Some(res) = compiled {
             resume_compiled(binder, res)?
         } else {
@@ -1200,13 +1179,8 @@ impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServ
     }
 }
 
-use ryo_symbols::intern::interface::InternServicePort as _;
-
 #[cfg(test)]
-impl<I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
-    for PureBinder<I, Words>
-{
+impl<I, Words: InternServicePort> BindingWordsServicePort for PureBinder<I, Words> {
     type Words = Words;
     fn literals(&self) -> &Words {
         &self.dictionaries

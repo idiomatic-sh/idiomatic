@@ -1,9 +1,8 @@
 //! Unit proofs for `prefix_predicates::service` compilation, kind extraction, and byte evaluation.
 #![cfg(test)]
-
-use super::service::{
-    and_expr, compile_scalar, condition_needs, extract_kinds, simplify_for_kinds,
-};
+use super::interface::PrefixPredicatesServicePort as _;
+use super::service;
+use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
@@ -11,6 +10,8 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPhysicalCol, PrefixReg,
 };
 use crate::run::concepts::prefix_match::service::eval_predicate;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{CellKind, CellWord};
@@ -18,7 +19,7 @@ use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_id = fixture_words.intern(&mut dict, b"ident".as_slice().into());
     let text_id = fixture_words.intern(&mut dict, b"alpha".as_slice().into());
@@ -42,14 +43,14 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
         )),
     );
     let mut compiler = PrefixCompiler::default();
-    let expr =
-        compile_scalar(&scalar, &cols, &dict, &mut compiler, Presence::Present).expect("compiled");
-    let KindConstraint::Only(kinds) = extract_kinds(&expr, Presence::Present) else {
+    let expr = service::compile_scalar(&scalar, &cols, &dict, &mut compiler, Presence::Present)
+        .expect("compiled");
+    let KindConstraint::Only(kinds) = service::extract_kinds(&expr, Presence::Present) else {
         panic!("expected finite kind constraint");
     };
     assert_eq!(kinds, vec![LiteralWord(u64::from(kind_word))]);
-    let simplified = simplify_for_kinds(expr, &kinds).expect("simplified");
-    let needs = condition_needs(&simplified);
+    let simplified = service::simplify_for_kinds(expr, &kinds).expect("simplified");
+    let needs = service::condition_needs(&simplified);
     assert_eq!(needs.text, Presence::Present);
     assert_eq!(needs.span, Presence::Absent);
     assert_eq!(compiler.predicates.len(), 1_usize);
@@ -75,8 +76,8 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
         ),
         PredicateOutcome::Holds
     );
-    let trivial = simplify_for_kinds(
-        and_expr(
+    let trivial = service::simplify_for_kinds(
+        service::and_expr(
             CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(u64::from(kind_word)))),
             CompiledExpr::True,
             Presence::Absent,
@@ -88,10 +89,9 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 
 #[test]
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
-    use super::interface::PrefixPredicatesServicePort as _;
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let owner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );

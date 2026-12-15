@@ -1,18 +1,21 @@
 //! The scalar word adapter must preserve the path and the worker's actual dictionary.
 use super::interface::ScalarWordsServicePort;
+use crate::test_worker::Context;
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use std::collections::BTreeMap;
 
 #[test]
 fn scalar_reads_and_writes_use_the_configured_worker() {
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let shared = dictionaries.intern(&mut base, b"shared".as_slice().into());
     let frozen = dictionaries.freeze(base);
-    let mut worker = crate::test_worker::Context {
+    let mut worker = Context {
         dictionary: dictionaries.layer(&frozen),
         dictionaries,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: b"source bytes".to_vec(),
     };
     let local = check(&mut worker, shared);

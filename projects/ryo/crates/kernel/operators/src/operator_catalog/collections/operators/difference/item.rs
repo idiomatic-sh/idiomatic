@@ -1,17 +1,19 @@
 //! Catalog and execution behavior for the difference operator.
+use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::StepShape;
-
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SetArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowHit;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SetArguments) -> StepInputs {
     StepInputs(arguments.written_inputs.0.clone())
 }
 
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     <&Shape>::try_from(StepShape {
@@ -30,20 +32,15 @@ item!(
             .map(Into::into)
     }
 );
-impl<'scan, Session>
-    crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort for Session
+impl<'scan, Session> DifferenceKernelServicePort for Session
 where
     Session: ColumnsServicePort<'scan, 0>,
 {
     /// Keep distinct left rows missing from the right input.
-    fn difference(
-        &mut self,
-        order: &[ryo_table::table::schema::ColumnNumber],
-    ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
+    fn difference(&mut self, order: &[ColumnNumber]) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.copy_matching(order, ryo_table::table::types::RowHit::Miss)
+                self.copy_matching(order, RowHit::Miss)
             })
     }
 }

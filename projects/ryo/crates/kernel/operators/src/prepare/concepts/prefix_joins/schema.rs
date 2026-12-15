@@ -4,6 +4,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::RelationInput;
+use ryo_tree::tree_read::types::Presence;
 
 /// Source and projection metadata shared by pair compilation and structural joins.
 pub(crate) struct PairSelectCtx<'a> {
@@ -19,7 +20,6 @@ pub(crate) struct PairSelectCtx<'a> {
     pub chains: &'a [Option<ChainState>],
 }
 
-use ryo_tree::tree_read::types::Presence;
 /// Bundled resolved inputs for an inner (non-probed) 2-source `Select` join.
 pub(crate) struct InnerJoinInputs<'a> {
     /// Left source chain.

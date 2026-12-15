@@ -1,7 +1,6 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
-
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
@@ -16,16 +15,17 @@ use crate::operator_catalog::types::{
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{self as preparing, PrepareService};
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
-    LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
+    LogicalNode, LogicalProgram, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm,
+    TreeInput,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::{PlanInputs, RenderRows, Run as _};
-use crate::run::service::{
-    RunService, ended, release_frame_nodes, rows, set_coloring, table, with_restricted_frame,
-};
+use crate::run::service as run;
+use crate::run::service::{RunService, rows};
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -33,22 +33,24 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
+use crate::{
+    BoundObservationPlace, CapturePath, CompareService, Demand, FileBuffers, FrontierPlace,
+    FunctionItems, HostedNumber, InputNumber, KernelsService, RelationInput, RenderOutcome,
+    RenderRequest, WithheldInput, test_worker as builder,
+};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes},
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, ShapeColumn,
 };
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ColumnName, Count, Offset, ShapeColumn},
-};
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{EmbeddedMapping, EmbeddedText, Presence},
-};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns, Presence};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Deterministic xorshift64 seed for the prefix differential oracle.
@@ -109,11 +111,11 @@ struct NoopRender;
 impl RenderRows for NoopRender {
     fn render<'a>(
         &mut self,
-        requests: impl Iterator<Item = crate::RenderRequest<'a>>,
-        mut each: impl FnMut(crate::RenderOutcome) -> Result<(), OperatorFault>,
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault> {
         for _ in requests {
-            each(crate::RenderOutcome::NotApplicable)?;
+            each(RenderOutcome::NotApplicable)?;
         }
         Ok(())
     }
@@ -129,11 +131,11 @@ struct SynthResources<Words> {
     symbols: Dictionary,
 }
 
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for SynthResources<Words> {
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+impl<Words: InternServicePort> Resources for SynthResources<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.symbols, text)
     }
-    fn intern_word(&mut self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextId {
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
         self.dictionaries.intern(&mut self.symbols, text)
     }
     fn words(&self) -> &Dictionary {
@@ -147,13 +149,11 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Syn
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         b"sample.src".as_slice().into()
     }
-    fn capture_path(&self, _file: CellWord) -> Result<crate::CapturePath, OperatorFault> {
-        Ok(crate::capture_path(Arc::from(std::path::Path::new(
-            "sample.src",
-        ))))
+    fn capture_path(&self, _file: CellWord) -> Result<CapturePath, OperatorFault> {
+        Ok(crate::capture_path(Arc::from(Path::new("sample.src"))))
     }
-    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
-        ryo_symbols::lookup::types::TextId::from(0_u32)
+    fn absent_word(&self) -> TextId {
+        TextId::from(0_u32)
     }
     fn source(&self) -> OpenFileBytes<'_> {
         self.source.as_slice().into()
@@ -184,7 +184,7 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
     }
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
@@ -196,7 +196,7 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
     fn field_words(&self) -> FieldWords<'_> {
         FieldWords::Fixed(&[])
     }
-    fn native_extent(&self, relation: crate::RelationInput) -> NativeExtent {
+    fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         if u32::from(relation) == 0 {
             self.extent
         } else {
@@ -208,14 +208,14 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
     }
     fn fill(
         &mut self,
-        _relation: crate::RelationInput,
-        _demand: &crate::Demand,
-        _buffers: &mut crate::FileBuffers<Store>,
+        _relation: RelationInput,
+        _demand: &Demand,
+        _buffers: &mut FileBuffers<Store>,
         _symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn facts(&self, relation: crate::RelationInput) -> FactRows<TestTable> {
+    fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         match self
             .filled
             .get(usize::try_from(u32::from(relation)).unwrap())
@@ -224,17 +224,17 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
             None => FactRows::Refused(OperatorFault::MissingInput),
         }
     }
-    fn frontier(&self, _place: crate::FrontierPlace) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn frontier(&self, _place: FrontierPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn hosted(&self, _number: crate::HostedNumber) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn hosted(&self, _number: HostedNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn supplied(&self, _number: crate::InputNumber) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn supplied(&self, _number: InputNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn observation(&self, _place: crate::BoundObservationPlace) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn observation(&self, _place: BoundObservationPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
 }
 
@@ -367,8 +367,8 @@ fn build_synthetic_tree(
             (total_end + 5, total_end + 12)
         } else if inject_no_span && idx == own_count / 3 {
             (
-                u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start),
-                u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end),
+                u32::from(ByteSpan::NO_SPAN.start),
+                u32::from(ByteSpan::NO_SPAN.end),
             )
         } else {
             spans[rng.pick(spans.len())]
@@ -589,7 +589,7 @@ fn assert_prefix_parity(
     let prefix = builder::prefix(Off, run.tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
+        StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,
     );
     let shape = preparing::shape(run.program, run.root);
@@ -598,7 +598,7 @@ fn assert_prefix_parity(
         None => vec![TestTable::from_rows(&elements_shape(), &[])],
     };
 
-    let mut buf_on = crate::FileBuffers::from(Store::<false>::default());
+    let mut buf_on = FileBuffers::from(Store::<false>::default());
     let mut res_on = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -634,9 +634,9 @@ fn assert_prefix_parity(
     );
     let out_on = runner
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
-        .map(|()| extract_decoded_rows(table(&buf_on, run.root), shape, &res_on.symbols));
+        .map(|()| extract_decoded_rows(run::table(&buf_on, run.root), shape, &res_on.symbols));
 
-    let mut buf_off = crate::FileBuffers::from(Store::<false>::default());
+    let mut buf_off = FileBuffers::from(Store::<false>::default());
     let mut res_off = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -658,7 +658,7 @@ fn assert_prefix_parity(
             &mut in_off,
             &mut res_off,
         )
-        .map(|()| extract_decoded_rows(table(&buf_off, run.root), shape, &res_off.symbols));
+        .map(|()| extract_decoded_rows(run::table(&buf_off, run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,
@@ -757,7 +757,7 @@ struct TailPlan<'a> {
 
 /// Attach optional `SourceMatches`, deduplicating `Project`, or `Antijoin` tail to `select_id`.
 fn attach_differential_tail<'a>(
-    logical: &mut crate::prepare::types::LogicalProgram<'a>,
+    logical: &mut LogicalProgram<'a>,
     case_idx: usize,
     select_id: PlanNodeId,
     tail: &TailPlan<'a>,
@@ -856,13 +856,9 @@ fn prepare_differential_case(
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
     prep: &PrepareService<
-        crate::KernelsService<
-            crate::CompareService<Off>,
-            Off,
-            impl ryo_symbols::intern::interface::InternServicePort,
-        >,
+        KernelsService<CompareService<Off>, Off, impl InternServicePort>,
         Off,
-        impl ryo_symbols::intern::interface::InternServicePort,
+        impl InternServicePort,
     >,
     coverage: &mut OracleCoverage,
 ) -> (
@@ -972,13 +968,9 @@ fn run_differential_case(
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
     prep: &PrepareService<
-        crate::KernelsService<
-            crate::CompareService<Off>,
-            Off,
-            impl ryo_symbols::intern::interface::InternServicePort,
-        >,
+        KernelsService<CompareService<Off>, Off, impl InternServicePort>,
         Off,
-        impl ryo_symbols::intern::interface::InternServicePort,
+        impl InternServicePort,
     >,
     coverage: &mut OracleCoverage,
 ) {
@@ -1369,12 +1361,12 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let prefix = builder::prefix(Off, &tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
+        StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,
     );
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
 
-    set_coloring(
+    run::set_coloring(
         &mut buffers,
         FrameColoring::Colored(Arc::new(SlotColoring {
             fingerprint: ColoringFingerprint(99_u64),
@@ -1420,7 +1412,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         extent: NativeExtent::Own,
         filled: Vec::new(),
     };
-    with_restricted_frame(&mut buffers, |buf| {
+    run::with_restricted_frame(&mut buffers, |buf| {
         assert_eq!(
             buf.scratch.prefix_ref().expect("prefix").suspended_depth.0,
             1
@@ -1439,21 +1431,21 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     runner
         .run(&program, first_node, &mut buffers, &mut inputs, &mut res)
         .expect("run first_node");
-    let NodeTable::Materialized(tbl_first) = table(&buffers, first_node) else {
+    let NodeTable::Materialized(tbl_first) = run::table(&buffers, first_node) else {
         panic!("expected 5000 hits for first_node");
     };
     assert_eq!(tbl_first.rows_as_words().len(), 5_000_usize);
-    release_frame_nodes(&mut buffers, &[first_node]);
+    run::release_frame_nodes(&mut buffers, &[first_node]);
 
     runner
         .run(&program, second_node, &mut buffers, &mut inputs, &mut res)
         .expect("run second_node");
-    let NodeTable::Materialized(tbl_second) = table(&buffers, second_node) else {
+    let NodeTable::Materialized(tbl_second) = run::table(&buffers, second_node) else {
         panic!("expected 1 hit for second_node");
     };
     assert_eq!(tbl_second.rows_as_words().len(), 1_usize);
 
-    ended(&mut buffers);
+    run::ended(&mut buffers);
     let after = buffers.scratch.prefix_ref().expect("prefix");
     assert!(after.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
 }
@@ -1752,5 +1744,3 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
         assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
     }
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort;

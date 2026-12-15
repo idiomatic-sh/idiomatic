@@ -1,10 +1,9 @@
 //! Compose an independently observed caller and a priced scalar in one projection.
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, PullPoint};
 use ryo_replay::{ComponentKit, RecordingKit, ReplayError};
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    thread::{self, ThreadId},
-};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::thread::ThreadId;
 
 pub(crate) mod function_file;
 
@@ -54,9 +53,7 @@ impl ProjectionKit {
     }
     /// Borrow the current call state without holding the lock over a production body.
     fn state(&self) -> MutexGuard<'_, Projection> {
-        self.caller
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.caller.lock().unwrap_or_else(PoisonError::into_inner)
     }
     /// Verify both calls completed with the writer inside its caller on the same thread.
     pub(crate) fn verify_caller(&self) -> Result<(), ReplayError> {

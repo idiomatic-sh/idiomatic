@@ -1,20 +1,26 @@
 //! Read a projected relation directly from the current file's native syntax data.
+use super::interface::NativeTablesServicePort;
 use super::schema::Projection;
+use crate::compare::types::{LiteralWord, Scalar};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
-
-use ryo_table::{
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, Count, Offset, Position},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::TokenText;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ByteSpan, CellWord, Count, Offset, Position};
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, TokenText};
 
 /// A place in the original input, measured in physical lines and bytes.
 struct SourcePlace {
@@ -27,7 +33,7 @@ struct SourcePlace {
 /// CR, LF and CRLF each introduce one physical line.
 fn location(
     starts: &mut Vec<Count>,
-    source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+    source: OpenFileBytes<'_>,
     offset: Offset,
 ) -> Result<SourcePlace, OperatorFault> {
     let bytes = <&[u8]>::from(source);
@@ -58,10 +64,7 @@ fn location(
 }
 
 /// Intern one source spelling and return its table word.
-fn symbol(
-    resources: &mut impl Resources,
-    bytes: ryo_symbols::lookup::types::TextBytes<'_>,
-) -> CellWord {
+fn symbol(resources: &mut impl Resources, bytes: TextBytes<'_>) -> CellWord {
     u64::from(u32::from(resources.intern_word(bytes))).into()
 }
 
@@ -87,9 +90,9 @@ pub(crate) struct BucketScan<'a> {
     /// Open file word written into file columns.
     pub file: CellWord,
     /// Source ordinal within the select predicate.
-    pub source_ordinal: crate::steps::types::SourceOrdinal,
+    pub source_ordinal: SourceOrdinal,
     /// Bound select condition to inspect for kind/field literal constraints.
-    pub condition: &'a crate::compare::types::Scalar,
+    pub condition: &'a Scalar,
     /// Optional upper bound on total bucket rows when an upstream `Base` is already materialized.
     pub max_bucket_rows: Option<Count>,
 }
@@ -100,7 +103,7 @@ fn bucket_slices<'a, S, P>(
     resources: &mut impl Resources,
     form: TreeForm,
     extent: NativeExtent,
-    required: &[crate::compare::types::LiteralWord],
+    required: &[LiteralWord],
 ) -> Result<Option<Vec<&'a [Position]>>, OperatorFault>
 where
     S: Tables,
@@ -108,12 +111,10 @@ where
 {
     let tree = inputs.tree();
     let limit = match extent {
-        NativeExtent::Own => ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        NativeExtent::Own => FileSummary::from(tree).own_end,
         NativeExtent::Whole => Position::from(
-            u32::try_from(usize::from(
-                ryo_tree::tree_read::types::FileSummary::from(tree).elements,
-            ))
-            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+            u32::try_from(usize::from(FileSummary::from(tree).elements))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
         ),
         NativeExtent::Filled => return Ok(None),
     };
@@ -129,15 +130,11 @@ where
                 return Err(OperatorFault::Unbound);
             }
             for (code, word) in kind_words.iter().enumerate() {
-                let target = crate::compare::types::LiteralWord(u64::from(*word));
+                let target = LiteralWord(u64::from(*word));
                 if required.binary_search(&target).is_ok()
                     && let Ok(code) = u16::try_from(code)
                 {
-                    let slice = cut_positions(
-                        &tree[ryo_tree::tree_read::types::KindBits::from(code)],
-                        extent,
-                        limit,
-                    );
+                    let slice = cut_positions(&tree[KindBits::from(code)], extent, limit);
                     if !slice.is_empty() {
                         slices.push(slice);
                     }
@@ -145,10 +142,8 @@ where
             }
         }
         TreeForm::Edges => {
-            if let ryo_symbols::lookup::types::TextLookup::Found(empty_id) =
-                resources.find_word([].as_slice().into())
-            {
-                let empty_word = crate::compare::types::LiteralWord(u64::from(u32::from(empty_id)));
+            if let TextLookup::Found(empty_id) = resources.find_word([].as_slice().into()) {
+                let empty_word = LiteralWord(u64::from(u32::from(empty_id)));
                 if required.binary_search(&empty_word).is_ok() {
                     return Ok(None);
                 }
@@ -157,15 +152,11 @@ where
                 FieldWords::Fixed(words) | FieldWords::File(words) => words,
             };
             for (code, word) in field_words.iter().enumerate() {
-                let target = crate::compare::types::LiteralWord(u64::from(*word));
+                let target = LiteralWord(u64::from(*word));
                 if required.binary_search(&target).is_ok()
                     && let Ok(code) = u16::try_from(code)
                 {
-                    let slice = cut_positions(
-                        &tree[ryo_tree::tree_read::types::FieldCode::from(code)],
-                        extent,
-                        limit,
-                    );
+                    let slice = cut_positions(&tree[FieldCode::from(code)], extent, limit);
                     if !slice.is_empty() {
                         slices.push(slice);
                     }
@@ -229,9 +220,6 @@ pub(crate) fn materialize_bucket<S>(
 where
     S: Tables,
 {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        Fallibility, flatten_conjuncts, has_fallible, required_column_words,
-    };
     let BucketScan {
         projection,
         extent,
@@ -240,7 +228,7 @@ where
         condition,
         max_bucket_rows,
     } = scan;
-    if has_fallible(condition) == Fallibility::Fallible {
+    if select_execution::has_fallible(condition) == Fallibility::Fallible {
         return Ok(BucketMaterialize::Declined);
     }
     let target_physical: ColumnNumber = match projection.form {
@@ -266,8 +254,10 @@ where
         return Ok(BucketMaterialize::Declined);
     };
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
-    let Some(required) = required_column_words(&conjuncts, source_ordinal, logical_column) else {
+    select_execution::flatten_conjuncts(condition, &mut conjuncts);
+    let Some(required) =
+        select_execution::required_column_words(&conjuncts, source_ordinal, logical_column)
+    else {
         return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {
@@ -316,9 +306,7 @@ where
     }))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::NativeTablesServicePort for Owner
-{
+impl<Owner: ObservationServicePort> NativeTablesServicePort for Owner {
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,
@@ -331,19 +319,16 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::materialize)).into(),
             || {
                 let tree = inputs.tree();
                 let limit = match extent {
-                    NativeExtent::Own => usize::try_from(u32::from(
-                        ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
-                    ))
-                    .map_err(|_cause| OperatorFault::ShapeMismatch)?,
-                    NativeExtent::Whole => {
-                        usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
+                    NativeExtent::Own => {
+                        usize::try_from(u32::from(FileSummary::from(tree).own_end))
+                            .map_err(|_cause| OperatorFault::ShapeMismatch)?
                     }
+                    NativeExtent::Whole => usize::from(FileSummary::from(tree).elements),
                     NativeExtent::Filled => return Err(OperatorFault::WrongOperation),
                 };
                 project(
@@ -389,25 +374,18 @@ where
         shape,
         positions.len().into(),
     )?;
-    let mut fields = std::iter::repeat_with(|| {
-        ryo_table::table_fill::interface::TableFillServicePort::take(&mut out)
-    })
-    .take(width)
-    .collect::<Vec<_>>();
+    let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
+        .take(width)
+        .collect::<Vec<_>>();
     let written = positions.into_iter().try_for_each(|number| {
         let at = number?;
-        if form == TreeForm::Edges
-            && (u32::from(at) == 0
-                || ryo_tree::tree_read::types::Element::from((tree, at)).parent == at)
+        if form == TreeForm::Edges && (u32::from(at) == 0 || Element::from((tree, at)).parent == at)
         {
             return Ok(());
         }
         // Implied nodes and decoded properties belong to the tree but have no location.
         // Exclude them even when the projection never reads a coordinate.
-        if form == TreeForm::Places
-            && ryo_tree::tree_read::types::Element::from((tree, at)).span
-                == ryo_table::table::types::ByteSpan::NO_SPAN
-        {
+        if form == TreeForm::Places && Element::from((tree, at)).span == ByteSpan::NO_SPAN {
             return Ok(());
         }
         if fields.is_empty() {
@@ -429,7 +407,7 @@ where
         if written.is_err() {
             field.clear();
         }
-        ryo_table::table_fill::interface::TableFillServicePort::column(&mut out, field);
+        TableFillServicePort::column(&mut out, field);
     }
     let table = out.finish();
     if let Err(fault) = written {
@@ -455,24 +433,23 @@ where
     S: Tables,
 {
     let tree = inputs.tree();
-    let span = || ryo_tree::tree_read::types::Element::from((tree, at)).span;
+    let span = || Element::from((tree, at)).span;
     let physical = u32::from(physical);
     Ok(match (form, physical) {
         (TreeForm::Elements | TreeForm::Places, 0) | (TreeForm::Edges, 1) => {
             u64::from(u32::from(at)).into()
         }
         (TreeForm::Elements, 1) => {
-            let Some(&word) = inputs.kind_words().get(usize::from(u16::from(
-                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-            ))) else {
+            let Some(&word) = inputs
+                .kind_words()
+                .get(usize::from(u16::from(Element::from((tree, at)).kind)))
+            else {
                 return Err(OperatorFault::Unbound);
             };
             word
         }
         (TreeForm::Elements, 2) => {
-            let kind = usize::from(u16::from(
-                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-            ));
+            let kind = usize::from(u16::from(Element::from((tree, at)).kind));
             if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
                 match inputs.tree_reader().decoded_of(tree, at) {
                     TokenText::Decoded(text) => {
@@ -503,22 +480,14 @@ where
             ((u64::from(u32::from(range.start)) << u32::BITS) | u64::from(u32::from(range.end)))
                 .into()
         }
-        (TreeForm::Edges, 0) => u64::from(u32::from(
-            ryo_tree::tree_read::types::Element::from((tree, at)).parent,
-        ))
-        .into(),
-        (TreeForm::Edges, 2) => u64::from(u32::from(
-            ryo_tree::tree_read::types::Element::from((tree, at)).ordinal,
-        ))
-        .into(),
+        (TreeForm::Edges, 0) => u64::from(u32::from(Element::from((tree, at)).parent)).into(),
+        (TreeForm::Edges, 2) => u64::from(u32::from(Element::from((tree, at)).ordinal)).into(),
         (TreeForm::Edges, 3) => {
             let fields = match inputs.field_words() {
                 FieldWords::Fixed(words) | FieldWords::File(words) => words,
             };
             fields
-                .get(usize::from(u16::from(
-                    ryo_tree::tree_read::types::Element::from((tree, at)).field,
-                )))
+                .get(usize::from(u16::from(Element::from((tree, at)).field)))
                 .copied()
                 .unwrap_or_else(|| symbol(resources, [].as_slice().into()))
         }
@@ -550,5 +519,3 @@ where
         _ => return Err(OperatorFault::ShapeMismatch),
     })
 }
-
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

@@ -1,13 +1,16 @@
 //! Time graph selection and verify the resulting codec and matcher against captured rows.
-use super::{
-    operator_catalog::PrefixInput,
-    prefix::{activate_prefix, compile_prefix, prefix_fixture},
-};
-use ryo_operators::{self as ops, SnapshotServicePort as _, worker::interface::WorkerServicePort};
+use super::operator_catalog::PrefixInput;
+use super::prefix;
+use crate::fixtures::Oracle;
+use crate::tables::TestTable;
+use ryo_operators as ops;
+use ryo_operators::worker::interface::WorkerServicePort;
+use ryo_operators::{NodeTable, OperatorFault, PreparedRestoreFault, SnapshotServicePort as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Both selections must cooperate on the same real program. Each replay records one construction.
@@ -23,7 +26,7 @@ where
 
 impl<
     Tree: TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
     Worker: WorkerServicePort + 'static,
     Bind: Fn(ComponentKit, &Tree) -> Worker,
     const PREFIX: bool,
@@ -40,17 +43,14 @@ impl<
         Words,
         Option<(Tree, Worker, Worker)>,
     );
-    type Expected = crate::fixtures::Oracle;
-    type Output<'a> = Result<
-        Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>,
-        ops::PreparedRestoreFault,
-    >;
+    type Expected = Oracle;
+    type Output<'a> = Result<Result<NodeTable<TestTable>, OperatorFault>, PreparedRestoreFault>;
 
     fn prepare(
         capture: &Capture,
         (kit, words, (mut tree, bind)): (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (input, expected) = prefix_fixture(
+        let (input, expected) = prefix::prefix_fixture(
             capture,
             <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
         )?;
@@ -70,17 +70,18 @@ impl<
 
     fn run((input, kit, words, slot): &mut Self::Prepared) -> Self::Output<'_> {
         let Some((tree, scanner, codec)) = slot.take() else {
-            return Ok(Err(ops::OperatorFault::NotRun));
+            return Ok(Err(OperatorFault::NotRun));
         };
         let prefix = scanner.prefix();
         let snapshots = codec.snapshots();
-        let mut work = match compile_prefix((tree, prefix), words.clone(), input, kit.clone()) {
-            Ok(work) => work,
-            Err(fault) => return Ok(Err(fault)),
-        };
+        let mut work =
+            match prefix::compile_prefix((tree, prefix), words.clone(), input, kit.clone()) {
+                Ok(work) => work,
+                Err(fault) => return Ok(Err(fault)),
+            };
         let saved = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(saved)?;
-        activate_prefix(&mut work);
+        prefix::activate_prefix(&mut work);
         Ok(crate::builder::execute(&mut work))
     }
 

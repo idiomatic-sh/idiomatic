@@ -1,21 +1,31 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
-use crate::NodeRows;
-use crate::run::service::{counts, ended, rows};
-use crate::test_streams::{capture, equals, file, node, output, relation, text};
+use crate::run::service as run;
+use crate::run::service::rows;
+use crate::test_streams::{node, relation};
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::Inputs;
+use crate::{
+    AntijoinArguments, FileBuffers, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput,
+    Run as _, UnionArguments, test_streams, test_worker,
+};
 use instrumentation::Off;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::sync::Arc;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/held/test.rs";
 #[test]
 fn succeeds() {
     let names = ["abc", "ab", "xab", "abab"];
-    let mut work = file(
+    let mut work = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (capture(), vec![relation()]),
-            (equals("a", "a"), vec![node(0)]),
-            (equals("a", "ab"), vec![node(0)]),
+            (test_streams::capture(), vec![relation()]),
+            (test_streams::equals("a", "a"), vec![node(0)]),
+            (test_streams::equals("a", "ab"), vec![node(0)]),
         ],
         &["abc", "ab", "xab", "abab", "a"],
         names.map(|name| (name, 0)),
@@ -24,11 +34,17 @@ fn succeeds() {
     .unwrap();
     let spellings = |worker: &mut _, rows: Vec<Vec<u64>>| {
         rows.into_iter()
-            .map(|row| (row[0], text(worker, row[7]), text(worker, row[8])))
+            .map(|row| {
+                (
+                    row[0],
+                    test_streams::text(worker, row[7]),
+                    test_streams::text(worker, row[8]),
+                )
+            })
             .collect::<Vec<_>>()
     };
-    let first = output(&mut work, 1).unwrap();
-    let second = output(&mut work, 2).unwrap();
+    let first = test_streams::output(&mut work, 1).unwrap();
+    let second = test_streams::output(&mut work, 2).unwrap();
     assert_eq!(
         spellings(&mut work, first),
         [
@@ -47,21 +63,21 @@ fn succeeds() {
         .as_slice(),
         &spellings(&mut work, second).as_slice(),
     );
-    let mut emitted = file(
+    let mut emitted = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (capture(), vec![relation()]),
-            (equals("a", "a"), vec![node(0)]),
+            (test_streams::capture(), vec![relation()]),
+            (test_streams::equals("a", "a"), vec![node(0)]),
         ],
         &["abc", "ab", "xab", "abab", "a"],
         names.map(|name| (name, 0)),
         Off,
     )
     .unwrap();
-    assert_eq!(output(&mut emitted, 1).unwrap().len(), 3);
-    let before = u64::from(counts(&emitted.worker).step_runs);
-    let all = output(&mut emitted, 0).unwrap();
+    assert_eq!(test_streams::output(&mut emitted, 1).unwrap().len(), 3);
+    let before = u64::from(run::counts(&emitted.worker).step_runs);
+    let all = test_streams::output(&mut emitted, 0).unwrap();
     assert_eq!(
         all.iter().map(|row| row[0]).collect::<Vec<_>>(),
         [0, 0, 1, 2, 2, 3, 3, 3]
@@ -70,32 +86,29 @@ fn succeeds() {
         SOURCE,
         "an_emitted_middle_node_is_held",
         &before,
-        &u64::from(counts(&emitted.worker).step_runs),
+        &u64::from(run::counts(&emitted.worker).step_runs),
     );
-    ended(&mut work.worker);
+    run::ended(&mut work.worker);
     assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
 }
 
 /// A restricted Select, Union or Antijoin produces a private right table. The
 /// consumer releases that table and all gathered inputs after borrowing them.
 #[test]
-fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), crate::OperatorFault>
-{
-    use crate::test_tables::{PORTS, PortCall, Store, TestTable};
-    use crate::{OperatorCall, PlanInput, Run as _, test_worker};
+fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), OperatorFault> {
     let names = || vec!["key".to_owned().into(), "payload".to_owned().into()];
-    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: names(),
         right_on: names(),
     });
-    let union = OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     });
-    let select = crate::test_streams::all_selected();
+    let select = test_streams::all_selected();
     let first = [PlanInput::Relation(1.into())];
     let pair = [first[0], PlanInput::Relation(2.into())];
     for (right, sources, malformed) in [
@@ -114,10 +127,10 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
             .input
             .tables
             .iter()
-            .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
+            .map(|table| Arc::as_ptr(table.as_ref()).addr())
             .collect::<Vec<_>>();
-        let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-        let mut worker = crate::FileBuffers::from(Store::<true>::default());
+        let mut inputs = Inputs::<_, true>::from(work.input);
+        let mut worker = FileBuffers::from(Store::<true>::default());
         for warm in [false, true] {
             let _prior = PORTS.replace(Some(vec![]));
             let result = work.driver.run(
@@ -129,17 +142,16 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
             );
             let calls = PORTS.take().expect("started store trace");
             let public = if malformed {
-                assert_eq!(result, Err(crate::OperatorFault::ShapeMismatch));
+                assert_eq!(result, Err(OperatorFault::ShapeMismatch));
                 None
             } else {
                 result?;
-                let crate::NodeTable::Materialized(out) =
-                    crate::run::service::table(&worker, work.node)
+                let NodeTable::Materialized(out) = crate::run::service::table(&worker, work.node)
                 else {
                     panic!("missing anti result");
                 };
                 assert_eq!(out.rows_as_words(), [[4, 21]]);
-                Some(std::sync::Arc::as_ptr(out.as_ref()).addr())
+                Some(Arc::as_ptr(out.as_ref()).addr())
             };
             assert_private_tables_recycled(&calls, &lent, public, &worker.store);
             if warm {
@@ -148,7 +160,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
                     "reprepared identical physical inputs: {calls:?}"
                 );
             }
-            ended(&mut worker);
+            run::ended(&mut worker);
         }
     }
     Ok(())
@@ -156,12 +168,11 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
 
 /// Every private reader must be finished before the store accepts its backing allocation.
 fn assert_private_tables_recycled(
-    calls: &[crate::test_tables::PortCall],
+    calls: &[PortCall],
     lent: &[usize],
     public: Option<usize>,
-    store: &crate::test_tables::Store<true>,
+    store: &Store<true>,
 ) {
-    use crate::test_tables::PortCall;
     assert!(
         calls
             .iter()
@@ -194,15 +205,13 @@ fn assert_private_tables_recycled(
 /// input names payload before key, so a surviving row must be gathered in reverse.
 #[test]
 fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
--> Result<(), crate::OperatorFault> {
-    use crate::test_tables::{PORTS, Store, TestTable};
-    use crate::{OperatorCall, PlanInput, Run as _, test_worker};
+-> Result<(), OperatorFault> {
     let shape = |fields: [&str; 2]| {
-        ryo_table::table::schema::Shape::from(
+        Shape::from(
             fields
-                .map(|name| ryo_table::table::types::ShapeColumn {
+                .map(|name| ShapeColumn {
                     name: name.to_owned().into(),
-                    kind: ryo_table::table::types::CellKind::Number,
+                    kind: CellKind::Number,
                 })
                 .to_vec(),
         )
@@ -210,13 +219,13 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     let normal = shape(["key", "payload"]);
     let reversed = shape(["payload", "key"]);
     let names = || vec!["key".to_owned().into(), "payload".to_owned().into()];
-    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: names(),
         right_on: names(),
     });
-    let union = OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
@@ -229,7 +238,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     ];
     let lent = tables
         .iter()
-        .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
+        .map(|table| Arc::as_ptr(table.as_ref()).addr())
         .collect::<Vec<_>>();
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
@@ -252,8 +261,8 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         tables,
         Off,
     )?;
-    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-    let mut worker = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut worker = FileBuffers::from(Store::<true>::default());
     let _prior = PORTS.replace(Some(vec![]));
     let run = work.driver.run(
         &work.plan,
@@ -264,20 +273,20 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     );
     let calls = PORTS.take().expect("nested physical trace");
     run?;
-    let crate::NodeTable::Materialized(out) = crate::run::service::table(&worker, work.node) else {
+    let NodeTable::Materialized(out) = crate::run::service::table(&worker, work.node) else {
         panic!("missing nested result")
     };
     assert_eq!(out.rows_as_words(), [[4, 21], [4, 22]]);
     for inner in [0.into(), 1.into()] {
         assert!(matches!(
             crate::run::service::table(&worker, inner),
-            crate::NodeTable::Absent
+            NodeTable::Absent
         ));
     }
     assert_private_tables_recycled(
         &calls,
         &lent,
-        Some(std::sync::Arc::as_ptr(out.as_ref()).addr()),
+        Some(Arc::as_ptr(out.as_ref()).addr()),
         &worker.store,
     );
     Ok(())

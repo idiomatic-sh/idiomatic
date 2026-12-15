@@ -1,10 +1,11 @@
 //! Scalar spellings and compiled text-glob syntax.
-/// Native spelling of a raised flag when compared as text.
-pub(super) const TRUE: super::types::ScalarText<'static> = super::types::ScalarText("true");
-/// Native spelling of a lowered flag when compared as text.
-pub(super) const FALSE: super::types::ScalarText<'static> = super::types::ScalarText("false");
-
+use super::types::ScalarText;
 use crate::compare::concepts::glob_pattern::types::{GlobPiece, RegexFragment};
+/// Native spelling of a raised flag when compared as text.
+pub(super) const TRUE: ScalarText<'static> = ScalarText("true");
+/// Native spelling of a lowered flag when compared as text.
+pub(super) const FALSE: ScalarText<'static> = ScalarText("false");
+
 /// A whole path segment wildcard that must retain interpreter semantics.
 pub(crate) const OPTIONAL_DIRECTORY: GlobPiece<'static> = GlobPiece("**/");
 /// Whole-value matching with wildcards spanning line breaks.

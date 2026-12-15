@@ -1,30 +1,29 @@
 //! Catalog and execution behavior for the ordered-match operator.
+use super::types::{Input, Pairing};
+use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedMatchArguments;
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
-use crate::operator_catalog::concepts::columns::service::sided;
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    sided(shapes, &arguments.output)
+    columns::sided(shapes, &arguments.output)
 }
 
-use super::types::{Input, Pairing};
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
-use ryo_symbols::intern::types::Dictionary;
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
-impl<'scan, Session>
-    crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort
-    for Session
+impl<'scan, Session> OrderedMatchKernelServicePort for Session
 where
     Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
     Session::Matcher: OrderedMatchGroupsServicePort,
@@ -38,7 +37,6 @@ where
         right_shape: &Shape,
         dictionary: &Dictionary,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 let matcher = self.matcher();

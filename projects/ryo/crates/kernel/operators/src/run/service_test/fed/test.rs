@@ -1,11 +1,11 @@
 //! Preserve each ordered input's contribution and the complete historical program population.
 #![cfg(test)]
-use crate::OperatorCall as Call;
-use crate::run::service::{ended, rows};
-use crate::test_feeds::{names, one, prepared, text_program};
-use crate::test_streams::{capture, node, output};
-use crate::{NodeRows, PlanInput};
+use crate::run::service as run;
+use crate::run::service::rows;
+use crate::test_streams::node;
+use crate::{NodeRows, OperatorCall as Call, PlanInput, UnionArguments, test_feeds, test_streams};
 use instrumentation::recording::Recorder;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/fed/test.rs";
 
@@ -29,14 +29,14 @@ fn kernel_totals(recorder: &Recorder) -> (u64, u64) {
 }
 #[test]
 fn succeeds() {
-    let mut steps = text_program();
-    let Call::Capture(mut captured) = capture() else {
+    let mut steps = test_feeds::text_program();
+    let Call::Capture(mut captured) = test_streams::capture() else {
         panic!("expected the registered operator shape")
     };
     captured.pattern = "{x}".to_owned().into();
-    captured.captures = names(&["x"]);
+    captured.captures = test_feeds::names(&["x"]);
     steps.extend([
-        one(super::super::all_selected()),
+        test_feeds::one(super::super::all_selected()),
         (
             super::super::all_selected(),
             vec![PlanInput::Relation(1.into())],
@@ -51,7 +51,7 @@ fn succeeds() {
         ),
         (Call::Capture(captured), vec![node(0)]),
         (
-            Call::Union(crate::UnionArguments {
+            Call::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
                 extra: Vec::new(),
@@ -60,7 +60,7 @@ fn succeeds() {
         ),
     ]);
     let recorder = Recorder::default();
-    let mut w = prepared(&steps, &["alpha", "beta", "alpha"], recorder.clone());
+    let mut w = test_feeds::prepared(&steps, &["alpha", "beta", "alpha"], recorder.clone());
     let mut fed = Vec::new();
     // A no-match filter on the sole reader can stop before opening its kernel (10).
     // Project is distinct in the signed worker, so nodes 4, 5, 6 and 8 receive fewer duplicate rows.
@@ -68,7 +68,7 @@ fn succeeds() {
     // Axis (16) visits both declared input tables, then refuses their missing structural columns.
     for i in 0..steps.len() {
         let before = kernel_totals(&recorder);
-        let got = output(&mut w, u32::try_from(i).unwrap());
+        let got = test_streams::output(&mut w, u32::try_from(i).unwrap());
         let after = kernel_totals(&recorder);
         fed.push(after.0 - before.0);
         match i {
@@ -82,7 +82,7 @@ fn succeeds() {
             }
         }
     }
-    ended(&mut w.worker);
+    run::ended(&mut w.worker);
     assert!(matches!(rows(&w.worker, 35.into()), NodeRows::Absent));
     crate::cases::check(
         SOURCE,
@@ -100,7 +100,7 @@ fn succeeds() {
 /// Supply the same fixture's real edges to verify the accepted graph operations as well.
 #[test]
 fn named_tree_edges_execute() {
-    let mut graph = text_program();
+    let mut graph = test_feeds::text_program();
     graph[16].1[1] = PlanInput::Relation(2.into());
     let Call::Cycles(cycles) = &mut graph[18].0 else {
         panic!("expected the archived cycle call");
@@ -108,9 +108,9 @@ fn named_tree_edges_execute() {
     cycles.source = "parent".to_owned().into();
     cycles.destination = "child".to_owned().into();
     graph[18].1 = vec![PlanInput::Relation(2.into())];
-    let mut worker = prepared(&graph, &["alpha", "beta", "alpha"], Recorder::default());
-    let parents = output(&mut worker, 16).unwrap();
+    let mut worker = test_feeds::prepared(&graph, &["alpha", "beta", "alpha"], Recorder::default());
+    let parents = test_streams::output(&mut worker, 16).unwrap();
     assert_eq!(parents.len(), 1);
     assert_eq!((parents[0][0], parents[0].last().copied()), (2, Some(0)));
-    assert_eq!(output(&mut worker, 18), Ok(Vec::new()));
+    assert_eq!(test_streams::output(&mut worker, 18), Ok(Vec::new()));
 }

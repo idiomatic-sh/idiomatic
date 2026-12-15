@@ -1,19 +1,26 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
 use super::schema::{DistinctRows, Occurrence};
+use crate::compare::service::CompareService;
+use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::run::concepts::resources::service::{clear, first, row_hash};
+use crate::run::concepts::resources::service as resources;
+use crate::run::concepts::resources::service::first;
+use crate::test_tables::TestTable;
 use crate::{
-    OperatorFault, PlanInput, test_dispatch, test_streams, test_tables::TestTable, test_worker,
+    Comparator, FunctionItems, NodeTable, OperatorFault, PlanInput, test_dispatch, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{
-    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
-};
-use ryo_table::{
-    table_columns::interface::TableColumnsServicePort as _,
-    table_read::interface::TableReadServicePort as _,
-};
+use rustc_hash::FxHasher;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use std::collections::BTreeSet;
 use std::hash::Hasher as _;
 
 const EQUALITY: &str = "crates/ryo/crates/derived/src/domain/equality/service_test.rs";
@@ -34,16 +41,13 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| row_hash(&cols, at.into()).0);
+    let hashes = [0, 1, 2].map(|at| resources::row_hash(&cols, at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
         "equal_keys_share_one_hash",
         &2,
-        &hashes
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
+        &hashes.into_iter().collect::<BTreeSet<_>>().len(),
     );
     let grown = TestTable::from_rows(&shape, &[&[1], &[2], &[3], &[4]]);
     let grown_reader = grown.reader();
@@ -54,7 +58,7 @@ fn posting_rows() {
     }
     let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
-    clear(&mut scratch);
+    resources::clear(&mut scratch);
     assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
     crate::cases::check(
         EQUALITY,
@@ -92,7 +96,6 @@ fn absent_column_is_refused() {
 
 #[test]
 fn word_keys() -> Result<(), OperatorFault> {
-    use ryo_table::column_read::interface::ColumnReadServicePort as _;
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
@@ -104,7 +107,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         vec![table],
         Off,
     )?;
-    let crate::NodeTable::Materialized(output) = test_worker::execute(&mut worker)? else {
+    let NodeTable::Materialized(output) = test_worker::execute(&mut worker)? else {
         panic!("expected extended table")
     };
     let extended = output.reader();
@@ -115,21 +118,14 @@ fn word_keys() -> Result<(), OperatorFault> {
         &u64::MAX,
         &u64::from(signed),
     );
-    let one = || {
-        crate::compare::types::Scalar::Value(ryo_table::table::types::CellKind::Number, 1.into())
-    };
-    let equal = crate::compare::types::Scalar::Compare(
-        crate::Comparator::Equal,
-        Box::new(one()),
-        Box::new(one()),
-    );
-    let raised = crate::compare::service::CompareService::new(crate::FunctionItems::all(), Off)
-        .projected_pure(
-            &equal,
-            &[vec![extended.column(0.into())]],
-            &[0.into()],
-            &mut worker.context,
-        )?;
+    let one = || Scalar::Value(CellKind::Number, 1.into());
+    let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
+    let raised = CompareService::new(FunctionItems::all(), Off).projected_pure(
+        &equal,
+        &[vec![extended.column(0.into())]],
+        &[0.into()],
+        &mut worker.context,
+    )?;
     crate::cases::check(
         KEYS,
         "a_raised_flag_is_the_word_one",
@@ -140,26 +136,25 @@ fn word_keys() -> Result<(), OperatorFault> {
     let view = row.reader();
     let number = view.column(0.into());
     let flag = view.column(1.into());
-    let mut standard = rustc_hash::FxHasher::default();
+    let mut standard = FxHasher::default();
     standard.write_u64(1);
     crate::cases::check(
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &row_hash(&[flag], 0.into()).0,
+        &resources::row_hash(&[flag], 0.into()).0,
     );
     let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &row_hash(&all, 0.into()).0,
-        &row_hash(&[number, flag], 0.into()).0,
+        &resources::row_hash(&all, 0.into()).0,
+        &resources::row_hash(&[number, flag], 0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all[..0];
 
-    let lookup = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default())
-        .row_lookup();
+    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let zero = lookup.key_of(std::iter::empty());
     assert_ne!(
         u64::from(zero),
@@ -169,7 +164,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &row_hash(empty, 0.into()).0,
+        &resources::row_hash(empty, 0.into()).0,
     );
     Ok(())
 }

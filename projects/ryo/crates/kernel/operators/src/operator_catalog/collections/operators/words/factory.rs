@@ -1,9 +1,9 @@
 //! Construct the `words` catalog item.
 use super::super::interface::OperatorsItem;
+use super::item::WordsItem;
+use crate::operator_catalog::types::WordsArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(
-    arguments: &crate::operator_catalog::types::WordsArguments,
-) -> impl OperatorsItem {
-    super::item::WordsItem(arguments)
+pub(crate) fn new(arguments: &WordsArguments) -> impl OperatorsItem {
+    WordsItem(arguments)
 }

@@ -1,5 +1,6 @@
 //! Typed operator calls and their spelling in a query.
 use crate::compare::types::{LiteralText, PlanConstant, WholeNumber};
+use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
     EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OutputColumn, ProbeMark,
@@ -7,6 +8,7 @@ use crate::operands::types::{
 };
 use crate::steps::types::{RelationInput, StepNumber};
 use ryo_table::table::types::ColumnName;
+use std::sync::Arc;
 
 /// Stable identity of a source operator or internal base relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -424,7 +426,7 @@ pub struct SharedRows(RowStorage);
 
 /// Literal records shared between plans which read the same authored rows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RowStorage(pub std::sync::Arc<RowsArguments>);
+pub(crate) struct RowStorage(pub Arc<RowsArguments>);
 
 impl AsRef<RowStorage> for SharedRows {
     fn as_ref(&self) -> &RowStorage {
@@ -434,7 +436,7 @@ impl AsRef<RowStorage> for SharedRows {
 
 impl From<RowsArguments> for SharedRows {
     fn from(value: RowsArguments) -> Self {
-        Self(RowStorage(std::sync::Arc::new(value)))
+        Self(RowStorage(Arc::new(value)))
     }
 }
 
@@ -600,7 +602,7 @@ pub struct SelectArguments {
 #[derive(Debug)]
 pub enum SelectedRecipe {
     /// No literal table is required.
-    Ready(crate::kernels::concepts::recipe::types::PreparedStep),
+    Ready(PreparedStep),
     /// Resolve each cell in row order against this worker's dictionary.
     Rows(SharedRows),
 }

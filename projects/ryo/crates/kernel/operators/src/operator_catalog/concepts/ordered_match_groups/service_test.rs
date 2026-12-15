@@ -1,21 +1,21 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
+use super::interface::OrderedMatchGroupsServicePort as _;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::operator_catalog::collections::operators::ordered_match::{
-    item_test::outcomes, types::Input, types::Pairing,
-};
-use crate::{OperatorFault, test_tables::TestTable};
+use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
+use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::test_tables::{TestTable, TestWriter};
+use crate::{AsOfBound, OperatorFault};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 #[test]
 fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut words = fixture_words.layer(&FrozenDictionary::default());
     let first = i64::from(u32::from(
         fixture_words.intern(&mut words, b"same".as_slice().into()),
     ));
@@ -87,14 +87,9 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
-    use super::interface::OrderedMatchGroupsServicePort as _;
-    use crate::AsOfBound;
-    use crate::test_tables::TestWriter;
-    let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let kit = Recorder::default();
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let key: ColumnName = "key".to_owned().into();
     let order: ColumnName = "order".to_owned().into();
     let shape = Shape::from(vec![

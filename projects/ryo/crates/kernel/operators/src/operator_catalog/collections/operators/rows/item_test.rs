@@ -1,11 +1,18 @@
 //! Literal rows retain dictionary identity, declared column order and zero-width multiplicity.
-use crate::operator_catalog::types::{RowsArguments, SharedRows};
-use crate::test_worker;
-use crate::{ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
+use super::super::interface::OperatorsItem;
+use crate::cases::Recipe;
+use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
+use crate::operator_catalog::types::{RowsArguments, SelectedRecipe, SharedRows};
+use crate::{
+    ConstantRow, NodeTable, OperatorCall, OperatorFault, OperatorName, Resources as _, StepInputs,
+    test_worker,
+};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::TextLookup;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 
 fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
     RowsArguments {
@@ -24,14 +31,13 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 fn literal_width_before_intern() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
-    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let result =
-        crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort::bind_item(
-            &test_worker::kernels(fixture_words.clone(), Off),
-            &OperatorCall::Rows(arguments),
-            &[],
-            &mut symbols,
-        );
+    let mut symbols = fixture_words.layer(&FrozenDictionary::default());
+    let result = OperatorRecipeServicePort::bind_item(
+        &test_worker::kernels(fixture_words.clone(), Off),
+        &OperatorCall::Rows(arguments),
+        &[],
+        &mut symbols,
+    );
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(
         OperatorFault::LiteralRowWidth.to_string(),
@@ -170,34 +176,28 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Rows, super::factory::new),
-        crate::OperatorName::Rows,
+        OperatorName::Rows,
         &[],
-        crate::cases::projected(&[("name", ryo_table::table::types::CellKind::Symbol)]),
-        crate::cases::Recipe::Rows,
+        crate::cases::projected(&[("name", CellKind::Symbol)]),
+        Recipe::Rows,
     );
 }
 
 /// Preserve the identity and schema while supplying a different prepared spelling.
 struct ChangedSpelling<'a>(&'a SharedRows);
 
-impl super::super::interface::OperatorsItem for ChangedSpelling<'_> {
-    const NAME: crate::OperatorName = crate::OperatorName::Rows;
-    fn name(&self) -> crate::OperatorName {
+impl OperatorsItem for ChangedSpelling<'_> {
+    const NAME: OperatorName = OperatorName::Rows;
+    fn name(&self) -> OperatorName {
         Self::NAME
     }
-    fn inputs(&self) -> crate::StepInputs {
+    fn inputs(&self) -> StepInputs {
         super::factory::new(self.0).inputs()
     }
-    fn shape(
-        &self,
-        inputs: &[&ryo_table::table::schema::Shape],
-    ) -> Result<ryo_table::table::schema::Shape, OperatorFault> {
+    fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         super::factory::new(self.0).shape(inputs)
     }
-    fn prepare(
-        &self,
-        inputs: &[&ryo_table::table::schema::Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
+    fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
         let changed = literals(&["name"], &[&["substituted"]]);
         super::factory::new(&changed).prepare(inputs)
     }
@@ -209,10 +209,10 @@ fn item_contract_rejects_an_altered_selected_spelling() {
         crate::cases::check_operator(
             &crate::cases::operator_calls(),
             crate::cases::sample!(Rows, ChangedSpelling),
-            crate::OperatorName::Rows,
+            OperatorName::Rows,
             &[],
-            crate::cases::projected(&[("name", ryo_table::table::types::CellKind::Symbol)]),
-            crate::cases::Recipe::Rows,
+            crate::cases::projected(&[("name", CellKind::Symbol)]),
+            Recipe::Rows,
         );
     })
     .expect_err("checking a fresh catalog would conceal the wrong spelling");

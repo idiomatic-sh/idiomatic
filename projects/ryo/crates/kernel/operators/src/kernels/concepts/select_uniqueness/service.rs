@@ -1,18 +1,20 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
+use super::interface::SelectUniquenessServicePort;
 use crate::compare::types::{Comparator, Scalar};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
     BoundNode, BoundSource, ColumnOrigin, MultiplicityBlindness, PreparedProgram, Producer,
     StepScope, TreeForm,
 };
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, Count},
-};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
 
 /// Whether a projection preserves uniqueness or may introduce duplicate rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +109,7 @@ fn source_unique_key(
             Some(Producer::Relation(_)),
         ) => tree_physical_column(columns, node.source_shapes.get(idx)?, 1_u32.into()),
         (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
-            let up = program.as_ref().nodes.get(plan_index(*up_id).0)?;
+            let up = program.as_ref().nodes.get(demands::plan_index(*up_id).0)?;
             if up.lifetime != StepScope::PerFile || up.fault.is_some() {
                 return None;
             }
@@ -177,7 +179,6 @@ fn pair_unique_output_key(
     node: &BoundNode,
     depth: Count,
 ) -> Option<ColumnNumber> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
     let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
         return None;
     };
@@ -268,7 +269,7 @@ pub(super) fn source_is_distinct(
     match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { .. } | BoundSource::Catalog { .. }), _) => KeyUniqueness::Unique,
         (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
-            let Some(up) = program.as_ref().nodes.get(plan_index(*up_id).0) else {
+            let Some(up) = program.as_ref().nodes.get(demands::plan_index(*up_id).0) else {
                 return KeyUniqueness::NonUnique;
             };
             match &up.call {
@@ -349,7 +350,7 @@ pub(super) fn preserves_pair_unique_key(
     condition: &Scalar,
     values: &[Scalar],
 ) -> KeyUniqueness {
-    let Some(node) = program.as_ref().nodes.get(plan_index(node_id).0) else {
+    let Some(node) = program.as_ref().nodes.get(demands::plan_index(node_id).0) else {
         return KeyUniqueness::NonUnique;
     };
     let k0 = source_unique_key(program, node, 0.into(), Count::from(0));
@@ -415,7 +416,7 @@ pub(super) fn preserves_pair_unique_key(
         || (source_is_distinct(program, node, 1.into(), Count::from(0)) == KeyUniqueness::Unique
             && keeps_all_columns(node, 1.into(), values) == KeyUniqueness::Unique);
     let probed_side = if let Call::Select(args) = &node.call
-        && let crate::operands::types::ProbeMark::Probed(ord) = args.probe
+        && let ProbeMark::Probed(ord) = args.probe
     {
         Some(usize::from(ord))
     } else {
@@ -436,7 +437,7 @@ fn preserves_unique_key(
     node_id: PlanNodeId,
     values: &[Scalar],
 ) -> KeyUniqueness {
-    let Some(node) = program.as_ref().nodes.get(plan_index(node_id).0) else {
+    let Some(node) = program.as_ref().nodes.get(demands::plan_index(node_id).0) else {
         return KeyUniqueness::NonUnique;
     };
     let Some(key_col) = source_unique_key(program, node, 0.into(), Count::from(0)) else {
@@ -545,7 +546,7 @@ fn drops_join_witness(
             })
         })
     };
-    let bound = program.as_ref().nodes.get(plan_index(node_id).0);
+    let bound = program.as_ref().nodes.get(demands::plan_index(node_id).0);
     for (side_idx, shape) in shapes.iter().enumerate() {
         let is_derived = bound
             .and_then(|node| node.producers.get(side_idx))
@@ -574,9 +575,7 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SelectUniquenessServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SelectUniquenessServicePort for Owner {
     fn select_multiplicity(
         &self,
         program: &PreparedProgram,
@@ -585,7 +584,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         condition: &Scalar,
         values: &[Scalar],
     ) -> Multiplicity {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::select_multiplicity)).into();
         let start = kit.enter(point);
@@ -602,7 +600,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 && program
                     .as_ref()
                     .nodes
-                    .get(plan_index(node).0)
+                    .get(demands::plan_index(node).0)
                     .is_some_and(|bound| {
                         bound.lifetime == StepScope::PerFile
                             && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind

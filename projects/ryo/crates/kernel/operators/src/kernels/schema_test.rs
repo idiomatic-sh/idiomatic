@@ -1,22 +1,25 @@
 //! Direct proof of worker graph reuse on disjoint tables.
+use super::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::traversal::service as traversal;
+use crate::kernels::schema::Destinations as KernelsDestinations;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
+use rustc_hash::FxHasher;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::hash::Hasher as _;
+use std::sync::Arc;
+
 #[cfg(test)]
 mod adjacency;
-use super::schema::{Endpoints, GraphScratch};
-use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
 
 #[test]
 fn repeated_worker_discards_prior_memberships() {
-    let [start, end]: [ryo_table::table::types::ColumnName; 2] =
+    let [start, end]: [ColumnName; 2] =
         ["source", "destination"].map(|name| name.to_owned().into());
     let shape: Shape = [start.clone(), end.clone()]
         .map(|name| ShapeColumn {
@@ -53,13 +56,6 @@ fn repeated_worker_discards_prior_memberships() {
 
 #[test]
 fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
-    use crate::kernels::concepts::traversal::service::reachable_from;
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::{
-        table::types::{CellWord, ColumnName},
-        worker_tables::interface::WorkerTablesServicePort as _,
-    };
-
     let [start, end, file]: [ColumnName; 3] =
         ["source", "destination", "file"].map(|name| name.to_owned().into());
     let shape: Shape = [start.clone(), end.clone(), file.clone()]
@@ -82,7 +78,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
     );
     let store = Store::<true>::default();
     let reader = store.read(&table);
-    let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
+    let address = Arc::as_ptr(table.as_ref()).addr();
     let mut worker = GraphScratch::default();
     for (source, destination, asked, expected) in [
         (&start, &end, 1, vec![2, 3, 1, 4]),
@@ -100,12 +96,12 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
                 },
                 std::slice::from_ref(&file),
                 &shape,
-                crate::kernels::schema::Destinations::Reachable,
+                KernelsDestinations::Reachable,
             )
             .unwrap();
         for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
-            reachable_from(
+            traversal::reachable_from(
                 &mut worker,
                 &column,
                 &[CellWord::from(9_u64)],
@@ -116,7 +112,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
             assert_eq!(words, expected);
         }
         let wrong_partition_err =
-            reachable_from(&mut worker, &column, &[], CellWord::from(asked), |_| {
+            traversal::reachable_from(&mut worker, &column, &[], CellWord::from(asked), |_| {
                 panic!("wrong partition produced a row")
             })
             .expect_err("wrong partition must fail");
@@ -137,9 +133,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
 
 #[test]
 fn reindexing_the_same_origin_discards_prior_destination_positions() {
-    use crate::kernels::concepts::traversal::service::reachable_from;
-    let names = ["source", "destination"]
-        .map(|text| ryo_table::table::types::ColumnName::from(text.to_owned()));
+    let names = ["source", "destination"].map(|text| ColumnName::from(text.to_owned()));
     let shape: Shape = names
         .clone()
         .map(|name| ShapeColumn {
@@ -164,12 +158,12 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
                 },
                 &[],
                 &shape,
-                crate::kernels::schema::Destinations::Reachable,
+                KernelsDestinations::Reachable,
             )
             .unwrap();
         for _ in 0_u8..2 {
             let mut actual = Vec::new();
-            reachable_from(&mut worker, &destination, &[], 1_u64.into(), |word| {
+            traversal::reachable_from(&mut worker, &destination, &[], 1_u64.into(), |word| {
                 actual.push(u64::from(word));
             })
             .unwrap();
@@ -180,7 +174,6 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
 
 #[test]
 fn zero_width_projected_results_retain_their_row_count() {
-    use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};
     let shape = Shape::from(Vec::new());
     let mut writer = TestWriter::new(&shape);
     for _ in 0_i32..3_i32 {
@@ -198,10 +191,6 @@ fn zero_width_projected_results_retain_their_row_count() {
 
 #[test]
 fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
-    use crate::kernels::concepts::traversal::service::reachable_from;
-    use ryo_table::table::types::ColumnName;
-    use std::hash::Hasher as _;
-
     #[cfg(target_pointer_width = "64")]
     let correction = 0_u64.wrapping_sub(0xf135_7aea_2e62_a9c5);
     #[cfg(target_pointer_width = "32")]
@@ -209,7 +198,7 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     let left = [0, 0, 0, 7, 19];
     let right = [0, 1, correction, 7, 19];
     let hash = |words: &[u64]| {
-        let mut hasher = rustc_hash::FxHasher::default();
+        let mut hasher = FxHasher::default();
         for word in words {
             hasher.write_u64(*word);
         }
@@ -242,12 +231,12 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
             },
             &keys,
             &shape,
-            crate::kernels::schema::Destinations::Reachable,
+            KernelsDestinations::Reachable,
         )
         .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
-        reachable_from(
+        traversal::reachable_from(
             &mut scratch,
             &bound,
             &key.map(Into::into),
@@ -261,13 +250,6 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
 
 #[test]
 fn empty_edge_table_traverses_and_indexes_once_per_column() {
-    use super::schema::Destinations;
-    use crate::kernels::concepts::traversal::service::reachable_from;
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::{
-        table::types::ColumnName, worker_tables::interface::WorkerTablesServicePort as _,
-    };
-
     let [start, end]: [ColumnName; 2] =
         ["source", "destination"].map(|name| name.to_owned().into());
     let keys = ["part", "source"].map(|name| ColumnName::from(name.to_owned()));
@@ -291,7 +273,7 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
     );
     let empty = TestTable::from_rows(&shape, &[]);
     let store = Store::<true>::default();
-    let address = std::sync::Arc::as_ptr(empty.as_ref()).addr();
+    let address = Arc::as_ptr(empty.as_ref()).addr();
     let mut scratch = GraphScratch::default();
 
     let _old = PORTS.replace(Some(Vec::new()));
@@ -346,7 +328,7 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         )
         .expect("empty index succeeds");
     let mut reached = Vec::new();
-    reachable_from(
+    traversal::reachable_from(
         &mut scratch,
         &bound,
         &[1.into(), 1.into()],

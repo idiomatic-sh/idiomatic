@@ -1,9 +1,13 @@
 //! Match an authored glob that needs interpretation.
+use super::interface::GlobPatternServicePort;
 use crate::compare::concepts::glob_pattern::types::{
     Alternated, AuthoredGlob, Byte, ClassBounds, ClassClose, ClassMembership, GlobIndex, GlobMatch,
     GlobPiece, GlobText, Letter, Negation, OwnedGlobText, Ruling, Subject,
 };
 use crate::compare::constants::OPTIONAL_DIRECTORY;
+use instrumentation::Instruments;
+use std::ops::Range;
+
 /// How long the three pieces of a pattern are together.
 fn joined_len(pattern: Alternated<'_>) -> GlobIndex {
     GlobIndex(pattern.before.0.len() + pattern.alternative.0.len() + pattern.after.0.len())
@@ -371,7 +375,7 @@ fn match_alternative(
 }
 
 /// Longest mandatory byte range available for rejecting an interpreted pattern.
-fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
+fn required_literal(pattern: GlobText<'_>) -> Range<GlobIndex> {
     let text = pattern.0;
     if !text.is_ascii() || text.contains(['{', '}', '\\']) || text.contains(OPTIONAL_DIRECTORY.0) {
         return GlobIndex(0)..GlobIndex(0);
@@ -403,9 +407,6 @@ fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
     }
     GlobIndex(longest.start)..GlobIndex(longest.end)
 }
-
-use super::interface::GlobPatternServicePort;
-use instrumentation::Instruments;
 
 /// Bind the worker's observer to glob preparation.
 pub(super) struct GlobPatternService<'a, I> {

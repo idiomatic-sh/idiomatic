@@ -1,12 +1,22 @@
 //! Check the observable points reached by real public worker and binding calls.
-use crate::{builder, operations, tables::TestTable};
-use instrumentation::{Off, recording::Recorder};
-use ryo_operators::{self as ops, CompareServicePort as _, OperatorCatalog as _};
-use std::collections::BTreeSet;
+use crate::tables::TestTable;
+use crate::{builder, operations};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ops::{Function, Stops as _};
+use ryo_operators as ops;
+use ryo_operators::{
+    CompareService, CompareServicePort as _, FunctionItems, NodeTable, OperatorCall,
+    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, PlanInput,
+    ProjectArguments, StopsService,
+};
+use ryo_replay::{Capture, Suite};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);
@@ -14,7 +24,7 @@ pub(crate) fn operations_observed() {
         let kit = Recorder::default();
         let mut worker = operations::workload(kind, 4, kit.clone()).expect("fixture binds");
         let result = builder::execute(&mut worker).expect("fixture executes");
-        assert!(!matches!(result, ops::NodeTable::Absent), "{word}");
+        assert!(!matches!(result, NodeTable::Absent), "{word}");
         let snapshot = kit.snapshot().expect("worker closed its spans");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         for phase in ["prepare", "kernel"] {
@@ -61,9 +71,8 @@ pub(crate) fn operations_observed() {
 
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
-    use ops::Function;
     let kit = Recorder::default();
-    let service = ops::CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
+    let service = CompareService::new(FunctionItems::all(), kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),
@@ -88,10 +97,7 @@ pub(crate) fn bindings_observed() {
                 "ryo_operators::compare::collections::functions::{word}::item::bind"
             )));
         } else {
-            assert!(
-                matches!(answer, Err(ops::OperatorFault::WrongTest)),
-                "{word}"
-            );
+            assert!(matches!(answer, Err(OperatorFault::WrongTest)), "{word}");
         }
         assert!(expected.insert(format!("operators.compare.bind.{word}")));
     }
@@ -112,8 +118,7 @@ pub(crate) fn bindings_observed() {
 fn function_file_is_registered_and_runs_by_name() {
     let mut output = Vec::new();
     let mut suite =
-        ryo_replay::Suite::from_args(["--case", "function-file", "--samples", "1"], &mut output)
-            .unwrap();
+        Suite::from_args(["--case", "function-file", "--samples", "1"], &mut output).unwrap();
     crate::projection::function_file::register(&mut suite).unwrap();
     suite
         .finish()
@@ -137,9 +142,9 @@ fn original_function_file_points() {
             .collect::<Vec<_>>(),
         ["function-file"]
     );
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/profile/function-file");
-    let capture = ryo_replay::Capture::load(&ryo_replay::Capture::manifest(&directory))
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/profile/function-file");
+    let capture = Capture::load(&Capture::manifest(&directory))
         .expect("signed original query, source and point expectations");
     assert_eq!(
         capture
@@ -147,8 +152,8 @@ fn original_function_file_points() {
             .unwrap(),
         1
     );
-    let run = |answer: Result<ops::NodeTable<TestTable>, ops::OperatorFault>| {
-        let ops::NodeTable::Materialized(table) = answer.unwrap() else {
+    let run = |answer: Result<NodeTable<TestTable>, OperatorFault>| {
+        let NodeTable::Materialized(table) = answer.unwrap() else {
             panic!("original projection returns one file")
         };
         assert!(table.names().eq(["f"]));
@@ -195,7 +200,7 @@ fn original_function_file_points() {
     let scan = &points["ryo_operators::kernels::concepts::selection_scan::service::scan"];
     assert_eq!(scan.calls, 1);
     assert_eq!(scan.outcomes["Succeeded"], 1);
-    let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
+    let stops: BTreeMap<String, u64> = serde_json::from_str(include_str!(
         "../../fixtures/profile/function-file/stops.capture"
     ))
     .unwrap();
@@ -215,9 +220,8 @@ fn original_function_file_points() {
 
 /// A downstream projection can stop after the already evaluated upstream input yielded no rows.
 pub(crate) fn empty_observed() {
-    use ops::Stops as _;
     let shape = operations::schema();
-    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+    let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
     });
@@ -226,8 +230,8 @@ pub(crate) fn empty_observed() {
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (&call, &[ops::PlanInput::Relation(0.into())]),
-            (&call, &[ops::PlanInput::Node(0.into())]),
+            (&call, &[PlanInput::Relation(0.into())]),
+            (&call, &[PlanInput::Node(0.into())]),
         ],
         std::slice::from_ref(&shape),
         vec![TestTable::from_rows(&shape, &[])],
@@ -236,10 +240,10 @@ pub(crate) fn empty_observed() {
     .expect("both projections bind");
     assert!(matches!(
         builder::at(&mut worker, 0.into()).unwrap(),
-        ops::NodeTable::Empty
+        NodeTable::Empty
     ));
-    let service = ops::StopsService::new(
-        ryo_operators::FunctionItems::all(),
+    let service = StopsService::new(
+        FunctionItems::all(),
         builder::prefix(kit.clone(), &worker.input.tree),
         kit.clone(),
     );

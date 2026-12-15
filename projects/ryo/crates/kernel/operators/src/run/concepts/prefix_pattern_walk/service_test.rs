@@ -1,16 +1,24 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
-
 use super::interface::{PatternCursorServicePort as _, PrefixPatternWalkServicePort as _};
 use super::types::{PatternEvalCtx, WalkOutcome};
-use crate::compare::types::Comparator;
-use crate::prefix::types::{PrefixEpoch, PrefixScratch};
-use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
+use crate::compare::types::{Comparator, LiteralWord};
+use crate::operands::types::ExistsMark;
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::{
+    AxisPatternDir, NodeCheck, PatternChildOrdinal, PatternGuard, PatternKindDispatch,
+    PrefixCondition, PrefixDispatchOffset, PrefixReg, SyntaxPrefixProgram,
+};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, Presence};
+use std::ops::ControlFlow::Continue;
 
 #[test]
 fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
@@ -46,11 +54,8 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    let pass = crate::run::concepts::prefix_match::factory::new(
-        instrumentation::Off,
-        tree.lookup().clone(),
-    );
-    let traversal = super::factory::new(instrumentation::Off, pass);
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let traversal = super::factory::new(Off, pass);
     let guard_ctx = traversal.walk(PatternEvalCtx {
         predicates: &[],
         input: &input,
@@ -94,12 +99,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
 
 #[test]
 fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches() {
-    use crate::compare::types::LiteralWord;
-    use crate::prefix::types::PrefixKindDispatch;
-    use crate::prepare::concepts::prefix::types::{
-        PatternKindDispatch, PrefixDispatchOffset, SyntaxPrefixProgram,
-    };
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let tree = crate::builder::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let service = super::factory::new(kit.clone(), pass);
@@ -139,10 +139,6 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
 
 #[test]
 fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
-    use crate::operands::types::ExistsMark;
-    use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck, PrefixCondition};
-    use crate::prepare::concepts::prefix_fields::service::field_always;
-    use std::ops::ControlFlow::Continue;
     let mut tree = crate::builder::empty_tree();
     write_siblings(&mut tree);
     let words = [
@@ -157,11 +153,8 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         field_words: &[],
         text_kinds: &[],
     };
-    let pass = crate::run::concepts::prefix_match::factory::new(
-        instrumentation::Off,
-        tree.lookup().clone(),
-    );
-    let traversal = super::factory::new(instrumentation::Off, pass);
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let traversal = super::factory::new(Off, pass);
     let walker = traversal.walk(PatternEvalCtx {
         predicates: &[],
         input: &input,
@@ -173,7 +166,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
-        field: field_always(),
+        field: prefix_fields::field_always(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         needs_text: Presence::Absent,
@@ -234,7 +227,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
 }
 
 /// Write two sibling nodes with one token each.
-fn write_siblings(tree: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort) {
+fn write_siblings(tree: &mut impl TreeReadServicePort) {
     let sink = tree.writer(Count::from(5_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     for start in [0_u32, 1] {
@@ -254,11 +247,6 @@ fn write_siblings(tree: &mut impl ryo_tree::tree_read::interface::TreeReadServic
 /// The whole-tree child axis includes attached segment roots. File-only walks end at the host.
 #[test]
 fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
-    use crate::operands::types::ExistsMark;
-    use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck, PrefixCondition};
-    use crate::prepare::concepts::prefix_fields::service::field_always;
-    use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
-    use std::ops::ControlFlow::Continue;
     let mut tree = crate::builder::empty_tree();
     let writer = tree.writer(3.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
@@ -284,7 +272,7 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
-        field: field_always(),
+        field: prefix_fields::field_always(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         needs_text: Presence::Absent,
@@ -292,11 +280,8 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
         seed: None,
     };
     let children = |is_own, limit| {
-        let pass = crate::run::concepts::prefix_match::factory::new(
-            instrumentation::Off,
-            tree.lookup().clone(),
-        );
-        let traversal = super::factory::new(instrumentation::Off, pass);
+        let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+        let traversal = super::factory::new(Off, pass);
         let walker = traversal.walk(PatternEvalCtx {
             predicates: &[],
             input: &input,

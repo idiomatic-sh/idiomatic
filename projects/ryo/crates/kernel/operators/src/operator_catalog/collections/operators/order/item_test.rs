@@ -1,18 +1,21 @@
 //! Original ordering rules exercised through a prepared graph and its injected table store.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OrderArguments, OrderComparison, OrderKind, PlanInput,
-    SortDirection, test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, OrderArguments, OrderComparison,
+    OrderKind, PlanInput, SortDirection, test_worker,
 };
+use SortDirection::{Ascending, Descending};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 /// Assert original input order as well as every added rank and step.
 fn check_order(
-    dictionary: ryo_symbols::intern::types::Dictionary,
+    dictionary: Dictionary,
     value_kind: CellKind,
     by: impl IntoIterator<Item = (OrderKind, SortDirection)>,
     rows: &[[u64; 3]],
@@ -81,16 +84,14 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
         [1, 1, (-2_i64).cast_unsigned()],
     ];
     check_order(
-        ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         CellKind::Number,
-        [(OrderKind::Number, SortDirection::Ascending)],
+        [(OrderKind::Number, Ascending)],
         &rows,
         &[[2, 2], [1, 2], [1, 2], [0, 0], [0, 0]],
     )?;
     check_order(
-        ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         CellKind::Number,
         [],
         &rows,
@@ -100,8 +101,6 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
 
 #[test]
 fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(), OperatorFault> {
-    use SortDirection::{Ascending, Descending};
-
     let fixture_words = ryo_symbols::factory::new(Off);
     for (mode, direction, expected) in [
         (OrderKind::Text, Ascending, [[2, 2], [0, 0], [3, 2], [1, 0]]),
@@ -121,8 +120,7 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
             [[0, 2], [2, 2], [1, 0], [3, 2]],
         ),
     ] {
-        let mut dictionary =
-            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
         let rows = ["a10", "A2", "a2", "a02"]
             .into_iter()
             .zip(0_u64..)
@@ -152,9 +150,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Order, super::factory::new),
-        crate::OperatorName::Order,
+        OperatorName::Order,
         &[0],
         crate::cases::appended(&[("rank", CellKind::Number), ("step", CellKind::Number)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

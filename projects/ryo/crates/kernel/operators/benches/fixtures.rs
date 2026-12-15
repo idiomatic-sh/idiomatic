@@ -1,15 +1,40 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
-use crate::{builder, tables::TestTable};
-use instrumentation::Instruments;
-use ryo_operators::{self as op, NodeTable, ScalarBindingsServicePort as _};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
+use crate::builder;
+use crate::builder::{Context, Inputs, Work};
+use crate::tables::{Store, TestTable};
+use instrumentation::{Instruments, Off};
+use op::PlanInput::Node;
+use op::Prepare as _;
+use op::prepare::service as plan;
+use ryo_operators as op;
+use ryo_operators::kernels::types::{KernelRun, PreparedStep};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::stops::interface::Stops;
+use ryo_operators::{
+    AntijoinArguments, Comparator, CompareService, CountMark, ExpressionColumn, ExpressionPair,
+    FileBuffers, FunctionItems, KernelPrepare, Kernels, KernelsService, LogicalNode, NativeExtent,
+    NodeTable, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorShape,
+    OrderArguments, PlanExpression, PlanInput, PlanInputList, PlanInputs, PlanNodeId, PlanNumber,
+    PrepareService, PreparedProgram, ProbeMark, ProjectArguments, Resources, RowComparison,
+    RowCondition, RunService, ScalarBindingsServicePort as _, ScalarFamily, SelectArguments,
+    SelectItem, SelectedColumns, SourceAlias, StepScope, StopsService, UnionArguments, WholeNumber,
 };
+use ryo_relations::catalog::types::Relation;
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayError,
+};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::BTreeMap;
+use std::fmt::{Debug, Display};
+
 /// Inputs recorded at the original projection callback.
 #[derive(serde::Deserialize)]
 struct ProjectSource {
@@ -104,7 +129,7 @@ pub(crate) struct Oracle {
     pub columns: Vec<Vec<u64>>,
 }
 /// Retain a diagnostic from fixture restoration or execution.
-pub(crate) fn err(message: impl std::fmt::Display) -> ReplayError {
+pub(crate) fn err(message: impl Display) -> ReplayError {
     ReplayError::new(message.to_string())
 }
 /// Decode one captured cell kind spelling.
@@ -168,7 +193,7 @@ pub(crate) fn source(
 /// The physical inputs and one independent original answer for a captured invocation.
 pub(crate) struct Invocation {
     /// Operator arguments reconstructed from the original invocation.
-    pub call: op::OperatorCall,
+    pub call: OperatorCall,
     /// Original input layouts.
     pub shapes: Vec<Shape>,
     /// Physical inputs in argument order.
@@ -208,7 +233,7 @@ pub(crate) fn invocation(
             })
             .collect::<Result<_, _>>()?;
         (
-            op::OperatorCall::Project(op::ProjectArguments {
+            OperatorCall::Project(ProjectArguments {
                 from: 0.into(),
                 columns,
             }),
@@ -242,7 +267,7 @@ pub(crate) fn invocation(
             tables.push(table);
         }
         (
-            op::OperatorCall::Union(op::UnionArguments {
+            OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
                 extra: Vec::new(),
@@ -274,18 +299,18 @@ pub(crate) fn invocation(
 pub(crate) fn restore_bound<Tree, I, Words, Inputs, Prefix>(
     file_tree: (Tree, Prefix),
     dictionaries: Words,
-    op: &op::OperatorCall,
+    op: &OperatorCall,
     inputs: Inputs,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<builder::Work<I, Tree, Words, Prefix>, op::OperatorFault>
+) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Inputs: IntoIterator<Item = op::PlanInput<'static>>,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Prefix: PrefixServicePort,
+    Inputs: IntoIterator<Item = PlanInput<'static>>,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let sources = inputs.into_iter().collect::<Vec<_>>();
     restore_graph_bound(
@@ -301,24 +326,23 @@ where
 pub(crate) fn restore_graph_bound<'plan, Tree, I, Words, Prefix>(
     file_tree: (Tree, Prefix),
     dictionaries: Words,
-    steps: &[(&'plan op::OperatorCall, &'plan [op::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<builder::Work<I, Tree, Words, Prefix>, op::OperatorFault>
+) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Prefix: PrefixServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
-    let base = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let base = dictionaries.layer(&FrozenDictionary::default());
     builder::using_dictionary_bound(file_tree, dictionaries, steps, shapes, tables, kit, base)
 }
 
 /// A captured worker together with its independently recorded answer.
-type PreparedWork<I, Tree, Words, Prefix> =
-    Preparation<builder::Work<I, Tree, Words, Prefix>, Oracle>;
+type PreparedWork<I, Tree, Words, Prefix> = Preparation<Work<I, Tree, Words, Prefix>, Oracle>;
 /// Build one worker over the captured source tables.
 pub(crate) fn prepare<Tree, I, Words, Prefix>(
     file_tree: (Tree, Prefix),
@@ -329,10 +353,10 @@ pub(crate) fn prepare<Tree, I, Words, Prefix>(
     op: OperationId,
 ) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Prefix: PrefixServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     prepare_invocation(file_tree, dictionaries, invocation(cap, project, op)?, kit)
 }
@@ -345,10 +369,10 @@ pub(crate) fn prepare_invocation<Tree, I, Words, Prefix>(
     kit: I,
 ) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Prefix: PrefixServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let Invocation {
         call,
@@ -356,7 +380,7 @@ where
         tables,
         oracle,
     } = data;
-    let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
+    let sources = (0..shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
     Ok(Preparation {
         prepared: restore_bound(
             file_tree,
@@ -375,7 +399,7 @@ where
 /// Compare the output names against the independently captured layout.
 pub(crate) fn verify_shape(
     oracle: &Oracle,
-    result: Result<Shape, op::OperatorFault>,
+    result: Result<Shape, OperatorFault>,
     checks: &mut OracleChecks,
 ) {
     checks.check(
@@ -397,7 +421,7 @@ pub(crate) fn verify_shape(
 /// Compare row count, column names and ordered cell words independently.
 pub(crate) fn verify(
     oracle: &Oracle,
-    actual: Result<NodeTable<TestTable>, op::OperatorFault>,
+    actual: Result<NodeTable<TestTable>, OperatorFault>,
     checks: &mut OracleChecks,
 ) {
     let Ok(NodeTable::Materialized(table)) = actual else {
@@ -454,22 +478,22 @@ pub(crate) fn repeat<T>(count: u32, mut operation: impl FnMut() -> T) {
 )]
 pub(crate) fn checked<T, E>(result: Result<T, E>, description: &str) -> T
 where
-    E: std::fmt::Debug,
+    E: Debug,
 {
     result.expect(description)
 }
 
 /// Build an aliased column expression for captured `Select` and `Band` plans.
-pub(crate) fn col_expr(alias: op::SourceAlias, name: &str) -> op::PlanExpression {
-    op::PlanExpression::Column(op::ExpressionColumn {
+pub(crate) fn col_expr(alias: SourceAlias, name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
         alias,
         column: name.to_owned().into(),
     })
 }
 
 /// Build an aliased `SelectItem` projecting one column under its target output name.
-pub(crate) fn select_item(alias: op::SourceAlias, column: &str, as_name: &str) -> op::SelectItem {
-    op::SelectItem {
+pub(crate) fn select_item(alias: SourceAlias, column: &str, as_name: &str) -> SelectItem {
+    SelectItem {
         value: col_expr(alias, column),
         name: as_name.to_owned().into(),
     }
@@ -477,11 +501,11 @@ pub(crate) fn select_item(alias: op::SourceAlias, column: &str, as_name: &str) -
 
 /// Build a binary comparison expression.
 pub(crate) fn cmp_expr(
-    comparator: op::Comparator,
-    left: op::PlanExpression,
-    right: op::PlanExpression,
-) -> op::PlanExpression {
-    op::PlanExpression::Compare(op::RowComparison {
+    comparator: Comparator,
+    left: PlanExpression,
+    right: PlanExpression,
+) -> PlanExpression {
+    PlanExpression::Compare(RowComparison {
         comparator,
         left: Box::new(left),
         right: Box::new(right),
@@ -489,16 +513,16 @@ pub(crate) fn cmp_expr(
 }
 
 /// Build a logical conjunction expression.
-pub(crate) fn and_expr(left: op::PlanExpression, right: op::PlanExpression) -> op::PlanExpression {
-    op::PlanExpression::And(op::ExpressionPair {
+pub(crate) fn and_expr(left: PlanExpression, right: PlanExpression) -> PlanExpression {
+    PlanExpression::And(ExpressionPair {
         left: Box::new(left),
         right: Box::new(right),
     })
 }
 
 /// Build a whole-number literal expression.
-pub(crate) fn whole_expr(value: i64) -> op::PlanExpression {
-    op::PlanExpression::Number(op::PlanNumber::Whole(op::WholeNumber::from(value)))
+pub(crate) fn whole_expr(value: i64) -> PlanExpression {
+    PlanExpression::Number(PlanNumber::Whole(WholeNumber::from(value)))
 }
 
 /// Tables and symbol order from the seeded partition reference case.
@@ -513,31 +537,31 @@ pub(crate) struct PartitionInput {
 }
 
 /// Select all columns from one filtered input.
-fn partition_filter(column: &str, comparator: op::Comparator, value: i64) -> op::OperatorCall {
-    op::OperatorCall::Select(op::SelectArguments {
+fn partition_filter(column: &str, comparator: Comparator, value: i64) -> OperatorCall {
+    OperatorCall::Select(SelectArguments {
         sources: vec![op::SelectSource {
             step: 0.into(),
-            alias: op::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         }],
-        columns: op::SelectedColumns::All,
-        condition: op::RowCondition::Tested(
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
             cmp_expr(
                 comparator,
-                col_expr(op::SourceAlias::Unwritten, column),
+                col_expr(SourceAlias::Unwritten, column),
                 whole_expr(value),
             )
             .into(),
         ),
-        probe: op::ProbeMark::Unmarked,
-        count: op::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     })
 }
 
 /// Project the matching group's ordered rows from the restricted side.
-fn partition_join() -> op::OperatorCall {
-    let driver = op::SourceAlias::Written("d".to_owned().into());
-    let heavy = op::SourceAlias::Written("h".to_owned().into());
-    op::OperatorCall::Select(op::SelectArguments {
+fn partition_join() -> OperatorCall {
+    let driver = SourceAlias::Written("d".to_owned().into());
+    let heavy = SourceAlias::Written("h".to_owned().into());
+    OperatorCall::Select(SelectArguments {
         sources: vec![
             op::SelectSource {
                 step: 0.into(),
@@ -548,7 +572,7 @@ fn partition_join() -> op::OperatorCall {
                 alias: heavy.clone(),
             },
         ],
-        columns: op::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
                 select_item(driver.clone(), "grp", "grp"),
                 select_item(heavy.clone(), "val", "val"),
@@ -557,32 +581,31 @@ fn partition_join() -> op::OperatorCall {
             ]
             .into(),
         ),
-        condition: op::RowCondition::Tested(
+        condition: RowCondition::Tested(
             cmp_expr(
-                op::Comparator::Equal,
+                Comparator::Equal,
                 col_expr(driver, "grp"),
                 col_expr(heavy, "grp"),
             )
             .into(),
         ),
-        probe: op::ProbeMark::Unmarked,
-        count: op::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     })
 }
 
 /// Rebuild the emitted seventeen-node graph using the original catalog slots.
 fn partition_steps(
-    data: op::PlanInput<'static>,
-    driver: op::PlanInput<'static>,
-) -> Vec<(op::OperatorCall, Vec<op::PlanInput<'static>>)> {
-    use op::PlanInput::Node;
+    data: PlanInput<'static>,
+    driver: PlanInput<'static>,
+) -> Vec<(OperatorCall, Vec<PlanInput<'static>>)> {
     let mut steps = vec![
         (
-            partition_filter("val", op::Comparator::GreaterOrEqual, 0),
+            partition_filter("val", Comparator::GreaterOrEqual, 0),
             vec![data],
         ),
         (
-            partition_filter("val", op::Comparator::Equal, 4),
+            partition_filter("val", Comparator::Equal, 4),
             vec![Node(0.into())],
         ),
     ];
@@ -590,7 +613,7 @@ fn partition_steps(
         let previous = if index == 2 { 0 } else { index - 1 };
         let keys = vec!["grp".to_owned().into(), "val".to_owned().into()];
         steps.push((
-            op::OperatorCall::Antijoin(op::AntijoinArguments {
+            OperatorCall::Antijoin(AntijoinArguments {
                 left: 0.into(),
                 right: 1.into(),
                 left_on: keys.clone(),
@@ -600,7 +623,7 @@ fn partition_steps(
         ));
     }
     steps.push((
-        op::OperatorCall::Order(op::OrderArguments {
+        OperatorCall::Order(OrderArguments {
             from: 0.into(),
             keys: vec!["grp".to_owned().into()],
             by: vec![op::OrderComparison {
@@ -615,7 +638,7 @@ fn partition_steps(
         vec![Node(13.into())],
     ));
     steps.push((
-        partition_filter("grp", op::Comparator::GreaterOrEqual, 0),
+        partition_filter("grp", Comparator::GreaterOrEqual, 0),
         vec![driver],
     ));
     steps.push((partition_join(), vec![Node(15.into()), Node(14.into())]));
@@ -627,20 +650,18 @@ pub(crate) fn partition_work<Tree, Words, Prefix>(
     file_tree: (Tree, Prefix),
     dictionaries: Words,
     input: PartitionInput,
-    kit: ryo_replay::ComponentKit,
-) -> Result<builder::Work<ryo_replay::ComponentKit, Tree, Words, Prefix>, ReplayError>
+    kit: ComponentKit,
+) -> Result<Work<ComponentKit, Tree, Words, Prefix>, ReplayError>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Prefix: PrefixServicePort,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
 {
-    use op::{Prepare as _, prepare::service as plan};
-    use ryo_symbols::intern::interface::InternServicePort as _;
     let (data_shape, data) = input.data.to_table()?;
     let (driver_shape, driver) = input.driver.to_table()?;
-    let catalog = |index: u32, slot: usize| op::PlanInput::Catalog {
+    let catalog = |index: u32, slot: usize| PlanInput::Catalog {
         input: index.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: slot.into(),
     };
     let data_input = catalog(0, 0);
@@ -654,35 +675,33 @@ where
         .map(|(call, inputs)| {
             plan::node(
                 &mut graph,
-                op::LogicalNode {
+                LogicalNode {
                     call,
-                    inputs: op::PlanInputList(inputs),
-                    scope: op::StepScope::PerFile,
+                    inputs: PlanInputList(inputs),
+                    scope: StepScope::PerFile,
                 },
             )
         })
         .last()
         .ok_or_else(|| err("missing partition join"))?;
     plan::emit(&mut graph, 0.into(), node, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     for symbol in input.symbols {
         let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }
-    let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
-    let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
+    let operators = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
+    let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let (file_tree, prefix) = file_tree;
-    let stop_policy =
-        op::StopsService::new(compare.selected_functions().clone(), prefix, kit.clone());
-    let kernels = op::KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
-    let plan = op::PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
+    let stop_policy = StopsService::new(compare.selected_functions().clone(), prefix, kit.clone());
+    let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
+    let plan = PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
         .prepare(&graph, &[], &mut dictionary)
         .map_err(err)?;
-    Ok(builder::Work {
-        driver: op::RunService::new(kernels, stop_policy, kit),
+    Ok(Work {
+        driver: RunService::new(kernels, stop_policy, kit),
         plan,
-        worker: op::FileBuffers::from(crate::tables::Store::<false>::default()),
-        input: builder::Inputs {
+        worker: FileBuffers::from(Store::<false>::default()),
+        input: Inputs {
             tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
             hosted: Vec::new(),
             closed: false,
@@ -692,21 +711,21 @@ where
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
-            extent: op::NativeExtent::Filled,
+            extent: NativeExtent::Filled,
         },
-        context: builder::Context {
+        context: Context {
             dictionaries,
             dictionary,
             bytes: b"fixture text".to_vec(),
-            rendered: std::collections::BTreeMap::new(),
+            rendered: BTreeMap::new(),
         },
         node,
     })
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Oracle {
+impl<Owner: ?Sized> Counterexample<Owner> for Oracle {
     fn change(&mut self) -> Result<(), ReplayError> {
-        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;
         Ok(())
     }
 }
@@ -714,44 +733,38 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Oracle {
 /// Pass-through wrapper exercising the `Kernels::kernel` trait boundary directly in benches.
 #[derive(Clone, Debug)]
 pub(crate) struct DirectKernel<K>(pub(crate) K);
-impl<K: op::KernelPrepare> op::OperatorShape<op::OperatorCall> for DirectKernel<K> {
-    fn shape_of(
-        &self,
-        call: &op::OperatorCall,
-        inputs: &[&Shape],
-    ) -> Result<Shape, op::OperatorFault> {
+impl<K: KernelPrepare> OperatorShape<OperatorCall> for DirectKernel<K> {
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.0.shape_of(call, inputs)
     }
 }
-impl<K: op::ScalarFamily> op::ScalarFamily for DirectKernel<K> {
+impl<K: ScalarFamily> ScalarFamily for DirectKernel<K> {
     type Selection = K::Selection;
 }
-impl<K: op::KernelPrepare> op::KernelPrepare for DirectKernel<K> {
+impl<K: KernelPrepare> KernelPrepare for DirectKernel<K> {
     fn prepare(
         &self,
-        program: &op::PreparedProgram,
-        node: op::PlanNodeId,
+        program: &PreparedProgram,
+        node: PlanNodeId,
         inputs: &[&Shape],
-        kind_words: &[ryo_table::table::types::CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<op::kernels::types::PreparedStep, op::OperatorFault> {
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
         self.0.prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: op::Kernels<S>>
-    op::Kernels<S> for DirectKernel<K>
-{
+impl<S: WorkerTablesServicePort, K: Kernels<S>> Kernels<S> for DirectKernel<K> {
     fn kernel<N, T, M, P, R>(
         &self,
-        step: &op::kernels::types::PreparedStep,
-        run: &mut op::kernels::types::KernelRun<'_, op::RunService<N, T, M>, S, P, R>,
-    ) -> Result<(), op::OperatorFault>
+        step: &PreparedStep,
+        run: &mut KernelRun<'_, RunService<N, T, M>, S, P, R>,
+    ) -> Result<(), OperatorFault>
     where
-        N: op::Kernels<S>,
-        T: op::stops::interface::Stops<S>,
+        N: Kernels<S>,
+        T: Stops<S>,
         M: Instruments,
-        P: op::PlanInputs<S>,
-        R: op::Resources,
+        P: PlanInputs<S>,
+        R: Resources,
     {
         self.0.kernel(step, run)
     }
@@ -759,14 +772,11 @@ impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: op::Ker
 
 /// Prepare a recording kit and the fixture storage before each sample.
 pub(crate) fn bind_worker(
-    kit: ryo_replay::RecordingKit,
+    kit: RecordingKit,
 ) -> (
-    ryo_replay::RecordingKit,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    (
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    ),
+    RecordingKit,
+    impl InternServicePort,
+    (impl TreeReadServicePort, impl PrefixServicePort),
 ) {
     let tree = builder::empty_tree();
     let prefix = builder::prefix(kit.clone(), &tree);
@@ -776,23 +786,14 @@ pub(crate) fn bind_worker(
 /// Defer binding until the case selects its component recorder and populates its file.
 pub(crate) fn bind_scan<Tree, Bind>(
     tree: Tree,
-    kit: ryo_replay::RecordingKit,
+    kit: RecordingKit,
     bind: Bind,
-) -> (
-    ryo_replay::RecordingKit,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    (Tree, Bind),
-) {
+) -> (RecordingKit, impl InternServicePort, (Tree, Bind)) {
     let (kit, dictionaries) = bind_words(kit);
     (kit, dictionaries, (tree, bind))
 }
 
 /// Prepare just the symbol service for programs without a file.
-pub(crate) fn bind_words(
-    kit: ryo_replay::RecordingKit,
-) -> (
-    ryo_replay::RecordingKit,
-    impl ryo_symbols::intern::interface::InternServicePort,
-) {
-    (kit, ryo_symbols::factory::new(instrumentation::Off))
+pub(crate) fn bind_words(kit: RecordingKit) -> (RecordingKit, impl InternServicePort) {
+    (kit, ryo_symbols::factory::new(Off))
 }

@@ -1,21 +1,23 @@
 //! Semantic cell ordering and validation helpers for ordered-match and as-of keys.
+use super::interface::OrderedMatchKeysServicePort;
 use super::schema::{Key, SemanticKey};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, Part, SignedWord, Spelling,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments as _;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellKind, CellWord, RowNumber},
-};
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::cmp::Ordering;
 
 /// Borrow the semantic value of an already validated cell.
 pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
     match kind {
         CellKind::Symbol => Part::Text(Spelling(
-            ryo_symbols::lookup::types::TextBytes::from(
+            TextBytes::from(
                 &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
             )
             .into(),
@@ -36,8 +38,7 @@ where
 {
     for (&column, &kind) in key.columns.iter().zip(kinds) {
         if kind == CellKind::Symbol
-            && u64::from(column.at(key.row))
-                >= u64::from(ryo_symbols::lookup::types::TextCount::from(symbols))
+            && u64::from(column.at(key.row)) >= u64::from(TextCount::from(symbols))
         {
             return Err(OperatorFault::ShapeMismatch);
         }
@@ -81,9 +82,7 @@ impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
 
 impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::OrderedMatchKeysServicePort for Owner
-{
+impl<Owner: ObservationServicePort> OrderedMatchKeysServicePort for Owner {
     fn merge_keys<K>(
         &self,
         left: &[OrderedKey<K>],
@@ -93,7 +92,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         K: Ord,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(concat!(module_path!(),stringify!(::merge_keys)).into(),||{
     for side in [right, left] {
         if side

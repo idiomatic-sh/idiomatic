@@ -1,6 +1,7 @@
 //! Execute the bound group digest operation.
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 
 /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
 pub(crate) trait GroupDigestKernelServicePort {
@@ -11,6 +12,6 @@ pub(crate) trait GroupDigestKernelServicePort {
         &mut self,
         shape: &Shape,
         arguments: &Self::Arguments,
-        file: ryo_table::table::types::CellWord,
+        file: CellWord,
     ) -> Result<(), OperatorFault>;
 }

@@ -1,5 +1,6 @@
 //! Data contracts for opened physical input columns and single-row output views.
-use ryo_table::table::{schema::ColumnNumber, types::Count};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, Count};
 
 /// Four physical cursor slots cover common scalar and composite partition keys on the stack.
 pub(crate) const INLINE_COLUMNS: usize = 4;
@@ -95,7 +96,7 @@ pub(crate) enum Pick<Cursor> {
 /// One projected output with its bound reader and logical kind.
 pub(crate) struct ProjectedColumn<Cursor> {
     /// Logical cell kind carried through to the output.
-    pub kind: ryo_table::table::types::CellKind,
+    pub kind: CellKind,
     /// Reader for the paired row on the selected input side.
     pub source: Pick<Cursor>,
 }

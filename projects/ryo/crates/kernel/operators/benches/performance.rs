@@ -1,4 +1,34 @@
 //! Run the authenticated single-file operator workloads.
+use divan::Divan;
+use instrumentation::Instruments;
+use ordered_study::Study;
+use ryo_operators::SnapshotServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_replay::{Capture, OperationId, ReplayError, Suite};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::io;
+use std::io::{Error as IoError, Result as IoResult, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use suites::compare::CompareReplay;
+use suites::kernels::{
+    AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
+    IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionScan,
+};
+use suites::operator_catalog::CatalogReplay;
+use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
+use suites::prepare::{
+    BindingReplay, Candidates, DemandReplay, Expressions, Graph, Multiplicity, Partitions,
+    PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
+};
+use suites::run::{
+    BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerWriteReplay,
+};
+use suites::stops::StopsReplay;
+use suites::worker::WorkerReplay;
+use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
 #[path = "../tests/support/instruments/projection.rs"]
@@ -18,128 +48,108 @@ mod ordered_current;
 mod ordered_study;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
-use std::io;
-use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let run_dir = manifest_dir.join("tests/fixtures/run");
     let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
-    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    let mut suite = Suite::from_env(io::stdout())?;
     projection::function_file::register(&mut suite)?;
-    let scalar_manifest =
-        ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
+    let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
-    let partition = ryo_replay::Capture::manifest(&kernels_dir.join("heavy-partition"));
-    suite.run_with::<run::PartitionReplay<false>, _>(&partition, bind_scan)?;
-    suite.run_with::<run::PartitionReplay<true>, _>(&partition, bind_scan)?;
+    let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
+    suite.run_with::<PartitionReplay<false>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<true>, _>(&partition, bind_scan)?;
     syntax_replays(&mut suite, &kernels_dir)?;
-    let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
-    suite.run_with::<run::KindReplay<false>, _>(&native_kind, bind_scan)?;
-    suite.run_with::<run::KindReplay<true>, _>(&native_kind, bind_scan)?;
-    suite.run_with::<run::PlacesReplay, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("native-places")),
+    let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
+    suite.run_with::<KindReplay<false>, _>(&native_kind, bind_scan)?;
+    suite.run_with::<KindReplay<true>, _>(&native_kind, bind_scan)?;
+    suite.run_with::<PlacesReplay, _>(
+        &Capture::manifest(&kernels_dir.join("native-places")),
         bind_scan,
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
-    suite.run::<compare::CompareReplay>(&scalar_manifest)?;
-    suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
-    suite.run_corpus_matrix_with::<prepare::PrepareReplay, _>(&run_dir, fixtures::bind_words)?;
-    suite.run_corpus_matrix_with::<prepare::DemandReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run::<CompareReplay>(&scalar_manifest)?;
+    suite.run_corpus_matrix::<CatalogReplay>(&run_dir)?;
+    suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, fixtures::bind_worker)?;
     suite
-        .run_corpus_matrix_with::<prepare::BindingReplay<prepare::Graph>, _>(&run_dir, bind_scan)?;
-    suite.run_corpus_matrix_with::<prepare::BindingReplay<prepare::Project>, _>(
+        .run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, Install>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, ResolveInput>, _>(
         &run_dir, bind_scan,
     )?;
-    suite.run_corpus_matrix_with::<stops::StopsReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<kernels::ProjectReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::Install>, _>(
+    suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, FirstRows>, _>(
         &run_dir, bind_scan,
     )?;
-    suite.run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::ResolveInput>,_>(
-        &run_dir,bind_scan)?;
-    suite
-        .run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::FirstRows>, _>(
-            &run_dir, bind_scan,
-        )?;
-    suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, fixtures::bind_words)?;
-    suite.run_corpus_matrix_with::<run::BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
-    suite.run_corpus_matrix_with::<run::BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
     selection_replays(&mut suite, &kernels_dir)?;
     suite.finish()
 }
 
 /// Measure each selection and physical operator against its recorded fixture.
-fn selection_replays(
-    suite: &mut ryo_replay::Suite,
-    kernels_dir: &std::path::Path,
-) -> Result<(), ReplayError> {
+fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
     let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
-    let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
-    suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_worker)?;
+    let select = Capture::manifest(&kernels_dir.join("select"));
+    suite.run_with::<SelectReplay, _>(&select, fixtures::bind_worker)?;
     let with_snapshots = |kit| (bind_scan(kit), |observer| plan_snapshots(observer));
-    suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
-        &select,
-        with_snapshots,
-    )?;
-    suite.run_with::<prepare::SelectionPlanReplay<prepare::Partitions>, _>(
-        &select,
-        with_snapshots,
-    )?;
-    let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
-    suite.run_with::<prepare::BindingReplay<prepare::Expressions>, _>(&band, bind_scan)?;
-    suite.run_with::<prepare::BindingReplay<prepare::Selection>, _>(&band, bind_scan)?;
-    suite.run_with::<prepare::BindingReplay<prepare::Multiplicity>, _>(&band, bind_scan)?;
-    suite.run_with::<prepare::BindingReplay<prepare::Candidates>, _>(&band, bind_scan)?;
-    suite.run_with::<kernels::BandReplay, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+    suite.run_with::<SelectionPlanReplay<StopMetadata>, _>(&select, with_snapshots)?;
+    suite.run_with::<SelectionPlanReplay<Partitions>, _>(&select, with_snapshots)?;
+    let band = Capture::manifest(&kernels_dir.join("band"));
+    suite.run_with::<BindingReplay<Expressions>, _>(&band, bind_scan)?;
+    suite.run_with::<BindingReplay<Selection>, _>(&band, bind_scan)?;
+    suite.run_with::<BindingReplay<Multiplicity>, _>(&band, bind_scan)?;
+    suite.run_with::<BindingReplay<Candidates>, _>(&band, bind_scan)?;
+    suite.run_with::<BandReplay, _>(
+        &Capture::manifest(&kernels_dir.join("band")),
         fixtures::bind_worker,
     )?;
-    suite.run_with::<kernels::AxisReplay, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+    suite.run_with::<AxisReplay, _>(
+        &Capture::manifest(&kernels_dir.join("axis")),
         fixtures::bind_worker,
     )?;
-    suite.run_with::<kernels::AntijoinReplay, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("antijoin")),
+    suite.run_with::<AntijoinReplay, _>(
+        &Capture::manifest(&kernels_dir.join("antijoin")),
         fixtures::bind_worker,
     )?;
-    suite.run_with::<kernels::CaptureReplay, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
+    suite.run_with::<CaptureReplay, _>(
+        &Capture::manifest(&kernels_dir.join("capture")),
         fixtures::bind_worker,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+    suite.run_with::<IsolatedReplay<BandReplay>, _>(
+        &Capture::manifest(&kernels_dir.join("band")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::AxisReplay>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+    suite.run_with::<IsolatedReplay<AxisReplay>, _>(
+        &Capture::manifest(&kernels_dir.join("axis")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::CaptureReplay>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
+    suite.run_with::<IsolatedReplay<CaptureReplay>, _>(
+        &Capture::manifest(&kernels_dir.join("capture")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::AntijoinReplay>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("antijoin")),
+    suite.run_with::<IsolatedReplay<AntijoinReplay>, _>(
+        &Capture::manifest(&kernels_dir.join("antijoin")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::AxisReplay, kernels::AxisWalk>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+    suite.run_with::<IsolatedReplay<AxisReplay, AxisWalk>, _>(
+        &Capture::manifest(&kernels_dir.join("axis")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::Pair>, _>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+    suite.run_with::<IsolatedReplay<BandReplay, Pair>, _>(
+        &Capture::manifest(&kernels_dir.join("band")),
         bind_scan,
     )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::SelectionScan>, _>(
-        &band, bind_scan,
-    )?;
-    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::Projection>, _>(
-        &band, bind_scan,
-    )?;
+    suite.run_with::<IsolatedReplay<BandReplay, SelectionScan>, _>(&band, bind_scan)?;
+    suite.run_with::<IsolatedReplay<BandReplay, Projection>, _>(&band, bind_scan)?;
     Ok(())
 }
 /// Rows in the first growth input; the second contains four times as many.
@@ -181,45 +191,41 @@ benchmarks!(
     run::worker_write_answers,
 );
 /// Collect all required native Divan observations and verify their roster.
-fn growth(count: u32) -> io::Result<()> {
-    use std::{
-        io::Write as _,
-        process::{Command, Stdio},
-    };
+fn growth(count: u32) -> IoResult<()> {
     let table = Command::new(std::env::current_exe()?)
         .arg("--divan-samples")
         .arg(count.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !table.status.success() {
-        return Err(io::Error::other(format!("Divan exited {}", table.status)));
+        return Err(IoError::other(format!("Divan exited {}", table.status)));
     }
-    let rows = String::from_utf8(table.stdout).map_err(io::Error::other)?;
+    let rows = String::from_utf8(table.stdout).map_err(IoError::other)?;
     let mut out = io::stdout().lock();
     out.write_all(rows.as_bytes())?;
     let subjects = [SERVICE_SUBJECTS, KERNEL_SUBJECTS].concat();
     ryo_replay::report::write(&subjects, &rows, SIZE, &mut out)
 }
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect::<Vec<_>>();
     match args.as_slice() {
         [flag, ..] if flag == "--ordered-study" => {
-            ordered_current::study(&ordered_study::Study::parse(&args)?)?;
+            ordered_current::study(&Study::parse(&args)?)?;
         }
-        [flag, count] if flag == "--divan-samples" => divan::Divan::default()
-            .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
+        [flag, count] if flag == "--divan-samples" => Divan::default()
+            .sample_count(count.parse::<u32>().map_err(IoError::other)?)
             .run_benches(),
         [flag, count] if flag == "--sample-count" => {
-            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
+            growth(count.parse::<u32>().map_err(IoError::other)?)?;
         }
         [] => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(IoError::other)?;
             growth(3)?;
         }
-        _ => replay().map_err(io::Error::other)?,
+        _ => replay().map_err(IoError::other)?,
     }
     Ok(())
 }
@@ -273,9 +279,6 @@ kernel_subjects!(
     kernel_worklist => Worklist,
 );
 
-use ryo_replay::{OperationId, ReplayError};
-use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
-
 /// Pair one syntax operation with its exact point and fixture.
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
@@ -297,17 +300,14 @@ macro_rules! syntax_case {
 }
 
 /// Register each syntax entry with the capture and preparation phase it needs.
-fn syntax_replays(
-    suite: &mut ryo_replay::Suite,
-    directory: &std::path::Path,
-) -> Result<(), ReplayError> {
+fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     edge_replays(suite, directory)?;
-    let aliases = ryo_replay::Capture::manifest(&directory.join("prefix-aliases"));
+    let aliases = Capture::manifest(&directory.join("prefix-aliases"));
     let bind_worker = |kit| fixtures::bind_scan(builder::empty_tree(), kit, suites::worker::bind);
-    suite.run_with::<suites::worker::WorkerReplay<true>, _>(&aliases, bind_worker)?;
-    suite.run_with::<suites::worker::WorkerReplay<false>, _>(&aliases, bind_worker)?;
-    let union = ryo_replay::Capture::manifest(&directory.join("prefix-union"));
-    let sibling = ryo_replay::Capture::manifest(&directory.join("prefix-sibling"));
+    suite.run_with::<WorkerReplay<true>, _>(&aliases, bind_worker)?;
+    suite.run_with::<WorkerReplay<false>, _>(&aliases, bind_worker)?;
+    let union = Capture::manifest(&directory.join("prefix-union"));
+    let sibling = Capture::manifest(&directory.join("prefix-sibling"));
     syntax_case!(suite;
         PrefixReplay,
         BindSibling,
@@ -375,11 +375,8 @@ fn syntax_replays(
 }
 
 /// Check each stage of the captured edge query against its ordered answer.
-fn edge_replays(
-    suite: &mut ryo_replay::Suite,
-    directory: &std::path::Path,
-) -> Result<(), ReplayError> {
-    let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
+fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let edge = Capture::manifest(&directory.join("prefix-edge"));
     syntax_case!(suite;
         HitReplay,
         SelectAnchor,
@@ -461,16 +458,8 @@ fn edge_replays(
 }
 
 /// Use the same worker configuration for the graph and both codec directions.
-fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

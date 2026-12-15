@@ -1,21 +1,22 @@
 //! Measure complete and seeded graph traversal with the same physical worker.
-use super::{
-    builder,
-    row_allocations::{name, rounds, shape},
-    tables::TestTable,
-};
+use super::row_allocations::rounds;
+use super::tables::TestTable;
+use super::{builder, row_allocations};
+use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
+use ryo_operators::{
+    Comparator, CountMark, CyclesArguments, EdgeArguments, EdgeKeys, ExpressionColumn, NodeTable,
+    OperatorCall, OrderedDfsArguments, PlanExpression, PlanInput, ProbeMark, RowComparison,
+    RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs, WorklistArguments,
 };
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 pub(crate) fn graph() -> Vec<(&'static str, [u64; 2])> {
-    let root_shape = shape(&["root", "state"]);
-    let edge_shape = shape(&[
+    let root_shape = row_allocations::shape(&["root", "state"]);
+    let edge_shape = row_allocations::shape(&[
         "source",
         "destination",
         "ordinal",
@@ -23,49 +24,49 @@ pub(crate) fn graph() -> Vec<(&'static str, [u64; 2])> {
         "before",
         "after",
     ]);
-    let lattice_shape = shape(&["lo", "hi"]);
+    let lattice_shape = row_allocations::shape(&["lo", "hi"]);
     let edges = TestTable::from_rows(&edge_shape, &[&[0, 1, 0, 10, 0, 1], &[1, 0, 1, 11, 1, 1]]);
     let roots = TestTable::from_rows(&root_shape, &[&[0, 0]]);
     let lattice = TestTable::from_rows(&lattice_shape, &[&[0, 0], &[0, 1], &[1, 1]]);
-    let closure = ops::OperatorCall::Closure(ops::EdgeArguments {
+    let closure = OperatorCall::Closure(EdgeArguments {
         edges: 0.into(),
-        source: name("source"),
-        destination: name("destination"),
-        keys: ops::EdgeKeys::Written(vec![]),
+        source: row_allocations::name("source"),
+        destination: row_allocations::name("destination"),
+        keys: EdgeKeys::Written(vec![]),
     });
-    let cycles = ops::OperatorCall::Cycles(ops::CyclesArguments {
+    let cycles = OperatorCall::Cycles(CyclesArguments {
         edges: 0.into(),
-        source: name("source"),
-        destination: name("destination"),
+        source: row_allocations::name("source"),
+        destination: row_allocations::name("destination"),
     });
-    let ordered = ops::OperatorCall::OrderedDfs(ops::OrderedDfsArguments {
+    let ordered = OperatorCall::OrderedDfs(OrderedDfsArguments {
         from: 0.into(),
-        root: name("root"),
+        root: row_allocations::name("root"),
         edges: 1.into(),
-        source: name("source"),
-        destination: name("destination"),
-        order: name("ordinal"),
-        edge: name("edge"),
+        source: row_allocations::name("source"),
+        destination: row_allocations::name("destination"),
+        order: row_allocations::name("ordinal"),
+        edge: row_allocations::name("edge"),
         keys: vec![],
-        output: name("visit"),
+        output: row_allocations::name("visit"),
     });
-    let worklist = ops::OperatorCall::Worklist(ops::WorklistArguments {
+    let worklist = OperatorCall::Worklist(WorklistArguments {
         from: 0.into(),
         edges: 1.into(),
         lattice: 2.into(),
-        root: name("root"),
-        state: name("state"),
-        source: name("source"),
-        destination: name("destination"),
-        order: name("ordinal"),
-        before: name("before"),
-        output: name("reached"),
-        after: name("after"),
-        lower: name("lo"),
-        upper: name("hi"),
+        root: row_allocations::name("root"),
+        state: row_allocations::name("state"),
+        source: row_allocations::name("source"),
+        destination: row_allocations::name("destination"),
+        order: row_allocations::name("ordinal"),
+        before: row_allocations::name("before"),
+        output: row_allocations::name("reached"),
+        after: row_allocations::name("after"),
+        lower: row_allocations::name("lo"),
+        upper: row_allocations::name("hi"),
         root_keys: vec![],
         edge_keys: vec![],
-        written_inputs: ops::StepInputs(vec![0.into(), 1.into(), 2.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into(), 2.into()]),
     });
     vec![
         (
@@ -112,7 +113,7 @@ fn chain_tables(chains: u32) -> ([Shape; 2], Vec<TestTable>) {
         columns
             .iter()
             .map(|(column, kind)| ShapeColumn {
-                name: name(column),
+                name: row_allocations::name(column),
                 kind: *kind,
             })
             .collect::<Vec<_>>()
@@ -155,13 +156,10 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (&closure, &[ops::PlanInput::Relation(1.into())]),
+            (&closure, &[PlanInput::Relation(1.into())]),
             (
                 &select,
-                &[
-                    ops::PlanInput::Relation(0.into()),
-                    ops::PlanInput::Node(0.into()),
-                ],
+                &[PlanInput::Relation(0.into()), PlanInput::Node(0.into())],
             ),
         ],
         &shapes,
@@ -178,11 +176,11 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
         .collect::<Vec<_>>();
     let mut last = 0;
     for round in 0_u8..2 {
-        let before = dhat::HeapStats::get();
+        let before = HeapStats::get();
         let result = builder::execute(&mut work).expect("seeded graph executes");
-        let after = dhat::HeapStats::get();
+        let after = HeapStats::get();
         last = after.total_blocks - before.total_blocks;
-        let ops::NodeTable::Materialized(output) = result else {
+        let NodeTable::Materialized(output) = result else {
             panic!("missing seeded answers")
         };
         assert_eq!(
@@ -191,10 +189,10 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
             "the selected roots reach their ten successors in order"
         );
         match ops::run::service::table(&work.worker, 0.into()) {
-            ops::NodeTable::Absent => {
+            NodeTable::Absent => {
                 assert!(!materialize, "unprotected source need not be materialized");
             }
-            ops::NodeTable::Materialized(all) => {
+            NodeTable::Materialized(all) => {
                 assert!(materialize, "the complete graph is present when protected");
                 assert_eq!(
                     usize::from(all.reader().rows()),
@@ -202,12 +200,12 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
                     "each eleven-node chain has 55 pairs"
                 );
             }
-            ops::NodeTable::Empty => panic!("the test graph has edges"),
+            NodeTable::Empty => panic!("the test graph has edges"),
         }
         drop(output);
         ops::run::service::ended(&mut work.worker);
         if round == 1 {
-            let after_end = dhat::HeapStats::get();
+            let after_end = HeapStats::get();
             assert_eq!(
                 after_end.curr_bytes, before.curr_bytes,
                 "warmed seeded graph round must not leak retained heap bytes"
@@ -217,21 +215,21 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
     last
 }
 /// A closure feeding a join on the two original bound roots.
-fn seeded_join() -> (ops::OperatorCall, ops::OperatorCall) {
-    let alias = |text: &str| ops::SourceAlias::Written(text.to_owned().into());
+fn seeded_join() -> (OperatorCall, OperatorCall) {
+    let alias = |text: &str| SourceAlias::Written(text.to_owned().into());
     let column = |source, field| {
-        ops::PlanExpression::Column(ops::ExpressionColumn {
+        PlanExpression::Column(ExpressionColumn {
             alias: alias(source),
-            column: name(field),
+            column: row_allocations::name(field),
         })
     };
-    let closure = ops::OperatorCall::Closure(ops::EdgeArguments {
+    let closure = OperatorCall::Closure(EdgeArguments {
         edges: 0.into(),
-        source: name("from"),
-        destination: name("to"),
-        keys: ops::EdgeKeys::Unwritten,
+        source: row_allocations::name("from"),
+        destination: row_allocations::name("to"),
+        keys: EdgeKeys::Unwritten,
     });
-    let select = ops::OperatorCall::Select(ops::SelectArguments {
+    let select = OperatorCall::Select(SelectArguments {
         sources: vec![
             ops::SelectSource {
                 alias: alias("roots"),
@@ -242,29 +240,29 @@ fn seeded_join() -> (ops::OperatorCall, ops::OperatorCall) {
                 step: 1.into(),
             },
         ],
-        columns: ops::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
                 ops::SelectItem {
-                    name: name("root"),
+                    name: row_allocations::name("root"),
                     value: column("roots", "root"),
                 },
                 ops::SelectItem {
-                    name: name("reached"),
+                    name: row_allocations::name("reached"),
                     value: column("reach", "to"),
                 },
             ]
             .into(),
         ),
-        condition: ops::RowCondition::Tested(
-            ops::PlanExpression::Compare(ops::RowComparison {
-                comparator: ops::Comparator::Equal,
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
                 left: Box::new(column("roots", "root")),
                 right: Box::new(column("reach", "from")),
             })
             .into(),
         ),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
     (closure, select)
 }

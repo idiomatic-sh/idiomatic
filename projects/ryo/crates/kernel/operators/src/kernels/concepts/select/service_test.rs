@@ -1,39 +1,39 @@
 //! Verify select kernel execution and seeded target recognition on worker buffers.
+use super::interface::SelectServicePort as _;
 use super::service::seeded_target;
-use crate::test_operations::workload;
-use crate::test_worker::execute;
-use crate::{NodeTable, OperatorName};
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{
+    CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
+use crate::operator_catalog::types::SelectArguments;
+use crate::{
+    ExpressionColumn, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanExpression,
+    PlanInput, SourceAlias, TreeForm, TreeInput, test_operations, test_worker,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn runs_select_kernel_end_to_end() {
-    let mut work = workload(OperatorName::Select, 4, Off).expect("select workload builds");
+    let mut work =
+        test_operations::workload(OperatorName::Select, 4, Off).expect("select workload builds");
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
-    if let (crate::OperatorCall::Select(args), Some(step)) = (&bound.call, &bound.binding)
-        && let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
-            &step.as_ref().as_ref().data
+    if let (OperatorCall::Select(args), Some(step)) = (&bound.call, &bound.binding)
+        && let BoundOperation::Select(selection) = &step.as_ref().as_ref().data
     {
         assert!(seeded_target(&work.plan, &work.worker, bound, selection, args).is_none());
     }
-    let output = execute(&mut work).expect("select executes");
+    let output = test_worker::execute(&mut work).expect("select executes");
     assert!(matches!(output, NodeTable::Materialized(_)));
 }
 
 #[test]
 fn single_source_projection_skips_distinct_when_retaining_elements_id() {
-    use crate::operands::types::{
-        CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
-    };
-    use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-    use crate::operator_catalog::types::SelectArguments;
-    use crate::{
-        ExpressionColumn, OperatorCall, PlanExpression, PlanInput, SourceAlias, TreeForm, TreeInput,
-    };
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-
     let elem_shape = Shape::from(vec![
         ShapeColumn {
             name: "id".to_owned().into(),
@@ -76,14 +76,14 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let chain_id = select_cols(&["id"]);
     let drop_id = select_cols(&["kind"]);
     let tree_cols = [0.into(), 1.into(), 2.into()];
-    let work = crate::test_worker::restore_graph(
+    let work = test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
                 &base_call,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+                    catalog: Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 0.into(),
                     slot: 0.into(),
@@ -103,9 +103,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let multiplicity_of = |id: u32| {
         let bound = crate::prepare::service::bound_node(&work.plan, id.into());
         let step = bound.binding.as_ref().expect("bound select");
-        let crate::kernels::concepts::recipe::types::BoundOperation::Select(sel) =
-            &step.as_ref().as_ref().data
-        else {
+        let BoundOperation::Select(sel) = &step.as_ref().as_ref().data else {
             panic!("expected select binding");
         };
         sel.multiplicity
@@ -117,15 +115,11 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
 
 #[test]
 fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
-    use super::interface::SelectServicePort as _;
-    use crate::compare::types::Scalar;
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use ryo_table::table::types::CellKind;
-    let work = workload(OperatorName::Select, 1, Off).unwrap();
+    let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
-    let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    for fault in [None, Some(Box::new(crate::OperatorFault::SourceNotText))] {
+    let kit = Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
         let result = kernels.build_selection(
             &work.plan,
             work.node,

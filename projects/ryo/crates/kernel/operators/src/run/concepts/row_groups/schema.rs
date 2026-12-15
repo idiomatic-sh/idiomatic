@@ -1,4 +1,5 @@
 //! Data contracts for grouping and deduplicating input rows in first-encounter order.
+use hashbrown::HashTable;
 use ryo_table::table::types::RowNumber;
 
 /// Hash of a projected row under the worker's Fx hash function.
@@ -40,7 +41,7 @@ pub(crate) struct Bucket {
 #[derive(Debug, Default)]
 pub(crate) struct Groups<T> {
     /// Map a hash and first-row comparison to an encounter ordinal.
-    pub buckets: hashbrown::HashTable<Bucket>,
+    pub buckets: HashTable<Bucket>,
     /// Retain one input row number and accumulator per distinct key.
     pub entries: Vec<Group<T>>,
 }

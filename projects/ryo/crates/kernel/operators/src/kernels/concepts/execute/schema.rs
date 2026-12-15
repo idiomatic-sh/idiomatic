@@ -1,10 +1,8 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::RenderSyntaxArguments;
-use crate::operator_catalog::types::SelectArguments;
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
+use crate::operator_catalog::types::{AntijoinArguments, RenderSyntaxArguments, SelectArguments};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether a requested input pull may reuse the pre-opened frame gate reader.
@@ -99,7 +97,7 @@ where
     /// Whether `run.primary_reader` has been accounted for in `run.rows_in`.
     pub primary_counted: PrimaryCount,
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
-    pub primary_bucket: Option<ryo_table::table::schema::ColumnNumber>,
+    pub primary_bucket: Option<ColumnNumber>,
     /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
     pub probe_span: Option<Span>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.

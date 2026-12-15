@@ -1,39 +1,33 @@
 //! Existential witness probes, `Antijoin`, and `Axis` lowering onto multi-hop [`ChainState`]s.
-
+use super::interface::PrefixProbesServicePort;
 use super::schema::{
     LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,
 };
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::service::borrowed_ordinal;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::constants::AXIS_ID;
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::AxisArguments;
-use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, PatternGuard, PrefixCondition, PrefixDedup,
-    PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
+    AntijoinRegPair, AxisPatternDir, CheckPolarity, ExistentialCheck, PatternGuard,
+    PrefixCondition, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
+    PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix_fields::service::{
-    TextBucketSink, always_node_check, build_node_check, collect_chain_text_buckets, field_always,
-    field_is_always,
-};
-use crate::prepare::concepts::prefix_patterns::service::{
-    flip_cmp, merge_opt_rel, merged_rel_option, resolve_input_chain, resolve_out_col,
-};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use crate::steps::types::RelationInput;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::CellKind,
-};
+use crate::steps::types::{RelationInput, SourceOrdinal};
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Find the next unused outgoing link from `cur` to an unvisited register inside `rhs`.
@@ -51,12 +45,12 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *child == cur => {
                 let p_idx = usize::from(parent.0);
                 if visited.get(p_idx).copied() == Some(Presence::Absent) {
-                    let target = build_node_check(rhs.regs.get(p_idx)?)?;
+                    let target = prefix_fields::build_node_check(rhs.regs.get(p_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *parent,
                         step: ProbeStep::ToParent {
-                            child_field: field_always(),
+                            child_field: prefix_fields::field_always(),
                             target,
                         },
                     });
@@ -65,7 +59,7 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *parent == cur => {
                 let c_idx = usize::from(child.0);
                 if visited.get(c_idx).copied() == Some(Presence::Absent) {
-                    let target = build_node_check(rhs.regs.get(c_idx)?)?;
+                    let target = prefix_fields::build_node_check(rhs.regs.get(c_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *child,
@@ -82,7 +76,7 @@ fn next_linear_probe_step(
             } if *from == cur => {
                 let r_idx = usize::from(related.0);
                 if visited.get(r_idx).copied() == Some(Presence::Absent) {
-                    let target = build_node_check(rhs.regs.get(r_idx)?)?;
+                    let target = prefix_fields::build_node_check(rhs.regs.get(r_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *related,
@@ -114,7 +108,7 @@ pub(crate) fn chain_to_existential_check(
         return None;
     }
     let anchor_idx = usize::from(anchor.0);
-    let host_cond = build_node_check(rhs.regs.get(anchor_idx)?)?;
+    let host_cond = prefix_fields::build_node_check(rhs.regs.get(anchor_idx)?)?;
     if rhs.regs.len() == 1 {
         if !rhs.links.is_empty() || !rhs.guards.is_empty() {
             return None;
@@ -201,10 +195,10 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     } else {
         return None;
     };
-    let parent_check = build_node_check(rhs.regs.get(usize::from(p1.0))?)?;
+    let parent_check = prefix_fields::build_node_check(rhs.regs.get(usize::from(p1.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
-        || field_is_always(&parent_check.field) == Presence::Absent
+        || prefix_fields::field_is_always(&parent_check.field) == Presence::Absent
         || parent_check.must_have_parent == Presence::Present
         || parent_check.reads_base_text == Presence::Present
     {
@@ -225,7 +219,11 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
                 if ordinal_cmp.is_some() {
                     return None;
                 }
-                let norm = if lhs == sib { op } else { flip_cmp(op) };
+                let norm = if lhs == sib {
+                    op
+                } else {
+                    prefix_patterns::flip_cmp(op)
+                };
                 if matches!(
                     norm,
                     Comparator::Less | Comparator::Greater | Comparator::NotEqual
@@ -243,9 +241,9 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     if !excludes_self {
         return None;
     }
-    let target = build_node_check(rhs.regs.get(usize::from(sib.0))?)?;
+    let target = prefix_fields::build_node_check(rhs.regs.get(usize::from(sib.0))?)?;
     Some(ProbeStep::ToSibling {
-        self_field: field_always(),
+        self_field: prefix_fields::field_always(),
         ordinal_cmp,
         target,
     })
@@ -273,13 +271,13 @@ pub(crate) fn resolve_antijoin_pair(
     left_shape: &Shape,
     right_shape: &Shape,
     args: &AntijoinArguments,
-) -> Option<crate::prepare::concepts::prefix::types::AntijoinRegPair> {
-    use crate::operator_catalog::concepts::columns::service::ordinal;
-    use crate::prepare::concepts::prefix::types::AntijoinRegPair;
+) -> Option<AntijoinRegPair> {
     let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
     for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
-        let (Ok(l_ord), Ok(r_ord)) = (ordinal(left_shape, l_name), ordinal(right_shape, r_name))
-        else {
+        let (Ok(l_ord), Ok(r_ord)) = (
+            columns::ordinal(left_shape, l_name),
+            columns::ordinal(right_shape, r_name),
+        ) else {
             return None;
         };
         let (Ok(l_idx), Ok(r_idx)) = (
@@ -325,15 +323,23 @@ pub(crate) fn compile_antijoin(
     if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
         return None;
     }
-    let left_res = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
-    let right_res = resolve_input_chain(graph, bound, SourceOrdinal::from(1_usize), chains)?;
+    let left_res =
+        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
+    let right_res =
+        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(1_usize), chains)?;
     let mut left = left_res.chain;
     let right = right_res.chain;
     if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct {
         return None;
     }
-    left.elements_rel = merged_rel_option(merge_opt_rel(left.elements_rel, right.elements_rel)?);
-    left.edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, right.edges_rel)?);
+    left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+        left.elements_rel,
+        right.elements_rel,
+    )?);
+    left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+        left.edges_rel,
+        right.edges_rel,
+    )?);
     let pair = resolve_antijoin_pair(
         &left,
         &right,
@@ -343,7 +349,7 @@ pub(crate) fn compile_antijoin(
     )?;
     let check = chain_to_existential_check(&right, pair.rhs, pair.host, CheckPolarity::NotExists)?;
     if right_res.is_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             &right,
             &mut TextBucketSink {
                 kinds: &mut left.rhs_text_kinds,
@@ -381,7 +387,7 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
             Some(Producer::Relation(rel)),
         ) => Some(*rel),
         (Some(BoundSource::Node(id)), Some(Producer::Node(prod))) if id == prod => {
-            let up = graph.nodes.get(plan_index(*id).0)?;
+            let up = graph.nodes.get(demands::plan_index(*id).0)?;
             if matches!(up.call, OperatorCall::Base(_))
                 && up.fault.is_none()
                 && up.lifetime == StepScope::PerFile
@@ -415,7 +421,7 @@ fn resolve_universal_axis_domain(
     let Some(Producer::Node(dom_id)) = bound.producers.get(2) else {
         return None;
     };
-    let dom = graph.nodes.get(plan_index(*dom_id).0)?;
+    let dom = graph.nodes.get(demands::plan_index(*dom_id).0)?;
     if dom.fault.is_some()
         || dom.lifetime != StepScope::PerFile
         || dom.profile.subgraph_may_fault != FaultRisk::Clean
@@ -435,7 +441,7 @@ fn resolve_universal_axis_domain(
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return None;
     };
-    let Ok(id_pos) = borrowed_ordinal(&dom.shape, AXIS_ID) else {
+    let Ok(id_pos) = columns::borrowed_ordinal(&dom.shape, AXIS_ID) else {
         return None;
     };
     let Ok(id_idx) = usize::try_from(u32::from(id_pos)) else {
@@ -454,7 +460,7 @@ fn resolve_universal_axis_domain(
                 (*form, *rel, columns)
             }
             (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod))) if up_id == prod => {
-                let up = graph.nodes.get(plan_index(*up_id).0)?;
+                let up = graph.nodes.get(demands::plan_index(*up_id).0)?;
                 if !matches!(up.call, OperatorCall::Base(_)) || up.fault.is_some() {
                     return None;
                 }
@@ -485,14 +491,17 @@ fn resolve_universal_axis_domain(
         {
             Some(UniversalAxisDomain {
                 elements_rel,
-                check: always_node_check(),
+                check: prefix_fields::always_node_check(),
             })
         }
         (TreeForm::Elements, 0) => {
-            let merged_elem = merged_rel_option(merge_opt_rel(elements_rel, Some(rel))?);
+            let merged_elem = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+                elements_rel,
+                Some(rel),
+            )?);
             Some(UniversalAxisDomain {
                 elements_rel: merged_elem,
-                check: always_node_check(),
+                check: prefix_fields::always_node_check(),
             })
         }
         _ => None,
@@ -519,7 +528,8 @@ fn resolve_axis_domain(
             all_spans: Presence::Absent,
         });
     }
-    let dom_res = resolve_input_chain(graph, bound, SourceOrdinal::from(2_usize), chains)?;
+    let dom_res =
+        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(2_usize), chains)?;
     let dom = dom_res.chain;
     if dom.mode != PrefixMaterializeMode::Direct
         || dom.regs.len() != 1
@@ -531,7 +541,7 @@ fn resolve_axis_domain(
         return None;
     }
     let dom_shape = bound.source_shapes.get(2)?;
-    let Ok(dom_id_ord) = borrowed_ordinal(dom_shape, AXIS_ID) else {
+    let Ok(dom_id_ord) = columns::borrowed_ordinal(dom_shape, AXIS_ID) else {
         return None;
     };
     let Ok(dom_id_idx) = usize::try_from(u32::from(dom_id_ord)) else {
@@ -543,13 +553,16 @@ fn resolve_axis_domain(
     ) {
         return None;
     }
-    *elements_rel = merged_rel_option(merge_opt_rel(*elements_rel, dom.elements_rel)?);
-    let check = build_node_check(dom.regs.first()?)?;
+    *elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+        *elements_rel,
+        dom.elements_rel,
+    )?);
+    let check = prefix_fields::build_node_check(dom.regs.first()?)?;
     let mut text_kinds = Vec::new();
     let mut text_fields = Vec::new();
     let mut all_spans = Presence::Absent;
     if dom_res.is_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             &dom,
             &mut TextBucketSink {
                 kinds: &mut text_kinds,
@@ -574,7 +587,8 @@ pub(crate) fn compile_axis(
     chains: &[Option<ChainState>],
 ) -> Option<ChainState> {
     let direction = map_axis_direction(args.direction)?;
-    let source_input = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
+    let source_input =
+        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
     let mut from = source_input.chain;
     if from.mode != PrefixMaterializeMode::Direct
         || from.dedup == PrefixDedup::Distinct
@@ -583,10 +597,13 @@ pub(crate) fn compile_axis(
         return None;
     }
     let edges_rel = resolve_axis_edges_rel(graph, bound)?;
-    from.edges_rel = merged_rel_option(merge_opt_rel(from.edges_rel, Some(edges_rel))?);
+    from.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+        from.edges_rel,
+        Some(edges_rel),
+    )?);
 
     let from_shape = bound.source_shapes.first()?;
-    let Ok(id_ord) = borrowed_ordinal(from_shape, AXIS_ID) else {
+    let Ok(id_ord) = columns::borrowed_ordinal(from_shape, AXIS_ID) else {
         return None;
     };
     let Ok(id_idx) = usize::try_from(u32::from(id_ord)) else {
@@ -612,7 +629,7 @@ pub(crate) fn compile_axis(
     let related = PrefixReg(rel_idx);
     from.regs.push(RegState {
         expr: CompiledExpr::True,
-        field: field_always(),
+        field: prefix_fields::field_always(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
@@ -635,16 +652,13 @@ pub(crate) fn compile_axis(
     Some(from)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PrefixProbesServicePort for Owner
-{
+impl<Owner: ObservationServicePort> PrefixProbesServicePort for Owner {
     fn bind_sibling(
         &self,
         kept: SiblingSide<'_>,
         probed: SiblingSide<'_>,
         cross: &[&Scalar],
     ) -> Option<ExistentialCheck> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::bind_sibling)).into();
         let start = kit.enter(point);
@@ -685,10 +699,10 @@ fn try_probed_sibling_check(
     if pp != probed.parent {
         return None;
     }
-    let parent_check = build_node_check(probed.chain.regs.get(usize::from(pp.0))?)?;
+    let parent_check = prefix_fields::build_node_check(probed.chain.regs.get(usize::from(pp.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
-        || field_is_always(&parent_check.field) == Presence::Absent
+        || prefix_fields::field_is_always(&parent_check.field) == Presence::Absent
         || parent_check.must_have_parent == Presence::Present
         || parent_check.reads_base_text == Presence::Present
     {
@@ -702,13 +716,13 @@ fn try_probed_sibling_check(
             return None;
         };
         let (k_col, p_col, norm_op) = if let (Some(kc), Some(pr)) = (
-            resolve_out_col(l_expr, kept.columns),
-            resolve_out_col(r_expr, probed.columns),
+            prefix_patterns::resolve_out_col(l_expr, kept.columns),
+            prefix_patterns::resolve_out_col(r_expr, probed.columns),
         ) {
-            (kc, pr, flip_cmp(*op))
+            (kc, pr, prefix_patterns::flip_cmp(*op))
         } else if let (Some(pr), Some(kc)) = (
-            resolve_out_col(l_expr, probed.columns),
-            resolve_out_col(r_expr, kept.columns),
+            prefix_patterns::resolve_out_col(l_expr, probed.columns),
+            prefix_patterns::resolve_out_col(r_expr, kept.columns),
         ) {
             (kc, pr, *op)
         } else {
@@ -750,13 +764,13 @@ fn try_probed_sibling_check(
     if !excludes_self || has_parent_child(kept.chain, kept.parent, kc) == Presence::Absent {
         return None;
     }
-    let target = build_node_check(probed.chain.regs.get(usize::from(pc.0))?)?;
+    let target = prefix_fields::build_node_check(probed.chain.regs.get(usize::from(pc.0))?)?;
     Some(ExistentialCheck {
         host: kc,
         polarity: CheckPolarity::Exists,
-        host_cond: always_node_check(),
+        host_cond: prefix_fields::always_node_check(),
         steps: Box::new([ProbeStep::ToSibling {
-            self_field: field_always(),
+            self_field: prefix_fields::field_always(),
             ordinal_cmp,
             target,
         }]),

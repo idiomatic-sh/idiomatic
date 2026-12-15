@@ -1,34 +1,33 @@
 //! Compile eligible single-node and multi-hop syntax prefix DAGs from `BoundGraph` into a flat program.
-
+use super::interface::PrefixServicePort;
 use super::schema::{ChainState, KindConstraint, PrefixCompiler, RegState, StepResult};
 use super::types::{
     PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
     PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
 };
+use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
-use crate::prepare::concepts::prefix_expand::service::compile_union;
-use crate::prepare::concepts::prefix_fields::service::{
-    field_always, is_pure_single_node, tree_source_chain,
-};
-use crate::prepare::concepts::prefix_joins::{
-    interface::PrefixJoinsServicePort, schema::PairSelectCtx,
-};
-use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
-use crate::prepare::concepts::prefix_predicates::service::{
-    and_expr, compile_scalar, extract_kinds,
-};
-use crate::prepare::concepts::prefix_probes::service::{compile_antijoin, compile_axis};
-use crate::prepare::concepts::prefix_semijoins::service::compile_antijoin_union;
+use crate::prepare::concepts::prefix_expand::service as prefix_expand;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::concepts::prefix_joins::interface::PrefixJoinsServicePort;
+use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
+use crate::prepare::concepts::prefix_probes::service as prefix_probes;
+use crate::prepare::concepts::prefix_semijoins::service as prefix_semijoins;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
+use instrumentation::{Instruments as _, MeasurementCount};
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
@@ -36,10 +35,9 @@ use ryo_tree::tree_read::types::Presence;
 fn compile_single_node_select(
     prev: &ChainState,
     selection: &Selection,
-    symbols: &ryo_symbols::intern::types::Dictionary,
+    symbols: &Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
-    use crate::compare::types::Scalar;
     if selection.admission.is_some() {
         return None;
     }
@@ -78,24 +76,24 @@ fn compile_single_node_select(
             | Scalar::Call(..) => return None,
         }
     }
-    let step_expr = compile_scalar(
+    let step_expr = prefix_predicates::compile_scalar(
         &selection.condition,
         &prev.output_cols,
         symbols,
         compiler,
         reg.reads_base_text,
     )?;
-    let expr = and_expr(reg.expr.clone(), step_expr, Presence::Absent);
+    let expr = prefix_predicates::and_expr(reg.expr.clone(), step_expr, Presence::Absent);
     if reg.reads_base_text == Presence::Present {
-        let prev_kinds = extract_kinds(&reg.expr, Presence::Present);
+        let prev_kinds = prefix_predicates::extract_kinds(&reg.expr, Presence::Present);
         if matches!(prev_kinds, KindConstraint::Only(_))
-            && extract_kinds(&expr, Presence::Present) != prev_kinds
+            && prefix_predicates::extract_kinds(&expr, Presence::Present) != prev_kinds
         {
             return None;
         }
     }
     let has_finite_kinds = matches!(
-        extract_kinds(&expr, reg.reads_base_text),
+        prefix_predicates::extract_kinds(&expr, reg.reads_base_text),
         KindConstraint::Only(ks) if !ks.is_empty()
     );
     let has_id = output_cols
@@ -148,14 +146,14 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
                 columns,
                 ..
             },
-        ] => tree_source_chain(*rel, columns, &bound.shape),
+        ] => prefix_fields::tree_source_chain(*rel, columns, &bound.shape),
         [
             BoundSource::Tree {
                 form: TreeForm::Edges,
                 columns,
                 ..
             },
-        ] => edges_source_chain(*rel, columns, &bound.shape),
+        ] => prefix_patterns::edges_source_chain(*rel, columns, &bound.shape),
         _ => None,
     }
 }
@@ -165,7 +163,7 @@ fn single_step(chain: ChainState) -> StepResult {
     StepResult::Single(Box::new(chain))
 }
 
-impl<Owner> super::interface::PrefixServicePort for Owner
+impl<Owner> PrefixServicePort for Owner
 where
     Owner: ObservationServicePort
         + PrefixJoinsServicePort
@@ -178,7 +176,7 @@ where
         bound: &BoundNode,
         selection: &Selection,
         chains: &[Option<ChainState>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         match (bound.producers.first(), bound.sources.first()) {
@@ -193,7 +191,7 @@ where
                 let base = bound
                     .source_shapes
                     .first()
-                    .and_then(|shape| tree_source_chain(*rel, columns, shape))?;
+                    .and_then(|shape| prefix_fields::tree_source_chain(*rel, columns, shape))?;
                 compile_single_node_select(&base, selection, symbols, compiler)
             }
             (
@@ -207,11 +205,13 @@ where
                 let base = bound
                     .source_shapes
                     .first()
-                    .and_then(|shape| edges_source_chain(*rel, columns, shape))?;
+                    .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
                 self.compile_multi_reg_select(&base, selection, symbols, compiler)
             }
             (Some(Producer::Node(src_id)), _) => {
-                let prev = chains.get(plan_index(*src_id).0).and_then(Option::as_ref)?;
+                let prev = chains
+                    .get(demands::plan_index(*src_id).0)
+                    .and_then(Option::as_ref)?;
                 self.compile_select_chain(prev, selection, symbols, compiler)
             }
             _ => None,
@@ -223,10 +223,10 @@ where
         &self,
         prev: &ChainState,
         selection: &Selection,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        if is_pure_single_node(prev) == Presence::Present
+        if prefix_fields::is_pure_single_node(prev) == Presence::Present
             && let Some(single) = compile_single_node_select(prev, selection, symbols, compiler)
         {
             return Some(single);
@@ -239,7 +239,7 @@ where
         &self,
         context: &PairSelectCtx<'_>,
         unions: &[Option<Vec<ChainState>>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<StepResult> {
         let bound = context.bound;
@@ -251,7 +251,7 @@ where
                 && selection.admission.is_none()
                 && matches!(
                     selection.condition,
-                    crate::compare::types::Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
+                    Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
                         if u64::from(word) == 1
                 );
             if !(trivial_distinct
@@ -267,7 +267,9 @@ where
             && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
         {
             if let [Producer::Node(src_id)] = bound.producers.as_slice()
-                && let Some(branches) = unions.get(plan_index(*src_id).0).and_then(Option::as_ref)
+                && let Some(branches) = unions
+                    .get(demands::plan_index(*src_id).0)
+                    .and_then(Option::as_ref)
             {
                 // A union deduplicates before projection, so Select(All) cannot cross it.
                 if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some()
@@ -298,7 +300,7 @@ where
         bound: &BoundNode,
         chains: &[Option<ChainState>],
         unions: &[Option<Vec<ChainState>>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<StepResult> {
         if bound.lifetime != StepScope::PerFile || bound.fault.is_some() {
@@ -328,16 +330,19 @@ where
             }
             OperatorCall::Antijoin(args) if clean && bound.producers.len() == 2 => {
                 if let Some(Producer::Node(rhs_id)) = bound.producers.get(1)
-                    && let Some(branches) =
-                        unions.get(plan_index(*rhs_id).0).and_then(Option::as_ref)
+                    && let Some(branches) = unions
+                        .get(demands::plan_index(*rhs_id).0)
+                        .and_then(Option::as_ref)
                 {
-                    return compile_antijoin_union(graph, bound, args, chains, branches)
-                        .map(single_step);
+                    return prefix_semijoins::compile_antijoin_union(
+                        graph, bound, args, chains, branches,
+                    )
+                    .map(single_step);
                 }
-                compile_antijoin(graph, bound, args, chains).map(single_step)
+                prefix_probes::compile_antijoin(graph, bound, args, chains).map(single_step)
             }
             OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => {
-                compile_axis(graph, bound, args, chains).map(single_step)
+                prefix_probes::compile_axis(graph, bound, args, chains).map(single_step)
             }
             OperatorCall::SourceMatches(_)
             | OperatorCall::Project(_)
@@ -348,7 +353,7 @@ where
                 self.compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
             }
             OperatorCall::Union(_) if clean => {
-                compile_union(bound, chains, unions).map(StepResult::Union)
+                prefix_expand::compile_union(bound, chains, unions).map(StepResult::Union)
             }
             OperatorCall::Base(_)
             | OperatorCall::Select(_)
@@ -392,7 +397,7 @@ where
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
     ) -> SyntaxPrefixProgram {
         let has_tree_elements = graph.nodes.iter().any(|bound| {
             bound.sources.iter().any(|src| {
@@ -478,9 +483,8 @@ where
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
     ) -> SyntaxPrefixProgram {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_program)).into();
         let start = kit.enter(point);
@@ -488,11 +492,11 @@ where
         kit.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
                     value: u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX).into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(program.matchers.len())
                         .unwrap_or(u64::MAX)

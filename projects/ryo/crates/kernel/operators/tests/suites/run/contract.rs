@@ -1,16 +1,35 @@
 //! Independent call, measurement and output expectations at the public service boundary.
-use crate::{builder, tables::TestTable};
-use instrumentation::{Instruments, Off, recording::Recorder};
-use ops::{CompareServicePort as _, OperatorCatalog as _};
+use crate::builder;
+use crate::builder::Work;
+use crate::projection::{ProjectionKit, SELECT};
+use crate::tables::TestTable;
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ops::{
+    CompareServicePort as _, Function, KernelPrepare as _, OperatorCatalog as _, Prepare as _,
+    Stops as _,
+};
 use ryo_operators as ops;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
+use ryo_operators::operator_catalog::types::SelectedRecipe;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::{
+    AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
+    ExpressionColumn, Function as RyoOperatorsFunction, FunctionCall, FunctionItems,
+    KernelsService, LogicalNode, NodeTable, OperatorBindings, OperatorCall, OperatorCatalogService,
+    OperatorFault, OperatorItems, OperatorName, PlanConstant, PlanExpression, PlanInput,
+    PlanInputList, PrepareService, ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition,
+    RowsArguments, ScalarSelectionServicePort, SelectArguments, SelectSource, SelectedColumns,
+    SourceAlias, StepInputs, StepScope, StopsService,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use ryo_replay::{Capture, OperationId, RecordingKit};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn schema(names: &[&str]) -> Shape {
     names
@@ -22,30 +41,30 @@ fn schema(names: &[&str]) -> Shape {
         .collect::<Vec<_>>()
         .into()
 }
-fn select(probe: ops::ProbeMark) -> ops::OperatorCall {
+fn select(probe: ProbeMark) -> OperatorCall {
     let column = |name: &str| {
-        ops::PlanExpression::Column(ops::ExpressionColumn {
+        PlanExpression::Column(ExpressionColumn {
             column: name.to_owned().into(),
-            alias: ops::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         })
     };
-    ops::OperatorCall::Select(ops::SelectArguments {
+    OperatorCall::Select(SelectArguments {
         sources: [0, 1]
-            .map(|step| ops::SelectSource {
-                alias: ops::SourceAlias::Unwritten,
+            .map(|step| SelectSource {
+                alias: SourceAlias::Unwritten,
                 step: step.into(),
             })
             .to_vec(),
-        columns: ops::SelectedColumns::All,
-        condition: ops::RowCondition::Tested(
-            ops::PlanExpression::Compare(ops::RowComparison {
-                comparator: ops::Comparator::Equal,
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
                 left: Box::new(column("root")),
                 right: Box::new(column("parent")),
             })
             .into(),
         ),
-        count: ops::CountMark::Unmarked,
+        count: CountMark::Unmarked,
         probe,
     })
 }
@@ -59,21 +78,21 @@ fn observe(kit: &impl Instruments) {
             TestTable::from_rows(&edges, &[&[11, 17], &[17, 19]]),
         ]
     };
-    let graph = ops::OperatorCall::Closure(ops::EdgeArguments {
+    let graph = OperatorCall::Closure(EdgeArguments {
         edges: 0.into(),
         source: "parent".to_owned().into(),
         destination: "child".to_owned().into(),
-        keys: ops::EdgeKeys::Unwritten,
+        keys: EdgeKeys::Unwritten,
     });
-    let relation = ops::PlanInput::Relation;
+    let relation = PlanInput::Relation;
     let mut seed = builder::restore_graph(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
-                &select(ops::ProbeMark::Unmarked),
-                &[relation(0.into()), ops::PlanInput::Node(0.into())],
+                &select(ProbeMark::Unmarked),
+                &[relation(0.into()), PlanInput::Node(0.into())],
             ),
         ],
         &inputs,
@@ -81,7 +100,7 @@ fn observe(kit: &impl Instruments) {
         kit.clone(),
     )
     .unwrap();
-    let ops::NodeTable::Materialized(seed) = builder::execute(&mut seed).unwrap() else {
+    let NodeTable::Materialized(seed) = builder::execute(&mut seed).unwrap() else {
         panic!("missing reachable rows")
     };
     assert!(
@@ -93,9 +112,8 @@ fn observe(kit: &impl Instruments) {
         [vec![11, 11, 17], vec![11, 11, 19]],
         "the seed reaches both descendants"
     );
-    let probed = select(ops::ProbeMark::Probed(1.into()));
-    let catalog =
-        ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
+    let probed = select(ProbeMark::Probed(1.into()));
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
         schema(&["root", "parent", "child"]),
@@ -111,7 +129,7 @@ fn observe(kit: &impl Instruments) {
         kit.clone(),
     )
     .unwrap();
-    let ops::NodeTable::Materialized(result) = builder::execute(&mut probed).unwrap() else {
+    let NodeTable::Materialized(result) = builder::execute(&mut probed).unwrap() else {
         panic!("missing probed rows")
     };
     assert_eq!(
@@ -119,7 +137,7 @@ fn observe(kit: &impl Instruments) {
         [vec![11, 11, 17]],
         "the probe emits only its direct match"
     );
-    let anti = ops::OperatorCall::Antijoin(ops::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["root".to_owned().into()],
@@ -136,7 +154,7 @@ fn observe(kit: &impl Instruments) {
     )
     .unwrap();
     assert!(
-        matches!(builder::execute(&mut anti).unwrap(), ops::NodeTable::Empty),
+        matches!(builder::execute(&mut anti).unwrap(), NodeTable::Empty),
         "the matching root is excluded"
     );
     observe_render(kit, &inputs, tables());
@@ -145,7 +163,7 @@ fn observe(kit: &impl Instruments) {
 
 /// An unsupported render context yields an empty result through the actual worker.
 fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTable>) {
-    let render = ops::OperatorCall::RenderSyntax(ops::RenderSyntaxArguments {
+    let render = OperatorCall::RenderSyntax(RenderSyntaxArguments {
         from: 0.into(),
         node: "root".to_owned().into(),
         context: "source".to_owned().into(),
@@ -155,26 +173,23 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &render,
-        [ops::PlanInput::Relation(0.into())],
+        [PlanInput::Relation(0.into())],
         inputs,
         tables,
         kit.clone(),
     )
     .unwrap();
     assert!(
-        matches!(
-            builder::execute(&mut render).unwrap(),
-            ops::NodeTable::Empty
-        ),
+        matches!(builder::execute(&mut render).unwrap(), NodeTable::Empty),
         "the renderer declined the unsupported node"
     );
 }
 
 /// Compare uses the same observer as the file worker.
 fn observe_compare(kit: &impl Instruments) {
-    let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
+    let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let starts = compare
-        .bind(ops::Function::StartsWith, b"d".as_slice().into())
+        .bind(RyoOperatorsFunction::StartsWith, b"d".as_slice().into())
         .unwrap();
     assert_eq!(
         ops::compare::service::holds(&starts, b"django".as_slice().into()),
@@ -232,21 +247,21 @@ fn run_enters_its_points() {
         TestTable::from_rows(&roots, &[&[11]]),
         TestTable::from_rows(&edges, &[&[11, 17], &[17, 19]]),
     ];
-    let graph = ops::OperatorCall::Closure(ops::EdgeArguments {
+    let graph = OperatorCall::Closure(EdgeArguments {
         edges: 0.into(),
         source: "parent".to_owned().into(),
         destination: "child".to_owned().into(),
-        keys: ops::EdgeKeys::Unwritten,
+        keys: EdgeKeys::Unwritten,
     });
-    let relation = ops::PlanInput::Relation;
+    let relation = PlanInput::Relation;
     let mut work = builder::restore_graph(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
-                &select(ops::ProbeMark::Unmarked),
-                &[relation(0.into()), ops::PlanInput::Node(0.into())],
+                &select(ProbeMark::Unmarked),
+                &[relation(0.into()), PlanInput::Node(0.into())],
             ),
         ],
         &inputs,
@@ -254,7 +269,7 @@ fn run_enters_its_points() {
         recorded.clone(),
     )
     .unwrap();
-    let ops::NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
         panic!("missing reachable rows")
     };
     assert_eq!(result.rows_as_words(), [vec![11, 11, 17], vec![11, 11, 19]]);
@@ -271,7 +286,6 @@ fn run_enters_its_points() {
 /// Interning during capture may outlive the reader that originally supplied this exact path.
 #[test]
 fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
-    use std::{path::Path, sync::Arc};
     let native = Arc::<Path>::from(Path::new("workspace/query.ryoql"));
     let lease = Arc::downgrade(&native);
     let address = native.as_os_str().as_encoded_bytes().as_ptr();
@@ -289,11 +303,9 @@ fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
 
 #[test]
 fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
-    use crate::projection::{ProjectionKit, SELECT};
-    use ryo_replay::{Capture, OperationId, RecordingKit};
     const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
     let capture = Capture::load(&Capture::manifest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare/camel"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare/camel"),
     ))
     .unwrap();
     let caller = ProjectionKit::new(&RecordingKit::default());
@@ -321,9 +333,8 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
 
 #[test]
 fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
-    use crate::projection::{ProjectionKit, SELECT};
     const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
-    let kit = ProjectionKit::new(&ryo_replay::RecordingKit::default());
+    let kit = ProjectionKit::new(&RecordingKit::default());
     kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
     kit.begin_run();
     assert!(
@@ -356,15 +367,14 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
 
 #[test]
 fn kernel_rejects_a_selected_recipe_for_another_operator() {
-    use ops::KernelPrepare as _;
-    let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
+    let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let prepare = |substitute| {
-        let catalog = ops::OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
-        let compare = ops::CompareService::new(ops::FunctionItems::all(), Off);
-        ops::KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off)
+        let catalog = OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
+        let compare = CompareService::new(FunctionItems::all(), Off);
+        KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off)
     };
-    let valid = prepare(ops::OperatorCall::Rows(
-        ops::RowsArguments {
+    let valid = prepare(OperatorCall::Rows(
+        RowsArguments {
             columns: vec![],
             rows: vec![],
         }
@@ -379,7 +389,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             &mut work.context.dictionary,
         )
         .expect("a selected implementation can delegate a rows recipe");
-    let invalid = prepare(ops::OperatorCall::Base(0_u32.into()));
+    let invalid = prepare(OperatorCall::Base(0_u32.into()));
     assert!(matches!(
         invalid.prepare(
             &work.plan,
@@ -388,70 +398,65 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             &[],
             &mut work.context.dictionary
         ),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
 }
 
 /// Deliberately different public bindings to detect an internal catalog fallback.
 #[derive(Clone)]
-struct ReplacementOperators(Option<ops::OperatorCall>);
+struct ReplacementOperators(Option<OperatorCall>);
 
-impl ops::OperatorBindings<ops::OperatorCall> for ReplacementOperators {
-    fn sources(&self, call: &ops::OperatorCall) -> ops::StepInputs {
-        assert!(matches!(call, ops::OperatorCall::Rows(_)));
-        ops::StepInputs(vec![7.into()])
+impl OperatorBindings<OperatorCall> for ReplacementOperators {
+    fn sources(&self, call: &OperatorCall) -> StepInputs {
+        assert!(matches!(call, OperatorCall::Rows(_)));
+        StepInputs(vec![7.into()])
     }
 
-    fn shape_of(
-        &self,
-        call: &ops::OperatorCall,
-        inputs: &[&Shape],
-    ) -> Result<Shape, ops::OperatorFault> {
-        assert!(matches!(call, ops::OperatorCall::Rows(_)));
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        assert!(matches!(call, OperatorCall::Rows(_)));
         assert_eq!(inputs.len(), 0);
         Ok(schema(&["replacement"]))
     }
 
     fn bind_item(
         &self,
-        call: &ops::OperatorCall,
+        call: &OperatorCall,
         inputs: &[&Shape],
-    ) -> Result<ops::operator_catalog::types::SelectedRecipe, ops::OperatorFault> {
-        assert!(matches!(call, ops::OperatorCall::Rows(_)));
+    ) -> Result<SelectedRecipe, OperatorFault> {
+        assert!(matches!(call, OperatorCall::Rows(_)));
         assert_eq!(inputs.len(), 0);
-        let operation = self.0.as_ref().ok_or(ops::OperatorFault::NotRun)?;
-        ops::OperatorItems::all().bind_item(operation, inputs)
+        let operation = self.0.as_ref().ok_or(OperatorFault::NotRun)?;
+        OperatorItems::all().bind_item(operation, inputs)
     }
 }
 
 #[test]
 fn selected_collection_drives_catalog_graph_and_kernel_binding() {
-    use ops::{KernelPrepare as _, Prepare as _};
-    let call = ops::OperatorCall::Rows(
-        ops::RowsArguments {
+    let call = OperatorCall::Rows(
+        RowsArguments {
             columns: vec![],
             rows: vec![],
         }
         .into(),
     );
-    let catalog = ops::OperatorCatalogService::new(ReplacementOperators(None), Off);
-    assert_eq!(catalog.inputs(&call), ops::StepInputs(vec![7.into()]));
+    let catalog = OperatorCatalogService::new(ReplacementOperators(None), Off);
+    assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
     assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
 
-    let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
-    let functions = ops::FunctionItems::all();
-    let compare = ops::CompareService::new(functions.clone(), Off);
-    let kernels = ops::KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
+    let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
+    let functions = FunctionItems::all();
+    let compare = CompareService::new(functions.clone(), Off);
+    let kernels = KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
     let swapped = builder::kernels(ryo_symbols::factory::new(Off), Off)
-        .with(ops::OperatorName::Rows, kernels.clone());
-    let prepare = ops::PrepareService::new(swapped, ryo_symbols::factory::new(Off), Off);
+        .with(OperatorName::Rows, kernels.clone());
+    let prepare = PrepareService::new(swapped, ryo_symbols::factory::new(Off), Off);
     let mut logical = ops::logical_program();
     let node = ops::node(
         &mut logical,
-        ops::LogicalNode {
+        LogicalNode {
             call: &call,
-            inputs: ops::PlanInputList(&[]),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&[]),
+            scope: StepScope::PerFile,
         },
     );
     ops::emit(&mut logical, 0.into(), node, 0.into());
@@ -471,26 +476,25 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
             &[],
             &mut work.context.dictionary
         ),
-        Err(ops::OperatorFault::NotRun)
+        Err(OperatorFault::NotRun)
     ));
 }
 
 #[derive(Clone)]
 struct SuffixInsteadOfPrefix {
-    functions: ops::FunctionItems,
+    functions: FunctionItems,
     selections: Arc<AtomicUsize>,
 }
 
 fn replacement() -> SuffixInsteadOfPrefix {
     SuffixInsteadOfPrefix {
-        functions: ops::FunctionItems::all(),
+        functions: FunctionItems::all(),
         selections: Arc::default(),
     }
 }
 
-impl ops::ScalarSelectionServicePort for SuffixInsteadOfPrefix {
-    fn select(&self, function: ops::Function) -> ops::Function {
-        use ops::Function;
+impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
+    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
         let _previous = self.selections.fetch_add(1, Ordering::Relaxed);
         self.functions.select(if function == Function::StartsWith {
             Function::EndsWith
@@ -507,9 +511,9 @@ impl ops::ScalarSelectionServicePort for SuffixInsteadOfPrefix {
 #[test]
 fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
-    let compare = ops::CompareService::new(replacement(), recorder.clone());
+    let compare = CompareService::new(replacement(), recorder.clone());
     let predicate = compare
-        .bind(ops::Function::StartsWith, b"z".as_slice().into())
+        .bind(RyoOperatorsFunction::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
     assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
@@ -521,96 +525,83 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
 }
 
 #[derive(Clone)]
-struct WrongKind(ops::FunctionItems);
-impl ops::ScalarSelectionServicePort for WrongKind {
-    fn select(&self, function: ops::Function) -> ops::Function {
-        self.0.select(if function == ops::Function::StartsWith {
-            ops::Function::Lower
-        } else {
-            ops::Function::StartsWith
-        })
+struct WrongKind(FunctionItems);
+impl ScalarSelectionServicePort for WrongKind {
+    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
+        self.0
+            .select(if function == RyoOperatorsFunction::StartsWith {
+                RyoOperatorsFunction::Lower
+            } else {
+                RyoOperatorsFunction::StartsWith
+            })
     }
 }
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
-    let compare = ops::CompareService::new(WrongKind(ops::FunctionItems::all()), Off);
+    let compare = CompareService::new(WrongKind(FunctionItems::all()), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
     assert!(matches!(
-        compare.bind(ops::Function::Lower, b"z".as_slice().into()),
-        Err(ops::OperatorFault::WrongBinding)
+        compare.bind(Function::Lower, b"z".as_slice().into()),
+        Err(OperatorFault::WrongBinding)
     ));
 }
 
-fn column() -> ops::PlanExpression {
-    ops::PlanExpression::Column(ops::ExpressionColumn {
-        alias: ops::SourceAlias::Unwritten,
+fn column() -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Unwritten,
         column: "name".to_owned().into(),
     })
 }
 
-fn literal(text: &str) -> ops::PlanExpression {
-    ops::PlanExpression::Literal(ops::PlanConstant::Text(text.to_owned().into()))
+fn literal(text: &str) -> PlanExpression {
+    PlanExpression::Literal(PlanConstant::Text(text.to_owned().into()))
 }
 
-fn lower(text: &str) -> ops::PlanExpression {
-    ops::PlanExpression::Call(ops::FunctionCall {
-        function: ops::Function::Lower,
+fn lower(text: &str) -> PlanExpression {
+    PlanExpression::Call(FunctionCall {
+        function: RyoOperatorsFunction::Lower,
         arguments: vec![literal(text)],
     })
 }
 
 fn scalar_work<Fns>(
-    subject: ops::PlanExpression,
-    right: ops::PlanExpression,
+    subject: PlanExpression,
+    right: PlanExpression,
     items: Fns,
-) -> builder::Work<
-    Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-    Fns,
->
+) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort, Fns>
 where
-    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    predicate_work(ops::Function::StartsWith, subject, right, items)
+    predicate_work(RyoOperatorsFunction::StartsWith, subject, right, items)
 }
 
 fn predicate_work<Fns>(
-    function: ops::Function,
-    subject: ops::PlanExpression,
-    right: ops::PlanExpression,
+    function: RyoOperatorsFunction,
+    subject: PlanExpression,
+    right: PlanExpression,
     items: Fns,
-) -> builder::Work<
-    Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-    Fns,
->
+) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort, Fns>
 where
-    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-
     let fixture_words = ryo_symbols::factory::new(Off);
-    let condition = ops::PlanExpression::Call(ops::FunctionCall {
+    let condition = PlanExpression::Call(FunctionCall {
         function,
         arguments: vec![subject, right],
     });
-    let call = ops::OperatorCall::Select(ops::SelectArguments {
-        sources: vec![ops::SelectSource {
-            alias: ops::SourceAlias::Unwritten,
+    let call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],
-        columns: ops::SelectedColumns::All,
-        condition: ops::RowCondition::Tested(condition.into()),
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(condition.into()),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     });
     let shape = Shape::from(vec![ShapeColumn {
         name: "name".to_owned().into(),
@@ -625,7 +616,7 @@ where
     let prefix = builder::prefix(Off, &tree);
     builder::with_selection(
         (tree, ryo_symbols::factory::new(Off), prefix),
-        &[(&call, &[ops::PlanInput::Relation(0.into())])],
+        &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
         Off,
@@ -637,15 +628,15 @@ where
 
 #[test]
 fn selected_writer_and_predicate_drive_row_execution() {
-    let mut control = scalar_work(column(), lower("z"), ops::FunctionItems::all());
+    let mut control = scalar_work(column(), lower("z"), FunctionItems::all());
     assert!(matches!(
         builder::execute(&mut control).unwrap(),
-        ops::NodeTable::Empty
+        NodeTable::Empty
     ));
     let items = replacement();
     let mut work = scalar_work(column(), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
-    let ops::NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
         panic!("the selected predicate must retain the source row");
     };
     assert_eq!(table.rows_as_words().len(), 1);
@@ -654,11 +645,10 @@ fn selected_writer_and_predicate_drive_row_execution() {
 
 #[test]
 fn selected_writer_and_predicate_drive_stop_evaluation() {
-    use ops::Stops as _;
-    let mut control = scalar_work(literal("aZ"), lower("z"), ops::FunctionItems::all());
+    let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems::all());
     assert_eq!(
-        ops::StopsService::new(
-            ops::FunctionItems::all(),
+        StopsService::new(
+            FunctionItems::all(),
             builder::prefix(Off, &control.input.tree),
             Off
         )
@@ -673,7 +663,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
-    let stops = ops::StopsService::new(items.clone(), builder::prefix(Off, &work.input.tree), Off);
+    let stops = StopsService::new(items.clone(), builder::prefix(Off, &work.input.tree), Off);
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
         stops.stopped(
@@ -695,15 +685,14 @@ fn selected_predicate_is_bound_during_preparation() {
     assert!(items.selections.load(Ordering::Relaxed) > 0);
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
-        ops::NodeTable::Materialized(_)
+        NodeTable::Materialized(_)
     ));
 }
 
 #[derive(Clone)]
-struct PatternChain(ops::FunctionItems, Arc<AtomicUsize>);
-impl ops::ScalarSelectionServicePort for PatternChain {
-    fn select(&self, function: ops::Function) -> ops::Function {
-        use ops::Function;
+struct PatternChain(FunctionItems, Arc<AtomicUsize>);
+impl ScalarSelectionServicePort for PatternChain {
+    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
         if function == Function::GlobAny {
             let _previous = self.1.fetch_add(1, Ordering::Relaxed);
         }
@@ -724,22 +713,21 @@ fn dynamic_pattern_binds_the_requested_name_once() {
     let mut work = scalar_work(
         column(),
         lower("^a."),
-        PatternChain(ops::FunctionItems::all(), Arc::default()),
+        PatternChain(FunctionItems::all(), Arc::default()),
     );
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
-        ops::NodeTable::Materialized(_)
+        NodeTable::Materialized(_)
     ));
 }
 
 #[test]
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
-    use ops::KernelPrepare as _;
-    let items = WrongKind(ops::FunctionItems::all());
+    let items = WrongKind(FunctionItems::all());
     let mut work = scalar_work(column(), literal("Z"), items.clone());
-    let compare = ops::CompareService::new(items.clone(), Off);
-    let kernels = ops::KernelsService::new(
-        &ops::OperatorCatalogService::new(ops::OperatorItems::all(), Off),
+    let compare = CompareService::new(items.clone(), Off);
+    let kernels = KernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), Off),
         compare,
         ryo_symbols::factory::new(Off),
         Off,
@@ -756,36 +744,35 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
             &[],
             &mut work.context.dictionary
         ),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
     let mut dynamic = scalar_work(column(), lower("z"), items);
     assert!(matches!(
         builder::execute(&mut dynamic),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
 }
 
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
-    use ops::Stops as _;
-    let items = PatternChain(ops::FunctionItems::all(), Arc::default());
-    let compare = ops::CompareService::new(items.clone(), Off);
+    let items = PatternChain(FunctionItems::all(), Arc::default());
+    let compare = CompareService::new(items.clone(), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
     let mut row = predicate_work(
-        ops::Function::GlobAny,
+        RyoOperatorsFunction::GlobAny,
         column(),
         lower("never"),
         items.clone(),
     );
     assert!(matches!(
         builder::execute(&mut row),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
     let mut file = predicate_work(
-        ops::Function::GlobAny,
+        RyoOperatorsFunction::GlobAny,
         literal("aZ"),
         lower("never"),
         items.clone(),
@@ -795,7 +782,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        ops::StopsService::new(items, builder::prefix(Off, &file.input.tree), Off).stopped(
+        StopsService::new(items, builder::prefix(Off, &file.input.tree), Off).stopped(
             &file.plan,
             file.node,
             &mut file.worker,
@@ -810,10 +797,10 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     );
     assert!(matches!(
         builder::execute(&mut file),
-        Err(ops::OperatorFault::WrongBinding)
+        Err(OperatorFault::WrongBinding)
     ));
     assert!(matches!(
-        compare.bind(ops::Function::GlobAny, b"never".as_slice().into()),
-        Err(ops::OperatorFault::WrongBinding)
+        compare.bind(Function::GlobAny, b"never".as_slice().into()),
+        Err(OperatorFault::WrongBinding)
     ));
 }

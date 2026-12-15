@@ -1,6 +1,6 @@
 //! Bind the selected worker dependencies before compiling any patterns.
-
 use super::interface::GlobMatchingServicePort;
+use super::service::GlobMatchingService;
 use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
 use instrumentation::Instruments;
 
@@ -9,5 +9,5 @@ pub(crate) fn new(
     kit: &impl Instruments,
     patterns: impl GlobPatternServicePort,
 ) -> impl GlobMatchingServicePort {
-    super::service::GlobMatchingService::new(kit, patterns)
+    GlobMatchingService::new(kit, patterns)
 }

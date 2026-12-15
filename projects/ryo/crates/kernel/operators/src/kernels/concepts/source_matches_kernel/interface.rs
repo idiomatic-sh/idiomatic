@@ -1,5 +1,6 @@
 //! Execute the bound source matches operation.
 use crate::operator_catalog::errors::OperatorFault;
+use regex::bytes::Regex;
 use ryo_table::table::schema::Shape;
 
 /// Search the checked span in each input row and publish matches in physical order.
@@ -10,7 +11,7 @@ pub(crate) trait SourceMatchesKernelServicePort {
     fn source_matches(
         &mut self,
         arguments: &Self::Arguments,
-        pattern: &Result<regex::bytes::Regex, OperatorFault>,
+        pattern: &Result<Regex, OperatorFault>,
         shape: &Shape,
     ) -> Result<(), OperatorFault>;
 }

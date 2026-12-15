@@ -1,18 +1,18 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
-use crate::cases::check;
-use crate::run::service::{ended, rows};
-use crate::test_dispatch::numeric_shape;
-use crate::test_streams::{all_selected, file, output, relation};
+use crate::run::service as run;
+use crate::run::service::rows;
+use crate::test_streams::{node, relation};
 use crate::test_tables::{Store, TestTable};
-use crate::{FactRows, NodeRows, OperatorFault, PlanInputs as _};
-use instrumentation::Off;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table_read::interface::TableReadServicePort as _,
-    table_write::interface::TableWriteServicePort as _,
+use crate::{
+    FactRows, FileBuffers, NodeRows, OperatorFault, PlanInputs as _, cases, test_dispatch,
+    test_streams,
 };
+use instrumentation::Off;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 const BUFFER: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value_test.rs";
@@ -25,20 +25,20 @@ const METER: &str =
 
 #[test]
 fn lent_and_refused() {
-    let mut work = file(
+    let mut work = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(all_selected(), vec![relation()])],
+        &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
         Off,
     )
     .unwrap();
-    work.input.tables = vec![TestTable::from_rows(&numeric_shape(0), &[])];
+    work.input.tables = vec![TestTable::from_rows(&test_dispatch::numeric_shape(0), &[])];
     let FactRows::Lent(empty) = work.input.facts(0.into()) else {
         panic!("zero-width table was refused")
     };
-    check(
+    cases::check(
         FACT,
         "lent_rows_answer_their_columns",
         &0,
@@ -47,7 +47,7 @@ fn lent_and_refused() {
     let FactRows::Refused(reason) = work.input.facts(1.into()) else {
         panic!("missing lender supplied rows")
     };
-    check(
+    cases::check(
         FACT,
         "refused_rows_answer_no_columns",
         &OperatorFault::NotRun,
@@ -57,35 +57,35 @@ fn lent_and_refused() {
 
 #[test]
 fn file_disposes_materialized_nodes() {
-    let mut work = file(
+    let mut work = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(all_selected(), vec![relation()])],
+        &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
         Off,
     )
     .unwrap();
-    check(
+    cases::check(
         BUFFER,
         "a_node_never_run_has_no_rows",
         &true,
         &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
     );
-    assert_eq!(output(&mut work, 0).unwrap().len(), 1);
+    assert_eq!(test_streams::output(&mut work, 0).unwrap().len(), 1);
     assert!(matches!(
         rows(&work.worker, 0.into()),
         NodeRows::Materialized(_)
     ));
     let before = work.worker.store.pooled_tables();
-    ended(&mut work.worker);
-    check(
+    run::ended(&mut work.worker);
+    cases::check(
         BUFFER,
         "a_released_node_has_no_rows",
         &true,
         &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
     );
-    check(
+    cases::check(
         BUFFER,
         "a_released_nodes_table_goes_to_the_pool",
         &1,
@@ -94,8 +94,8 @@ fn file_disposes_materialized_nodes() {
 }
 
 fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
-    let shape = numeric_shape(1);
-    let mut worker = crate::FileBuffers::from(Store::<false>::default());
+    let shape = test_dispatch::numeric_shape(1);
+    let mut worker = FileBuffers::from(Store::<false>::default());
     let mut before = worker.store.write(&shape, room.into());
     for _ in 0..size {
         before.row(&[1.into()]);
@@ -164,14 +164,14 @@ fn reissued_table_rebuilds_its_indices() {
             1 << 9_u32,
         ),
     ] {
-        check(source, label, &(0, 0, 1), &exchange(size, room));
+        cases::check(source, label, &(0, 0, 1), &exchange(size, room));
     }
 }
 
 #[test]
 fn simultaneous_index_owners_release_independently() {
-    let mut worker = crate::FileBuffers::from(Store::<false>::default());
-    let shape = numeric_shape(1);
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let shape = test_dispatch::numeric_shape(1);
     let kept: Vec<_> = (0..1_000_u64)
         .map(|key| {
             let value = TestTable::from_rows(&shape, &[&[key]]);
@@ -194,7 +194,7 @@ fn simultaneous_index_owners_release_independently() {
             len
         })
         .sum::<usize>();
-    check(
+    cases::check(
         BUFFER,
         "a_worker_keeps_at_most_pool_indexes_past_a_file",
         &1_000,
@@ -204,7 +204,6 @@ fn simultaneous_index_owners_release_independently() {
 
 #[test]
 fn whole_chain_and_end() {
-    use crate::test_streams::{node, project};
     for (size, label) in [
         (
             1 << 16_u32,
@@ -217,10 +216,10 @@ fn whole_chain_and_end() {
         ),
     ] {
         let calls = [
-            (all_selected(), vec![relation()]),
-            (project(&["node"]), vec![node(0)]),
+            (test_streams::all_selected(), vec![relation()]),
+            (test_streams::project(&["node"]), vec![node(0)]),
         ];
-        let mut work = file(
+        let mut work = test_streams::file(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
@@ -229,7 +228,7 @@ fn whole_chain_and_end() {
             Off,
         )
         .unwrap();
-        let answer = output(&mut work, 1).unwrap();
+        let answer = test_streams::output(&mut work, 1).unwrap();
         assert_eq!(answer.len(), size);
         assert!(
             answer
@@ -237,16 +236,16 @@ fn whole_chain_and_end() {
                 .zip(0_u64..)
                 .all(|(row, expected)| row.as_slice() == [expected])
         );
-        ended(&mut work.worker);
+        run::ended(&mut work.worker);
         let absent = [0, 1].map(|n| matches!(rows(&work.worker, n.into()), NodeRows::Absent));
-        check(SCRATCH, label, &[true, true], &absent);
+        cases::check(SCRATCH, label, &[true, true], &absent);
     }
 }
 
 #[test]
 fn released_worker_tables_leave_no_phantom_rows() {
     // Observe held contents directly. The legacy mutable peak meter has no public successor.
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     for (actions, label, expected) in [
         (
             &[3_i32, 2_i32, -3_i32, 1_i32][..],
@@ -259,7 +258,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
             (1, 0, 2),
         ),
     ] {
-        let mut worker = crate::FileBuffers::from(Store::<false>::default());
+        let mut worker = FileBuffers::from(Store::<false>::default());
         let mut held = Vec::<TestTable>::new();
         let mut formed = 0_usize;
         let mut peak = 0;
@@ -289,6 +288,6 @@ fn released_worker_tables_leave_no_phantom_rows() {
             }
             peak = peak.max(live(&held));
         }
-        check(METER, label, &expected, &(formed, live(&held), peak));
+        cases::check(METER, label, &expected, &(formed, live(&held), peak));
     }
 }

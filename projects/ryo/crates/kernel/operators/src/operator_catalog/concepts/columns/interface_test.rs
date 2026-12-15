@@ -1,12 +1,10 @@
 //! Contract proof for [`super::interface::RowWriteServicePort`] blanket forwarding over `TableWrite`.
 use super::interface::RowWriteServicePort;
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, RowNumber, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use crate::tables::Store;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 #[test]
 fn blanket_row_write_forwards_row_gather_and_append() {
@@ -14,24 +12,15 @@ fn blanket_row_write_forwards_row_gather_and_append() {
         name: "k".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let mut store = crate::tables::Store::<false>::default();
-    let prepared =
-        ryo_table::worker_tables::interface::WorkerTablesServicePort::prepare(&mut store, &shape);
-    let mut src_writer = ryo_table::worker_tables::interface::WorkerTablesServicePort::write(
-        &mut store,
-        &prepared,
-        2_usize.into(),
-    );
+    let mut store = Store::<false>::default();
+    let prepared = WorkerTablesServicePort::prepare(&mut store, &shape);
+    let mut src_writer = WorkerTablesServicePort::write(&mut store, &prepared, 2_usize.into());
     RowWriteServicePort::row(&mut src_writer, &[CellWord::from(10_u64)]);
     RowWriteServicePort::row(&mut src_writer, &[CellWord::from(20_u64)]);
     let src = src_writer.finish();
 
-    let mut dst_writer = ryo_table::worker_tables::interface::WorkerTablesServicePort::write(
-        &mut store,
-        &prepared,
-        0_usize.into(),
-    );
-    let reader = ryo_table::worker_tables::interface::WorkerTablesServicePort::read(&store, &src);
+    let mut dst_writer = WorkerTablesServicePort::write(&mut store, &prepared, 0_usize.into());
+    let reader = WorkerTablesServicePort::read(&store, &src);
     RowWriteServicePort::gather(
         &mut dst_writer,
         &reader,

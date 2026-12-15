@@ -1,6 +1,7 @@
 //! Closed boolean algebra over [`FieldCondition`] and per-register [`NodeCheck`] lowering.
-
+use super::interface::PrefixFieldsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
 };
@@ -8,10 +9,10 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_predicates::service::{
-    condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
-};
-
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
+use crate::steps::types::RelationInput;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
@@ -168,7 +169,7 @@ fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixRe
     let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
         return None;
     };
-    match resolve_col_map(cols, *source, *col)? {
+    match prefix_predicates::resolve_col_map(cols, *source, *col)? {
         PrefixOutCol::Tree(reg, PrefixPhysicalCol::Field) => Some(reg),
         PrefixOutCol::Tree(
             _,
@@ -312,11 +313,8 @@ fn compile_field_inner(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PrefixFieldsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> PrefixFieldsServicePort for Owner {
     fn bind_nodes(&self, registers: &[RegState]) -> Option<Vec<NodeCheck>> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
         let start = kit.enter(point);
@@ -358,17 +356,18 @@ pub(crate) fn build_node_check(reg: &RegState) -> Option<NodeCheck> {
     if field_is_false(&reg.field) == Presence::Present {
         return None;
     }
-    let required_kinds: Box<[LiteralWord]> = match extract_kinds(&reg.expr, reg.reads_base_text) {
-        KindConstraint::Only(words) => {
-            if words.is_empty() {
-                return None;
+    let required_kinds: Box<[LiteralWord]> =
+        match prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text) {
+            KindConstraint::Only(words) => {
+                if words.is_empty() {
+                    return None;
+                }
+                words.into_boxed_slice()
             }
-            words.into_boxed_slice()
-        }
-        KindConstraint::Any => Box::new([]),
-    };
-    let condition = simplify_for_kinds(reg.expr.clone(), &required_kinds)?;
-    let needs = condition_needs(&condition);
+            KindConstraint::Any => Box::new([]),
+        };
+    let condition = prefix_predicates::simplify_for_kinds(reg.expr.clone(), &required_kinds)?;
+    let needs = prefix_predicates::condition_needs(&condition);
     Some(NodeCheck {
         required_kinds,
         condition,
@@ -423,7 +422,8 @@ pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBuck
         }
         if reg.unfiltered_text_source == Presence::Present {
             *sink.all_spans = Presence::Present;
-        } else if let KindConstraint::Only(words) = extract_kinds(&reg.expr, Presence::Present)
+        } else if let KindConstraint::Only(words) =
+            prefix_predicates::extract_kinds(&reg.expr, Presence::Present)
             && !words.is_empty()
         {
             sink.kinds.extend(words);
@@ -432,9 +432,6 @@ pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBuck
         }
     }
 }
-
-use crate::steps::types::RelationInput;
-use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Map a physical column ordinal (`0..=4`) of `TreeForm::Elements` to [`PrefixPhysicalCol`].
 fn physical_col(ordinal: ColumnNumber) -> Option<PrefixPhysicalCol> {

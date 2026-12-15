@@ -1,8 +1,10 @@
 //! Bind the glob alternatives for this scalar function.
-use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::compare::types::{BoundComparison, BoundPredicate};
+use crate::compare::concepts::glob_pattern::types::GlobText;
+use crate::compare::types::{BoundComparison, BoundPredicate, Function};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
@@ -15,19 +17,14 @@ pub(super) struct GlobAnyItem<Owner, Compiler> {
 impl<Owner: ObservationServicePort, Compiler: GlobMatchingServicePort> FunctionsItem
     for GlobAnyItem<Owner, Compiler>
 {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
-    fn apply(
-        &self,
-        input: FunctionInput<'_>,
-    ) -> Result<FunctionResult, crate::operator_catalog::errors::OperatorFault> {
+    const NAME: Function = Function::GlobAny;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
         let FunctionInput::Bind(input) = input else {
-            return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
+            return Err(OperatorFault::WrongBinding);
         };
         self.owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                use super::super::interface::PredicateInput;
-                use crate::compare::concepts::glob_pattern::types::GlobText;
                 let compiled = match input {
                     PredicateInput::Single(right) => self
                         .compiler

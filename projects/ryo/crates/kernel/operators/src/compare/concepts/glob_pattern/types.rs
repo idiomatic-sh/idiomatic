@@ -1,4 +1,7 @@
 //! Pattern components and compiled state shared by the two glob evaluators.
+use regex::bytes::RegexSet;
+use std::ops::Range;
+use std::sync::Arc;
 /// A pattern read as three pieces one after the other: what precedes an alternative, the alternative, what follows it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Alternated<'a> {
@@ -61,7 +64,7 @@ pub(crate) struct OwnedGlobText {
     /// The original glob when its pattern needs interpretation.
     pub pattern: AuthoredGlob,
     /// Byte range of the longest mandatory literal used to reject a subject early.
-    pub required: std::ops::Range<GlobIndex>,
+    pub required: Range<GlobIndex>,
 }
 
 /// A character of the text.
@@ -94,9 +97,9 @@ pub(crate) enum GlobMatch {
 #[derive(Clone, Debug)]
 pub(crate) struct TextGlobProgram {
     /// Alternatives representable by one regex set.
-    pub compiled: regex::bytes::RegexSet,
+    pub compiled: RegexSet,
     /// Remaining patterns evaluated by the glob interpreter.
-    pub interpreted: std::sync::Arc<[OwnedGlobText]>,
+    pub interpreted: Arc<[OwnedGlobText]>,
 }
 
 /// Whether a character belongs to a class.

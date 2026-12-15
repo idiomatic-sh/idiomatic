@@ -1,14 +1,14 @@
 //! Observe the original positive and negative physical dispatch through the injected recorder.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
     NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments, OutputColumn, PlanInput,
-    ProjectArguments, Side, test_tables::TestTable, test_worker,
+    ProjectArguments, Side, test_worker,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/ordered_match/item_test.rs";
 
@@ -65,7 +65,7 @@ pub(in crate::operator_catalog::collections::operators::ordered_match::item_test
         let tables = available.into_iter().take(sources.len()).collect();
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(instrumentation::Off),
+            ryo_symbols::factory::new(Off),
             &call,
             sources,
             &shapes,

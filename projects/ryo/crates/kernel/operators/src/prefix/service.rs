@@ -1,28 +1,32 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
-
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
-
 use super::interface::PrefixServicePort;
+use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode,
+    MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
-use crate::run::concepts::prefix_eval::{self, interface::PrefixEvalServicePort};
+use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
+use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
+use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::{prefix_materialize, prefix_pattern_eval, prefix_union};
+use crate::run::concepts::{prefix_eval, prefix_pattern_eval, prefix_union};
 use crate::run::interface::PlanInputs;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput};
+use crate::run::types::{
+    FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
+};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use instrumentation::Instruments;
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 
-impl<T, P> crate::run::types::WorkerStorage<T, P> {
+impl<T, P> WorkerStorage<T, P> {
     /// Returns a shared reference to the syntax prefix scratch if it has been initialized.
     #[inline]
     pub(crate) fn prefix_ref(&self) -> Option<&PrefixScratch> {
@@ -73,7 +77,7 @@ fn mark_matcher_active(scratch: &mut PrefixScratch, mid: PrefixMatcherId) {
 
 /// Collect `mid` and any nested `TreePattern` seed or `Union` branch matchers into `found`.
 fn collect_matcher_deps(
-    prefix: &crate::prepare::concepts::prefix::types::SyntaxPrefixProgram,
+    prefix: &SyntaxPrefixProgram,
     mid: PrefixMatcherId,
     found: &mut Vec<PrefixMatcherId>,
 ) {
@@ -120,7 +124,7 @@ fn discover_root_matchers(
         if !scratch.walk_visited.insert(node_id) {
             continue;
         }
-        let idx = plan_index(node_id).0;
+        let idx = demands::plan_index(node_id).0;
         if let Some(mid) = prefix.node_to_matcher.get(idx).copied().flatten() {
             collect_matcher_deps(prefix, mid, &mut found);
             continue;
@@ -160,7 +164,7 @@ pub(super) struct PrefixService<I, A, P, U, B> {
 }
 impl<I, A, P, U, B> PrefixService<I, A, P, U, B>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, scan: A, patterns: P, tables: U, unions: B) -> Self {
@@ -188,7 +192,10 @@ where
     if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
         return None;
     }
-    let mid = prefix.node_to_matcher.get(plan_index(node).0).copied()??;
+    let mid = prefix
+        .node_to_matcher
+        .get(demands::plan_index(node).0)
+        .copied()??;
     let state = scratch
         .states
         .get(usize::try_from(mid.0).unwrap_or(usize::MAX))?;
@@ -242,7 +249,7 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
 }
 
 impl<
-    I: instrumentation::Instruments,
+    I: Instruments,
     A: PrefixEvalServicePort + Clone + Send + Sync,
     P: PrefixPatternEvalServicePort + Clone + Send + Sync,
     U: PrefixMaterializeServicePort + Clone + Send + Sync,
@@ -369,7 +376,7 @@ impl<
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
-                .get(plan_index(node).0)
+                .get(demands::plan_index(node).0)
                 .copied()
                 .flatten()
             {
@@ -418,8 +425,7 @@ impl<
             (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
             | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole) => {
                 let field_words = match inputs.field_words() {
-                    crate::run::types::FieldWords::Fixed(words)
-                    | crate::run::types::FieldWords::File(words) => words,
+                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
                 };
                 let pass_in = PrefixPassInput {
                     tree: inputs.tree(),
@@ -483,7 +489,7 @@ impl<
     where
         S: Tables,
     {
-        let crate::run::types::RunPhase::File(file) = inputs.phase() else {
+        let RunPhase::File(file) = inputs.phase() else {
             return Ok(None);
         };
         if buffers
@@ -496,7 +502,7 @@ impl<
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
             .node_to_binding
-            .get(plan_index(node).0)
+            .get(demands::plan_index(node).0)
             .and_then(Option::as_ref)
         else {
             return Ok(None);
@@ -528,13 +534,12 @@ impl<
             else {
                 return Ok(None);
             };
-            let columns = prefix_materialize::types::HitColumns {
+            let columns = HitColumns {
                 tree: inputs.tree(),
                 kind_words: inputs.kind_words(),
                 text_kinds: inputs.text_kinds(),
                 field_words: match inputs.field_words() {
-                    crate::run::types::FieldWords::Fixed(words)
-                    | crate::run::types::FieldWords::File(words) => words,
+                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
                 },
             };
             if let MatcherPlan::Union(branches) = &matcher.plan {
@@ -550,7 +555,7 @@ impl<
                 {
                     return Ok(None);
                 }
-                let ctx = prefix_union::types::UnionMaterialize {
+                let ctx = UnionMaterialize {
                     program,
                     node,
                     branches,
@@ -561,7 +566,7 @@ impl<
                     .unions
                     .materialize_union(&ctx, buffers, &columns, resources);
             }
-            let source = prefix_materialize::types::MatchSource {
+            let source = MatchSource {
                 file,
                 extent,
                 columns,

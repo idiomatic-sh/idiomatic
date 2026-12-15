@@ -1,18 +1,20 @@
 //! The original schema gate and row-dependent regex fault are separate observations.
 #![cfg(test)]
+use crate::prepare::service;
+use crate::test_tables::TestTable;
 use crate::{
-    Function, FunctionCall, NodeTable, OperatorFault, PlanExpression, cases, test_dispatch,
-    test_streams, test_tables::TestTable, test_worker,
+    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, InvalidPatternFault,
+    LogicalNode, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInputList,
+    Prepare as _, PrepareService, RowComparison, RowCondition, SourceAlias, StepScope, cases,
+    test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
 
 #[test]
@@ -52,10 +54,7 @@ fn lazy_bad_patterns() {
             Off,
         )
         .unwrap();
-        assert_eq!(
-            crate::prepare::service::shape(&work.plan, work.node),
-            &shape
-        );
+        assert_eq!(service::shape(&work.plan, work.node), &shape);
         match test_worker::execute(&mut work).unwrap() {
             NodeTable::Empty => {}
             NodeTable::Materialized(table) => assert_eq!(usize::from(table.rows()), 0),
@@ -74,7 +73,7 @@ fn lazy_bad_patterns() {
         let OperatorFault::InvalidPattern(detail) = fault else {
             panic!("{fault:?}");
         };
-        let crate::InvalidPatternFault {
+        let InvalidPatternFault {
             pattern: rejected,
             reason,
         } = *detail;
@@ -94,9 +93,9 @@ fn false_branch_keeps_invalid_literal_dormant_on_nonempty_rows() {
         function: Function::Matches,
         arguments: vec![test_streams::column("0"), test_streams::literal("[")],
     });
-    let predicate = PlanExpression::And(crate::ExpressionPair {
-        left: Box::new(PlanExpression::Compare(crate::RowComparison {
-            comparator: crate::Comparator::Equal,
+    let predicate = PlanExpression::And(ExpressionPair {
+        left: Box::new(PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
             left: Box::new(test_streams::literal("left")),
             right: Box::new(test_streams::literal("right")),
         })),
@@ -111,7 +110,6 @@ fn false_branch_keeps_invalid_literal_dormant_on_nonempty_rows() {
 /// A later invalid column cannot displace the first literal regex in the rule's authored condition.
 #[test]
 fn first_invalid_operand_owns_the_emitted_diagnostic() {
-    use crate::{Prepare as _, prepare::service};
     let invalid = || {
         PlanExpression::Call(FunctionCall {
             function: Function::Matches,
@@ -119,40 +117,39 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         })
     };
     let missing = || {
-        PlanExpression::Column(crate::ExpressionColumn {
-            alias: crate::SourceAlias::Written("lhs".to_owned().into()),
+        PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written("lhs".to_owned().into()),
             column: "missing".to_owned().into(),
         })
     };
     let source = [test_streams::relation()];
     let shape = test_dispatch::numeric_shape(1);
     let first_fault = |left, right| {
-        let crate::OperatorCall::Select(mut args) = test_streams::all_selected() else {
+        let OperatorCall::Select(mut args) = test_streams::all_selected() else {
             panic!("select")
         };
-        args.sources[0].alias = crate::SourceAlias::Written("lhs".to_owned().into());
-        args.condition = crate::RowCondition::Tested(
-            PlanExpression::And(crate::ExpressionPair {
+        args.sources[0].alias = SourceAlias::Written("lhs".to_owned().into());
+        args.condition = RowCondition::Tested(
+            PlanExpression::And(ExpressionPair {
                 left: Box::new(left),
                 right: Box::new(right),
             })
             .into(),
         );
-        let call = crate::OperatorCall::Select(args);
+        let call = OperatorCall::Select(args);
         let mut logical = service::logical_program();
         service::input(&mut logical, source[0], shape.clone());
         let id = service::node(
             &mut logical,
-            crate::LogicalNode {
+            LogicalNode {
                 call: &call,
-                inputs: crate::PlanInputList(&source),
-                scope: crate::StepScope::PerFile,
+                inputs: PlanInputList(&source),
+                scope: StepScope::PerFile,
             },
         );
         service::emit(&mut logical, 7.into(), id, 0.into());
-        let mut words = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-        let plan = crate::PrepareService::new(
+        let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let plan = PrepareService::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             Off,

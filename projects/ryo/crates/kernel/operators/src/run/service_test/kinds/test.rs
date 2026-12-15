@@ -1,20 +1,24 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
-use crate::Resources as _;
+use crate::test_tables::TestTable;
+use crate::test_worker::Work;
 use crate::{
-    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent, NodeTable,
-    OperatorCall, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, TextCarriage,
-    TreeForm, TreeInput, test_worker,
+    Comparator, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent,
+    NodeTable, OperatorCall, PlanConstant, PlanExpression, PlanInput, ProbeMark, Resources as _,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, StopAnswer, Stops as _, StopsService, TextCarriage, TreeForm, TreeInput,
+    test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, ShapeColumn},
-    },
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/kinds/test.rs";
 
@@ -54,11 +58,11 @@ fn both(left: PlanExpression, right: PlanExpression) -> PlanExpression {
 fn prepared(
     condition: PlanExpression,
     kept: &[&str],
-) -> test_worker::Work<
+) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     let fields = [
         ("id", CellKind::Node),
@@ -90,12 +94,12 @@ fn prepared(
                 .into(),
         ),
         condition: RowCondition::Tested(condition.into()),
-        probe: crate::ProbeMark::Unmarked,
-        count: crate::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
     let input = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
@@ -114,12 +118,7 @@ fn prepared(
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
 fn file(
-    work: &mut test_worker::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     names: &[&str],
     tokens: &[u16],
 ) {
@@ -135,12 +134,11 @@ fn file(
     }
     writer.leave_node(4.into());
     let _tree = writer.finished();
-    work.input.grammar_kinds =
-        crate::test_tables::TestTable::vocabulary(names.iter().map(|name| {
-            CellWord::from(u64::from(u32::from(
-                work.context.intern_word(name.as_bytes().into()),
-            )))
-        }));
+    work.input.grammar_kinds = TestTable::vocabulary(names.iter().map(|name| {
+        CellWord::from(u64::from(u32::from(
+            work.context.intern_word(name.as_bytes().into()),
+        )))
+    }));
     work.input.text_policy = (0..names.len())
         .map(|i| {
             if i < 2 {
@@ -153,12 +151,7 @@ fn file(
 }
 
 fn ids(
-    work: &mut test_worker::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table
@@ -240,10 +233,8 @@ fn kinds_succeeds() {
                             panic!("three authored columns")
                         };
                         let id = u32::try_from(*spelling).expect("source word");
-                        let text: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
-                            &work.context.symbols()[id.into()],
-                        )
-                        .into();
+                        let text: &[u8] =
+                            TextBytes::from(&work.context.symbols()[id.into()]).into();
                         (*start, text.to_vec(), *end)
                     })
                     .collect::<Vec<_>>()
@@ -337,7 +328,6 @@ fn grammar_numbers_belong_to_each_file() {
 
 #[test]
 fn kind_name_checks_observe_only_supported_native_columns() {
-    use crate::{StopAnswer, Stops as _, StopsService};
     let mut recognized = Vec::new();
     for (field, test) in [
         ("kind", Comparator::Equal),

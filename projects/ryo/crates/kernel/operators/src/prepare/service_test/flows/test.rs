@@ -1,17 +1,18 @@
 //! Exercise the historical dependency topologies with the whole-node planner and worker.
 #![cfg(test)]
-use crate::cases::check;
 use crate::prepare::service as preparing;
 use crate::run::service as running;
-use crate::test_streams::{
-    all_selected, defines_shape, file, join, node, output, project, relation,
-};
+use crate::test_streams::node;
+use crate::test_worker::Work;
 use crate::{
     CaptureArguments, CaptureSeparator, CountedRows, GroupCountArguments, LogicalNode, NodeTable,
-    OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, Resources as _,
-    SetArguments, StepInputs, StepScope,
+    OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, PrepareService,
+    Resources as _, SetArguments, StepInputs, StepScope, cases, test_streams,
 };
 use instrumentation::Off;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/service_test/flows_test.rs";
@@ -39,15 +40,15 @@ fn count() -> OperatorCall {
 fn worker(
     steps: &[Step],
 ) -> Result<
-    crate::test_worker::Work<
+    Work<
         Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-        impl ryo_symbols::intern::interface::InternServicePort + use<>,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+        impl TreeReadServicePort + use<>,
+        impl InternServicePort + use<>,
+        impl PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {
-    file(
+    test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         steps,
@@ -67,7 +68,7 @@ fn captured_rows() -> Vec<Vec<u64>> {
 }
 
 fn result(steps: &[Step], ordinal: u32) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    output(&mut worker(steps)?, ordinal)
+    test_streams::output(&mut worker(steps)?, ordinal)
 }
 
 /// Exercise an actual rule emission and both sides of a shared intermediate.
@@ -75,17 +76,21 @@ fn emitted(
     steps: &[Step],
     roots: &[u32],
 ) -> Result<
-    crate::test_worker::Work<
+    Work<
         Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-        impl ryo_symbols::intern::interface::InternServicePort + use<>,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+        impl TreeReadServicePort + use<>,
+        impl InternServicePort + use<>,
+        impl PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {
     let mut work = worker(steps)?;
     let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, relation(), defines_shape());
+    preparing::input(
+        &mut logical,
+        test_streams::relation(),
+        test_streams::defines_shape(),
+    );
     for (call, inputs) in steps {
         let _id = preparing::node(
             &mut logical,
@@ -99,7 +104,7 @@ fn emitted(
     for (rule, &root) in (0_u32..).zip(roots) {
         preparing::emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = crate::PrepareService::new(
+    work.plan = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -117,46 +122,52 @@ fn emitted(
 #[test]
 fn succeeds() -> Result<(), OperatorFault> {
     let unary = [
-        (capture(), vec![relation()]),
-        (all_selected(), vec![node(0)]),
+        (capture(), vec![test_streams::relation()]),
+        (test_streams::all_selected(), vec![node(0)]),
     ];
-    check(
+    cases::check(
         SOURCE,
         "a_capture_read_by_one_filter_streams",
         &captured_rows(),
         &result(&unary, 1)?,
     );
     let counted = vec![vec![0, 2], vec![1, 1]];
-    check(
+    cases::check(
         SOURCE,
         "a_node_that_is_no_streaming_stage_is_held",
         &counted,
         &result(
-            &[(count(), vec![relation()]), (all_selected(), vec![node(0)])],
+            &[
+                (count(), vec![test_streams::relation()]),
+                (test_streams::all_selected(), vec![node(0)]),
+            ],
             1,
         )?,
     );
-    check(
+    cases::check(
         SOURCE,
         "a_node_read_by_a_blocking_kernel_is_held",
         &counted,
         &result(
-            &[(capture(), vec![relation()]), (count(), vec![node(0)])],
+            &[
+                (capture(), vec![test_streams::relation()]),
+                (count(), vec![node(0)]),
+            ],
             1,
         )?,
     );
     let two = [
-        (capture(), vec![relation()]),
-        (all_selected(), vec![node(0)]),
-        (all_selected(), vec![node(0)]),
+        (capture(), vec![test_streams::relation()]),
+        (test_streams::all_selected(), vec![node(0)]),
+        (test_streams::all_selected(), vec![node(0)]),
     ];
     {
         let mut work = emitted(&two, &[2, 1])?;
-        let first = output(&mut work, 1)?;
+        let first = test_streams::output(&mut work, 1)?;
         let before = u64::from(running::counts(&work.worker).step_runs);
-        let second = output(&mut work, 2)?;
+        let second = test_streams::output(&mut work, 2)?;
         let after = u64::from(running::counts(&work.worker).step_runs);
-        check(
+        cases::check(
             SOURCE,
             "a_node_with_two_readers_is_held",
             &(captured_rows(), captured_rows(), 1),
@@ -165,9 +176,9 @@ fn succeeds() -> Result<(), OperatorFault> {
     }
     {
         let mut work = emitted(&unary, &[1, 0])?;
-        let tail = output(&mut work, 1)?;
-        let middle = output(&mut work, 0)?;
-        check(
+        let tail = test_streams::output(&mut work, 1)?;
+        let middle = test_streams::output(&mut work, 0)?;
+        cases::check(
             SOURCE,
             "an_emitted_middle_node_is_held",
             &(captured_rows(), captured_rows()),
@@ -177,11 +188,11 @@ fn succeeds() -> Result<(), OperatorFault> {
     {
         let mut work = worker(&unary)?;
         running::protect(&mut work.worker, &[0.into()]);
-        let tail = output(&mut work, 1)?;
+        let tail = test_streams::output(&mut work, 1)?;
         let NodeTable::Materialized(held) = running::table(&work.worker, 0.into()) else {
             panic!("protected producer is absent")
         };
-        check(
+        cases::check(
             SOURCE,
             "a_held_middle_node_is_held",
             &(captured_rows(), captured_rows()),
@@ -194,16 +205,16 @@ fn succeeds() -> Result<(), OperatorFault> {
 fn probes_and_distinct() -> Result<(), OperatorFault> {
     let joined = result(
         &[
-            (all_selected(), vec![relation()]),
-            (capture(), vec![relation()]),
+            (test_streams::all_selected(), vec![test_streams::relation()]),
+            (capture(), vec![test_streams::relation()]),
             (
-                join("name", "x", &[("node", "l", "node")]),
+                test_streams::join("name", "x", &[("node", "l", "node")]),
                 vec![node(0), node(1)],
             ),
         ],
         2,
     )?;
-    check(
+    cases::check(
         SOURCE,
         "a_node_read_as_a_probes_right_is_held",
         &vec![vec![0], vec![0], vec![1], vec![2], vec![2]],
@@ -211,13 +222,13 @@ fn probes_and_distinct() -> Result<(), OperatorFault> {
     );
     let distinct = result(
         &[
-            (capture(), vec![relation()]),
-            (project(&["name"]), vec![node(0)]),
-            (all_selected(), vec![node(1)]),
+            (capture(), vec![test_streams::relation()]),
+            (test_streams::project(&["name"]), vec![node(0)]),
+            (test_streams::all_selected(), vec![node(1)]),
         ],
         2,
     )?;
-    check(
+    cases::check(
         SOURCE,
         "a_projection_dropping_repeats_streams_only_as_a_tail",
         &vec![vec![0], vec![1]],
@@ -229,9 +240,12 @@ fn probes_and_distinct() -> Result<(), OperatorFault> {
         written_inputs: StepInputs(vec![0.into(), 1.into()]),
     });
     let source = [
-        (capture(), vec![relation()]),
-        (intersection.clone(), vec![node(0), relation()]),
-        (all_selected(), vec![node(1)]),
+        (capture(), vec![test_streams::relation()]),
+        (
+            intersection.clone(),
+            vec![node(0), test_streams::relation()],
+        ),
+        (test_streams::all_selected(), vec![node(1)]),
     ];
     let missing = result(&source, 2);
     assert!(
@@ -239,11 +253,11 @@ fn probes_and_distinct() -> Result<(), OperatorFault> {
         "the original right side has no capture column"
     );
     let equal = [
-        (capture(), vec![relation()]),
+        (capture(), vec![test_streams::relation()]),
         (intersection, vec![node(0), node(0)]),
-        (all_selected(), vec![node(1)]),
+        (test_streams::all_selected(), vec![node(1)]),
     ];
-    check(
+    cases::check(
         SOURCE,
         "a_probe_dropping_repeats_streams_only_as_a_tail",
         &captured_rows(),

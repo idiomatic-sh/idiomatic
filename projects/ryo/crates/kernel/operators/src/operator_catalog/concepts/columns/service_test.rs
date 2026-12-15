@@ -1,10 +1,31 @@
 //! Verify catalog column resolution and output shape helpers.
-use super::service::{append, field, first, named, pick, sided};
+use super::interface::{ColumnsServicePort as _, RowWriteServicePort};
+use super::service;
+use super::service::{named, pick};
+use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
-use crate::operands::types::{OutputColumn, Side, StepInputs};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
+use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
+use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AsOfArguments;
+use crate::test_tables::{TestCursor, TestTable, TestWriter};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, RowHit, RowNumber, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+#[cfg(target_pointer_width = "64")]
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{Count, RowCount},
+    },
 };
 
 #[test]
@@ -17,7 +38,7 @@ fn resolves_named_picked_and_sided_columns() {
         name: String::from("b").into(),
         kind: CellKind::Number,
     }]);
-    let _first = first(&[&left]).expect("first shape");
+    let _first = service::first(&[&left]).expect("first shape");
     let steps = StepInputs(vec![0.into(), 1.into()]);
     assert_eq!(
         super::schema::WrittenStep::try_from((&steps, 1.into()))
@@ -42,9 +63,12 @@ fn resolves_named_picked_and_sided_columns() {
             .len(),
         1
     );
-    let combined = append(&left, [field(&String::from("c").into(), CellKind::Flag)]);
+    let combined = service::append(
+        &left,
+        [service::field(&String::from("c").into(), CellKind::Flag)],
+    );
     assert_eq!(combined.as_ref().len(), 2);
-    let out = sided(
+    let out = service::sided(
         &[&left, &right],
         &[OutputColumn {
             name: String::from("x").into(),
@@ -58,12 +82,8 @@ fn resolves_named_picked_and_sided_columns() {
 
 #[test]
 fn copy_matching_accepts_hits_in_input_order() {
-    use super::interface::ColumnsServicePort as _;
-    use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::{table::types::RowHit, table_write::interface::TableWriteServicePort as _};
-    let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Number,
@@ -82,14 +102,6 @@ fn copy_matching_accepts_hits_in_input_order() {
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
-#[cfg(target_pointer_width = "64")]
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::ColumnNumber,
-        types::{Count, RowCount},
-    },
-};
 /// A logical table too large for the physical row address space.
 #[cfg(target_pointer_width = "64")]
 struct Overflow;
@@ -110,13 +122,7 @@ impl StoredRead for Overflow {
 }
 #[test]
 fn copy_matching_compares_every_reordered_column_and_preserves_first_misses() {
-    use super::interface::ColumnsServicePort as _;
-    use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::{table::types::RowHit, table_write::interface::TableWriteServicePort as _};
-    let owner = crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let shape = crate::test_dispatch::numeric_shape(2);
     let left = TestTable::from_rows(&shape, &[&[3, 9], &[3, 8], &[2, 9], &[3, 8], &[1, 4]]);
     let right = TestTable::from_rows(&shape, &[&[9, 3], &[4, 1], &[3, 8]]);
@@ -130,7 +136,7 @@ fn copy_matching_compares_every_reordered_column_and_preserves_first_misses() {
 
 #[cfg(target_pointer_width = "64")]
 impl TableColumnsServicePort for Overflow {
-    type Cursor<'a> = crate::test_tables::TestCursor<'a>;
+    type Cursor<'a> = TestCursor<'a>;
     fn column(&self, _: ColumnNumber) -> Self::Cursor<'_> {
         panic!("no columns")
     }
@@ -138,12 +144,8 @@ impl TableColumnsServicePort for Overflow {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn copy_matching_rejects_unaddressable_rows_before_filtering() {
-    use super::interface::ColumnsServicePort as _;
-    use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = Shape::from(Vec::new());
     let table = TestTable::from_rows(&shape, &[]);
     let reader = table.reader();
@@ -151,7 +153,7 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     assert_eq!(
         owner
             .paired(&Overflow, &reader, [], &mut writer)
-            .copy_matching(&[], ryo_table::table::types::RowHit::Hit),
+            .copy_matching(&[], RowHit::Hit),
         Err(OperatorFault::ShapeMismatch)
     );
     assert_eq!(usize::from(writer.finish().rows()), 0);
@@ -160,15 +162,6 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Failed"], 1);
 }
-
-use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::operands::types::AsOfBound;
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::types::{CellWord, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// A substituted policy selecting the earlier peer while retaining the original grouping behavior.
 struct Earlier<M>(M);
@@ -186,7 +179,7 @@ impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier
         output: &[OutputColumn],
         pairing: Pairing<'_>,
         excluded: Option<&[CellWord]>,
-        writer: &mut impl super::interface::RowWriteServicePort,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         Rows: TableColumnsServicePort,
@@ -204,7 +197,7 @@ impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier
         right: &Input<'a, Rows>,
         left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
         right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &ryo_symbols::intern::types::Dictionary,
+        dictionary: &Dictionary,
         emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
@@ -217,17 +210,13 @@ impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier
 
 #[test]
 fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
-    use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
-    use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let kit = instrumentation::recording::Recorder::default();
-    let worker =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let worker = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = crate::test_dispatch::numeric_shape(2);
     let output = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1, 4]]);
     let right = TestTable::from_rows(&shape, &[&[1, 2], &[1, 8], &[2, 3]]);
-    let args = crate::operator_catalog::types::AsOfArguments {
+    let args = AsOfArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["0".to_owned().into()],

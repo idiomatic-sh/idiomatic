@@ -1,16 +1,17 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
+use crate::cases::Recipe;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
+use crate::{
+    CyclesArguments, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, test_worker,
 };
+use instrumentation::Off;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 /// Build the input schema in the order used by the source control.
 fn shape() -> Shape {
@@ -24,8 +25,8 @@ fn shape() -> Shape {
 }
 
 /// The original source and destination columns.
-fn arguments() -> crate::CyclesArguments {
-    crate::CyclesArguments {
+fn arguments() -> CyclesArguments {
+    CyclesArguments {
         edges: 0.into(),
         source: "from".to_owned().into(),
         destination: "to".to_owned().into(),
@@ -117,7 +118,7 @@ fn mismatched_endpoints_refuse_before_output() {
             .and_then(|endpoints| output
                 .emit_components(&mut GraphScratch::default().components, endpoints))
             .map_err(crate::kernels::concepts::traversal::service::graph_fault),
-        Err(crate::OperatorFault::ShapeMismatch)
+        Err(OperatorFault::ShapeMismatch)
     );
     assert_eq!(output.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 }
@@ -127,7 +128,6 @@ const EXECUTION: &str =
 
 #[test]
 fn cycles_succeeds() {
-    use crate::test_worker::{execute, restore};
     type Example = (&'static str, &'static [&'static [u64]], &'static [[u64; 2]]);
     let examples: &[Example] = &[
         (
@@ -156,21 +156,21 @@ fn cycles_succeeds() {
     ];
     for &(name, edges, expected) in examples {
         let shape = shape();
-        let mut work = restore(
+        let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(instrumentation::Off),
-            &crate::OperatorCall::Cycles(arguments()),
-            [crate::PlanInput::Hosted(0.into())],
+            ryo_symbols::factory::new(Off),
+            &OperatorCall::Cycles(arguments()),
+            [PlanInput::Hosted(0.into())],
             std::slice::from_ref(&shape),
             vec![],
-            instrumentation::Off,
+            Off,
         )
         .expect("valid hosted graph");
         work.input.hosted.push(TestTable::from_rows(&shape, edges));
-        let rows = match execute(&mut work).expect("hosted cycles") {
-            crate::NodeTable::Materialized(table) => table.rows_as_words(),
-            crate::NodeTable::Empty => vec![],
-            crate::NodeTable::Absent => panic!("missing cycle answer"),
+        let rows = match test_worker::execute(&mut work).expect("hosted cycles") {
+            NodeTable::Materialized(table) => table.rows_as_words(),
+            NodeTable::Empty => vec![],
+            NodeTable::Absent => panic!("missing cycle answer"),
         };
         crate::cases::check(
             EXECUTION,
@@ -183,22 +183,21 @@ fn cycles_succeeds() {
 
 #[test]
 fn cycles_refuses() {
-    use crate::test_worker::{execute, restore};
-    let mut work = restore(
+    let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
-        &crate::OperatorCall::Cycles(arguments()),
-        [crate::PlanInput::Relation(0.into())],
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Cycles(arguments()),
+        [PlanInput::Relation(0.into())],
         &[shape()],
         vec![],
-        instrumentation::Off,
+        Off,
     )
     .expect("declared relation");
-    let error = execute(&mut work).expect_err("relation cannot be read");
+    let error = test_worker::execute(&mut work).expect_err("relation cannot be read");
     crate::cases::check(
         EXECUTION,
         "cycles_require_their_real_provider",
-        &crate::OperatorFault::NotRun,
+        &OperatorFault::NotRun,
         &error,
     );
 }
@@ -239,9 +238,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Cycles, super::factory::new),
-        crate::OperatorName::Cycles,
+        OperatorName::Cycles,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

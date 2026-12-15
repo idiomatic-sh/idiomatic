@@ -1,20 +1,16 @@
 //! Operations that combine matching syntax alternatives.
-
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixScratch;
-use crate::prepare::concepts::prefix::types::PrefixMatcherId;
-use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
+use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::FileBuffers;
-use crate::run::types::NodeTable;
-use crate::run::types::PrefixPassInput;
-
+use crate::run::types::{FileBuffers, NodeTable, PrefixPassInput};
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-
 use ryo_tree::tree_read::types::Presence;
+
 /// Materialize bound union branches from syntax matches.
 pub(crate) trait PrefixUnionServicePort {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
@@ -31,7 +27,7 @@ pub(crate) trait PrefixUnionServicePort {
     fn finish_union_table<S>(
         &self,
         ctx: &UnionMaterialize<'_>,
-        shape: &ryo_table::table::schema::Shape,
+        shape: &Shape,
         buffers: &mut FileBuffers<S>,
         raw_table: S::Table,
         rows_emitted: Result<Count, OperatorFault>,

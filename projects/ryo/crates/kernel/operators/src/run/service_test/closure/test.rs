@@ -1,8 +1,22 @@
 //! Partitioned walks and delivery of a real result larger than the former cell chunk.
 #![cfg(test)]
+use crate::kernels::concepts::binding::interface::KernelPrepare as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-use crate::run::service_test::graphs::test::{chains, complete, joined};
-use crate::{NodeTable, OperatorFault, test_worker};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::select::service as select;
+use crate::kernels::concepts::traversal::service::graph_fault;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::service::KernelsService;
+use crate::operator_catalog::concepts::select_execution::service as seed;
+use crate::run::service_test::graphs::test;
+use crate::test_tables::{PORTS, PortCall, Store};
+use crate::{
+    CompareService, FunctionItems, NodeTable, OperatorCall, OperatorCatalogService, OperatorFault,
+    OperatorItems, test_worker,
+};
+use instrumentation::Off;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/closure/test.rs";
 #[test]
@@ -20,12 +34,12 @@ fn succeeds() -> Result<(), OperatorFault> {
         ),
         ("no_partition_answers_no_row", vec![], vec![]),
     ] {
-        let mut rows = complete(&edges, true)?;
+        let mut rows = test::complete(&edges, true)?;
         rows.sort();
         crate::cases::check(ORIGINAL, label, &expected, &rows);
     }
-    let edges = chains(20, 40);
-    let mut work = joined(&edges, &edges, false, false)?;
+    let edges = test::chains(20, 40);
+    let mut work = test::joined(&edges, &edges, false, false)?;
     let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
@@ -49,26 +63,17 @@ fn succeeds() -> Result<(), OperatorFault> {
 /// A seeded walk must return its physical writer on a refusal after opening it.
 #[test]
 fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::binding::interface::KernelPrepare as _;
-    use crate::kernels::concepts::recipe::types::BoundOperation;
-    use crate::kernels::concepts::select::service::seeded_closure;
-    use crate::kernels::concepts::traversal::service::graph_fault;
-    use crate::kernels::schema::{Endpoints, GraphScratch};
-    use crate::kernels::service::KernelsService;
-    use crate::operator_catalog::concepts::select_execution::service as seed;
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-    let mut work = joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
+    let mut work = test::joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
     let node = &work.plan.as_ref().nodes[1];
-    let crate::OperatorCall::Select(args) = &node.call else {
+    let OperatorCall::Select(args) = &node.call else {
         panic!("expected select");
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernels = KernelsService::new(
-        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off),
-        crate::CompareService::new(crate::FunctionItems::all(), instrumentation::Off),
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
+        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        CompareService::new(FunctionItems::all(), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
     );
     let prepared = kernels.prepare(
         &work.plan,
@@ -100,12 +105,13 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
                 },
                 keys,
                 edge_shape,
-                crate::kernels::schema::Destinations::Reachable,
+                Destinations::Reachable,
             )
             .map_err(graph_fault)?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result = seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);
+        let result =
+            select::seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);
         let trace = PORTS.take().expect("observed store calls");
         if keys.is_empty() {
             let output = result?;

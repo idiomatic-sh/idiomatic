@@ -1,10 +1,9 @@
 //! Operator-specific bindings retained after preparation.
-
-use crate::operator_catalog::collections::operators::{
-    rank::types::RankLayers, select::types::Selection,
-};
+use crate::operator_catalog::collections::operators::rank::types::RankLayers;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use regex::bytes::Regex;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::ColumnNumber;
 
@@ -14,7 +13,7 @@ pub(crate) enum BoundOperation {
     /// This operation uses its immutable arguments directly.
     Read,
     /// Compiled regex cloned into each worker before its first row visit.
-    Pattern(Result<regex::bytes::Regex, OperatorFault>),
+    Pattern(Result<Regex, OperatorFault>),
     /// Bound scalar expressions and mapped projection.
     Select(Selection),
     /// First declared rank of each text across all layers.

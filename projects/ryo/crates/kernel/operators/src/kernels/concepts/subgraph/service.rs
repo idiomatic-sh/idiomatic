@@ -1,16 +1,21 @@
 //! Runtime lookup and slot-vacancy checks for precomputed closed partition-keyed subgraphs.
+use super::interface::SubgraphServicePort;
 use super::schema::{PartitionEntry, SlotAvailability};
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
-use ryo_table::{
-    table::schema::ColumnNumber, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use instrumentation::{Instruments as _, MeasurementCount};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowCount;
+use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Check that every node in `nodes` maps to a vacant physical frame slot so no live data is evicted.
 pub(crate) fn subgraph_slots_availability<S>(
@@ -44,7 +49,7 @@ pub(crate) fn lookup_partition_subgraph_entry<'a, S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::table::types::RowCount,
+    driver_rows: RowCount,
 ) -> Option<PartitionEntry<'a>>
 where
     S: Tables,
@@ -57,7 +62,7 @@ where
         column: target_col,
     })?;
     let nodes = &program.as_ref().nodes;
-    let target_node = nodes.get(plan_index(target_id).0)?;
+    let target_node = nodes.get(demands::plan_index(target_id).0)?;
     if target_node.consumers == Consumers::Shared
         && usize::from(driver_rows) > SHARED_PROBE_MAX_DRIVER_ROWS
     {
@@ -76,7 +81,7 @@ where
     {
         return None;
     }
-    let entry_node = nodes.get(plan_index(static_entry.entry_id).0)?;
+    let entry_node = nodes.get(demands::plan_index(static_entry.entry_id).0)?;
     let OperatorCall::Select(entry_args) = &entry_node.call else {
         return None;
     };
@@ -91,22 +96,18 @@ where
     })
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SubgraphServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
     fn restrict_source<S>(
         &self,
         buffers: &mut FileBuffers<S>,
         entry: &PartitionEntry<'_>,
-        source: &impl ryo_table::table_read::interface::TableReadServicePort,
+        source: &impl TableReadServicePort,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::restrict_source)).into();
         let start = kit.enter(point);
@@ -148,11 +149,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         kit.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::run::constants::ROWS_IN.into(),
                     value: u64::try_from(source_rows).unwrap_or(u64::MAX).into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::run::constants::ROWS_OUT.into(),
                     value: u64::try_from(selected_rows).unwrap_or(u64::MAX).into(),
                 },

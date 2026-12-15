@@ -1,4 +1,5 @@
 //! Execute the bound follow operation.
+use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
 
@@ -10,7 +11,7 @@ pub(crate) trait FollowKernelServicePort {
     fn follow(
         &mut self,
         arguments: &Self::Arguments,
-        scratch: &mut crate::kernels::schema::GraphScratch,
+        scratch: &mut GraphScratch,
         shape: &Shape,
     ) -> Result<(), OperatorFault>;
 }

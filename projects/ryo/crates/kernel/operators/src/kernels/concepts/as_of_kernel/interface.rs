@@ -1,6 +1,7 @@
 //! Pair each left row with its nearest eligible peers.
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 
 /// Pair each left row with its nearest eligible peers.
 pub(crate) trait AsOfKernelServicePort {
@@ -12,6 +13,6 @@ pub(crate) trait AsOfKernelServicePort {
         arguments: &Self::Arguments,
         left_shape: &Shape,
         right_shape: &Shape,
-        excluded: Option<&[ryo_table::table::types::CellWord]>,
+        excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault>;
 }

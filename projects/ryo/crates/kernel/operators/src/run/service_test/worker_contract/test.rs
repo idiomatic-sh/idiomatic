@@ -1,15 +1,26 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
+use crate::run::service as run;
+use crate::test_dispatch::Proceed;
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::Inputs;
+use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
-    Gate, NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorName,
-    Run as _, RunService, test_operations,
-    test_tables::{Store, TestTable},
+    AntijoinArguments, AsOfArguments, AsOfBound, FileBuffers, Gate, NodeTable, OperatorCall,
+    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
+    OutputColumn, PlanInput, Run as _, RunService, Side, UnionArguments, test_operations,
     test_worker,
 };
 use instrumentation::Off;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
-
-use crate::test_dispatch::Proceed;
+use std::collections::HashSet;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 
 /// A known empty and an empty physical table have the same published rows.
 fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault> {
@@ -22,8 +33,8 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let mut checked = std::collections::HashSet::new();
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
         assert!(checked.insert(name));
@@ -61,8 +72,8 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 /// Each required input is empty in turn while every other physical input remains populated.
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let mut seen = std::collections::HashSet::new();
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut seen = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
         let registered = test_operations::workload(name, 3, Off)?;
@@ -114,13 +125,10 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
 #[test]
 fn file_buffers_keep_their_tables_on_the_worker() {
     #[derive(Default)]
-    struct Factory(std::sync::Mutex<Vec<std::thread::ThreadId>>);
-    impl ryo_table::tables::interface::TablesServicePort for Factory {
+    struct Factory(Mutex<Vec<ThreadId>>);
+    impl TablesServicePort for Factory {
         type Store = Store;
-        fn packed<'a>(
-            &self,
-            packed: &'a TestTable,
-        ) -> impl ryo_table::stored_read::interface::StoredReadServicePort + 'a + use<'a>
+        fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredReadServicePort + 'a + use<'a>
         where
             Self: 'a,
         {
@@ -137,18 +145,14 @@ fn file_buffers_keep_their_tables_on_the_worker() {
         scope
             .spawn(|| {
                 let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-                work.worker = crate::FileBuffers::from(
-                    ryo_table::tables::interface::TablesServicePort::worker(
-                        &factory,
-                        WorkerShare(1.into()),
-                    ),
-                );
+                work.worker =
+                    FileBuffers::from(TablesServicePort::worker(&factory, WorkerShare(1.into())));
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
                     panic!("projected rows were not published")
                 };
                 assert_eq!(result.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
-                let retained = std::sync::Arc::downgrade(result.as_ref());
+                let retained = Arc::downgrade(result.as_ref());
                 drop(result);
                 assert!(retained.upgrade().is_some());
                 drop(work.worker);
@@ -177,7 +181,7 @@ fn the_three_switchable_operations_preserve_their_rows() -> Result<(), OperatorF
         &[(1, &[&[7], &[2], &[7]])],
     )?;
     assert_eq!(selected, [[7], [2], [7]]);
-    let union = crate::OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
@@ -187,7 +191,7 @@ fn the_three_switchable_operations_preserve_their_rows() -> Result<(), OperatorF
         &[(1, &[&[7], &[2], &[7]]), (1, &[&[2], &[9]])],
     )?;
     assert_eq!(combined, [[7], [2], [9]]);
-    let anti = crate::OperatorCall::Antijoin(crate::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["0".to_owned().into()],
@@ -204,11 +208,6 @@ fn the_three_switchable_operations_preserve_their_rows() -> Result<(), OperatorF
 /// Excluding a file happens before nearest selection; a later projection only sees the scoped table.
 #[test]
 fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
-    use crate::{AsOfArguments, AsOfBound, OperatorCall, OutputColumn, PlanInput, Side};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
     let shape = Shape::from(
         [
             ("file", CellKind::File),
@@ -302,7 +301,6 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
 /// Count the actual store port for each independently allocated physical relation.
 #[test]
 fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall};
     for name in [
         OperatorName::Project,
         OperatorName::Union,
@@ -315,10 +313,10 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 let materialized = input.rows_as_words();
                 let rows: Vec<_> = materialized.iter().map(Vec::as_slice).collect();
                 *input = TestTable::from_rows(&test_operations::schema(), &rows);
-                identities.push(std::sync::Arc::as_ptr(input.as_ref()).addr());
+                identities.push(Arc::as_ptr(input.as_ref()).addr());
             }
-            let mut buffers = crate::FileBuffers::from(Store::<true>::default());
-            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
+            let mut buffers = FileBuffers::from(Store::<true>::default());
+            let mut inputs = Inputs::<_, true>::from(work.input);
             for first in [true, false] {
                 let _previous = PORTS.replace(Some(Vec::new()));
                 let result = work.driver.run(
@@ -363,7 +361,6 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
 /// The worker facade releases its internal reference while the caller keeps the returned table.
 #[test]
 fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
-    use crate::worker_write::interface::WorkerWriteServicePort as _;
     let mut work =
         test_operations::workload(OperatorName::Project, 3, Off).expect("admitted project");
     let NodeTable::Materialized(output) =
@@ -388,15 +385,13 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
 #[test]
 fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_temporary()
 -> Result<(), OperatorFault> {
-    use crate::run::service::{table, with_restricted_frame};
-    use std::sync::Arc;
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let NodeTable::Materialized(loan) = test_worker::execute(&mut work)? else {
         panic!("expected projected rows");
     };
     let mut temporary = None;
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_restricted_frame(&mut work.worker, |buffers| {
+    let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        run::with_restricted_frame(&mut work.worker, |buffers| {
             work.driver
                 .run(
                     &work.plan,
@@ -406,7 +401,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
                     &mut work.context,
                 )
                 .unwrap();
-            let NodeTable::Materialized(owned) = table(buffers, work.node) else {
+            let NodeTable::Materialized(owned) = run::table(buffers, work.node) else {
                 panic!("expected temporary projected rows");
             };
             assert!(!Arc::ptr_eq(loan.as_ref(), owned.as_ref()));
@@ -419,7 +414,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
         failure.downcast_ref::<&str>(),
         Some(&"restricted consumer failed")
     );
-    let NodeTable::Materialized(restored) = table(&work.worker, work.node) else {
+    let NodeTable::Materialized(restored) = run::table(&work.worker, work.node) else {
         panic!("expected the prior frame after unwinding");
     };
     assert!(Arc::ptr_eq(loan.as_ref(), restored.as_ref()));
@@ -431,7 +426,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             .pooled_addresses()
             .any(|addr| addr == recycled)
     );
-    let next = with_restricted_frame(&mut work.worker, |buffers| {
+    let next = run::with_restricted_frame(&mut work.worker, |buffers| {
         work.driver.run(
             &work.plan,
             work.node,
@@ -439,7 +434,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             &mut work.input,
             &mut work.context,
         )?;
-        Ok::<_, OperatorFault>(table(buffers, work.node))
+        Ok::<_, OperatorFault>(run::table(buffers, work.node))
     })?;
     let NodeTable::Materialized(next) = next else {
         panic!("expected a second temporary");

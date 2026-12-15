@@ -1,58 +1,60 @@
 //! Compile one kind filter and rescan the same file with reusable buffers.
-use crate::{
-    builder,
-    tables::{Store, TestTable},
-};
+use crate::builder;
+use crate::builder::{Context, Inputs};
+use crate::tables::{Store, TestTable};
 use instrumentation::Off;
+use ryo_operators as ops;
+use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prepare::service as plan;
 use ryo_operators::{
-    self as ops, Prepare as _, prefix::interface::PrefixServicePort as _, prepare::service as plan,
+    Comparator, CountMark, ExpressionColumn, FileBuffers, LogicalNode, NativeExtent, OperatorCall,
+    PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PrefixPassInput,
+    Prepare as _, PrepareService, PreparedProgram, ProbeMark, RowComparison, RowCondition,
+    SelectArguments, SelectedColumns, SourceAlias, StepScope, TreeForm, TreeInput,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, Count, ShapeColumn},
-};
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::Presence},
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, Count, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::Presence;
+use std::collections::BTreeMap;
 
-fn select() -> ops::OperatorCall {
-    let condition = ops::PlanExpression::Compare(ops::RowComparison {
-        comparator: ops::Comparator::Equal,
-        left: Box::new(ops::PlanExpression::Column(ops::ExpressionColumn {
-            alias: ops::SourceAlias::Unwritten,
+fn select() -> OperatorCall {
+    let condition = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
             column: "kind".to_owned().into(),
         })),
-        right: Box::new(ops::PlanExpression::Literal(ops::PlanConstant::Text(
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
             "ident".to_owned().into(),
         ))),
     });
-    ops::OperatorCall::Select(ops::SelectArguments {
+    OperatorCall::Select(SelectArguments {
         sources: vec![ops::SelectSource {
             step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         }],
-        columns: ops::SelectedColumns::All,
-        condition: ops::RowCondition::Tested(condition.into()),
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(condition.into()),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     })
 }
 
-fn program<Words>(
-    context: &mut builder::Context<Words>,
-    kinds: &TestTable,
-) -> (ops::PreparedProgram, ops::PlanNodeId)
+fn program<Words>(context: &mut Context<Words>, kinds: &TestTable) -> (PreparedProgram, PlanNodeId)
 where
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let columns = [0.into(), 1.into(), 2.into(), 3.into(), 4.into()];
-    let source = ops::PlanInput::Tree(ops::TreeInput {
+    let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
-        form: ops::TreeForm::Elements,
+        form: TreeForm::Elements,
         columns: &columns,
     });
     let shape = Shape::from(
@@ -71,51 +73,51 @@ where
     );
     let mut logical = plan::logical_program();
     plan::input(&mut logical, source, shape);
-    let base = ops::OperatorCall::Base(0.into());
+    let base = OperatorCall::Base(0.into());
     let first = [source];
     let root = plan::node(
         &mut logical,
-        ops::LogicalNode {
+        LogicalNode {
             call: &base,
-            inputs: ops::PlanInputList(&first),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&first),
+            scope: StepScope::PerFile,
         },
     );
     let filter = select();
-    let second = [ops::PlanInput::Node(root)];
+    let second = [PlanInput::Node(root)];
     let node = plan::node(
         &mut logical,
-        ops::LogicalNode {
+        LogicalNode {
             call: &filter,
-            inputs: ops::PlanInputList(&second),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&second),
+            scope: StepScope::PerFile,
         },
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let words = context.dictionaries.clone();
-    let plan = ops::PrepareService::new(builder::kernels(words.clone(), Off), words, Off)
+    let plan = PrepareService::new(builder::kernels(words.clone(), Off), words, Off)
         .prepare(&logical, kinds.vocabulary_words(), &mut context.dictionary)
         .expect("valid element query");
     (plan, node)
 }
 /// Prepare the two-node kind selection and its matching vocabulary.
 pub(crate) fn kind_filter() -> (
-    builder::Context<impl ryo_symbols::intern::interface::InternServicePort>,
+    Context<impl InternServicePort>,
     TestTable,
-    ops::PreparedProgram,
-    ops::PlanNodeId,
+    PreparedProgram,
+    PlanNodeId,
 ) {
     let words = ryo_symbols::factory::new(Off);
-    let mut dictionary = words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = words.layer(&FrozenDictionary::default());
     let kinds = TestTable::vocabulary(["root", "ident", "number"].map(|name| {
         u64::from(u32::from(
             words.intern(&mut dictionary, name.as_bytes().into()),
         ))
         .into()
     }));
-    let mut context = builder::Context {
+    let mut context = Context {
         dictionaries: words,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         dictionary,
         bytes: b"x".to_vec(),
     };
@@ -133,8 +135,8 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     writer.leave_node(1.into());
     let _root = writer.finished();
     let prefix = builder::prefix(Off, &tree);
-    let mut worker = ops::FileBuffers::from(Store::<false>::default());
-    let inputs = builder::Inputs::<_, false> {
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let inputs = Inputs::<_, false> {
         tables: Vec::new(),
         hosted: Vec::new(),
         closed: false,
@@ -144,21 +146,21 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         grammar_kinds: kinds,
         grammar_fields: TestTable::vocabulary([]),
         text_policy: vec![ops::TextCarriage::Omitted; 3],
-        extent: ops::NativeExtent::Own,
+        extent: NativeExtent::Own,
     };
     move || {
         ops::run::service::clear_file_memo(&mut worker);
         prefix.run_prefix_pass(
             &plan,
             &[node],
-            &ops::PrefixPassInput {
+            &PrefixPassInput {
                 tree: inputs.tree.as_ref(),
                 source: context.bytes.as_slice().into(),
                 kind_words: inputs.grammar_kinds.vocabulary_words(),
                 field_words: &[],
                 text_kinds: &inputs.text_policy,
             },
-            |_| ops::NativeExtent::Own,
+            |_| NativeExtent::Own,
             &mut worker,
         );
         (

@@ -4,6 +4,8 @@ use crate::kernels::concepts::keyed::schema::SelectProbe;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
@@ -22,7 +24,7 @@ pub(in crate::kernels) trait KernelProjectionServicePort<Store: Tables> {
         select: &Selection,
         args: &SelectArguments,
         sources: &[Store::Reader<'_>],
-        bucketed: [Option<ryo_table::table::schema::ColumnNumber>; 2],
-        reaches: [ryo_table::table::types::KeyReach; 2],
+        bucketed: [Option<ColumnNumber>; 2],
+        reaches: [KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault>;
 }

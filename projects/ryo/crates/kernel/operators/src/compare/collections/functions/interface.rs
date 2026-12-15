@@ -1,13 +1,14 @@
 //! The executable contract for a scalar function selected by the query.
-use crate::compare::types::{BoundComparison, Function};
+use crate::compare::types::{BoundComparison, Function, LiteralText, MadeText};
 use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::lookup::types::TextBytes;
 
 /// Borrowed argument of the selected predicate binder.
 pub(crate) enum PredicateInput<'a> {
     /// A single scalar spelling, including a single glob.
-    Single(ryo_symbols::lookup::types::TextBytes<'a>),
+    Single(TextBytes<'a>),
     /// Alternatives supplied together by a glob-list expression.
-    Alternatives(&'a [crate::compare::types::LiteralText]),
+    Alternatives(&'a [LiteralText]),
 }
 
 /// Operands of a scalar call after resolving the query's names.
@@ -15,10 +16,7 @@ pub(crate) enum FunctionInput<'a> {
     /// Prepare the right side of a comparison.
     Bind(PredicateInput<'a>),
     /// Render the complete operand sequence into reusable storage.
-    Write(
-        &'a [ryo_symbols::lookup::types::TextBytes<'a>],
-        &'a mut crate::compare::types::MadeText,
-    ),
+    Write(&'a [TextBytes<'a>], &'a mut MadeText),
 }
 
 /// Effect of the requested scalar operation.

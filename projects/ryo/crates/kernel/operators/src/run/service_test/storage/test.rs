@@ -1,15 +1,26 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
-use crate::cases::check;
-use crate::run::concepts::resources::service::membership;
+use crate::run::concepts::resources::service as resources;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
-use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::test_dispatch::{hosted_rowset, numeric_shape};
-use crate::test_streams::{all_selected, column, number, project, select};
-use crate::test_tables::TestTable;
-use crate::{Comparator, PlanExpression, RowComparison};
-use ryo_table::{table::types::RowHit, table_columns::interface::TableColumnsServicePort as _};
+use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
+use crate::run::constants::{
+    SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
+};
+use crate::test_dispatch::Proceed;
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::Inputs;
+use crate::{
+    Comparator, FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanExpression,
+    PlanInput, RowComparison, Run as _, RunService, TreeForm, TreeInput, UnionArguments, cases,
+    test_dispatch, test_streams, test_worker as builder, test_worker,
+};
+use instrumentation::Off;
+use rustc_hash::FxHasher;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::types::{Count, RowHit, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::hash::Hasher as _;
+use std::sync::Arc;
 
 const SET: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/row_set/value_test.rs";
@@ -18,18 +29,18 @@ const BUFFERS: &str =
 
 #[test]
 fn distinct_projection() {
-    let distinct = project(&["0"]);
+    let distinct = test_streams::project(&["0"]);
     let evaluate = |words: &[u64]| {
         let stored = words.iter().map(std::slice::from_ref).collect::<Vec<_>>();
-        hosted_rowset(&distinct, &[(1, &stored)]).unwrap()
+        test_dispatch::hosted_rowset(&distinct, &[(1, &stored)]).unwrap()
     };
-    check(
+    cases::check(
         SET,
         "a_repeated_row_is_not_kept_twice",
         &vec![vec![4]],
         &evaluate(&[4, 4, 4]),
     );
-    check(
+    cases::check(
         SET,
         "first_rows_keep_their_order",
         &vec![vec![3], vec![1], vec![2]],
@@ -37,7 +48,7 @@ fn distinct_projection() {
     );
     let input = (0..1_000).map(|n| n % 600).collect::<Vec<u64>>();
     let expected = (0..600).map(|n| vec![n]).collect();
-    check(
+    cases::check(
         SET,
         "a_distinct_keeps_each_first_row_and_no_link",
         &expected,
@@ -54,7 +65,7 @@ fn collision_keeps_both_rows() {
     let correction = u64::from(0_u32.wrapping_sub(0x93d7_65dd_u32.wrapping_pow(2)));
     let different = [1, correction];
     let hash = |row: [u64; 2]| {
-        let mut hasher = rustc_hash::FxHasher::default();
+        let mut hasher = FxHasher::default();
         for cell in row {
             hasher.write_u64(cell);
         }
@@ -66,17 +77,17 @@ fn collision_keeps_both_rows() {
         "fixture must collide on the actual table hash"
     );
     let input: &[&[u64]] = &[&[0, 0], &different, &different, &[0, 0]];
-    check(
+    cases::check(
         SET,
         "equal_hash_unequal_rows_are_both_kept",
         &vec![vec![0, 0], different.to_vec()],
-        &hosted_rowset(&project(&["0", "1"]), &[(2, input)]).unwrap(),
+        &test_dispatch::hosted_rowset(&test_streams::project(&["0", "1"]), &[(2, input)]).unwrap(),
     );
 }
 
 #[test]
 fn stored_side() {
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     let stored = TestTable::from_rows(&shape, &[&[5], &[6], &[5], &[7]]);
     let asked = TestTable::from_rows(&shape, &[&[5], &[6], &[7], &[8]]);
     let stored_read = stored.reader();
@@ -85,15 +96,16 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .first_rows(&mut keys, &left, (0..4_u32).map(Into::into), &mut retained);
+    test_worker::kernels(ryo_symbols::factory::new(Off), Off).first_rows(
+        &mut keys,
+        &left,
+        (0..4_u32).map(Into::into),
+        &mut retained,
+    );
     let answers = (0..4_u32)
-        .map(|n| membership(&keys, &left, &right, n.into()))
+        .map(|n| resources::membership(&keys, &left, &right, n.into()))
         .collect::<Vec<_>>();
-    check(
+    cases::check(
         SET,
         "a_built_side_holds_each_of_its_rows",
         &(
@@ -107,56 +119,49 @@ fn stored_side() {
 #[test]
 fn retained_order() {
     let input: &[&[u64]] = &[&[1], &[2], &[3], &[2]];
-    check(
+    cases::check(
         BUFFERS,
         "retaining_every_row_keeps_every_row_in_order",
         &vec![vec![1], vec![2], vec![3], vec![2]],
-        &hosted_rowset(&all_selected(), &[(1, input)]).unwrap(),
+        &test_dispatch::hosted_rowset(&test_streams::all_selected(), &[(1, input)]).unwrap(),
     );
     let predicate = PlanExpression::Compare(RowComparison {
         comparator: Comparator::NotEqual,
-        left: Box::new(column("0")),
-        right: Box::new(PlanExpression::Literal(number(2))),
+        left: Box::new(test_streams::column("0")),
+        right: Box::new(PlanExpression::Literal(test_streams::number(2))),
     });
-    check(
+    cases::check(
         BUFFERS,
         "retaining_drops_the_rows_it_does_not_keep_and_keeps_the_others_in_order",
         &vec![vec![1], vec![3]],
-        &hosted_rowset(&select(predicate), &[(1, input)]).unwrap(),
+        &test_dispatch::hosted_rowset(&test_streams::select(predicate), &[(1, input)]).unwrap(),
     );
 }
 
 /// Reading a native input of a project uses two worker-local prepared shapes;
 /// the intermediate table returns to the pool as soon as its kernel returns.
 #[test]
-fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), crate::OperatorFault>
-{
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use crate::{
-        NativeExtent, NodeTable, PlanInput, Run as _, TreeForm, TreeInput, test_worker as builder,
-    };
-    use instrumentation::Off;
-
+fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), OperatorFault> {
     let keys = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
+        catalog: Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &keys,
     });
-    let shape = numeric_shape(2);
+    let shape = test_dispatch::numeric_shape(2);
     let mut work = builder::restore_graph(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(&project(&["1"]), &[source])],
+        &[(&test_streams::project(&["1"]), &[source])],
         &[shape],
         vec![],
         Off,
     )?;
     let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
-    let mut inputs = builder::Inputs::<_, true>::from(work.input);
-    let mut worker = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut worker = FileBuffers::from(Store::<true>::default());
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
         let _previous = PORTS.replace(Some(vec![]));
@@ -179,7 +184,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
             trace.contains(&PortCall::Read(released[0])),
             "temporary was never read"
         );
-        assert_ne!(released[0], std::sync::Arc::as_ptr(output.as_ref()).addr());
+        assert_ne!(released[0], Arc::as_ptr(output.as_ref()).addr());
         assert_eq!(
             trace
                 .iter()
@@ -197,33 +202,28 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
 /// The first output column can already contain a word when a later column faults.
 /// A rejected native projection returns one clean, still-reusable table per attempt.
 #[test]
-fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use crate::{
-        NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, TreeForm,
-        TreeInput, test_worker,
-    };
+fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorFault> {
     let projection = [0.into(), 1.into()];
     let input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
         slot: 0.into(),
         form: TreeForm::Elements,
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         columns: &projection,
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
-        &[numeric_shape(2)],
+        &[test_dispatch::numeric_shape(2)],
         vec![],
-        instrumentation::Off,
+        Off,
     )?;
     let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([]);
-    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-    let mut worker = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut worker = FileBuffers::from(Store::<true>::default());
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
@@ -260,30 +260,28 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
 /// A frame-gated Project reads the same opened Base relation for both its
 /// emptiness decision and its projected rows. Empty input never invokes Project.
 #[test]
-fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use crate::{NodeTable, OperatorCall, PlanInput, Run as _, test_worker};
-    let shape = numeric_shape(1);
+fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), OperatorFault> {
+    let shape = test_dispatch::numeric_shape(1);
     for probe_before_frame in [false, true] {
         for rows in [vec![], vec![&[3_u64][..], &[7][..], &[3][..]]] {
             let table = TestTable::from_rows(&shape, &rows);
-            let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
+            let address = Arc::as_ptr(table.as_ref()).addr();
             let mut work = test_worker::restore_graph(
-                crate::builder::empty_tree(),
-                ryo_symbols::factory::new(instrumentation::Off),
+                builder::empty_tree(),
+                ryo_symbols::factory::new(Off),
                 &[
                     (
                         &OperatorCall::Base(0.into()),
                         &[PlanInput::Relation(0.into())],
                     ),
-                    (&project(&["0"]), &[PlanInput::Node(0.into())]),
+                    (&test_streams::project(&["0"]), &[PlanInput::Node(0.into())]),
                 ],
                 std::slice::from_ref(&shape),
                 vec![table],
-                instrumentation::Off,
+                Off,
             )?;
-            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-            let mut worker = crate::FileBuffers::from(Store::<true>::default());
+            let mut inputs = Inputs::<_, true>::from(work.input);
+            let mut worker = FileBuffers::from(Store::<true>::default());
             let _previous = PORTS.replace(Some(Vec::new()));
             let result = if probe_before_frame {
                 work.driver.run(
@@ -294,16 +292,10 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                     &mut work.context,
                 )
             } else {
-                crate::RunService::new(
-                    test_worker::kernels(
-                        ryo_symbols::factory::new(instrumentation::Off),
-                        instrumentation::Off,
-                    ),
-                    crate::test_dispatch::Proceed(crate::builder::prefix(
-                        instrumentation::Off,
-                        &crate::builder::empty_tree(),
-                    )),
-                    instrumentation::Off,
+                RunService::new(
+                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                    Proceed(builder::prefix(Off, &builder::empty_tree())),
+                    Off,
                 )
                 .run(
                     &work.plan,
@@ -341,16 +333,11 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
 /// The right input runs a nested kernel after Union has opened its native left
 /// input. Its temporary returns first while the outer reader remains live.
 #[test]
-fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use crate::{
-        NativeExtent, NodeTable, OperatorCall, PlanInput, Run as _, TreeForm, TreeInput,
-        UnionArguments, test_worker,
-    };
+fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault> {
     let columns = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
+        catalog: Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &columns,
@@ -361,20 +348,20 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
         &[
-            (&project(&["0", "1"]), &[source]),
+            (&test_streams::project(&["0", "1"]), &[source]),
             (&combination, &[source, PlanInput::Node(0.into())]),
         ],
-        &[numeric_shape(2)],
+        &[test_dispatch::numeric_shape(2)],
         vec![],
-        instrumentation::Off,
+        Off,
     )?;
     let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
-    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-    let mut worker = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut worker = FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     let result = work.driver.run(
         &work.plan,
@@ -412,8 +399,8 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
 }
 
 /// Storage recycled during this trace, in observed release order.
-fn released_address(call: &crate::test_tables::PortCall) -> Option<usize> {
-    if let crate::test_tables::PortCall::Release(id) = call {
+fn released_address(call: &PortCall) -> Option<usize> {
+    if let PortCall::Release(id) = call {
         Some(*id)
     } else {
         None
@@ -422,13 +409,7 @@ fn released_address(call: &crate::test_tables::PortCall) -> Option<usize> {
 
 #[test]
 fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
-    use crate::run::constants::{
-        SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
-    };
-    use crate::test_tables::Store;
-    use ryo_table::table::types::{Count, RowNumber};
-
-    let mut worker = crate::FileBuffers::from(Store::<false>::default());
+    let mut worker = FileBuffers::from(Store::<false>::default());
     {
         let state = &mut worker.scratch;
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
@@ -442,10 +423,10 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
             .resize(SOFT_CAP_GRAPH * 4, RowNumber::from(0_u32));
         state.projected.slots.resize(
             32_768_usize,
-            crate::run::concepts::row_groups::schema::DistinctSlot {
+            DistinctSlot {
                 epoch: 1_u32,
                 row: RowNumber::from(0_u32),
-                hash: crate::run::concepts::row_groups::schema::GroupHash(0_u64),
+                hash: GroupHash(0_u64),
             },
         );
         state.projected.len = 1_usize;

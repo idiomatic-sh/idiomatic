@@ -1,10 +1,13 @@
 //! Historical natural-order boundaries and corpus laws at the shipped expression boundary.
-use crate::cases::check;
+use crate::Function;
+use crate::cases::ScalarCase;
+use crate::compare::types::NaturalKey;
+use instrumentation::recording::Recorder;
 use std::cmp::Ordering;
+
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/ordering/item_test.rs";
 
 fn order(left: &str, right: &str) -> Ordering {
-    use crate::compare::types::NaturalKey;
     NaturalKey(left).cmp(&NaturalKey(right))
 }
 
@@ -36,13 +39,13 @@ const CORPUS: &[&str] = &[
 
 #[test]
 fn natural_order_corpus_and_laws() {
-    check(
+    crate::cases::check(
         SOURCE,
         "natural_order_reads_digit_runs_as_numbers",
         &true,
         &order("item2", "item10").is_lt(),
     );
-    check(
+    crate::cases::check(
         SOURCE,
         "natural_order_never_orders_a_number_and_a_text",
         &true,
@@ -54,7 +57,7 @@ fn natural_order_corpus_and_laws() {
             order(left, right) == Ordering::Less && order(right, left) == Ordering::Greater
         })
         .count();
-    check(
+    crate::cases::check(
         SOURCE,
         "numeric_runs_padding_boundaries_and_unicode_are_ordered",
         &LESS.len(),
@@ -64,7 +67,7 @@ fn natural_order_corpus_and_laws() {
         .iter()
         .filter(|(left, right)| order(left, right) == Ordering::Equal)
         .count();
-    check(
+    crate::cases::check(
         SOURCE,
         "equivalent_whitespace_is_equal",
         &EQUAL.len(),
@@ -73,7 +76,7 @@ fn natural_order_corpus_and_laws() {
     let long = "9".repeat(4096);
     let longer = format!("1{}", "0".repeat(4096));
     let edges = [order(&long, &longer), order("é", "e\u{301}")];
-    check(
+    crate::cases::check(
         SOURCE,
         "very_long_runs_and_combining_marks_are_ordered",
         &[Ordering::Less, Ordering::Greater],
@@ -92,7 +95,7 @@ fn natural_order_corpus_and_laws() {
             }
         }
     }
-    check(
+    crate::cases::check(
         SOURCE,
         "antisymmetry_and_transitivity_hold_over_a_corpus",
         &20,
@@ -102,12 +105,12 @@ fn natural_order_corpus_and_laws() {
 
 #[test]
 fn function_contract() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
         &kit,
-        crate::Function::NaturalLess,
-        &crate::cases::ScalarCase::Predicate {
+        Function::NaturalLess,
+        &ScalarCase::Predicate {
             right: b"node10",
             accepted: &[b"node2"],
             rejected: &[b"node11"],

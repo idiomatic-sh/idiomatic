@@ -1,9 +1,8 @@
 //! Graph publication on the worker-bound sink.
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
-
-use crate::kernels::concepts::storage::schema::Components;
+use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, GraphFault};
 use crate::kernels::schema::{Destinations, GraphScratch};
+use ryo_table::column_read::interface::ColumnReadServicePort;
 
 /// Publish rows without taking a second writer or a materialized copy of the edges.
 pub(crate) trait GraphOutputServicePort {
@@ -11,7 +10,7 @@ pub(crate) trait GraphOutputServicePort {
     fn write_graph(
         &mut self,
         scratch: &mut GraphScratch,
-        columns: &GraphColumns<impl ryo_table::column_read::interface::ColumnReadServicePort>,
+        columns: &GraphColumns<impl ColumnReadServicePort>,
         destinations: Destinations,
     ) -> Result<(), GraphFault>;
     /// Emit each vertex in a nontrivial component or with a self-edge exactly once.

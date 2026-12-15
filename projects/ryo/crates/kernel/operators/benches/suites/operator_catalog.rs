@@ -1,28 +1,42 @@
 //! Catalog construction, name lookup and admitted output shapes.
-use crate::test_operations::{calls, schema};
-use instrumentation::Off;
+use crate::fixtures::Oracle;
+use crate::tables::TestTable;
+use crate::{fixtures, test_operations};
+use divan::Bencher;
+use instrumentation::{Instruments, Off};
+use ops::Comparator::{Equal, Greater};
+use ops::PlanInput::Node;
+use ryo_operators as ops;
 use ryo_operators::{
-    self as ops, OperatorBindings as _, OperatorCatalog as _, OperatorSelection as _,
+    Comparator, CountMark, OperatorBindings as _, OperatorCall, OperatorCatalog as _,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorSelection as _, PlanConstant,
+    PlanExpression, PlanInput, ProbeMark, ProjectArguments, RowCondition, SelectArguments,
+    SelectedColumns, SourceAlias, TextCarriage, TreeForm, UnionArguments,
 };
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 /// Construct the operation catalog.
-pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
-        crate::fixtures::repeat(size, || {
-            ops::OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                std::hint::black_box(Off),
-            )
+        fixtures::repeat(size, || {
+            OperatorCatalogService::new(OperatorItems::all(), std::hint::black_box(Off))
         });
     });
 }
 /// Read the catalog’s operator roster.
-pub(crate) fn catalog_operators(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    bencher.bench_local(|| crate::fixtures::repeat(size, || catalog.operators()));
+pub(crate) fn catalog_operators(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    bencher.bench_local(|| fixtures::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
-pub(crate) fn catalog_word(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let words = catalog.operators();
     bencher.bench_local(|| {
         for (word, _) in words.iter().copied().cycle().zip(0..size) {
@@ -31,8 +45,8 @@ pub(crate) fn catalog_word(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Look up operators by their authored spellings.
-pub(crate) fn catalog_find(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let words = catalog
         .operators()
         .iter()
@@ -45,9 +59,9 @@ pub(crate) fn catalog_find(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Resolve typed calls to operator names.
-pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let calls = calls();
+pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
             let _answer = std::hint::black_box(catalog.name(std::hint::black_box(call)));
@@ -55,9 +69,9 @@ pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Read input ordinals in authored order.
-pub(crate) fn catalog_inputs(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let calls = calls();
+pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
             drop(std::hint::black_box(
@@ -67,14 +81,14 @@ pub(crate) fn catalog_inputs(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Derive output fields for the full typed roster.
-pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let schema = schema();
-    let calls = calls();
+pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let schema = test_operations::schema();
+    let calls = test_operations::calls();
     let joined = calls
         .iter()
         .map(|call| {
-            let count = if matches!(call, ops::OperatorCall::Base(_)) {
+            let count = if matches!(call, OperatorCall::Base(_)) {
                 1
             } else {
                 let sources = catalog.selected_operators().sources(call);
@@ -89,14 +103,14 @@ pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
         })
         .collect::<Vec<_>>();
     for (call, shapes) in &joined {
-        drop(crate::fixtures::checked(
+        drop(fixtures::checked(
             catalog.shape(call, shapes),
             "registered catalog shape",
         ));
     }
     bencher.bench_local(|| {
         for ((call, shapes), _) in joined.iter().cycle().zip(0..size) {
-            drop(std::hint::black_box(crate::fixtures::checked(
+            drop(std::hint::black_box(fixtures::checked(
                 catalog.shape(std::hint::black_box(call), shapes),
                 "validated catalog shape",
             )));
@@ -104,31 +118,24 @@ pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 
-use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-
 /// Resolve the output layout from the original projection's source names and selected ordinals.
 pub(crate) struct CatalogReplay;
 impl<I: Instruments> ReplayCase<I> for CatalogReplay {
     const OPERATION: OperationId = OperationId::new("catalog-project-shape");
-    type Prepared = (
-        ops::OperatorCatalogService<I>,
-        ops::OperatorCall,
-        Vec<ryo_table::table::schema::Shape>,
-    );
-    type Expected = crate::fixtures::Oracle;
+    type Prepared = (OperatorCatalogService<I>, OperatorCall, Vec<Shape>);
+    type Expected = Oracle;
     type Output<'a>
-        = Result<ryo_table::table::schema::Shape, ops::OperatorFault>
+        = Result<Shape, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = crate::fixtures::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
+        let data = fixtures::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
         Ok(Preparation {
             prepared: (
-                ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit),
+                OperatorCatalogService::new(OperatorItems::all(), kit),
                 data.call,
                 data.shapes,
             ),
@@ -142,7 +149,7 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::fixtures::verify_shape(expected, actual, checks);
+        fixtures::verify_shape(expected, actual, checks);
     }
 }
 
@@ -197,56 +204,54 @@ pub(crate) enum SyntaxQuery {
 }
 
 /// Rebuild the captured syntax query using the original source and output columns.
-fn prefix_call(kind: &str, text: Option<&str>) -> ops::OperatorCall {
-    use crate::fixtures::{and_expr, cmp_expr, col_expr, select_item};
+fn prefix_call(kind: &str, text: Option<&str>) -> OperatorCall {
     let equal = |column: &str, value: &str| {
-        cmp_expr(
-            ops::Comparator::Equal,
-            col_expr(ops::SourceAlias::Unwritten, column),
-            ops::PlanExpression::Literal(ops::PlanConstant::Text(value.to_owned().into())),
+        fixtures::cmp_expr(
+            Equal,
+            fixtures::col_expr(SourceAlias::Unwritten, column),
+            PlanExpression::Literal(PlanConstant::Text(value.to_owned().into())),
         )
     };
     let kind_test = equal("kind", kind);
     let (columns, condition) = if let Some(spelling) = text {
         (
-            ops::SelectedColumns::Items(
-                vec![select_item(ops::SourceAlias::Unwritten, "id", "id")].into(),
+            SelectedColumns::Items(
+                vec![fixtures::select_item(SourceAlias::Unwritten, "id", "id")].into(),
             ),
-            and_expr(kind_test, equal("text", spelling)),
+            fixtures::and_expr(kind_test, equal("text", spelling)),
         )
     } else {
-        (ops::SelectedColumns::All, kind_test)
+        (SelectedColumns::All, kind_test)
     };
-    ops::OperatorCall::Select(ops::SelectArguments {
+    OperatorCall::Select(SelectArguments {
         sources: vec![ops::SelectSource {
             step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         }],
         columns,
-        condition: ops::RowCondition::Tested(condition.into()),
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
+        condition: RowCondition::Tested(condition.into()),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     })
 }
 
 /// Select identifiers on edges that do not carry the excluded field.
-fn edge_call(exclude: &str) -> ops::OperatorCall {
-    use crate::fixtures::{and_expr, cmp_expr, col_expr, select_item};
-    let edge = ops::SourceAlias::Written("e".to_owned().into());
-    let item = ops::SourceAlias::Written("i".to_owned().into());
-    let condition = and_expr(
-        cmp_expr(
-            ops::Comparator::Equal,
-            col_expr(edge.clone(), "child"),
-            col_expr(item.clone(), "id"),
+fn edge_call(exclude: &str) -> OperatorCall {
+    let edge = SourceAlias::Written("e".to_owned().into());
+    let item = SourceAlias::Written("i".to_owned().into());
+    let condition = fixtures::and_expr(
+        fixtures::cmp_expr(
+            Equal,
+            fixtures::col_expr(edge.clone(), "child"),
+            fixtures::col_expr(item.clone(), "id"),
         ),
-        cmp_expr(
-            ops::Comparator::NotEqual,
-            col_expr(edge.clone(), "field"),
-            ops::PlanExpression::Literal(ops::PlanConstant::Text(exclude.to_owned().into())),
+        fixtures::cmp_expr(
+            Comparator::NotEqual,
+            fixtures::col_expr(edge.clone(), "field"),
+            PlanExpression::Literal(PlanConstant::Text(exclude.to_owned().into())),
         ),
     );
-    ops::OperatorCall::Select(ops::SelectArguments {
+    OperatorCall::Select(SelectArguments {
         sources: vec![
             ops::SelectSource {
                 step: 0.into(),
@@ -257,32 +262,29 @@ fn edge_call(exclude: &str) -> ops::OperatorCall {
                 alias: item.clone(),
             },
         ],
-        columns: ops::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![
-                select_item(item, "id", "id"),
-                select_item(edge, "field", "field"),
+                fixtures::select_item(item, "id", "id"),
+                fixtures::select_item(edge, "field", "field"),
             ]
             .into(),
         ),
-        condition: ops::RowCondition::Tested(condition.into()),
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
+        condition: RowCondition::Tested(condition.into()),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     })
 }
 
 /// The first probe keeps matching edges. The second requires a later sibling.
-fn sibling_calls(probe: &[String; 2]) -> [ops::OperatorCall; 2] {
-    use crate::fixtures::{and_expr, cmp_expr, col_expr, select_item};
-    use ops::Comparator::{Equal, Greater};
-    let left = ops::SourceAlias::Written("l".to_owned().into());
-    let right = ops::SourceAlias::Written("r".to_owned().into());
-    let column = |name: &str| col_expr(left.clone(), name);
-    let other = |name: &str| col_expr(right.clone(), name);
-    let literal = |value: &str| {
-        ops::PlanExpression::Literal(ops::PlanConstant::Text(value.to_owned().into()))
-    };
-    let select = |names: &[&str], condition: ops::PlanExpression| {
-        ops::OperatorCall::Select(ops::SelectArguments {
+fn sibling_calls(probe: &[String; 2]) -> [OperatorCall; 2] {
+    let left = SourceAlias::Written("l".to_owned().into());
+    let right = SourceAlias::Written("r".to_owned().into());
+    let column = |name: &str| fixtures::col_expr(left.clone(), name);
+    let other = |name: &str| fixtures::col_expr(right.clone(), name);
+    let literal =
+        |value: &str| PlanExpression::Literal(PlanConstant::Text(value.to_owned().into()));
+    let select = |names: &[&str], condition: PlanExpression| {
+        OperatorCall::Select(SelectArguments {
             sources: vec![
                 ops::SelectSource {
                     step: 0.into(),
@@ -293,35 +295,35 @@ fn sibling_calls(probe: &[String; 2]) -> [ops::OperatorCall; 2] {
                     alias: right.clone(),
                 },
             ],
-            columns: ops::SelectedColumns::Items(
+            columns: SelectedColumns::Items(
                 names
                     .iter()
-                    .map(|name| select_item(left.clone(), name, name))
+                    .map(|name| fixtures::select_item(left.clone(), name, name))
                     .collect::<Vec<_>>()
                     .into(),
             ),
-            condition: ops::RowCondition::Tested(condition.into()),
-            count: ops::CountMark::Unmarked,
-            probe: ops::ProbeMark::Probed(1.into()),
+            condition: RowCondition::Tested(condition.into()),
+            count: CountMark::Unmarked,
+            probe: ProbeMark::Probed(1.into()),
         })
     };
     let [kind, text] = probe;
     [
         select(
             &["parent", "child", "ordinal"],
-            and_expr(
-                and_expr(
-                    cmp_expr(Equal, column("child"), other("id")),
-                    cmp_expr(Equal, other("kind"), literal(kind)),
+            fixtures::and_expr(
+                fixtures::and_expr(
+                    fixtures::cmp_expr(Equal, column("child"), other("id")),
+                    fixtures::cmp_expr(Equal, other("kind"), literal(kind)),
                 ),
-                cmp_expr(Equal, other("text"), literal(text)),
+                fixtures::cmp_expr(Equal, other("text"), literal(text)),
             ),
         ),
         select(
             &["parent", "child"],
-            and_expr(
-                cmp_expr(Equal, column("parent"), other("parent")),
-                cmp_expr(Greater, other("ordinal"), column("ordinal")),
+            fixtures::and_expr(
+                fixtures::cmp_expr(Equal, column("parent"), other("parent")),
+                fixtures::cmp_expr(Greater, other("ordinal"), column("ordinal")),
             ),
         ),
     ]
@@ -330,32 +332,31 @@ fn sibling_calls(probe: &[String; 2]) -> [ops::OperatorCall; 2] {
 /// Recreate the captured graph in original node order.
 pub(crate) fn prefix_steps<'a>(
     query: &SyntaxQuery,
-    source: ops::PlanInput<'a>,
-    edges: ops::PlanInput<'a>,
-) -> Vec<(ops::OperatorCall, Vec<ops::PlanInput<'a>>)> {
-    use ops::PlanInput::Node;
-    let mut steps = vec![(ops::OperatorCall::Base(0.into()), vec![source])];
+    source: PlanInput<'a>,
+    edges: PlanInput<'a>,
+) -> Vec<(OperatorCall, Vec<PlanInput<'a>>)> {
+    let mut steps = vec![(OperatorCall::Base(0.into()), vec![source])];
     match query {
         SyntaxQuery::Single { kind, text } => {
             steps.push((prefix_call(kind, Some(text)), vec![Node(0.into())]));
         }
         SyntaxQuery::Edge { child, exclude, .. } => {
-            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            steps.push((OperatorCall::Base(1.into()), vec![edges]));
             steps.push((prefix_call(child, None), vec![Node(0.into())]));
             steps.push((edge_call(exclude), vec![Node(1.into()), Node(2.into())]));
         }
         SyntaxQuery::Sibling { probe, .. } => {
-            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            steps.push((OperatorCall::Base(1.into()), vec![edges]));
             let [matching, later] = sibling_calls(probe);
             steps.push((matching, vec![Node(1.into()), Node(0.into())]));
             steps.push((later, vec![Node(2.into()), Node(1.into())]));
         }
         SyntaxQuery::Union { branches, .. } => {
-            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            steps.push((OperatorCall::Base(1.into()), vec![edges]));
             for (kind, filtered) in branches.iter().zip([2_u32, 4]) {
                 steps.push((prefix_call(kind, None), vec![Node(0.into())]));
                 steps.push((
-                    ops::OperatorCall::Project(ops::ProjectArguments {
+                    OperatorCall::Project(ProjectArguments {
                         from: 0.into(),
                         columns: vec!["kind".to_owned().into()],
                     }),
@@ -363,7 +364,7 @@ pub(crate) fn prefix_steps<'a>(
                 ));
             }
             steps.push((
-                ops::OperatorCall::Union(ops::UnionArguments {
+                OperatorCall::Union(UnionArguments {
                     left: 0.into(),
                     right: 1.into(),
                     extra: Vec::new(),
@@ -377,18 +378,9 @@ pub(crate) fn prefix_steps<'a>(
 
 impl PrefixInput {
     /// Restore grammar IDs and reserve the missing field spelling when the edge query needs it.
-    pub(crate) fn grammar(
-        &self,
-    ) -> (
-        ryo_symbols::intern::types::Dictionary,
-        crate::tables::TestTable,
-        crate::tables::TestTable,
-    ) {
-        use crate::tables::TestTable;
-        use ryo_symbols::intern::interface::InternServicePort as _;
+    pub(crate) fn grammar(&self) -> (Dictionary, TestTable, TestTable) {
         let fixture_words = ryo_symbols::factory::new(Off);
-        let mut dictionary =
-            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
         let mut intern = |name: &String| {
             u64::from(u32::from(
                 fixture_words.intern(&mut dictionary, name.as_bytes().into()),
@@ -409,10 +401,7 @@ impl PrefixInput {
     }
 
     /// Rebuild the original root and optional nested call with its argument fields.
-    pub(crate) fn populate(
-        &self,
-        tree: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    ) {
+    pub(crate) fn populate(&self, tree: &mut impl TreeReadServicePort) {
         {
             let writer = tree.writer(8.into());
             match self.query {
@@ -444,27 +433,23 @@ impl PrefixInput {
         }
     }
     /// Grammar codes with source-carried text.
-    pub(crate) fn text_policy(&self) -> Vec<ops::TextCarriage> {
+    pub(crate) fn text_policy(&self) -> Vec<TextCarriage> {
         if matches!(self.query, SyntaxQuery::Edge { .. }) {
-            return vec![ops::TextCarriage::Omitted; self.kinds.len()];
+            return vec![TextCarriage::Omitted; self.kinds.len()];
         }
         self.kinds
             .iter()
             .map(|kind| match kind.as_str() {
-                "ident" | "literal" => ops::TextCarriage::Carries,
-                _ => ops::TextCarriage::Omitted,
+                "ident" | "literal" => TextCarriage::Carries,
+                _ => TextCarriage::Omitted,
             })
             .collect()
     }
 }
 
 /// Physical columns for element or edge relations.
-pub(crate) fn prefix_shape(form: ops::TreeForm) -> ryo_table::table::schema::Shape {
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-    let columns = if matches!(form, ops::TreeForm::Elements) {
+pub(crate) fn prefix_shape(form: TreeForm) -> Shape {
+    let columns = if matches!(form, TreeForm::Elements) {
         [
             ("id", CellKind::Node),
             ("kind", CellKind::Symbol),

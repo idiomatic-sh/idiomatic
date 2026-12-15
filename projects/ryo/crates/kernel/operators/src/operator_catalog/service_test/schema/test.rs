@@ -1,11 +1,13 @@
 //! Verify the archived authoring catalog and its actual prepared and evaluated column layouts.
 #![cfg(test)]
+use crate::prepare::service;
 use crate::{
-    NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorLookup,
-    OperatorName, cases::check, prepare::service, test_operations, test_worker,
+    NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems,
+    OperatorLookup, OperatorName, PlanInput, cases, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use std::collections::BTreeSet;
 
 const METADATA: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/metadata/use_case_test.rs";
@@ -52,7 +54,7 @@ const AUTHORING: &[&str] = &[
 
 #[test]
 fn authoring_catalog() {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let observed: Vec<_> = catalog
         .operators()
         .iter()
@@ -64,7 +66,7 @@ fn authoring_catalog() {
             word
         })
         .collect();
-    check(
+    cases::check(
         METADATA,
         "every_public_operator_has_its_registered_description_and_example",
         &AUTHORING,
@@ -78,9 +80,9 @@ fn authoring_catalog() {
 }
 
 fn executable_shapes(size: u32) -> usize {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let shape = test_operations::schema();
-    let mut distinct = std::collections::BTreeSet::new();
+    let mut distinct = BTreeSet::new();
     for call in test_operations::calls() {
         let kind = catalog.name(&call);
         let mut work = test_operations::workload(kind, size, Off).expect("admit fixture");
@@ -133,7 +135,7 @@ fn empty_and_populated_shapes() {
         (0, "all_empty_operator_shapes_match_evaluation"),
         (4, "all_populated_operator_shapes_match_evaluation"),
     ] {
-        check(SCHEMA, label, &34, &executable_shapes(size));
+        cases::check(SCHEMA, label, &34, &executable_shapes(size));
     }
 }
 
@@ -145,14 +147,14 @@ fn missing_hosted_source() {
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
-        [crate::PlanInput::Hosted(0.into())],
+        [PlanInput::Hosted(0.into())],
         &[shape],
         vec![],
         Off,
     )
     .unwrap();
     let fault = test_worker::execute(&mut work).expect_err("host withheld");
-    check(
+    cases::check(
         SCHEMA,
         "hosted_without_its_request_source_refuses_at_the_real_owner",
         &OperatorFault::Withheld(0.into()),

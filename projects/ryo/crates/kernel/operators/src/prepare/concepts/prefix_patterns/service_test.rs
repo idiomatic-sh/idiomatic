@@ -1,12 +1,15 @@
 //! Unit proofs for `prefix_patterns::service` edge chains, functional determination, and joins.
 #![cfg(test)]
-
-use super::service::{edges_source_chain, output_determines_all_regs};
+use super::interface::PrefixPatternsServicePort as _;
+use super::service;
+use super::service::output_determines_all_regs;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use crate::{OperatorCall, PlanInput, PrepareService, TreeForm, TreeInput, UnionArguments};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 fn edges_shape() -> Shape {
@@ -37,7 +40,8 @@ fn edges_shape() -> Shape {
 #[test]
 fn edges_chain_maps_physical_columns_and_child_determines_parent() {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
-    let mut chain = edges_source_chain(1.into(), &cols, &edges_shape()).expect("edges chain");
+    let mut chain =
+        service::edges_source_chain(1.into(), &cols, &edges_shape()).expect("edges chain");
     assert_eq!(chain.regs.len(), 2_usize);
     assert_eq!(chain.output_cols.len(), 5_usize);
     assert_eq!(chain.regs[1].must_have_parent, Presence::Present);
@@ -62,18 +66,16 @@ fn edges_chain_maps_physical_columns_and_child_determines_parent() {
 
 #[test]
 fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
-    use super::interface::PrefixPatternsServicePort as _;
-    use crate::{OperatorCall, PlanInput, TreeForm, TreeInput, UnionArguments};
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let owner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
     let tree = |slot: u32| {
         PlanInput::Tree(TreeInput {
             relation: slot.into(),
-            catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
+            catalog: Relation::SyntaxChild,
             slot: usize::try_from(slot).unwrap().into(),
             form: TreeForm::Edges,
             columns: &[],
@@ -87,12 +89,12 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let attempt = |inputs| {
         let work = crate::test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(instrumentation::Off),
+            ryo_symbols::factory::new(Off),
             &union,
             inputs,
             &[edges_shape(), edges_shape()],
             Vec::new(),
-            instrumentation::Off,
+            Off,
         )
         .unwrap();
         owner.resolve_pair_inputs(

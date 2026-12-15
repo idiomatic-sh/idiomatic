@@ -1,11 +1,16 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use crate::compare::service::{CompareService, holds};
-use crate::{CompareServicePort as _, PredicateOutcome};
+use super::super::interface::{FunctionInput, FunctionsItem as _};
+use crate::cases::ScalarCase;
+use crate::compare::service as compare;
+use crate::compare::service::CompareService;
+use crate::compare::types::MadeText;
+use crate::{CompareServicePort as _, Function, FunctionItems, PredicateOutcome};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "text_of_a_large_integer_holds_against_the_same_whole_number",
@@ -46,12 +51,9 @@ fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(
-                crate::Function::NumericGreaterOrEqual,
-                right.as_bytes().into(),
-            )
+            .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = compare::holds(&bound, left.as_bytes().into());
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs",
             label,
@@ -63,10 +65,9 @@ fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
 
 #[test]
 fn function_contract() {
-    use super::super::interface::{FunctionInput, FunctionsItem as _};
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let item = super::factory::new(kit.clone());
-    let mut output = crate::compare::types::MadeText(b"unchanged".to_vec());
+    let mut output = MadeText(b"unchanged".to_vec());
     assert!(matches!(
         item.apply(FunctionInput::Write(&[], &mut output)),
         Err(crate::operator_catalog::errors::OperatorFault::WrongBinding)
@@ -75,8 +76,8 @@ fn function_contract() {
     crate::cases::check_function(
         &item,
         &kit,
-        crate::Function::NumericGreaterOrEqual,
-        &crate::cases::ScalarCase::Predicate {
+        Function::NumericGreaterOrEqual,
+        &ScalarCase::Predicate {
             right: b"1_000",
             accepted: &[b"1000", b"1001"],
             rejected: &[b"999"],

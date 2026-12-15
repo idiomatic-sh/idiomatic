@@ -1,38 +1,49 @@
 //! Check the scanner's active dictionary and independently known outcomes.
 use super::interface::ScalarEvaluationServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
 use crate::compare::types::{
-    AnswerBank, AnswerScope, Comparator, DynamicPatternKey, Membership, Scalar,
+    AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, LiteralWord,
+    Membership, Scalar, SymbolSet,
 };
+use crate::match_binding::interface::MatchBindingServicePort as _;
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
-use crate::{CompareService, CompareServicePort as _, Function, PredicateOutcome};
+use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::test_tables::TestCursor;
+use crate::test_worker::Context;
 use crate::{
-    match_binding::interface::MatchBindingServicePort as _,
-    scalar_match::interface::ScalarMatchServicePort as _,
+    CompareService, CompareServicePort as _, Function, FunctionItems, OperatorFault,
+    PredicateOutcome, ScalarSelectionServicePort,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::types::CellKind;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
 #[test]
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
-    use ryo_symbols::lookup::types::FrozenDictionary;
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let symbol = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
-    let mut words = crate::test_worker::Context {
+    let mut words = Context {
         dictionaries,
         dictionary,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled = CompareService::new(crate::FunctionItems::all(), Off)
+    let compiled = CompareService::new(FunctionItems::all(), Off)
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
-    let service = CompareService::new(crate::FunctionItems::all(), Off);
+    let service = CompareService::new(FunctionItems::all(), Off);
     let file = CellKind::File;
     assert_eq!(
         service
@@ -48,7 +59,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     );
     let scalar = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
     {
-        let items = crate::FunctionItems::all();
+        let items = FunctionItems::all();
         let mut evaluator = super::factory::new(&Off, &items, &service, &mut words);
         let low = ScalarCell(CellKind::Number, 1_u64.into());
         let high = ScalarCell(CellKind::Number, 7_u64.into());
@@ -72,12 +83,9 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
             Some(ScalarCell(CellKind::Flag, 1_u64.into()))
         );
     }
-    let set = [1_u64]
-        .into_iter()
-        .map(crate::compare::types::LiteralWord)
-        .collect::<crate::compare::types::SymbolSet>();
+    let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
     check(
-        &mut super::factory::new(&Off, &crate::FunctionItems::all(), &service, &mut words),
+        &mut super::factory::new(&Off, &FunctionItems::all(), &service, &mut words),
         &compiled,
         symbol,
         &set,
@@ -86,9 +94,9 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
 
 fn check(
     service: &mut impl ScalarEvaluationServicePort,
-    predicate: &crate::compare::types::BoundComparison,
-    symbol: ryo_symbols::lookup::types::TextId,
-    set: &crate::compare::types::SymbolSet,
+    predicate: &BoundComparison,
+    symbol: TextId,
+    set: &SymbolSet,
 ) {
     let shared = AnswerScope::Shared;
     let inside = Membership::Inside;
@@ -126,7 +134,7 @@ fn check(
     assert_eq!(service.evaluate_member_set(low, low.0, set, inside), yes);
     assert_eq!(service.evaluate_member_set(high, low.0, set, inside), no);
     let mut bank = AnswerBank::default();
-    let columns: &[Vec<crate::test_tables::TestCursor<'_>>] = &[];
+    let columns: &[Vec<TestCursor<'_>>] = &[];
     assert_eq!(
         service.evaluate_row(&seven, columns, &[], &mut bank),
         Ok(high)
@@ -143,7 +151,7 @@ fn check(
     let glob = Function::GlobAny;
     assert_eq!(
         service.evaluate_dynamic_pattern(Function::Lower, file, low, &mut bank),
-        Err(crate::operator_catalog::errors::OperatorFault::WrongTest)
+        Err(OperatorFault::WrongTest)
     );
     assert_eq!(
         service.lookup_dynamic_pattern_slot(glob, low, &mut bank),
@@ -184,7 +192,7 @@ fn check(
 }
 
 struct Suffix;
-impl crate::ScalarSelectionServicePort for Suffix {
+impl ScalarSelectionServicePort for Suffix {
     fn select(&self, function: Function) -> Function {
         if function == Function::StartsWith {
             Function::EndsWith
@@ -196,16 +204,13 @@ impl crate::ScalarSelectionServicePort for Suffix {
 
 #[test]
 fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
-    use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
-    use crate::operands::types::FileDomain;
-    use ryo_symbols::lookup::types::FrozenDictionary;
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let symbol = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
-    let mut words = crate::test_worker::Context {
+    let mut words = Context {
         dictionaries,
         dictionary,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: vec![],
     };
     let predicate = Scalar::Call(
@@ -215,9 +220,9 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
             Scalar::Value(CellKind::Symbol, u64::from(u32::from(symbol)).into()),
         ],
     );
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let worker = CompareService::new(Suffix, kit.clone());
-    let ordinary = CompareService::new(crate::FunctionItems::all(), Off);
+    let ordinary = CompareService::new(FunctionItems::all(), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(
         ordinary
@@ -246,16 +251,14 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
 }
 
 /// A test binder that recognizes the operation but refuses this worker's literal.
-struct RejectPrefix(std::cell::Cell<usize>);
+struct RejectPrefix(Cell<usize>);
 
-impl crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort
-    for RejectPrefix
-{
+impl ExpressionBindingServicePort for RejectPrefix {
     fn bind_expression(
         &self,
         function: Function,
-        right: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Result<crate::BoundComparison, crate::OperatorFault> {
+        right: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
         assert_eq!(function, Function::StartsWith);
         assert_eq!(right, b"django/".as_slice().into());
         self.0.set(self.0.get() + 1);
@@ -265,20 +268,19 @@ impl crate::compare::concepts::expression_binding::interface::ExpressionBindingS
 
 #[test]
 fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
-    use ryo_symbols::lookup::types::FrozenDictionary;
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let id = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
-    let mut words = crate::test_worker::Context {
+    let mut words = Context {
         dictionaries,
         dictionary,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let items = crate::FunctionItems::all();
+    let items = FunctionItems::all();
     let worker = CompareService::new(items.clone(), Off);
-    let binder = RejectPrefix(std::cell::Cell::new(0));
-    let columns: &[Vec<crate::test_tables::TestCursor<'_>>] = &[];
+    let binder = RejectPrefix(Cell::new(0));
+    let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();
     let predicate = Scalar::Call(
         Function::StartsWith,

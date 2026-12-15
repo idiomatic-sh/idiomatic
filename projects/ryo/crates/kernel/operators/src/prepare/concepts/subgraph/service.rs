@@ -1,16 +1,22 @@
 //! Static discovery and precomputation of closed partition-keyed subgraphs at `prepare` time.
-use crate::operands::types::{CountMark, ProbeMark};
-use crate::operator_catalog::collections::operators::select;
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use super::interface::SubgraphServicePort;
+use crate::compare::types::{Comparator, Scalar};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{CountMark, FileDomain, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
-    BoundNode, Consumers, PartitionTarget, PreparedProgram, Producer, StaticPartitionEntry,
-    StepScope,
+    BoundNode, Consumers, EmissionMode, FaultRisk, PartitionTarget, PreparedProgram,
+    ProbeReachability, Producer, StaticPartitionEntry, StepScope,
 };
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::table::schema::ColumnNumber;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::{Instruments as _, MeasurementCount};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName};
+use std::collections::BTreeMap;
 
 /// Minimum static unique-DAG subgraph weight required before probing a shared node privately.
 pub(crate) const SHARED_PROBE_MIN_WEIGHT: u16 = 48;
@@ -52,9 +58,9 @@ enum SubgraphEligibility {
 /// Discovered candidate closed subgraph before pruning and boundary extraction.
 struct CandidateSubgraph {
     /// Partition column carried by each node in the candidate set.
-    cols: std::collections::BTreeMap<PlanNodeId, ColumnNumber>,
+    cols: BTreeMap<PlanNodeId, ColumnNumber>,
     /// Partition-preserving upstream edges for each node in the candidate set.
-    steps: std::collections::BTreeMap<PlanNodeId, PartitionStep>,
+    steps: BTreeMap<PlanNodeId, PartitionStep>,
 }
 
 /// Single boundary edge leaving the closed subgraph.
@@ -76,21 +82,17 @@ fn other_source(source: SourceOrdinal) -> SourceOrdinal {
 }
 
 /// Look up a column ordinal by name directly on `shape`.
-fn find_column_ordinal(
-    shape: &ryo_table::table::schema::Shape,
-    name: &ryo_table::table::types::ColumnName,
-) -> Option<ColumnNumber> {
+fn find_column_ordinal(shape: &Shape, name: &ColumnName) -> Option<ColumnNumber> {
     let position = shape.as_ref().iter().position(|col| col.name == *name)?;
     u32::try_from(position).map_or(None, |ord| Some(ColumnNumber::from(ord)))
 }
 
 /// Find a non-`File` equijoin partner column for `(source, column)` in a two-source `Selection`.
 pub(crate) fn equijoin_partner_column(
-    selection: &select::types::Selection,
+    selection: &Selection,
     source: SourceOrdinal,
     column: ColumnNumber,
 ) -> Option<ColumnNumber> {
-    use crate::compare::types::{Comparator, Scalar};
     let other = other_source(source);
     let mut conjuncts = Vec::new();
     crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
@@ -106,7 +108,7 @@ pub(crate) fn equijoin_partner_column(
         else {
             continue;
         };
-        if lk != rk || *lk == ryo_table::table::types::CellKind::File {
+        if lk != rk || *lk == CellKind::File {
             continue;
         }
         if *ls == source && *lc == column && *rs == other {
@@ -123,7 +125,7 @@ pub(crate) fn equijoin_partner_column(
 fn group_key_input_column(
     node: &BoundNode,
     column: ColumnNumber,
-    keys: &[ryo_table::table::types::ColumnName],
+    keys: &[ColumnName],
 ) -> Option<ColumnNumber> {
     let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
     let out_col = node.shape.as_ref().get(col_idx)?;
@@ -137,10 +139,9 @@ fn group_key_input_column(
 /// Determine partitioned inputs for a `Select` node.
 fn partition_select_inputs(
     node: &BoundNode,
-    args: &crate::operator_catalog::types::SelectArguments,
+    args: &SelectArguments,
     column: ColumnNumber,
 ) -> Option<PartitionStep> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
     if args.count == CountMark::Counted || !(1..=2).contains(&node.producers.len()) {
         return None;
     }
@@ -223,7 +224,6 @@ fn single_partition_step(column: ColumnNumber) -> PartitionStep {
 
 /// Determine which inputs of `node` are partitioned by `column`.
 fn partition_inputs(node: &BoundNode, column: ColumnNumber) -> Option<PartitionStep> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
     match &node.call {
         OperatorCall::Select(args) => partition_select_inputs(node, args, column),
         OperatorCall::Antijoin(args) => partition_antijoin_inputs(node, args, column),
@@ -302,8 +302,8 @@ fn partition_inputs(node: &BoundNode, column: ColumnNumber) -> Option<PartitionS
 fn static_eligible_subgraph_node(node: &BoundNode) -> SubgraphEligibility {
     if node.lifetime == StepScope::PerFile
         && node.fault.is_none()
-        && node.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::Clean
-        && node.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
+        && node.profile.subgraph_may_fault == FaultRisk::Clean
+        && node.profile.file_domain == FileDomain::SingleFileClean
     {
         SubgraphEligibility::Eligible
     } else {
@@ -319,15 +319,15 @@ fn discover_static_partition_subgraph(
 ) -> Option<CandidateSubgraph> {
     const MAX_SUBGRAPH_NODES: usize = 64;
     let nodes = &program.as_ref().nodes;
-    let target_node = nodes.get(plan_index(target_id).0)?;
+    let target_node = nodes.get(demands::plan_index(target_id).0)?;
     let target_step = partition_inputs(target_node, target_col)?;
-    let mut cols = std::collections::BTreeMap::new();
-    let mut steps = std::collections::BTreeMap::new();
+    let mut cols = BTreeMap::new();
+    let mut steps = BTreeMap::new();
     let mut queue = vec![target_id];
     let _inserted_col = cols.insert(target_id, target_col);
     let _inserted_step = steps.insert(target_id, target_step);
     while let Some(current_id) = queue.pop() {
-        let current_node = nodes.get(plan_index(current_id).0)?;
+        let current_node = nodes.get(demands::plan_index(current_id).0)?;
         let current_step = *steps.get(&current_id)?;
         for edge in current_step.edges.into_iter().flatten() {
             let Some(Producer::Node(up_id)) = current_node.producers.get(usize::from(edge.ordinal))
@@ -343,7 +343,7 @@ fn discover_static_partition_subgraph(
             if cols.len() >= MAX_SUBGRAPH_NODES {
                 continue;
             }
-            let Some(up_node) = nodes.get(plan_index(*up_id).0) else {
+            let Some(up_node) = nodes.get(demands::plan_index(*up_id).0) else {
                 continue;
             };
             if static_eligible_subgraph_node(up_node) != SubgraphEligibility::Eligible {
@@ -367,10 +367,9 @@ fn prune_non_closed(
     candidate: &mut CandidateSubgraph,
 ) {
     let nodes = &program.as_ref().nodes;
-    let mut internal_refs: rustc_hash::FxHashMap<PlanNodeId, usize> =
-        rustc_hash::FxHashMap::default();
+    let mut internal_refs: FxHashMap<PlanNodeId, usize> = FxHashMap::default();
     for (&id, &step) in &candidate.steps {
-        let Some(node) = nodes.get(plan_index(id).0) else {
+        let Some(node) = nodes.get(demands::plan_index(id).0) else {
             continue;
         };
         for edge in step.edges.into_iter().flatten() {
@@ -391,7 +390,7 @@ fn prune_non_closed(
                     return false;
                 }
                 let expected = nodes
-                    .get(plan_index(id).0)
+                    .get(demands::plan_index(id).0)
                     .map_or(usize::MAX, |node| usize::from(node.consumer_count));
                 internal_refs.get(&id).copied().unwrap_or(0) < expected
             })
@@ -402,7 +401,7 @@ fn prune_non_closed(
         for id in to_remove {
             let _removed_col = candidate.cols.remove(&id);
             let removed_step = candidate.steps.remove(&id);
-            if let (Some(node), Some(step)) = (nodes.get(plan_index(id).0), removed_step) {
+            if let (Some(node), Some(step)) = (nodes.get(demands::plan_index(id).0), removed_step) {
                 for edge in step.edges.into_iter().flatten() {
                     if let Some(Producer::Node(up_id)) =
                         node.producers.get(usize::from(edge.ordinal))
@@ -424,7 +423,7 @@ fn single_boundary_entry(
     let nodes = &program.as_ref().nodes;
     let mut found: Option<BoundaryEdge> = None;
     for (&id, &step) in &candidate.steps {
-        let node = nodes.get(plan_index(id).0)?;
+        let node = nodes.get(demands::plan_index(id).0)?;
         for edge in step.edges.into_iter().flatten() {
             let stays_inside = matches!(
                 node.producers.get(usize::from(edge.ordinal)),
@@ -447,11 +446,11 @@ pub(crate) fn compute_static_partition_entry(
     target_id: PlanNodeId,
     target_col: ColumnNumber,
 ) -> Option<StaticPartitionEntry> {
-    if program.as_ref().emission != crate::prepare::types::EmissionMode::Declared {
+    if program.as_ref().emission != EmissionMode::Declared {
         return None;
     }
     let nodes = &program.as_ref().nodes;
-    let target_node = nodes.get(plan_index(target_id).0)?;
+    let target_node = nodes.get(demands::plan_index(target_id).0)?;
     let target_ok = target_node.consumers == Consumers::Single
         || (target_node.consumers == Consumers::Shared
             && usize::from(target_node.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
@@ -462,7 +461,7 @@ pub(crate) fn compute_static_partition_entry(
     let mut candidate = discover_static_partition_subgraph(program, target_id, target_col)?;
     prune_non_closed(program, target_id, &mut candidate);
     let boundary = single_boundary_entry(program, &candidate)?;
-    let entry_node = nodes.get(plan_index(boundary.entry_id).0)?;
+    let entry_node = nodes.get(demands::plan_index(boundary.entry_id).0)?;
     let OperatorCall::Select(entry_args) = &entry_node.call else {
         return None;
     };
@@ -471,7 +470,7 @@ pub(crate) fn compute_static_partition_entry(
     }
     let mut external_nodes = Vec::new();
     for &id in candidate.cols.keys() {
-        let Some(node) = nodes.get(plan_index(id).0) else {
+        let Some(node) = nodes.get(demands::plan_index(id).0) else {
             continue;
         };
         for producer in &node.producers {
@@ -494,11 +493,8 @@ pub(crate) fn compute_static_partition_entry(
     })
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SubgraphServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
     fn precompute_partition_subgraphs(&self, program: &mut PreparedProgram) {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::precompute_partition_subgraphs)).into();
         let start = kit.enter(point);
@@ -506,13 +502,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         kit.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
                     value: u64::try_from(program.as_ref().nodes.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(entries.len()).unwrap_or(u64::MAX).into(),
                 },
@@ -527,13 +523,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
 /// two-source `Select` equijoin partner and `Antijoin` right producer in `program`.
 fn discover_partitions(
     program: &PreparedProgram,
-) -> rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
-    let mut entries = rustc_hash::FxHashMap::default();
-    if program.as_ref().emission != crate::prepare::types::EmissionMode::Declared {
+) -> FxHashMap<PartitionTarget, StaticPartitionEntry> {
+    let mut entries = FxHashMap::default();
+    if program.as_ref().emission != EmissionMode::Declared {
         return entries;
     }
-    let mut seen = rustc_hash::FxHashSet::default();
+    let mut seen = FxHashSet::default();
     let mut try_register = |node: PlanNodeId, column: ColumnNumber| {
         let target = PartitionTarget { node, column };
         if !seen.insert(target) {
@@ -548,7 +543,7 @@ fn discover_partitions(
             OperatorCall::Select(_) if node.producers.len() == 2 => {
                 if let Some(step) = node.binding.as_deref()
                     && let BoundOperation::Select(selection) = &step.as_ref().data
-                    && let select::types::Candidates::Pair { left, right } = selection.candidates
+                    && let Candidates::Pair { left, right } = selection.candidates
                 {
                     if let Some(Producer::Node(id0)) = node.producers.first() {
                         try_register(*id0, left);
@@ -609,7 +604,6 @@ fn discover_partitions(
 /// Propagate `ProbeReachability::HeavyPartition` forward in topological order from heavy closed
 /// partition-keyed subgraphs through pushable two-source `Select` and `Antijoin` operators.
 fn propagate_probe_reachability(program: &mut PreparedProgram) {
-    use crate::prepare::types::{FaultRisk, ProbeReachability};
     let heavy_roots: Vec<PlanNodeId> = program
         .as_ref()
         .partition_subgraphs
@@ -620,7 +614,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
         .collect();
     let nodes = &mut program.as_mut().nodes;
     for root in heavy_roots {
-        if let Some(node) = nodes.get_mut(plan_index(root).0) {
+        if let Some(node) = nodes.get_mut(demands::plan_index(root).0) {
             node.profile.probe_reachable = ProbeReachability::HeavyPartition;
         }
     }
@@ -646,7 +640,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
                 node.producers.get(1),
                 Some(Producer::Node(right_id))
                     if nodes
-                        .get(plan_index(*right_id).0)
+                        .get(demands::plan_index(*right_id).0)
                         .is_some_and(|up| up.profile.probe_reachable == ProbeReachability::HeavyPartition)
             )
         } else if let OperatorCall::Select(args) = &node.call
@@ -658,7 +652,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
                     producer,
                     Producer::Node(up_id)
                         if nodes
-                            .get(plan_index(*up_id).0)
+                            .get(demands::plan_index(*up_id).0)
                             .is_some_and(|up| up.profile.probe_reachable == ProbeReachability::HeavyPartition)
                 )
             })

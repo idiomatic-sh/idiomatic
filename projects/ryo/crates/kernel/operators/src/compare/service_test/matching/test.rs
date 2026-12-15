@@ -1,8 +1,12 @@
 //! The original text glob and regex acceptance examples exercise real bindings and owned patterns.
 #![cfg(test)]
-use crate::compare::service::{CompareService, holds};
-use crate::{CompareServicePort as _, Function, LiteralText, OperatorFault, PredicateOutcome};
+use crate::compare::service as compare;
+use crate::compare::service::CompareService;
+use crate::{
+    CompareServicePort as _, Function, FunctionItems, LiteralText, OperatorFault, PredicateOutcome,
+};
 use instrumentation::Off;
+
 const CONTRACT: &str =
     "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs";
 const FEATURE: &str =
@@ -10,7 +14,7 @@ const FEATURE: &str =
 
 #[test]
 fn matching_contract_cases() {
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     for (label, patterns, subject, expected) in [
         (
             "text_set_uses_interpreter_for_whole_set",
@@ -30,7 +34,7 @@ fn matching_contract_cases() {
             CONTRACT,
             label,
             &expected,
-            &(holds(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds),
+            &(compare::holds(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds),
         );
     }
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
@@ -41,7 +45,7 @@ fn matching_contract_cases() {
         CONTRACT,
         "text_compiler_limit_keeps_semantics",
         &PredicateOutcome::Holds,
-        &holds(&deep, b"a".as_slice().into()),
+        &compare::holds(&deep, b"a".as_slice().into()),
     );
     let owned = {
         let authored = vec![String::from("a?c").into()];
@@ -53,13 +57,13 @@ fn matching_contract_cases() {
         CONTRACT,
         "text_interpreter_owns_authored_pattern",
         &PredicateOutcome::Holds,
-        &holds(&owned, "aéc".as_bytes().into()),
+        &compare::holds(&owned, "aéc".as_bytes().into()),
     );
 }
 
 #[test]
 fn matching_examples() {
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     for (name, function, pattern, subject, answer) in [
         ("regex-positive", Function::Matches, "^ok$", "ok", true),
         (
@@ -98,7 +102,7 @@ fn matching_examples() {
             FEATURE,
             name,
             &answer,
-            &(holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds),
+            &(compare::holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds),
         );
     }
     let refused = matches!(
@@ -111,7 +115,7 @@ fn matching_examples() {
 #[test]
 fn a_set_of_authored_globs_keeps_its_polarity() {
     const GLOB: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/glob/item_test.rs";
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     for (name, patterns, subject, negated) in [
         (
             "a_double_star_crosses_directories",
@@ -131,14 +135,15 @@ fn a_set_of_authored_globs_keeps_its_polarity() {
             .map(|entry| LiteralText::from((*entry).to_owned()))
             .collect::<Vec<_>>();
         let compiled = compare.bind_globs(&authored).expect("text globs");
-        let verdict = holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds;
+        let verdict =
+            compare::holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds;
         crate::cases::check(GLOB, name, &true, &(verdict != negated));
     }
 }
 
 #[test]
 fn invalid_regex_keeps_the_original_pattern_and_compiler_reason() {
-    let refusal = CompareService::new(crate::FunctionItems::all(), Off)
+    let refusal = CompareService::new(FunctionItems::all(), Off)
         .bind(Function::Matches, b"[".as_slice().into())
         .expect_err("unclosed class");
     let display = refusal.to_string();

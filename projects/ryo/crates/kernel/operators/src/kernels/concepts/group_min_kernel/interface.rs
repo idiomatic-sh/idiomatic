@@ -1,5 +1,5 @@
 //! Execute the bound group min operation.
-use crate::operands::types::FileDomain;
+use crate::operands::types::{FileDomain, SortDirection};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
 
@@ -10,7 +10,7 @@ pub(crate) trait GroupMinKernelServicePort {
         &mut self,
         shape: &Shape,
         arguments: &Self::Arguments,
-        order_by: crate::operands::types::SortDirection,
+        order_by: SortDirection,
         file_domain: FileDomain,
     ) -> Result<(), OperatorFault>;
     /// Grouping keys and signed order column.

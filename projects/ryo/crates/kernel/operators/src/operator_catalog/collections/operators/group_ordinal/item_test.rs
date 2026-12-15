@@ -1,5 +1,8 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
-use crate::{GroupOrdinalArguments, OperatorCall};
+use crate::cases::Recipe;
+use crate::{GroupOrdinalArguments, OperatorCall, OperatorName};
+use ryo_table::table::types::CellKind;
+
 #[test]
 fn ordinal_counts_strictly_lower_distinct_rows() {
     let neg = (-3_i64).cast_unsigned();
@@ -44,9 +47,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(GroupOrdinal, super::factory::new),
-        crate::OperatorName::GroupOrdinal,
+        OperatorName::GroupOrdinal,
         &[0],
-        crate::cases::appended(&[("output", ryo_table::table::types::CellKind::Number)]),
-        crate::cases::Recipe::Read,
+        crate::cases::appended(&[("output", CellKind::Number)]),
+        Recipe::Read,
     );
 }

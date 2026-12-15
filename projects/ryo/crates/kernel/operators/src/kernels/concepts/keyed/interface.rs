@@ -1,17 +1,16 @@
 //! Operations over keyed antijoin producers.
-
-use super::schema::RestrictedTarget;
-use super::schema::{PendingAnti, ProbeEligibility};
+use super::schema::{PendingAnti, ProbeEligibility, RestrictedTarget};
+use crate::kernels::concepts::execute::schema::AntiPhase;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
-use crate::prepare::types::BoundNode;
-use crate::prepare::types::PreparedProgram;
-use crate::run::types::FileBuffers;
-use crate::run::types::RunPhase;
+use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::run::types::{FileBuffers, RunPhase};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowCount;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
 /// Evaluate restricted set operations during keyed probing.
 pub(crate) trait KeyedServicePort {
     /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
@@ -22,7 +21,7 @@ pub(crate) trait KeyedServicePort {
         phase: &RunPhase<'_>,
         target_id: PlanNodeId,
         target_col: ColumnNumber,
-        driver_rows: ryo_table::table::types::RowCount,
+        driver_rows: RowCount,
     ) -> Result<ProbeEligibility, OperatorFault>
     where
         S: Tables;
@@ -80,7 +79,7 @@ pub(crate) trait KeyedServicePort {
         mapping: &[ColumnNumber],
         lhs: &S::Reader<'_>,
         rhs: &S::Reader<'_>,
-    ) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
+    ) -> Result<AntiPhase<'r, S>, OperatorFault>
     where
         S: Tables;
     /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.

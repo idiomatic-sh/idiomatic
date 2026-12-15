@@ -1,27 +1,29 @@
 //! Catalog and execution behavior for the as-of operator.
+use super::super::ordered_match::types::{Input, Pairing};
+use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
-
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AsOfArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AsOfArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
-use crate::operator_catalog::concepts::columns::service::sided;
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    sided(shapes, &arguments.output)
+    columns::sided(shapes, &arguments.output)
 }
 
 item!(AsOfItem, AsOf, AsOfArguments);
 
-impl<'scan, Session> crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort
-    for Session
+impl<'scan, Session> AsOfKernelServicePort for Session
 where
     Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
     Session::Matcher: OrderedMatchGroupsServicePort,
@@ -33,9 +35,8 @@ where
         arguments: &AsOfArguments,
         left_shape: &Shape,
         right_shape: &Shape,
-        excluded: Option<&[ryo_table::table::types::CellWord]>,
+        excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 let matcher = self.matcher();
@@ -46,20 +47,20 @@ where
                     related: [],
                 } = self.active_pair();
                 matcher.pair_rows(
-                    &super::super::ordered_match::types::Input {
+                    &Input {
                         rows: left,
                         shape: left_shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
-                    &super::super::ordered_match::types::Input {
+                    &Input {
                         rows: right,
                         shape: right_shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
                     },
                     &arguments.output,
-                    super::super::ordered_match::types::Pairing::Nearest(arguments.bound),
+                    Pairing::Nearest(arguments.bound),
                     excluded,
                     out,
                 )
