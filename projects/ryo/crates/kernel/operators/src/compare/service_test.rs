@@ -1,11 +1,16 @@
 //! Literal binding across original scalar domains.
 use self::comparators::fixtures::PureComparison;
-use super::collections::functions::interface::{FunctionInput, PredicateInput};
+use super::collections::functions::interface::{FunctionInput, FunctionResult, PredicateInput};
+use super::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
+use super::concepts::glob_pattern::types::GlobText;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::schema::ScalarCell;
 use super::service;
 use super::service::{DYNAMIC_PATTERN_CACHE_CAP, MembershipHit, symbol_set_contains, verdict};
 use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
+use super::types::{BoundPredicate, MadeText};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
@@ -40,6 +45,22 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Read the actual compiled program kind independently of the authored function.
+impl From<&BoundComparison> for Function {
+    fn from(comparison: &BoundComparison) -> Self {
+        match comparison.as_ref() {
+            BoundPredicate::Prefix(_) => Self::StartsWith,
+            BoundPredicate::Suffix(_) => Self::EndsWith,
+            BoundPredicate::Regex(_) => Self::Matches,
+            BoundPredicate::Globs(_) => Self::GlobAny,
+            BoundPredicate::Natural(_) => Self::NaturalLess,
+            BoundPredicate::Numeric(_) => Self::NumericGreaterOrEqual,
+            BoundPredicate::Finite(_) => Self::FloatTextGreaterOrEqual,
+            BoundPredicate::Successor(_) => Self::IntegerSuccessor,
+        }
+    }
+}
+
 #[test]
 fn the_text_writer_rejects_glob_any_with_valid_text_operands() {
     check(&super::factory::new(
@@ -49,15 +70,22 @@ fn the_text_writer_rejects_glob_any_with_valid_text_operands() {
     ));
 }
 
-fn check(service: &(impl ScalarDispatchServicePort + CompareServicePort)) {
+fn check(
+    service: &(
+         impl CompareServicePort
+         + ScalarDispatchServicePort
+         + GlobCompilerServicePort
+         + ExpressionBindingServicePort
+     ),
+) {
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
     assert_eq!(
-        service.write(Function::GlobAny, &inputs).unwrap_err(),
-        OperatorFault::WrongBinding
+        service.write(Function::GlobAny, &inputs),
+        Err(OperatorFault::WrongBinding)
     );
     assert_eq!(
-        service.write(Function::Concat, &inputs).unwrap().0,
-        b"alphaa*"
+        service.write(Function::Concat, &inputs),
+        Ok(MadeText(b"alphaa*".to_vec()))
     );
     let bound = service
         .bind(Function::GlobAny, inputs[1])
@@ -65,13 +93,127 @@ fn check(service: &(impl ScalarDispatchServicePort + CompareServicePort)) {
     assert_eq!(service.holds(&bound, inputs[0]), Holds);
     assert_eq!(service.holds(&bound, b"beta".as_slice().into()), Fails);
     assert_eq!(
-        service.bind(Function::Concat, inputs[1]).unwrap_err(),
-        OperatorFault::WrongTest
+        service
+            .bind(Function::StartsWith, inputs[0])
+            .map(|value| Function::from(&value)),
+        Ok(Function::StartsWith)
+    );
+    assert_eq!(
+        service
+            .bind(Function::Concat, inputs[1])
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongTest)
     );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
     let list = service.bind_globs(&patterns).expect("two alternatives");
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
+    let compiler = service.glob_compiler();
+    let prepared = compiler.compile_globs([GlobText("a*")]);
+    assert_eq!(prepared.holds(inputs[0]), Holds);
+    assert_eq!(prepared.holds(b"beta".as_slice().into()), Fails);
+    assert_eq!(
+        service.scalar_function(Function::GlobAny),
+        Ok(Function::GlobAny)
+    );
+    assert_eq!(
+        service.scalar_function(Function::Concat),
+        Ok(Function::Concat)
+    );
+    let alternatives = PredicateInput::Alternatives(&patterns);
+    assert_eq!(
+        service
+            .prepare_predicate(Function::GlobAny, alternatives)
+            .map(|value| Function::from(&value)),
+        Ok(Function::GlobAny)
+    );
+    assert_eq!(
+        service
+            .prepare_predicate(
+                Function::StartsWith,
+                PredicateInput::Alternatives(&patterns)
+            )
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service
+            .bind_literal(Function::EndsWith, inputs[0])
+            .map(|value| Function::from(&value)),
+        Ok(Function::EndsWith)
+    );
+    assert_eq!(
+        service
+            .bind_literal(Function::Concat, inputs[0])
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongTest)
+    );
+    assert_eq!(
+        service
+            .bind_expression(Function::Matches, inputs[0])
+            .map(|value| Function::from(&value)),
+        Ok(Function::Matches)
+    );
+    assert_eq!(
+        service
+            .bind_expression(Function::Concat, inputs[0])
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongTest)
+    );
+    assert_eq!(
+        service.evaluate_bound(&list, b"beta".as_slice().into()),
+        Holds
+    );
+    assert_eq!(
+        service.evaluate_bound(&list, b"delta".as_slice().into()),
+        Fails
+    );
+}
+
+#[test]
+fn a_failed_glob_write_preserves_the_last_successful_output() {
+    let service = super::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
+    let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
+    let mut output = MadeText(b"stale".to_vec());
+    assert!(matches!(
+        service.apply(Function::Concat, FunctionInput::Write(&inputs, &mut output)),
+        Ok(FunctionResult::Written)
+    ));
+    assert_eq!(output.0, b"alphaa*");
+    assert!(matches!(
+        service.apply(
+            Function::GlobAny,
+            FunctionInput::Write(&inputs, &mut output)
+        ),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(output.0, b"alphaa*");
+}
+
+/// Select an ordinary predicate where a list binder is required.
+#[derive(Clone)]
+struct SinglePattern;
+
+impl ScalarSelectionServicePort for SinglePattern {
+    fn select(&self, _: Function) -> Function {
+        Function::StartsWith
+    }
+}
+
+#[test]
+fn a_single_pattern_selection_cannot_bind_a_glob_list() {
+    let service = super::factory::new(SinglePattern, crate::builder::globs(&Off), Off);
+    let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
+    assert_eq!(
+        service.scalar_function(Function::GlobAny),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongBinding)
+    );
 }
 
 #[test]

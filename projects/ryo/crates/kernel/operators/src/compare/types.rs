@@ -508,6 +508,7 @@ pub(crate) struct BoundFinite(pub Option<NumericValue>);
 pub(crate) struct ScalarText<'a>(pub &'a str);
 /// The text result written by a variadic scalar function.
 #[derive(Debug, Default)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct MadeText(pub Vec<u8>);
 /// The binary64 numeric domain of build 139.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]

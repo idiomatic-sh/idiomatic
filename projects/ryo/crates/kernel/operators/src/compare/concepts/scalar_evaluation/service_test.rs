@@ -94,6 +94,26 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     );
 }
 
+fn check_file_rejection(
+    service: &mut impl ScalarEvaluationServicePort,
+    file: ScalarCell,
+    low: ScalarCell,
+    high: ScalarCell,
+) {
+    let value = |cell: ScalarCell| Box::new(Scalar::Value(cell.0, cell.1));
+    let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
+    let denied = Scalar::Compare(Comparator::Less, value(high), value(low));
+    let domain = FileDomain::General;
+    assert!(service.file_rejection(&passing, file.1, domain).is_none());
+    let right = Box::new(denied);
+    let expected = std::ptr::from_ref(right.as_ref());
+    let filter = Scalar::And(Box::new(passing), right);
+    let failed = service
+        .file_rejection(&filter, file.1, domain)
+        .expect("second conjunct rejects the file");
+    assert!(std::ptr::eq(failed, expected));
+}
+
 fn check(
     service: &mut impl ScalarEvaluationServicePort,
     predicate: &BoundComparison,
@@ -135,6 +155,7 @@ fn check(
     assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
     assert_eq!(service.evaluate_member_set(low, low.0, set, inside), yes);
     assert_eq!(service.evaluate_member_set(high, low.0, set, inside), no);
+    check_file_rejection(service, file, low, high);
     let mut bank = AnswerBank::default();
     let columns: &[Vec<TestCursor<'_>>] = &[];
     assert_eq!(
