@@ -622,4 +622,5 @@ fn workers_forward_shares_and_return_the_last_retained_charge() {
     assert_eq!(pool.calls().retained, 0);
     drop(outer);
     assert_eq!(pool.calls().restores, 4);
+    assert_eq!(pool.calls().early_restores, 0);
 }

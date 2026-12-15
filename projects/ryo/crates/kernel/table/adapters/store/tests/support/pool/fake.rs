@@ -18,6 +18,8 @@ pub(crate) struct PoolCalls {
     pub retained: usize,
     /// Number of share guard drops (`restore`).
     pub restores: usize,
+    /// Guards restored before the bound handle was released.
+    pub early_restores: usize,
     /// Number of `list` calls.
     pub lists: usize,
     /// Number of `take` calls.
@@ -40,6 +42,8 @@ struct PoolBook {
 /// External `ColumnPoolServicePort` implementation backed solely by `ryo_table`'s public `PoolColumns` API.
 #[derive(Clone, Default)]
 pub(crate) struct CountingPool {
+    /// Shares one lifetime token with the guard once bound.
+    _lease: Arc<()>,
     /// Shared pool book across factory and worker clones.
     book: Arc<Mutex<PoolBook>>,
 }
@@ -53,6 +57,8 @@ impl CountingPool {
 
 /// Share guard that counts restoration on drop.
 pub(crate) struct CountedShare {
+    /// Every handle bound to this guard keeps a copy.
+    lease: Arc<()>,
     /// Shared pool book notified on drop.
     book: Arc<Mutex<PoolBook>>,
 }
@@ -61,6 +67,9 @@ impl Drop for CountedShare {
     fn drop(&mut self) {
         if let Ok(mut book) = self.book.lock() {
             book.calls.restores += 1;
+            if Arc::strong_count(&self.lease) > 1 {
+                book.calls.early_restores += 1;
+            }
         }
     }
 }
@@ -74,12 +83,16 @@ impl ColumnPoolServicePort for CountingPool {
             book.calls.latest_workers = usize::from(share.0);
         }
         CountedShare {
+            lease: Arc::default(),
             book: Arc::clone(&self.book),
         }
     }
 
-    fn for_share(&self, _share: &Self::Share) -> Self {
-        self.clone()
+    fn for_share(&self, share: &Self::Share) -> Self {
+        Self {
+            _lease: Arc::clone(&share.lease),
+            book: Arc::clone(&self.book),
+        }
     }
 
     fn list(&self, columns: Count) -> PoolColumns {

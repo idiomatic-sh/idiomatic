@@ -595,3 +595,22 @@ fn index_covers_all_input_rows() {
         IndexSpare::default(),
     ));
 }
+
+#[test]
+fn cloning_a_warm_lookup_starts_an_independent_worker_budget() {
+    let mut original = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let keys = [1_u64, 0, 1, 2].map(IndexKey::from);
+    let first = original.build(keys.into_iter());
+    let retained = original.give_back(first);
+    assert!(usize::from(retained) >= keys.len());
+    let mut worker = original.clone();
+    let next = worker.build(keys.into_iter());
+    assert_eq!(worker.get(&next, 1.into()).0, &[0.into(), 2.into()]);
+    assert_eq!(worker.give_back(next), retained);
+    assert_eq!(original.as_ref().as_ref().cells, retained);
+    let buffers = &worker.as_ref().as_ref().buffers;
+    assert_eq!(
+        buffers.iter().map(Vec::capacity).sum::<usize>(),
+        usize::from(retained)
+    );
+}
