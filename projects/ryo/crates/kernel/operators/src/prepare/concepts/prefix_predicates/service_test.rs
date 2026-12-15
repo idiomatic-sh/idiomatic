@@ -88,7 +88,7 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 
 #[test]
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
-    use super::interface::KindBinding as _;
+    use super::interface::PrefixPredicatesServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),

@@ -4,7 +4,7 @@ use crate::prepare::concepts::prefix::schema::CompiledExpr;
 use crate::prepare::concepts::prefix::types::PrefixCondition;
 
 /// Resolve a direct predicate against the finite set of eligible syntax kinds.
-pub(crate) trait KindBinding {
+pub(crate) trait PrefixPredicatesServicePort {
     /// Retain only the checks not already proved by kind dispatch.
     fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition>;
 }

@@ -14,16 +14,17 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
-use crate::prepare::concepts::prefix_expand::interface::PrefixExpansion;
-use crate::prepare::concepts::prefix_expand::interface::UnionRegistration;
+use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
+use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
 use crate::prepare::concepts::prefix_expand::service::{
     compile_antijoin_union, compile_union, compile_union_select_with,
 };
 use crate::prepare::concepts::prefix_fields::service::{field_always, field_is_always};
-use crate::prepare::concepts::prefix_joins::{interface::PairCompilation, schema::PairSelectCtx};
+use crate::prepare::concepts::prefix_joins::{
+    interface::PrefixJoinsServicePort, schema::PairSelectCtx,
+};
 use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
-use crate::prepare::concepts::prefix_predicates::interface::KindBinding;
+use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_scalar, condition_needs, extract_kinds,
 };
@@ -247,7 +248,7 @@ fn compile_single_node_select(
 
 /// Resolve the input chain for a single-source `Select` step and compile it.
 fn compile_select_bound(
-    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PatternBinding,
+    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort,
     bound: &BoundNode,
     selection: &Selection,
     chains: &[Option<ChainState>],
@@ -322,7 +323,7 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
 
 /// Compile a single-source `Select` on an existing [`ChainState`].
 fn compile_select_chain(
-    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PatternBinding,
+    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort,
     prev: &ChainState,
     selection: &Selection,
     symbols: &ryo_symbols::intern::types::Dictionary,
@@ -343,7 +344,7 @@ fn single_step(chain: ChainState) -> StepResult {
 
 /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
 fn compile_select_step(
-    owner: &impl PairCompilation,
+    owner: &impl PrefixJoinsServicePort,
     context: &PairSelectCtx<'_>,
     unions: &[Option<Vec<ChainState>>],
     symbols: &ryo_symbols::intern::types::Dictionary,
@@ -399,7 +400,7 @@ fn compile_select_step(
 
 /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
 fn compile_bound_step(
-    owner: &(impl PairCompilation + PrefixExpansion),
+    owner: &(impl PrefixJoinsServicePort + PrefixExpandServicePort),
     graph: &BoundGraph,
     bound: &BoundNode,
     chains: &[Option<ChainState>],
@@ -576,7 +577,7 @@ fn intern_single_node_matcher(
 
 /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
 fn register_chain_matcher(
-    owner: &(impl KindBinding + PrefixDispatch),
+    owner: &(impl PrefixPredicatesServicePort + PrefixAnchorsServicePort),
     chain: &ChainState,
     compiler: &mut PrefixCompiler,
 ) -> Option<PrefixNodeBinding> {
@@ -649,7 +650,12 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding + PairCompilation + PrefixExpansion),
+    owner: &(
+         impl PrefixAnchorsServicePort
+         + PrefixExpandServicePort
+         + PrefixPredicatesServicePort
+         + PrefixJoinsServicePort
+     ),
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &ryo_symbols::intern::types::Dictionary,
@@ -747,7 +753,7 @@ fn build_program(
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
         + crate::compare::concepts::binding::interface::BindingServicePort,
-> super::interface::PrefixCompilation for Owner
+> super::interface::PrefixServicePort for Owner
 {
     fn compile_program(
         &self,

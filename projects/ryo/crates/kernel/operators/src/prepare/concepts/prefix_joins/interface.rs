@@ -4,8 +4,8 @@ use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 
 /// Bind an inner join or probed semijoin to a syntax pattern.
-pub(crate) trait PairCompilation:
-    crate::prepare::concepts::prefix_patterns::interface::PatternBinding
+pub(crate) trait PrefixJoinsServicePort:
+    crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort
 {
     /// Finish compiling an inner 2-source `Select` join via register unification.
     fn compile_inner_join_pair(

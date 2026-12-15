@@ -81,7 +81,7 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
 
 #[test]
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
-    use super::{interface::SiblingBinding as _, schema::SiblingSide};
+    use super::{interface::PrefixProbesServicePort as _, schema::SiblingSide};
     use crate::compare::types::Scalar;
     use crate::prepare::concepts::prefix::schema::PrefixColMap;
     use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;

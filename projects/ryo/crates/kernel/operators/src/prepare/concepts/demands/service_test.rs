@@ -1,5 +1,5 @@
 //! Verify physical provider demand collection across rules.
-use super::interface::DemandCollection as _;
+use super::interface::DemandsServicePort as _;
 use crate::prepare::service::logical_program;
 use crate::prepare::types::PreparedProgram;
 use rustc_hash::FxHashMap;
@@ -66,10 +66,11 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
-    use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
 
@@ -149,10 +150,11 @@ fn skips_wildcard_literals_in_equal_and_in() {
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
-    use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
 

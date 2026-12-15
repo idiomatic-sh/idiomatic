@@ -2,8 +2,8 @@
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::PrefixNodeBinding;
 
-/// Bind a deduplicated matcher to a group of compiled syntax branches.
-pub(crate) trait UnionRegistration {
+/// Expand and register branches while preserving the projection of each syntax chain.
+pub(crate) trait PrefixExpandServicePort {
     /// Intern a deduplicated `MatcherPlan::Union` over already-registerable `Direct` branch chains.
     fn register_union_matcher(
         &self,
@@ -11,10 +11,6 @@ pub(crate) trait UnionRegistration {
         compiler: &mut PrefixCompiler,
         register_chain: impl Fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
     ) -> Option<PrefixNodeBinding>;
-}
-
-/// Resolve literal columns when extending a compiled syntax branch.
-pub(crate) trait PrefixExpansion {
     /// Compile the constant columns appended by an `Extend` operator, returning `None` for any fault-prone
     /// constant (preserving `OperatorFault::WrongBinding` parity even on 0-row inputs).
     fn compile_extend_values(

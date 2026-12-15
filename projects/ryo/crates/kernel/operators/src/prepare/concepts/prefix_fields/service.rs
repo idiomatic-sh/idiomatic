@@ -312,7 +312,7 @@ fn compile_field_inner(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::NodeBinding for Owner
+    super::interface::PrefixFieldsServicePort for Owner
 {
     fn bind_nodes(&self, registers: &[RegState]) -> Option<Vec<NodeCheck>> {
         use instrumentation::Instruments as _;

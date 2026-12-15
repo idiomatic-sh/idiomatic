@@ -7,8 +7,8 @@ use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::RelationInput;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
-/// Resolve both sides of a syntax join with their direct-source flags.
-pub(crate) trait PatternSources {
+/// Resolve the sources of a syntax join and bind its predicates to the resulting registers.
+pub(crate) trait PrefixPatternsServicePort {
     /// Decline when either source cannot be lowered to a chain.
     fn resolve_pair_inputs(
         &self,
@@ -17,10 +17,6 @@ pub(crate) trait PatternSources {
         chains: &[Option<ChainState>],
         tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
     ) -> Option<[ResolvedInputChain; 2]>;
-}
-
-/// Lower a syntax selection using the literal index bound to the planner.
-pub(crate) trait PatternBinding {
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(
         &self,

@@ -23,8 +23,10 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::DemandCollection for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::interface::DemandsServicePort for Owner
 {
     fn collect_demands(
         &self,
@@ -125,6 +127,111 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 Ok(())
             },
         )
+    }
+    fn tests(
+        &self,
+        select: &crate::operator_catalog::types::SelectArguments,
+        shapes: &[&ryo_table::table::schema::Shape],
+        expr: &crate::compare::types::PlanExpression,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        output: &mut Vec<crate::prepare::types::StepTest>,
+    ) {
+        use crate::compare::types::{Function, PlanConstant, PlanExpression};
+        if let PlanExpression::And(pair) = expr {
+            self.tests(select, shapes, &pair.left, symbols, output);
+            self.tests(select, shapes, &pair.right, symbols, output);
+            return;
+        }
+        let mut words = Vec::new();
+        let (function, column) = if let Some(column) = literals(
+            expr,
+            &mut words,
+            &mut GlobBudget {
+                calls: 32.into(),
+                bytes: (16 * 1024).into(),
+            },
+        ) {
+            (Function::GlobAny, column)
+        } else if let PlanExpression::Call(call) = expr
+            && matches!(
+                call.function,
+                Function::StartsWith
+                    | Function::EndsWith
+                    | Function::Matches
+                    | Function::NaturalLess
+                    | Function::NumericGreaterOrEqual
+                    | Function::FloatTextGreaterOrEqual
+                    | Function::IntegerSuccessor
+            )
+            && let [
+                PlanExpression::Column(column),
+                PlanExpression::Literal(PlanConstant::Text(literal)),
+            ] = call.arguments.as_slice()
+        {
+            words.clear();
+            words.push(literal);
+            (call.function, column)
+        } else {
+            return;
+        };
+        if !words.is_empty()
+            && let Some(source) = source(select, shapes, column)
+        {
+            output.push(crate::prepare::types::StepTest {
+                input: source.input,
+                column: source.column,
+                function,
+                literals: words
+                    .into_iter()
+                    .map(|text| {
+                        self.literals()
+                            .intern(symbols, text.as_ref().as_bytes().into())
+                    })
+                    .collect(),
+            });
+        }
+    }
+    fn describe(
+        &self,
+        call: &crate::operator_catalog::types::OperatorCall,
+        inputs: &[&ryo_table::table::schema::Shape],
+        output: &ryo_table::table::schema::Shape,
+        scope: crate::prepare::types::StepScope,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> crate::prepare::types::StepSummary {
+        use crate::operands::types::RowCondition;
+        use crate::prepare::types::{ColumnOrigin, StepSummary};
+        let mut predicates = Vec::new();
+        if let crate::operator_catalog::types::OperatorCall::Select(select) = call
+            && let RowCondition::Tested(expression) = &select.condition
+        {
+            self.tests(
+                select,
+                inputs,
+                crate::compare::service::expression(expression),
+                symbols,
+                &mut predicates,
+            );
+        }
+        StepSummary {
+            gate: step_gate(call, inputs),
+            fails: failure(call, inputs, scope),
+            columns: output
+                .as_ref()
+                .iter()
+                .enumerate()
+                .map(|(position, field)| {
+                    origin(call, inputs, position.into(), &field.name).map_or(
+                        ColumnOrigin::Made,
+                        |source| ColumnOrigin::Input {
+                            input: source.input,
+                            column: source.column,
+                        },
+                    )
+                })
+                .collect(),
+            tests: predicates.into(),
+        }
     }
 }
 
@@ -644,117 +751,6 @@ pub(in crate::prepare) fn intern_shape(
         }
     }
     shape
-}
-
-use super::interface::DemandSummary;
-impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort> DemandSummary
-    for Owner
-{
-    fn tests(
-        &self,
-        select: &crate::operator_catalog::types::SelectArguments,
-        shapes: &[&ryo_table::table::schema::Shape],
-        expr: &crate::compare::types::PlanExpression,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        output: &mut Vec<crate::prepare::types::StepTest>,
-    ) {
-        use crate::compare::types::{Function, PlanConstant, PlanExpression};
-        if let PlanExpression::And(pair) = expr {
-            self.tests(select, shapes, &pair.left, symbols, output);
-            self.tests(select, shapes, &pair.right, symbols, output);
-            return;
-        }
-        let mut words = Vec::new();
-        let (function, column) = if let Some(column) = literals(
-            expr,
-            &mut words,
-            &mut GlobBudget {
-                calls: 32.into(),
-                bytes: (16 * 1024).into(),
-            },
-        ) {
-            (Function::GlobAny, column)
-        } else if let PlanExpression::Call(call) = expr
-            && matches!(
-                call.function,
-                Function::StartsWith
-                    | Function::EndsWith
-                    | Function::Matches
-                    | Function::NaturalLess
-                    | Function::NumericGreaterOrEqual
-                    | Function::FloatTextGreaterOrEqual
-                    | Function::IntegerSuccessor
-            )
-            && let [
-                PlanExpression::Column(column),
-                PlanExpression::Literal(PlanConstant::Text(literal)),
-            ] = call.arguments.as_slice()
-        {
-            words.clear();
-            words.push(literal);
-            (call.function, column)
-        } else {
-            return;
-        };
-        if !words.is_empty()
-            && let Some(source) = source(select, shapes, column)
-        {
-            output.push(crate::prepare::types::StepTest {
-                input: source.input,
-                column: source.column,
-                function,
-                literals: words
-                    .into_iter()
-                    .map(|text| {
-                        self.literals()
-                            .intern(symbols, text.as_ref().as_bytes().into())
-                    })
-                    .collect(),
-            });
-        }
-    }
-    fn describe(
-        &self,
-        call: &crate::operator_catalog::types::OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-        output: &ryo_table::table::schema::Shape,
-        scope: crate::prepare::types::StepScope,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary {
-        use crate::operands::types::RowCondition;
-        use crate::prepare::types::{ColumnOrigin, StepSummary};
-        let mut predicates = Vec::new();
-        if let crate::operator_catalog::types::OperatorCall::Select(select) = call
-            && let RowCondition::Tested(expression) = &select.condition
-        {
-            self.tests(
-                select,
-                inputs,
-                crate::compare::service::expression(expression),
-                symbols,
-                &mut predicates,
-            );
-        }
-        StepSummary {
-            gate: step_gate(call, inputs),
-            fails: failure(call, inputs, scope),
-            columns: output
-                .as_ref()
-                .iter()
-                .enumerate()
-                .map(|(position, field)| {
-                    origin(call, inputs, position.into(), &field.name).map_or(
-                        ColumnOrigin::Made,
-                        |source| ColumnOrigin::Input {
-                            input: source.input,
-                            column: source.column,
-                        },
-                    )
-                })
-                .collect(),
-            tests: predicates.into(),
-        }
-    }
 }
 
 use ryo_symbols::intern::interface::InternServicePort as _;

@@ -1,7 +1,7 @@
 //! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
 #![cfg(test)]
 
-use super::interface::PrefixCompilation as _;
+use super::interface::PrefixServicePort as _;
 use super::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };

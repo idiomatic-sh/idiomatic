@@ -305,8 +305,10 @@ fn apply_structural_compare(
     Some(())
 }
 
-impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort>
-    super::interface::PatternBinding for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::interface::PrefixPatternsServicePort for Owner
 {
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(
@@ -442,6 +444,30 @@ impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort>
         next.output_cols = output_cols.into_boxed_slice();
         finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
         Some(next)
+    }
+    fn resolve_pair_inputs(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        chains: &[Option<ChainState>],
+        tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
+    ) -> Option<[ResolvedInputChain; 2]> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
+        let start = kit.enter(point);
+        let resolve =
+            |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains, tree_source_fn);
+        let result =
+            resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
+        let outcome = if result.is_some() {
+            stringify!(Resolved)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
     }
 }
 /// Compute whether `output_cols` functionally determines every register in `chain`.
@@ -770,34 +796,5 @@ pub(crate) fn is_connected(chain: &ChainState) -> Presence {
         Presence::Present
     } else {
         Presence::Absent
-    }
-}
-
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PatternSources for Owner
-{
-    fn resolve_pair_inputs(
-        &self,
-        graph: &BoundGraph,
-        bound: &BoundNode,
-        chains: &[Option<ChainState>],
-        tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
-    ) -> Option<[ResolvedInputChain; 2]> {
-        use instrumentation::Instruments as _;
-        let kit = self.operation_observer();
-        let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
-        let start = kit.enter(point);
-        let resolve =
-            |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains, tree_source_fn);
-        let result =
-            resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
-        let outcome = if result.is_some() {
-            stringify!(Resolved)
-        } else {
-            stringify!(Declined)
-        };
-        kit.outcome(point, outcome.into());
-        kit.leave(start, &[]);
-        result
     }
 }

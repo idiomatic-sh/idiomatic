@@ -13,10 +13,10 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_is_false, promote_rhs_to_upstream,
 };
-use crate::prepare::concepts::prefix_patterns::interface::PatternBinding as _;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
 use crate::prepare::concepts::prefix_patterns::service::{finalize_multiplicity, resolve_out_col};
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kinds};
-use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
+use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
 use crate::steps::types::SourceOrdinal;
@@ -259,7 +259,7 @@ fn record_probed_upstream_buckets(
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
         + crate::compare::concepts::binding::interface::BindingServicePort,
-> super::interface::ProbedJoin for Owner
+> super::interface::PrefixSemijoinsServicePort for Owner
 {
     fn unify_single_reg_probed(
         &self,

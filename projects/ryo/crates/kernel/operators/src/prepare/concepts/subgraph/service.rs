@@ -495,7 +495,7 @@ pub(crate) fn compute_static_partition_entry(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PartitionPlanning for Owner
+    super::interface::SubgraphServicePort for Owner
 {
     fn precompute_partition_subgraphs(
         &self,

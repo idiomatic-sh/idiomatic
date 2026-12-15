@@ -11,7 +11,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::interface::NodeBinding as _;
+use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort as _;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::{KindBits, Presence};
@@ -687,7 +687,7 @@ pub(crate) fn compute_fingerprint_from_parts(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PrefixDispatch for Owner
+    super::interface::PrefixAnchorsServicePort for Owner
 {
     fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {
         if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {

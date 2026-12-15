@@ -1,6 +1,6 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 
-use super::interface::PrefixExpansion as _;
+use super::interface::PrefixExpandServicePort as _;
 use super::service::intern_text;
 use crate::compare::types::{LiteralText, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
@@ -12,8 +12,10 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName};
 
 #[test]
 fn extend_values_handle_number_flag_text_and_reject_absent() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
     let dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
@@ -70,7 +72,6 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
 
 #[test]
 fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
-    use super::interface::UnionRegistration as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),

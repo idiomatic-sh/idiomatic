@@ -664,7 +664,7 @@ pub(crate) fn compile_axis(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SiblingBinding for Owner
+    super::interface::PrefixProbesServicePort for Owner
 {
     fn bind_sibling(
         &self,

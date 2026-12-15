@@ -1,5 +1,5 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
-use crate::prepare::concepts::demands::interface::DemandSummary as _;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
     CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
     PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,
@@ -24,8 +24,10 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 }
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(dictionaries.clone(), instrumentation::Off),
+        dictionaries,
         instrumentation::Off,
     );
     let shape = Shape::from(
@@ -85,8 +87,10 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
         AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
         ProjectArguments, UnionArguments,
     };
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(dictionaries.clone(), instrumentation::Off),
+        dictionaries,
         instrumentation::Off,
     );
     let shape = Shape::from(

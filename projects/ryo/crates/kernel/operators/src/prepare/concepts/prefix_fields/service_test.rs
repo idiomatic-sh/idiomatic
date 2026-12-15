@@ -105,7 +105,7 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
 
 #[test]
 fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_checks() {
-    use super::interface::NodeBinding as _;
+    use super::interface::PrefixFieldsServicePort as _;
     use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
     use crate::prepare::concepts::prefix::types::PrefixAtom;
     let kit = instrumentation::recording::Recorder::default();

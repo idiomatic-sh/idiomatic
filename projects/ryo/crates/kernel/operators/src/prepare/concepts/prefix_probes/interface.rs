@@ -4,7 +4,7 @@ use crate::compare::types::Scalar;
 use crate::prepare::concepts::prefix::types::ExistentialCheck;
 
 /// Lower cross-source comparisons to a structural sibling check.
-pub(crate) trait SiblingBinding {
+pub(crate) trait PrefixProbesServicePort {
     /// Reject comparisons that allow a child to witness its own existence.
     fn bind_sibling(
         &self,

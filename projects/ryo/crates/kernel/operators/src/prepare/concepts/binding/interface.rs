@@ -3,7 +3,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{LogicalProgram, PreparedProgram};
 
 /// Resolve physical inputs and consumers for a prepared program.
-pub(in crate::prepare) trait GraphBinding {
+pub(in crate::prepare) trait BindingServicePort {
     /// Validate ordinals, derive shapes and count consumers for every logical node.
     fn build_graph(
         &self,
