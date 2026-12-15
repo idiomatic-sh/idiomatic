@@ -40,4 +40,6 @@ pub use crate::passes::service::PassesService;
 
 // The shared planner assembly is available to all unit tests in this crate.
 #[cfg(test)]
-pub(crate) use lower::service_test::lower_fixture;
+mod cases_test;
+#[cfg(test)]
+pub(crate) use cases_test::lower_fixture;

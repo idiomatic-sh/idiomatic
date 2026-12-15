@@ -355,13 +355,3 @@ where
     let calls = operator_calls(arguments.clone(), kit.clone());
     crate::ExpansionService::new(catalog, operators, arguments, calls, kit)
 }
-
-/// Check that reading the rule through the selected parser keeps its authored slot.
-#[test]
-fn pack_fixture_preserves_the_supplied_ordinal() {
-    for ordinal in [0_u32, 17] {
-        let rule = pack_rule(ordinal, "sample", crate::cases::ALPHA_ROOT_QUERY);
-        assert_eq!(u32::from(rule.ordinal), ordinal);
-        assert_eq!(rule.role, RuleRole::Emits);
-    }
-}

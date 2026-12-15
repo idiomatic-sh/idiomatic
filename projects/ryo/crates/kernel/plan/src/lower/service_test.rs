@@ -1,8 +1,5 @@
 //! Unit tests for `LowerService`: lowering, splitting, logical merging, judging, and observations.
 
-#[path = "../../tests/support/lower/fixtures.rs"]
-pub(crate) mod lower_fixture;
-
 use crate::cases::{
     ALPHA_ROOT_QUERY, LogEvent, TestEventLog, check_events, check_query, check_query_with,
     count_enters, count_leaves, find_rows, sample_kinds, worker_rule,
@@ -14,7 +11,7 @@ use crate::lower::types::{
     PackPrograms, RuleContext, RuleRole,
 };
 use crate::lower_fixture::{
-    lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
+    self, lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};

@@ -1,5 +1,5 @@
 description = "A flat domain’s optional cases_test.rs proves an answer from its sibling cases.rs."
-why = "A flat domain supplies its own helpers. Its proof must read one directly, without depending on the layered case table. Check a top-level assertion in the active succeeds test against a literal. The value may be observed directly, through a field or through its Display spelling. Written syntax establishes the pairing. The compiler and the executed tests verify types and behavior."
+why = "A flat domain supplies its own helpers. Its proof must read one directly, without depending on the layered case table. Start the active succeeds test with a direct assertion against a literal. The value may be observed directly, through a field or through its Display spelling. Written syntax establishes the pairing. The compiler and the executed tests verify types and behavior."
 params.case-layout = { type = "string", description = "The selected unit-test layout." }
 
 query = '''
@@ -11,7 +11,15 @@ let tree = project(from="syntax-tree",columns=["id","file","kind","text"]);
 let nodes = select id,file,kind from tree where text="";
 let edges = select e.parent as parent,n.id as id,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
 let roots = select id,file from nodes where kind="source-file";
-let top = select r.file as file,e.id as id from roots as r join edges as e on r.id=e.parent where e.kind="fn";
+let root-attrs = select r.file as file,e.id as id from roots as r join edges as e on r.id=e.parent where e.kind="attr";
+let conditions = select a.file as file,e.id as id from root-attrs as a join edges as e on a.id=e.parent where glob_any(e.kind,"{cfg-meta,cfg-attr-meta}");
+let atoms = select c.id as id,e.id as atom from conditions as c join edges as e on c.id=e.parent where e.kind="cfg-atom";
+let identifiers = select id from tree where text="test";
+let test-words = select s.parent as atom from "syntax-child" as s join identifiers as t on s.child=t.id;
+let test-files = select a.id as id from atoms as a join test-words as t on a.atom=t.atom;
+let hidden-files = antijoin(left=conditions,right=test-files,left-on=["id"],right-on=["id"]);
+let visible = antijoin(left=roots,right=hidden-files,left-on=["file"],right-on=["file"]);
+let top = select r.file as file,e.id as id from visible as r join edges as e on r.id=e.parent where e.kind="fn";
 let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,should_panic,cfg}");
 let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
 let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
@@ -32,10 +40,14 @@ let shadowed = axis(from=declarations,relation="syntax-child",direction=descenda
 let live = antijoin(left=straight,right=shadowed,left-on=["file"],right-on=["file"]);
 let blocks = select e.id as id from live as r join edges as e on r.id=e.parent where e.kind="block-expr";
 let bodies = select e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
-let statements = select e.id as id,e.kind as kind from bodies as b join edges as e on b.id=e.parent;
+let children = select b.id as body,e.child as id,e.ordinal as pos from bodies as b join "syntax-child" as e on b.id=e.parent;
+let items = select c.body as body,c.id as id,c.pos as pos,n.kind as kind from children as c join nodes as n on c.id=n.id;
+let preceded = select a.id as id from items as a join items as b on a.body=b.body where b.pos<a.pos;
+let statements = antijoin(left=items,right=preceded,left-on=["id"],right-on=["id"]);
 let open = antijoin(left=statements,right=gates,left-on=["id"],right-on=["id"]);
 let expressions = select e.id as id,e.kind as kind from open as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
-let lines = union(left=open,right=expressions);
+let initial = select id,kind from open;
+let lines = union(left=initial,right=expressions);
 let direct = antijoin(left=lines,right=gates,left-on=["id"],right-on=["id"]);
 let macros = select e.id as id from direct as d join edges as e on d.id=e.parent where d.kind="macro-expr" and e.kind="macro-call";
 let heads = select m.id as site,e.id as id from macros as m join edges as e on m.id=e.parent where e.kind="path";
@@ -76,7 +88,7 @@ emit missing subject "path" key("path");
 [diagnostic]
 primary = "path"
 message = "The flat domain helper proof must assert an observed answer from its own cases.rs"
-help = "In #[test] fn succeeds(), compare crate::cases::helper(...) directly, through a field or via .to_string() against an expected literal using assert_eq!."
+help = "Start #[test] fn succeeds() by comparing crate::cases::helper(...) directly, through a field or via .to_string() against an expected literal using assert_eq!."
 
 [given]
 include = ["**/src/cases.rs","**/src/cases_test.rs"]
@@ -189,3 +201,27 @@ id = "projection-arguments"
 scenario = "A method accepting inputs is not a spelling projection."
 given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width().to_string("3"), "3"); }'
 then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "skipping-macro"
+scenario = "A macro before the check can skip it even without a visible return expression."
+given.files.'app/src/cases_test.rs' = 'macro_rules! skip { () => { return } } #[test] fn succeeds() { skip!(); assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "early-exit"
+scenario = "An earlier call that exits the process cannot leave a usable assertion."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { std::process::exit(0); assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "disabled-file"
+scenario = "An inner conditional cannot hide the test from the harness."
+given.files.'app/src/cases_test.rs' = '#![cfg(any())] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "enabled-helper"
+scenario = "A helper compiled unconditionally during unit testing can supply the observation."
+given.files.'app/src/cases.rs' = '#[cfg(test)] pub(crate) fn width() -> usize { 3 }'
+given.files.'app/src/cases_test.rs' = '#![cfg(test)] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'

@@ -82,7 +82,7 @@ The lock resolves **537 zero-minimum placements and 56 conditional placements**.
 | [compile-fail-suite@0.1.0](../../../../projects/ryo/tastemaker/specs/compile-fail-suite/0.1.0/spec.toml) | 1 | 0 | Independent expectations and executable evidence for selected workloads |
 | [contract@0.8.28](../../../../projects/ryo/tastemaker/specs/contract/0.8.28/spec.toml) | 17 | 6 | Construction, private implementation and proof for every discovered role |
 | [domain-adapter-crate@0.4.40](../../../../projects/ryo/tastemaker/specs/domain-adapter-crate/0.4.40/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
-| [domain-benchmarks@0.3.5](../../../../projects/ryo/tastemaker/specs/domain-benchmarks/0.3.5/spec.toml) | 15 | 0 | Independent expectations and executable evidence for selected workloads |
+| [domain-benchmarks@0.3.6](../../../../projects/ryo/tastemaker/specs/domain-benchmarks/0.3.6/spec.toml) | 15 | 0 | Independent expectations and executable evidence for selected workloads |
 | [domain-crate@0.4.41](../../../../projects/ryo/tastemaker/specs/domain-crate/0.4.41/spec.toml) | 4 | 0 | Place catalog declarations and ordinary domain collections separately |
 | [file-recognition@0.1.6](../../../../projects/ryo/tastemaker/specs/file-recognition/0.1.6/spec.toml) | 1 | 0 | Construction, private implementation and proof for every discovered role |
 | [hex-replays@0.1.0](../../../../projects/ryo/tastemaker/specs/hex-replays/0.1.0/spec.toml) | 9 | 0 | Independent expectations and executable evidence for selected workloads |
