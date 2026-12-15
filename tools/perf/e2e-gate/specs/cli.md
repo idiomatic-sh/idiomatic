@@ -128,6 +128,10 @@ Both methods call `self.dispatch`. Allocate a fresh buffer per captured invocati
 
 ## How the command receives its operation
 
+The public `factory::new` accepts the caller’s choices. Each command has one production entry in `composition.rs`. Its `build` gathers the typed parts and calls `compose(parts, super::factory::new)`. The adjacent command factory constructs the command from those parts. Keep private calculations local. A second builder that selects a parser, worker pool or output would create a separate path for tests to miss.
+
+Exercise `build` with distinguishable inputs to check the production choices. Use `compose` with an observing constructor to verify the exact workflow, settings and output reach the command. Both paths use the same field forwarding.
+
 This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
 
 ```rust

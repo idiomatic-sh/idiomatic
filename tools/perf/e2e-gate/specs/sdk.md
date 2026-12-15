@@ -46,6 +46,10 @@ The filled scaffold compiled with warnings denied. Its external caller exercised
 
 ## How the caller keeps a configured operation
 
+The SDK’s public `factory::new` accepts the caller’s workflow and typed inputs. For each entry, `composition::build` passes the selected parts to `compose(parts, super::factory::new)`. The adjacent entry factory constructs the entry once. Each operation call then takes only its request.
+
+Exercise `build` to check the production entry. An observing constructor passed to the same `compose` can also verify that the original workflow and inputs reach the entry. Keep calculations private and use one production path for every invocation of that entry.
+
 This single-file example groups the entry files under the resource name. Save it as `maps.rs` and run `rustc --edition=2024 maps.rs && ./maps`. Here the caller supplies a checked addition workflow. In a workspace, pass an operation built by the workflow crate’s own `factory::new`.
 
 ```rust
