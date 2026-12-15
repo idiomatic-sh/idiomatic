@@ -25,7 +25,7 @@ use ruff_python_ast::{AnyNodeRef, Expr, HasNodeIndex as _, InterpolatedStringEle
 use ruff_text_size::{Ranged as _, TextSize};
 use ryo_language::{
     DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, NameText, Offset, Position,
-    TreeImpact, TreeWrite as _,
+    TreeImpact,
 };
 
 /// Where an offset the library gives is in the text being walked, which starts at `origin` among the library's offsets.
@@ -34,10 +34,10 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    Tree: ryo_language::TreeRead,
     N: crate::domain::node_fields::interface::NodeFields,
     G: NodeServicePort,
-> Walker<'_, '_, '_, I, N, G>
+> Walker<'_, '_, Tree, N, G>
 {
     /// Where the next token not written starts; the end of the text when every token is written.
     fn next_start(&self) -> Offset {
@@ -113,10 +113,10 @@ impl<
 
 impl<
     't,
-    I: ryo_language::Instruments,
+    Tree: ryo_language::TreeRead,
     N: crate::domain::node_fields::interface::NodeFields,
     G: NodeServicePort,
-> Walker<'_, '_, 't, I, N, G>
+> Walker<'_, 't, Tree, N, G>
 {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
@@ -167,10 +167,10 @@ impl<
 
 impl<
     't,
-    I: ryo_language::Instruments,
+    Tree: ryo_language::TreeRead,
     N: crate::domain::node_fields::interface::NodeFields,
     G: NodeServicePort,
-> SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N, G>
+> SourceOrderVisitor<'t> for Walker<'_, 't, Tree, N, G>
 {
     fn visit_interpolated_string_element(
         &mut self,
@@ -313,11 +313,11 @@ impl<
 /// Emits a parsed module into the native file tree.
 pub(in super::super) trait ModuleWriter<I, N, G> {
     /// Writes the module into its file tree in source order.
-    fn write_module<'t>(
+    fn write_module<'t, Tree>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I, N, G>,
+        walker: &mut Walker<'_, 't, Tree, N, G>,
         module: &'t ruff_python_ast::Mod,
-    );
+    ) where Tree: ryo_language::TreeRead;
 }
 
 impl<
@@ -326,11 +326,11 @@ impl<
     G: NodeServicePort,
 > ModuleWriter<I, N, G> for super::super::types::RuffPasses<I, N, G>
 {
-    fn write_module<'t>(
+    fn write_module<'t, Tree>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I, N, G>,
+        walker: &mut Walker<'_, 't, Tree, N, G>,
         module: &'t ruff_python_ast::Mod,
-    ) {
+    ) where Tree: ryo_language::TreeRead {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

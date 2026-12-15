@@ -1,4 +1,4 @@
-//! The `syntax` outbound port: Markdown bytes in, lossless `FileTree` out.
+//! The `syntax` outbound port: Markdown bytes in, lossless `FileColumns` out.
 
 pub(crate) mod adapters;
 

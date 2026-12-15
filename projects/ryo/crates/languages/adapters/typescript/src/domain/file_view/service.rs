@@ -1,4 +1,4 @@
-//! The `file_view` service: implements `FileViewServicePort` over a walked file's `FileTree`.
+//! The `file_view` service: implements `FileViewServicePort` over a walked file's `FileColumns`.
 
 use super::interface::FileViewServicePort;
 use super::types::{OpenedTree, TypeScriptFile};
@@ -7,11 +7,10 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
+use ryo_language::ChildOrdinal;
 use ryo_language::{
     ByteSpan, Cells as _, CellsService, Dictionary, NameText, NodeId, Position, Symbol, TextBytes,
-    TreeRead as _,
 };
-use ryo_language::{ChildOrdinal, TreeText as _};
 
 /// Reads file view with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -53,37 +52,25 @@ where
     type Instruments = I;
     fn of_kinds<'f>(
         &self,
-        file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &'f TypeScriptFile<'_>,
         kinds: &'f [Kind],
     ) -> impl Iterator<Item = Position> + 'f {
         kinds
             .iter()
-            .flat_map(move |kind| file.table.ids_of_kind(kind_bits(*kind)).iter().copied())
+            .flat_map(move |kind| file.table[kind_bits(*kind)].iter().copied())
     }
 
-    fn written<'f>(
-        &self,
-        file: &TypeScriptFile<'f, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameText<'f> {
-        let span = file.table.span_of(at);
+    fn written<'f>(&self, file: &TypeScriptFile<'f>, at: Position) -> NameText<'f> {
+        let span = ryo_language::Element::from((file.table, at)).span;
         file.source.row_text(span.start, span.end)
     }
 
-    fn node_cell(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
+    fn node_cell(&self, file: &TypeScriptFile<'_>, at: Position) -> NodeId {
         CellsService.node_id(file.file, at)
     }
 
-    fn span_at(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan {
-        file.table.span_of(at)
+    fn span_at(&self, file: &TypeScriptFile<'_>, at: Position) -> ByteSpan {
+        ryo_language::Element::from((file.table, at)).span
     }
 
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
@@ -92,21 +79,21 @@ where
             .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
-    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
+    fn open<'f>(&self, writer: &'f mut impl ryo_language::TreeRead) -> OpenedTree<'f> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TypescriptPoint::Finished,
         ));
-        let table = ryo_language::finished(writer);
+        let table = writer.finished().as_ref();
         let view = OpenedTree {
             table,
-            elements: table.element_count(),
+            elements: ryo_language::FileSummary::from(table).elements,
         };
         self.instruments.leave(start, &[]);
         view
     }
     fn syntax_error_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     ) {
@@ -117,10 +104,14 @@ where
                 stringify!(::),
                 stringify!(DiagnosticWriter.syntax_error_rows)
             )));
-        self.diagnostics
-            .write_diagnostics(file.table, file.file, words, rows);
+        self.diagnostics.write_diagnostics(
+            ryo_language::FileDiagnostics::from(file.table),
+            file.file,
+            words,
+            rows,
+        );
         if let Some(semantics) = file.semantics {
-            let base = usize::from(file.table.syntax_error_count());
+            let base = usize::from(ryo_language::FileSummary::from(file.table).errors);
             for (offset, diag) in semantics.diagnostics.iter().enumerate() {
                 let ordinal = ChildOrdinal::from(
                     u32::try_from(base.saturating_add(offset)).unwrap_or(u32::MAX),

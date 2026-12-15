@@ -26,7 +26,7 @@ impl<I: ryo_language::Instruments, C: ScopesServicePort + Send + Sync + 'static>
     for ScopeItem<I, C>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Scope;
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;

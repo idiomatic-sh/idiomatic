@@ -21,11 +21,7 @@ impl<I: ryo_language::Instruments> StringTokenService<I> {
 }
 
 impl<I: ryo_language::Instruments> StringTokenServicePort for StringTokenService<I> {
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),

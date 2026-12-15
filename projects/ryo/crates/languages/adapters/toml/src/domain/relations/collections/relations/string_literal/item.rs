@@ -31,7 +31,7 @@ where
 {
     type Instruments = I;
     type Relation = StringLiteral;
-    type File<'a> = TomlFile<'a, I>;
+    type File<'a> = TomlFile<'a>;
 
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;

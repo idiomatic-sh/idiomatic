@@ -8,9 +8,9 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Decoded, DecodedText, ElementReads, NO_FIELD, NameText, Position, PreparedShapes,
-    ShapeClass, ShapeClasses, ShapeExtent, ShapeKey, ShapeStep, ShapeWord, ShapesServicePort,
-    Symbol, Symbols, Tree,
+    ByteSlice, Decoded, DecodedText, ElementReads, NameText, Position, PreparedShapes, ShapeClass,
+    ShapeClasses, ShapeExtent, ShapeKey, ShapeStep, ShapeWord, ShapesServicePort, Symbol, Symbols,
+    Tree,
 };
 
 /// Prepares structural classes for each requested file.
@@ -167,7 +167,7 @@ impl<
             let word = match Leaf::from(self.elements.flags_at(tree.elements, child)) {
                 Leaf::Node => match self.shapes.child_class(key, child) {
                     ShapeClass::Class(class) => ShapeWord::Child {
-                        field: NO_FIELD,
+                        field: ryo_language::FieldCode::NO_FIELD,
                         child: class,
                     },
                     ShapeClass::Unclassed => return None,

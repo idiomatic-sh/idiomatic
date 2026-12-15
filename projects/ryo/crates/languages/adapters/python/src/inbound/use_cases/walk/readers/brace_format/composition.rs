@@ -169,7 +169,7 @@ where
     /// Hands `each` every string occurrence of a walked file with its brace-format parse.
     pub(crate) fn parsed_strings<F>(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         joined: &mut TextBuffer,
         each: &mut F,
     ) where

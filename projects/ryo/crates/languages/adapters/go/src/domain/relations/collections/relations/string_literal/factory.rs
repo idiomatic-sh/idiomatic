@@ -12,7 +12,7 @@ pub(crate) fn new<I>(
 ) -> impl for<'a> FillItem<
     Instruments = I,
     Relation = ryo_language::StringLiteral,
-    File<'a> = GoFile<'a, I>,
+    File<'a> = GoFile<'a>,
 > + Send
 + Sync
 + 'static

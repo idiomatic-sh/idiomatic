@@ -12,7 +12,7 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     /// Stream all static import rows for the requested file.
     fn static_import_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     );
@@ -20,14 +20,14 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// Local binding symbol of an import specifier, or unknown for dynamic `import(..)`/`require(..)`.
     fn import_name(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
@@ -35,7 +35,7 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     /// Module source symbol of an import declaration, dynamic `import(..)`, or `require(..)`.
     fn import_source(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;

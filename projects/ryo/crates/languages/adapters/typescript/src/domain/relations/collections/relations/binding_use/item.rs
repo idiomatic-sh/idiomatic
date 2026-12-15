@@ -48,7 +48,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::BindingUse;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method BindingUseItem, self, kit = &self.instruments;

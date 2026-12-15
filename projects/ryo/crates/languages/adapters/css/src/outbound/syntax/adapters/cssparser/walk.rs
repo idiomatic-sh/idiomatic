@@ -18,7 +18,7 @@ use crate::domain::syntax::types::{
     ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal,
 };
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, TreeWrite as _};
+use ryo_language::{ByteSlice, Count, NameText, Offset};
 
 /// Reusable declaration-buffering slices borrowed from `ParserScratch`.
 pub(super) struct HeldBuffers<'a> {
@@ -33,11 +33,11 @@ pub(super) struct HeldBuffers<'a> {
 }
 
 /// The tree written into the builder of a file's tree.
-pub(super) struct Numbered<'b, 'w, 't, 'd, I, V> {
+pub(super) struct Numbered<'b, 't, 'd, Tree, V> {
     /// Worker-bound decoder for direct and buffered tokens.
     view: &'d V,
     /// What the tree is written through.
-    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
+    pub(super) builder: &'b mut Tree,
     /// The bytes of the file, which a token's text is read from.
     text: ByteSlice<'t>,
     /// How many diagnostics have been recorded for the file.
@@ -75,12 +75,12 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileViewServicePort<I>>
-    Numbered<'b, 'w, 't, 'd, I, V>
+impl<'b, 't, 'd, Tree: ryo_language::TreeRead, V: FileViewServicePort>
+    Numbered<'b, 't, 'd, Tree, V>
 {
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
-        builder: &'b mut FileTreeWriter<'w, I>,
+        builder: &'b mut Tree,
         text: ByteSlice<'t>,
         decodings: &'d mut Decodings,
         held: HeldBuffers<'d>,
@@ -211,10 +211,8 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileViewServicePort<I>>
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> Out
-    for Numbered<'_, '_, '_, '_, I, V>
-{
-    type Kit = I;
+impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> Out for Numbered<'_, '_, '_, Tree, V> {
+    type Kit = V::Instruments;
 
     fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {

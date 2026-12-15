@@ -7,7 +7,7 @@ use super::types::{
 use crate::domain::syntax::types::{Dialect, Kind};
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
-use ryo_language::{FileTree, SourceWords, WalkScratch};
+use ryo_language::{FileColumns, SourceWords, WalkScratch};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
@@ -16,44 +16,29 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
         &self,
-        file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &'f TypeScriptFile<'_>,
         kinds: &'f [Kind],
     ) -> impl Iterator<Item = Position> + 'f;
 
     /// Source text spanned by `at`, or empty if the span is out of bounds or not UTF-8.
-    fn written<'f>(
-        &self,
-        file: &TypeScriptFile<'f, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameText<'f>;
+    fn written<'f>(&self, file: &TypeScriptFile<'f>, at: Position) -> NameText<'f>;
 
     /// Node cell encoding `(file.file, at)`.
-    fn node_cell(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId;
+    fn node_cell(&self, file: &TypeScriptFile<'_>, at: Position) -> NodeId;
 
     /// Byte span of element `at`.
-    fn span_at(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan;
+    fn span_at(&self, file: &TypeScriptFile<'_>, at: Position) -> ByteSpan;
 
     /// Interns `text` in the per-file `words` dictionary as a `Symbol`.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// Commit the writer and report the final size of the view.
-    fn open<'f>(
-        &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
-    ) -> OpenedTree<'f, Self::Instruments>;
+    fn open<'f>(&self, writer: &'f mut impl ryo_language::TreeRead) -> OpenedTree<'f>;
 
     /// Emit the file's syntax error rows in their original order.
     fn syntax_error_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     );
@@ -61,19 +46,17 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
 
 /// A worker shares the same parser storage between syntax and on-demand analysis.
 pub(crate) trait ScriptParserServicePort<I: ryo_language::Instruments>:
-    LazyFactsServicePort<I> + SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
+    LazyFactsServicePort + SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
 {
     /// Select a script grammar for one bound reader, including scripts embedded in host markup.
-    fn with_dialect<'a, 'tree>(
-        reader: Self::Reader<'a, 'tree>,
+    fn with_dialect<Tree>(
+        reader: Self::Reader<'_, Tree>,
         dialect: Dialect,
-    ) -> Self::Reader<'a, 'tree>
-    where
-        'tree: 'a;
+    ) -> Self::Reader<'_, Tree> where Tree: ryo_language::TreeRead;
 }
 
 /// TypeScript analysis available on demand after the shared syntax reader finishes.
-pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments> {
+pub(crate) trait LazyFactsServicePort {
     /// Retained parser storage that subsequent passes can borrow.
     type Projection: WalkScratch;
 
@@ -82,7 +65,7 @@ pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments> {
     fn read_semantics(
         &self,
         script: ScriptInput<'_>,
-        tree: &FileTree<I>,
+        tree: &FileColumns,
         scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     );
@@ -94,7 +77,7 @@ pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments> {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree<I>,
+        tree: &FileColumns,
         scratch: &mut Self::Projection,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -105,7 +88,7 @@ pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments> {
     fn read_patterns(
         &self,
         text: ryo_language::ByteSlice<'_>,
-        tree: &FileTree<I>,
+        tree: &FileColumns,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

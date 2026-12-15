@@ -20,7 +20,7 @@ where
     I: ryo_language::Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    F: FileViewServicePort<I>,
+    F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
     WalkProviderService::new(WalkPorts {

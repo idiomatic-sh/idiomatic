@@ -19,11 +19,7 @@ impl<I: ryo_language::Instruments> FieldsService<I> {
     }
 }
 impl<I: ryo_language::Instruments> FieldsServicePort for FieldsService<I> {
-    fn field_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        field: Position,
-    ) -> Option<Position> {
+    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Position> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -50,7 +46,7 @@ impl<I: ryo_language::Instruments> FieldsServicePort for FieldsService<I> {
 
     fn field_names<'a>(
         &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let declared = self.field_type(tree, field);

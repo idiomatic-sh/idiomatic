@@ -6,7 +6,7 @@ pub(crate) fn new<I>(
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::FlowBlock,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f, I>,
+    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
 > + Send
 + Sync
 + 'static

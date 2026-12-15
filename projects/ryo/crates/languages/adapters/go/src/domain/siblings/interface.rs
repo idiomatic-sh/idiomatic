@@ -15,54 +15,23 @@ pub(crate) trait SiblingsServicePort {
     /// Iterates non-trivia siblings of `at` (including `at`).
     fn siblings<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Counts non-trivia siblings before `at` matching `wanted`.
-    fn before(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-        wanted: WantedSibling,
-    ) -> Count;
+    fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count;
     /// Counts all non-trivia siblings of `at` matching `wanted`.
-    fn among(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-        wanted: WantedSibling,
-    ) -> Count;
+    fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count;
     /// Counts non-trivia node siblings after `at`.
-    fn nodes_after(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Count;
+    fn nodes_after(&self, tree: &WalkedTree<'_>, at: Position) -> Count;
     /// Returns the kind of the immediately preceding non-trivia sibling of `at`.
-    fn previous(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Kind>;
+    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind>;
     /// Reports whether `at` is the first non-trivia sibling.
-    fn first(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Standing;
+    fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Reports whether `at` is the last non-trivia sibling.
-    fn last(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position)
-    -> Standing;
+    fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Returns the opening delimiter token of a field list, if any.
-    fn opening(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Token>;
+    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
     /// Distinguish each name from a type following the name list.
-    fn name_or_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> super::types::DeclarationPart;
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> super::types::DeclarationPart;
 }

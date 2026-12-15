@@ -13,7 +13,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     /// Project all `pattern_parse` rows of one file.
     fn pattern_parse_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
     );
@@ -21,7 +21,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     /// Project all `pattern_syntax` rows of one file.
     fn pattern_syntax_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
     );
@@ -29,7 +29,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     /// Project all `pattern_child` rows of one file.
     fn pattern_child_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
     );
@@ -37,7 +37,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     /// Source spelling of `element` interned into `symbols`.
     fn text(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         element: &PatternElementFact,
     ) -> Symbol;

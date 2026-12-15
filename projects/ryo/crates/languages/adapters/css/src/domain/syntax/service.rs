@@ -8,7 +8,7 @@ use super::types::{
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
+use ryo_language::{FieldCode, NameText};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
@@ -22,7 +22,7 @@ pub(crate) const fn field_bits(field: Field) -> FieldCode {
         Field::Value => 2_u16,
         Field::Important => 3_u16,
     };
-    field_code_from_le_bytes(raw.to_le_bytes())
+    FieldCode(raw)
 }
 
 /// A role's name, in kebab case: text that leaves the engine.

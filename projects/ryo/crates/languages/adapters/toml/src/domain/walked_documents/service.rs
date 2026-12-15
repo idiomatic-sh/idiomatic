@@ -50,12 +50,12 @@ impl<I: ryo_language::Instruments, V, D, K, M> WalkedDocumentsService<I, V, D, K
 impl<I, V, D, K, M> WalkedDocumentsServicePort<I> for WalkedDocumentsService<I, V, D, K, M>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     D: crate::domain::documents::interface::DocumentsServicePort<I>,
     K: crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
     M: crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
 {
-    fn modelled<'a>(&self, file: &'a mut TomlFile<'_, I>) -> ModelledFile<'a, I> {
+    fn modelled<'a>(&self, file: &'a mut TomlFile<'_>) -> ModelledFile<'a> {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
             self.build(&syntax, file.model);
@@ -71,13 +71,13 @@ where
 impl<I, V, D, K, M> WalkedDocumentsService<I, V, D, K, M>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     D: crate::domain::documents::interface::DocumentsServicePort<I>,
     K: crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
     M: crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
 {
     /// Key parts in source order.
-    fn parts(&self, tree: &TomlSyntax<'_, I>, holder: Position) -> impl Iterator<Item = Position> {
+    fn parts(&self, tree: &TomlSyntax<'_>, holder: Position) -> impl Iterator<Item = Position> {
         let tree = *tree;
         let key = self
             .view
@@ -93,7 +93,7 @@ where
     }
 
     /// The value of the key-value `pair`: the element after its equals sign that is a value, or what the parser could not read there.
-    fn value_of(&self, tree: &TomlSyntax<'_, I>, pair: Position) -> Option<Position> {
+    fn value_of(&self, tree: &TomlSyntax<'_>, pair: Position) -> Option<Position> {
         self.view
             .children(tree, pair)
             .iter()
@@ -109,7 +109,7 @@ where
     /// key names a value, which nothing extends (the library reports it). A path through an array of tables goes on in its last member.
     fn open(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         model: &mut TomlModel,
         owner: Position,
         part: Position,
@@ -138,13 +138,7 @@ where
     }
 
     /// Reads the key-value `pair` within the mapping `owner`.
-    fn pair(
-        &self,
-        tree: &TomlSyntax<'_, I>,
-        model: &mut TomlModel,
-        owner: Position,
-        pair: Position,
-    ) {
+    fn pair(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel, owner: Position, pair: Position) {
         let mut within = owner;
         let mut last = None;
         for part in self.parts(tree, pair) {
@@ -216,7 +210,7 @@ where
     }
 
     /// Reads the entries of the inline table `table`.
-    fn inline(&self, tree: &TomlSyntax<'_, I>, model: &mut TomlModel, table: Position) {
+    fn inline(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel, table: Position) {
         for each in self.view.children(tree, table).iter().copied() {
             if self.view.kind(tree, each) == Kind::Node(Node::Keyval) {
                 self.pair(tree, model, table, each);
@@ -227,7 +221,7 @@ where
     /// Reads the values of the array `array`, whose sequence the element `owner` holds.
     fn sequence(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         model: &mut TomlModel,
         array: Position,
         owner: Position,
@@ -261,7 +255,7 @@ where
     /// Reads the header of the table `table`, and answers the mapping its entries go in.
     fn table(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         model: &mut TomlModel,
         table: Position,
     ) -> Option<Position> {
@@ -306,7 +300,7 @@ where
     /// Reads the header of the member `member` of an array of tables, and answers the mapping its entries go in.
     fn member(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         model: &mut TomlModel,
         member: Position,
     ) -> Option<Position> {
@@ -354,7 +348,7 @@ where
     /// its text is the same, compared in place; a key of the same hash and another text takes the next probe.
     fn find_slot(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         children: &HashMap<ChildKey, NamedKey>,
         how: KeyDigestKind,
         owner: Position,
@@ -384,7 +378,7 @@ where
     }
 
     /// Rebuild the document in source order when the first relation requests it.
-    fn build(&self, tree: &TomlSyntax<'_, I>, model: &mut TomlModel) {
+    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

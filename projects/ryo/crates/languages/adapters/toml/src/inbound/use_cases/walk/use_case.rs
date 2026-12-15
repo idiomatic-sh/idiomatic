@@ -20,13 +20,12 @@ use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUs
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
-    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
-    WalkRequest,
+    Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -132,19 +131,17 @@ impl WalkScratch for TomlScratch {
 impl<S, I, L, R, F, M> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
 where
     R: FillsServicePort<I>,
-    F: FileViewServicePort<I>,
+    F: FileViewServicePort<Instruments = I>,
     M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
     type Scratch = TomlScratch;
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, V>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, V>;
 
-    const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
-        (Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes(),
-    );
+    const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -268,32 +265,22 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
-    From<(
-        &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
-        &'a mut W::Scratch,
-        &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+    From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
-        (provider, tree, scratch, visit): (
-            &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
-            &'a mut W::Scratch,
-            &'a mut V,
-        ),
+        (provider, tree, scratch, visit): (&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V),
     ) -> Self {
         Self {
             provider,
@@ -304,11 +291,12 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, F, M, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R, F, M>>, V>
+impl<S, I, L, R, F, M, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, M>>, V>
 where
+    Tree: ryo_language::TreeRead,
     R: FillsServicePort<I>,
-    F: FileViewServicePort<I>,
+    F: FileViewServicePort<Instruments = I>,
     M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
@@ -337,7 +325,7 @@ where
                     .instruments
                     .span(PointName::from(TomlPoint::WalkFinished));
                 F::Reader::from((&provider.ports.views, scratch))
-                    .open(ryo_language::finished(tree), &request)
+                    .open(tree.finished().as_ref(), &request)
             };
             let finished_tree = file.syntax.table;
             self.visit.visit(ParsedFile {
@@ -392,7 +380,7 @@ where
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    F: FileViewServicePort<I>,
+    F: FileViewServicePort<Instruments = I>,
     M: Model + Send + Sync + 'static,
 {
     type Instruments = I;
@@ -400,7 +388,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TomlFile<'f, I>
+        = TomlFile<'f>
     where
         Self: 'f;
 
@@ -483,7 +471,7 @@ where
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(file.syntax.table.syntax_error_count()) == 0 {
+        let whole = if usize::from(ryo_language::FileSummary::from(file.syntax.table).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete

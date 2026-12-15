@@ -129,13 +129,13 @@ pub(super) struct OpenWalked<'t> {
 
 /// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
 /// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't, I, N, G> {
+pub(super) struct Walker<'b, 't, Tree, N, G> {
     /// The same worker observes field projections in both module and embedded trees.
     pub node_fields: &'b N,
     /// Node operations shared by module and embedded walks.
     pub nodes: &'b G,
     /// The table's builder.
-    pub builder: &'b mut ryo_language::FileTreeWriter<'w, I>,
+    pub builder: &'b mut Tree,
     /// The library's tokens, in the order of the file.
     pub tokens: &'t [RuffToken],
     /// The first token not written yet.

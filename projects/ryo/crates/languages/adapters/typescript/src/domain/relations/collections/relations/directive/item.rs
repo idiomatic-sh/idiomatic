@@ -30,7 +30,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::Directive;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method DirectiveItem, self, kit = &self.instruments;

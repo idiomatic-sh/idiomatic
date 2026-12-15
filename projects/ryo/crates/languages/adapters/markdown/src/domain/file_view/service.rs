@@ -14,7 +14,7 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{
     ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol,
-    TargetReach, TextBytes, TreeRead as _, WrittenTarget,
+    TargetReach, TextBytes, WrittenTarget,
 };
 
 /// File view operations for the current worker.
@@ -51,45 +51,44 @@ impl<
     I: ryo_language::Instruments,
     C: Fn(ryo_language::FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
-> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, T, D>>
+> FileViewServicePort for FileViewService<I, ViewPorts<C, T, D>>
 {
+    type Instruments = I;
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut MarkdownScratch>
     where
         Self: 'worker;
 
-    fn kind(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+    fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind {
+        kind_of(ryo_language::Element::from((syntax.table, at)).kind)
     }
 
     fn children<'f>(
         &self,
-        syntax: &MarkdownSyntax<'f, I>,
+        syntax: &MarkdownSyntax<'f>,
         at: Position,
     ) -> impl Iterator<Item = Position> + use<'f, I, C, T, D> {
-        syntax.table.children_of(at).iter().copied()
+        ryo_language::Element::from((syntax.table, at))
+            .children
+            .iter()
+            .copied()
     }
 
-    fn parent(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+    fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position {
+        ryo_language::Element::from((syntax.table, at)).parent
     }
 
-    fn between<'f>(
-        &self,
-        syntax: &MarkdownSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f> {
+    fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
         syntax.text.row_text(start, end)
     }
 
-    fn written<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> NameText<'f> {
-        let span = syntax.table.span_of(at);
+    fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> Option<NameText<'f>> {
-        let span = syntax.table.span_of(at);
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         let slice = *syntax.decodings.places.get(&TokenSpan {
             start: span.start,
             end: span.end,
@@ -102,14 +101,14 @@ impl<
             .map(NameText::from)
     }
 
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> Option<NameText<'f>> {
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
         let marker = self
             .children(syntax, at)
             .find(|child| self.kind(syntax, *child) == Kind::Extra(Extra::Markup))?;
         self.decoded(syntax, marker)
     }
 
-    fn level_of(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Option<Level> {
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level> {
         if self.kind(syntax, at) != Kind::Node(Node::Heading) {
             return None;
         }
@@ -120,11 +119,11 @@ impl<
         }
     }
 
-    fn span_at(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+    fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan {
+        ryo_language::Element::from((syntax.table, at)).span
     }
 
-    fn node_cell(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> NodeId {
+    fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId {
         (self.state.node_id)(syntax.file, at)
     }
 
@@ -246,9 +245,9 @@ impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
 {
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> MarkdownFile<'f, I> {
+    ) -> MarkdownFile<'f> {
         let Self {
             instruments,
             state: scratch,

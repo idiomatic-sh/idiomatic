@@ -21,7 +21,7 @@ use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
 
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
+use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
 use ryo_language::{
@@ -71,7 +71,7 @@ impl<
     /// The row of one event.
     fn event_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         event: &FlowEvent,
@@ -96,7 +96,7 @@ impl<
     /// The row of one definition that can reach a read.
     fn use_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowUse,
@@ -124,11 +124,7 @@ impl<
     }
 
     /// Whether a node is a type parameter.
-    fn type_parameter(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ryo_language::Flag {
+    fn type_parameter(&self, read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
         if matches!(
             self.lexical.entry(&read.model.lexical.class, at),
             NodeClass::TypeVar | NodeClass::TypeVarTuple | NodeClass::ParamSpec
@@ -140,11 +136,7 @@ impl<
     }
 
     /// Whether the read at `at` is in a type parameter's bound or default: evaluated after the whole schedule (PEP 695).
-    fn lazy_read(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ryo_language::Flag {
+    fn lazy_read(&self, read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
         let mut child = at;
         while child != MODULE {
             let above = self.lexical.parent_of(read.tree, child);
@@ -163,7 +155,7 @@ impl<
     /// one of the schedule so far; a type parameter of the name is its own row.
     fn resolution_rows_of(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         order: &mut ScheduleOrder,
@@ -253,7 +245,7 @@ impl<
     /// Preserve evaluation order while substituting the reaching bindings of deferred reads.
     fn write_resolutions(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) {
@@ -390,7 +382,7 @@ impl<
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v, <V::Builder as BuildModel>::Instruments>>
+    ) -> Option<ModelRead<'v>>
     where
         V: SemanticsAccess,
     {
@@ -406,7 +398,7 @@ impl<
 
     fn read_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
@@ -443,7 +435,7 @@ impl<
 
     fn shadow_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowShadow,

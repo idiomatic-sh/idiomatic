@@ -12,9 +12,7 @@ use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of, written};
 use crate::domain::syntax::types::Kind;
 use ryo_language::FillItem;
-use ryo_language::{
-    Entry, Flag, Integer, NO_SYMBOL, NameText, RelationsItem, TreeRead as _, ValueKind,
-};
+use ryo_language::{Entry, Flag, Integer, NO_SYMBOL, NameText, RelationsItem, ValueKind};
 
 /// The reader the `parse` contract hands the `entry` relation to, which reads its rows from a file's tree.
 pub(super) struct EntryItem<I, V, R> {
@@ -43,7 +41,7 @@ impl<
 > FillItem for EntryItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Entry;
     ryo_language::fills! {
         method EntryItem, self, kit = &self.instruments;
@@ -56,7 +54,7 @@ impl<
             type Row = <Entry as RelationsItem>::Row;
             let tree = file.tree;
             let words = self.views.words(words, file.scratch);
-            for &at in tree.table.ids_of_kind(kind_bits(Kind::Extra(Extra::ModLine))) {
+            for &at in &tree.table[kind_bits(Kind::Extra(Extra::ModLine))] {
                 let Some(line) = ModulesService.required_at(&tree, at) else { continue };
                 let key = self.reader.named(
                     &words,

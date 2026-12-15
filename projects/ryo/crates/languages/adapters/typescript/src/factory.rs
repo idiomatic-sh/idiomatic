@@ -1,4 +1,5 @@
 //! Link or register this provider with caller-supplied dependencies.
+use ryo_language::FileTrees as _;
 
 use crate::domain::catalogs::{
     interface::Catalogs,
@@ -51,6 +52,7 @@ where
 pub(crate) fn tree_readers<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
 ) -> (
     impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
@@ -63,8 +65,12 @@ where
         dictionaries.clone(),
         ryo_language::DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
     );
-    let syntax =
-        crate::domain::syntax_reading::factory::new(instruments, dictionaries, views.clone());
+    let syntax = crate::domain::syntax_reading::factory::new(
+        instruments,
+        dictionaries,
+        lookup,
+        views.clone(),
+    );
     (views, syntax)
 }
 
@@ -305,7 +311,8 @@ where
         crate::domain::language::factory::new,
         {
             let words = dictionaries.clone();
-            move |kit| tree_readers(kit, words.clone())
+            let lookup = registrar.trees().lookup().clone();
+            move |kit| tree_readers(kit, words.clone(), lookup.clone())
         },
     );
     let project = build_project(instruments.clone(), dependencies);

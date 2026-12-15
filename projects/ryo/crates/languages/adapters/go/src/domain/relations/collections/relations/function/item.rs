@@ -33,7 +33,7 @@ impl<
 > FillItem for FunctionItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Function;
     ryo_language::fills! {
         method FunctionItem, self, kit = &self.instruments;

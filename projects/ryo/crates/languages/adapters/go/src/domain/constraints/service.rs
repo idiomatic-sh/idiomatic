@@ -170,11 +170,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
         })
     }
 
-    fn constraint_at(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Constraint {
+    fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
         let (start, end) = (
             usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX),
             usize::try_from(u32::from(end_at(tree, at))).unwrap_or(usize::MAX),
@@ -189,20 +185,19 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
 
     fn directive_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a {
         use crate::domain::syntax::service::{kind_bits, span_of, written};
         use crate::domain::syntax::types::Kind;
         use crate::domain::tokens::types::Token;
-        use ryo_language::TreeRead as _;
+
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(DirectiveWriter.directive_rows)
         )));
-        tree.table
-            .ids_of_kind(kind_bits(Kind::Token(Token::Comment)))
+        tree.table[kind_bits(Kind::Token(Token::Comment))]
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;

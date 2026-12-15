@@ -13,7 +13,7 @@ pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
     /// Stream all visibility rows for the requested file.
     fn visibility_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
     );
@@ -21,7 +21,7 @@ pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
     /// Iterates every visibility entry emitted for declaration/export node `at`.
     fn visible<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Visible> + 'a;
 
@@ -31,7 +31,7 @@ pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
     /// Interned visibility keyword text (space-separated) for `visible`.
     fn written(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         visible: &Visible,
     ) -> Symbol;

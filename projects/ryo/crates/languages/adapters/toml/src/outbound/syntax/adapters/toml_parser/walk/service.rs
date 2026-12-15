@@ -11,14 +11,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::{Count, NameText, SyntaxAcceptance};
-use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, Offset};
 
 /// The tree written into the writer of a file's tree, and where its last token ends.
-pub(in super::super) struct Numbered<'b, 'w, 'd, 'o, I, V> {
+pub(in super::super) struct Numbered<'b, 'd, 'o, Tree, V> {
     /// Worker operations for recording decoded tokens.
     view: &'d V,
     /// What the tree is written through.
-    builder: &'b mut FileTreeWriter<'w, I>,
+    builder: &'b mut Tree,
     /// Where the last token written ends.
     end: Offset,
     /// The constructs open, the document first.
@@ -27,11 +27,13 @@ pub(in super::super) struct Numbered<'b, 'w, 'd, 'o, I, V> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, V> Numbered<'b, 'w, 'd, 'o, I, V> {
+impl<'b, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
+    Numbered<'b, 'd, 'o, Tree, V>
+{
     /// A tree written through `builder`, whose document node is open.
     pub(in super::super) fn new(
         view: &'d V,
-        builder: &'b mut FileTreeWriter<'w, I>,
+        builder: &'b mut Tree,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<Kind>,
     ) -> Self {
@@ -63,8 +65,8 @@ impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, V> Numbered<'b, 'w, 'd, 'o, I
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> TreeSink
-    for Numbered<'_, '_, '_, '_, I, V>
+impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> TreeSink
+    for Numbered<'_, '_, '_, Tree, V>
 {
     fn end(&self) -> Offset {
         self.end
@@ -114,7 +116,7 @@ pub(in super::super) trait PublishDiagnostics {
     /// Publish the parser's diagnostics and acceptance on the completed numbered tree.
     fn publish<V>(
         &self,
-        parsed: ParsedEvents<Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, V>>,
+        parsed: ParsedEvents<Numbered<'_, '_, '_, impl ryo_language::TreeRead, V>>,
         bytes: Count,
     );
 }
@@ -122,7 +124,7 @@ pub(in super::super) trait PublishDiagnostics {
 impl<I: ryo_language::Instruments, S> PublishDiagnostics for TomlPasses<I, S> {
     fn publish<V>(
         &self,
-        parsed: ParsedEvents<Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, V>>,
+        parsed: ParsedEvents<Numbered<'_, '_, '_, impl ryo_language::TreeRead, V>>,
         bytes: Count,
     ) {
         let mark = self

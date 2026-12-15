@@ -5,43 +5,39 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Position, Symbol};
 
 /// Operations over a walked JSON file view.
-pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
-    Clone + Send + Sync + 'static
-{
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Instrumentation selected when constructing this view.
+    type Instruments: ryo_language::Instruments;
+
     /// Borrows the worker and its scratch for one file.
-    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
         + From<(&'worker Self, &'f mut JsonScratch)>
     where
         Self: 'worker;
 
     /// The kind of the element `at`.
-    fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind;
+    fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind;
 
     /// The elements directly below `at`, in order.
-    fn children<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> &'f [Position];
+    fn children<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> &'f [Position];
 
     /// The element `at` is in; the root is its own.
-    fn parent(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Position;
+    fn parent(&self, syntax: &JsonSyntax<'_>, at: Position) -> Position;
 
     /// The text between two offsets of the file, as it is written; empty where invalid.
-    fn between<'f>(
-        &self,
-        syntax: &JsonSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> ElementText<'f>;
+    fn between<'f>(&self, syntax: &JsonSyntax<'f>, start: Offset, end: Offset) -> ElementText<'f>;
 
     /// The text the element `at` spans, as it is written.
-    fn written<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> ElementText<'f>;
+    fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f>;
 
     /// What the library decoded of the token `at`; nothing for a token it did not decode.
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> Option<DecodedString<'f>>;
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>>;
 
     /// Where an element is, as a row's byte span.
-    fn span_at(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> ByteSpan;
+    fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan;
 
     /// An element as a row's node cell.
-    fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId;
+    fn node_cell(&self, syntax: &JsonSyntax<'_>, at: Position) -> NodeId;
 
     /// Interns `text` into the per-file dictionary `words` and returns its `Symbol`.
     fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol;
@@ -61,7 +57,7 @@ pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> JsonFile<'f, I>;
+    ) -> JsonFile<'f>;
 }

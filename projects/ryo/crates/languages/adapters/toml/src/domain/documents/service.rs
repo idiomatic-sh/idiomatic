@@ -27,7 +27,7 @@ impl<I: ryo_language::Instruments, V> DocumentsService<I, V> {
 impl<I, V> DocumentsServicePort<I> for DocumentsService<I, V>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     fn keyness(&self, kind: Kind) -> Keyness {
         if matches!(
@@ -41,7 +41,7 @@ where
     }
     fn visit_document<D>(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         root: Position,
         document: &mut D,
         mut open: impl FnMut(&mut D, Header) -> Option<Position>,

@@ -9,7 +9,7 @@ pub(crate) fn new<I>(
     instruments: I,
     views: impl FileViewServicePort<I> + Send + Sync + 'static,
     reader: impl Definitions + Send + Sync + 'static,
-) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Annotates, File<'a> = GoFile<'a, I>>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Annotates, File<'a> = GoFile<'a>>
 + Send
 + Sync
 + 'static

@@ -58,7 +58,7 @@ where
     /// No-substitution template literal's cooked value, decoded on its token.
     fn template(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
@@ -84,23 +84,19 @@ where
 
     fn nodes<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         self.syntax.nodes(tree, at)
     }
 
-    fn text<'a>(
-        &self,
-        tree: &TypeScriptFile<'a, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> TokenSpelling<'a> {
+    fn text<'a>(&self, tree: &TypeScriptFile<'a>, at: Position) -> TokenSpelling<'a> {
         TokenSpelling(<&str>::from(self.syntax.written(tree, at)))
     }
 
     fn written(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -114,7 +110,7 @@ where
 
     fn identifier(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -140,7 +136,7 @@ where
 
     fn string(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
@@ -175,7 +171,7 @@ where
 
     fn token(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         at: Position,
         spelling: TokenSpelling<'_>,
     ) -> Option<Position> {
@@ -186,7 +182,7 @@ where
 
     fn name_before(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         at: Position,
         before: Option<Position>,
     ) -> Option<Position> {
@@ -200,7 +196,7 @@ where
 
     fn target(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -254,7 +250,7 @@ where
 
     fn parameters<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let callable = matches!(
@@ -306,7 +302,7 @@ where
 
     fn parameter_name(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -328,7 +324,7 @@ where
 
     fn bindings<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         (u32::from(at)..=u32::from(self.syntax.last(tree, at)))
@@ -370,7 +366,7 @@ where
 
     fn declared<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let mut children = self
@@ -415,11 +411,7 @@ where
             .flat_map(move |child| self.bindings(tree, child))
     }
 
-    fn declaration_kind(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> DeclarationKind {
+    fn declaration_kind(&self, tree: &TypeScriptFile<'_>, at: Position) -> DeclarationKind {
         let element_kind = self.syntax.kind(tree, at);
         if matches!(
             element_kind,
@@ -496,11 +488,7 @@ where
         DeclarationKind::Variable
     }
 
-    fn referenced(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameReference {
+    fn referenced(&self, tree: &TypeScriptFile<'_>, at: Position) -> NameReference {
         let enclosing = self.syntax.parent(tree, at);
         let parent_kind = self.syntax.kind(tree, enclosing);
         if matches!(
@@ -564,11 +552,7 @@ where
         NameReference::Use
     }
 
-    fn assignment(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Assignment> {
+    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Assignment> {
         let mut children = self.nodes(tree, at);
         let binding = children.next()?;
         let value = children.last()?;
@@ -581,7 +565,7 @@ where
 
     fn bases<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let interface = self.syntax.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
@@ -604,7 +588,7 @@ where
     }
     fn parameter_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
     ) {
@@ -646,7 +630,7 @@ where
     }
     fn annotates_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
     ) {
@@ -680,7 +664,7 @@ where
     }
     fn inherits_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
     ) {

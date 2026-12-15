@@ -11,7 +11,7 @@ use ryo_language::{Cells as _, Instruments};
 pub(crate) fn build_view<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-) -> impl FileViewServicePort<I>
+) -> impl FileViewServicePort<Instruments = I>
 where
     I: Instruments,
 {
@@ -26,7 +26,7 @@ where
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
@@ -64,7 +64,7 @@ where
 pub(crate) fn build_readers<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
@@ -109,7 +109,7 @@ pub(crate) fn build_worker<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    views: impl FileViewServicePort<I>,
+    views: impl FileViewServicePort<Instruments = I>,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = I,
     Scratch = MarkdownScratch,

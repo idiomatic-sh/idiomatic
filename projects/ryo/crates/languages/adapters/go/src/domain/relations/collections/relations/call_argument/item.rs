@@ -34,7 +34,7 @@ impl<
 > FillItem for CallArgumentItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = CallArgument;
     ryo_language::fills! {
         method CallArgumentItem, self, kit = &self.instruments;

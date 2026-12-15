@@ -9,9 +9,7 @@ use crate::domain::nodes::types::{Category, Node, StringWriter};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::{Token, UrlWriter};
-use ryo_language::{
-    Flag, NameText, Position, SourcePath, TargetReach, Targets, TreeRead as _, WrittenTarget,
-};
+use ryo_language::{Flag, NameText, Position, SourcePath, TargetReach, Targets, WrittenTarget};
 use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Symbol, UnknownReason};
 
 /// Normalizes `.` and `..` path segments of `path` into `out`, reusing `parts` with zero allocations.
@@ -65,7 +63,7 @@ pub(super) struct WalkedTargetsService<I, V, T, S> {
     unknown_symbol: S,
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>, T, S>
     WalkedTargetsService<I, V, T, S>
 {
     /// Retain the selected ports for this worker.
@@ -88,7 +86,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
     }
 
     /// Skip nested functions and blocks to find the enclosing declaration, rule or stylesheet.
-    fn owner(&self, syntax: &Syntax<'_, I>, at: Position) -> Position {
+    fn owner(&self, syntax: &Syntax<'_>, at: Position) -> Position {
         let mut place = self.view.parent(syntax, at);
         while let Kind::Node(node) = self.view.kind(syntax, place)
             && nodes::category(node) == Category::ComponentValue
@@ -103,7 +101,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
     }
 
     /// Find the keyword of an at-rule.
-    fn keyword(&self, syntax: &Syntax<'_, I>, rule: Position) -> Option<Position> {
+    fn keyword(&self, syntax: &Syntax<'_>, rule: Position) -> Option<Position> {
         self.view
             .children(syntax, rule)
             .iter()
@@ -112,7 +110,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
     }
 
     /// Exclude URLs in import and namespace rules.
-    fn reference(&self, syntax: &Syntax<'_, I>, at: Position) -> Option<Position> {
+    fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
         let mut place = self.view.parent(syntax, at);
         while self.view.kind(syntax, place) != Kind::Node(Node::AtRule) {
             let parent = self.view.parent(syntax, place);
@@ -129,16 +127,14 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
     }
 
     /// Mark the first string of an import as its specifier.
-    fn specifier(&self, syntax: &Syntax<'_, I>, at: Position, rule: Position) -> Flag {
+    fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag {
         let is_import = self.view.kind(syntax, rule) == Kind::Node(Node::AtRule)
             && self
                 .keyword(syntax, rule)
                 .and_then(|kw| self.view.decoded(syntax, kw))
                 .is_some();
         let first = !is_import
-            || !syntax
-                .table
-                .ids_of_kind(kind_bits(Kind::Token(Token::String)))
+            || !syntax.table[kind_bits(Kind::Token(Token::String))]
                 .iter()
                 .any(|earlier| {
                     *earlier < at
@@ -156,7 +152,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
 impl<I, V, T, S> WalkedTargetsServicePort<I> for WalkedTargetsService<I, V, T, S>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     T: Targets + Send + Sync + 'static,
     S: Fn(UnknownReason) -> Symbol + Send + Sync + 'static,
 {
@@ -201,7 +197,7 @@ where
 
     fn reference_rows(
         &self,
-        syntax: Syntax<'_, I>,
+        syntax: Syntax<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
     ) {
@@ -210,10 +206,8 @@ where
             stringify!(::),
             stringify!(TargetWriter.reference_rows)
         )));
-        let plain = syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Url)));
-        let functions = syntax
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::Function)));
+        let plain = &syntax.table[kind_bits(Kind::Token(Token::Url))];
+        let functions = &syntax.table[kind_bits(Kind::Node(Node::Function))];
         let urls = plain.iter().map(|&at| (at, at));
         let calls = functions.iter().filter_map(|&at| {
             let token = self
@@ -239,7 +233,7 @@ where
     }
     fn static_import_rows(
         &self,
-        syntax: Syntax<'_, I>,
+        syntax: Syntax<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
@@ -248,10 +242,7 @@ where
             stringify!(::),
             stringify!(TargetWriter.static_import_rows)
         )));
-        for &at in syntax
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
-        {
+        for &at in &syntax.table[kind_bits(Kind::Node(Node::AtRule))] {
             let Some(token) = self.keyword(&syntax, at) else {
                 continue;
             };
@@ -270,7 +261,7 @@ where
     }
     fn string_literal_rows(
         &self,
-        syntax: Syntax<'_, I>,
+        syntax: Syntax<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
@@ -279,9 +270,7 @@ where
             stringify!(::),
             stringify!(TargetWriter.string_literal_rows)
         )));
-        let selected = syntax
-            .table
-            .ids_of_kind(kind_bits(Kind::Token(Token::String)));
+        let selected = &syntax.table[kind_bits(Kind::Token(Token::String))];
         let candidates = selected.iter().map(|&id| {
             let value = self.view.decoded(&syntax, id)?;
             let rule = self.owner(&syntax, id);

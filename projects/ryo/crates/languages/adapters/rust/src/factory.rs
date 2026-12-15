@@ -300,6 +300,7 @@ where
 fn build_walk<I, L>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -312,7 +313,7 @@ where
         let elements = ryo_language::ElementReadsService;
         build_worker(
             instruments.clone(),
-            language(instruments.clone()),
+            (lookup.clone(), language(instruments.clone())),
             file_view(instruments.clone(), dictionaries.clone(), elements),
             elements,
             ryo_language::CellsService,
@@ -325,7 +326,10 @@ where
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
-    language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    (lookup, language): (
+        impl ryo_language::TreeLookup,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    ),
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
@@ -345,7 +349,7 @@ where
     );
     worker_with_syntax(
         instruments,
-        language,
+        (lookup, language),
         view,
         elements,
         cells,
@@ -361,7 +365,10 @@ where
 /// Bind the selected syntax adapter to the same worker graph as the catalog readers.
 pub(crate) fn worker_with_syntax<I>(
     instruments: I,
-    language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    (lookup, language): (
+        impl ryo_language::TreeLookup,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    ),
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
@@ -397,6 +404,7 @@ where
         expansion_marks: ryo_language::ExpansionMarksService,
         files: view.clone(),
         model: crate::domain::model::service::ModelService,
+        lookup,
         fields: crate::domain::fields::factory::new(instruments.clone(), labels),
         mentions: crate::domain::mention::factory::new(
             instruments.clone(),
@@ -493,6 +501,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         dictionaries.clone(),
+        ryo_language::FileTrees::lookup(registrar.trees()).clone(),
         crate::domain::language::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);

@@ -32,11 +32,11 @@ impl<I, V, D> FillItem for MappingItem<I, V, D>
 where
     I: Instruments,
     D: WalkedDocumentsServicePort<I>,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = Mapping;
-    type File<'a> = TomlFile<'a, I>;
+    type File<'a> = TomlFile<'a>;
 
     ryo_language::fills! {
         method MappingItem, self, kit = &self.instruments;

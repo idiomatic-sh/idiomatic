@@ -280,11 +280,7 @@ impl<
     N: ConstantNumbersServicePort,
 > KeyFactsServicePort for KeyFactsService<I, G, N, Voc>
 {
-    fn keyed(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut KeyBuild<'_>,
-    ) -> KeyTableState {
+    fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) -> KeyTableState {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

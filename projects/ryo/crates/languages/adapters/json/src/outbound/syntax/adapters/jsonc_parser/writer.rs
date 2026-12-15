@@ -11,14 +11,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
-use ryo_language::{FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset};
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
-pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I, V> {
+pub(super) struct Numbered<'b, 't, 'd, 'o, Tree, V> {
     /// Records decoded tokens for this walk.
     view: &'b V,
     /// What the tree is written through.
-    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
+    pub(super) builder: &'b mut Tree,
     /// Where the last token written ends.
     pub(super) end: Offset,
     /// The constructs open, the file first, borrowed from worker scratch to avoid per-file allocation.
@@ -33,13 +33,13 @@ pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I, V> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>>
-    Numbered<'b, 'w, 't, 'd, 'o, I, V>
+impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
+    Numbered<'b, 't, 'd, 'o, Tree, V>
 {
     /// A tree written through `builder`, whose file node is open.
     pub(super) fn new(
         view: &'b V,
-        builder: &'b mut FileTreeWriter<'w, I>,
+        builder: &'b mut Tree,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<OpenConstruct>,
         text: JsoncText<'t>,

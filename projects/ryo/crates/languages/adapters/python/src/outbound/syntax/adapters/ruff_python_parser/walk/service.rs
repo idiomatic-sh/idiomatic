@@ -24,14 +24,14 @@ use ruff_python_ast::{Mod, ModExpression};
 use ruff_python_parser::parse_unchecked;
 use ruff_text_size::TextRange;
 use ryo_language::{
-    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FieldRequest, FileTreeWriter, NameText,
-    Offset, Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact, TreeWrite as _,
+    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FieldRequest, NameText, Offset,
+    Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact,
 };
 use std::borrow::Cow;
 
 /// One thing said of the file, recorded in the table.
 fn report(
-    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+    builder: &mut impl ryo_language::TreeRead,
     metadata: DiagnosticMetadata,
     said: NameText<'_>,
     at: TextRange,
@@ -45,10 +45,7 @@ fn report(
 }
 
 /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
-fn report_invalid_utf8(
-    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
-    source: ByteSlice<'_>,
-) -> Count {
+fn report_invalid_utf8(builder: &mut impl ryo_language::TreeRead, source: ByteSlice<'_>) -> Count {
     let mut at = 0_usize;
     let mut found = 0_usize;
     for chunk in <&[u8]>::from(source).utf8_chunks() {
@@ -139,9 +136,9 @@ pub(in super::super) fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
 }
 
 /// Walker and carried scratch buffers returned from `module_walker`.
-struct ModuleWalkSetup<'b, 'w, 't, I, N, G> {
+struct ModuleWalkSetup<'b, 't, Tree, N, G> {
     /// Configured AST walker for the module.
-    walker: Walker<'b, 'w, 't, I, N, G>,
+    walker: Walker<'b, 't, Tree, N, G>,
     /// Reusable embedded-site scratch buffer.
     segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
     /// Reusable host-position scratch buffer.
@@ -165,14 +162,14 @@ impl<
 > super::super::types::RuffPasses<I, N, G>
 {
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
-    fn module_walker<'b, 'w, 't>(
+    fn module_walker<'b, 't, Tree>(
         &'b self,
-        builder: &'b mut FileTreeWriter<'w, I>,
+        builder: &'b mut Tree,
         parsed: &'t ruff_python_parser::Parsed<Mod>,
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
         mut buffers: WalkBuffers,
-    ) -> ModuleWalkSetup<'b, 'w, 't, I, N, G> {
+    ) -> ModuleWalkSetup<'b, 't, Tree, N, G> where Tree: ryo_language::TreeRead {
         buffers.parents.clear();
         buffers.ends.clear();
         buffers.strings.clear();
@@ -225,7 +222,7 @@ impl<
     fn emit_diagnostics(
         &self,
         source_kind: PythonSourceKind,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         parsed: &ruff_python_parser::Parsed<Mod>,
         future: FutureDirectives,
         refused: &[super::super::types::ParserRefusal],
@@ -304,7 +301,7 @@ impl<
     /// while nested annotations borrow from it.
     fn embedded<'p, F>(
         &self,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         mut tree: WalkedTree<'p>,
         buffers: StringBuffers<'p>,
         emit_fields: FieldRequest,
@@ -383,7 +380,7 @@ impl<
     pub(crate) fn walked<F>(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         buffers: WalkBuffers,
         read: &mut F,
     ) -> (WalkedAst, WalkBuffers)
@@ -513,7 +510,7 @@ impl<
     fn walk_module(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         buffers: WalkBuffers,
         source: &super::super::types::DecodedSource<'_>,
         parsed: &ruff_python_parser::Parsed<Mod>,

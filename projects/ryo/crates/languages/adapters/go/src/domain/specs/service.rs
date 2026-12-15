@@ -7,7 +7,6 @@ use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
-use ryo_language::TreeRead as _;
 use ryo_language::{Position, Symbol};
 
 /// Project rows using the worker's specs lookup.
@@ -33,7 +32,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     /// The name the `TypeSpec` at `spec` declares.
     fn name_of_spec(
         &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         spec: Position,
     ) -> Option<Symbol> {
@@ -44,7 +43,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     /// The `type` spec of the declaration `declaration` that is named `name`.
     fn spec_named(
         &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         declaration: Position,
         name: Symbol,
@@ -58,7 +57,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     /// The type declaration of the scope `scope` that is named `name`.
     fn declares_type(
         &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         scope: Position,
         name: Symbol,
@@ -75,7 +74,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     /// Read the binding of for this declaration.
     fn binding_of(
         &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
         name: Symbol,
@@ -98,7 +97,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
 {
     fn resolves_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ResolvesRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -106,8 +105,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
             stringify!(::),
             stringify!(ResolutionWriter.resolves_rows)
         )));
-        tree.table
-            .ids_of_kind(kind_bits(Kind::Node(Node::Ident)))
+        tree.table[kind_bits(Kind::Node(Node::Ident))]
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;

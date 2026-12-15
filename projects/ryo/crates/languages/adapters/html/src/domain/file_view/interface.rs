@@ -1,10 +1,10 @@
-//! Contract for reading a walked HTML `FileTree`, properties, spans, and interned symbols.
+//! Contract for reading a walked HTML `FileColumns`, properties, spans, and interned symbols.
 
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::types::{Kind, Property};
-use ryo_language::{ByteSpan, Dictionary, FileId, FileTree, NameText, NodeId, Position, Symbol};
+use ryo_language::{ByteSpan, Dictionary, FileColumns, FileId, NameText, NodeId, Position, Symbol};
 
-/// Operations reading a walked HTML `FileTree` and converting cells for relation fills.
+/// Operations reading a walked HTML `FileColumns` and converting cells for relation fills.
 pub(crate) trait FileViewServicePort<I>
 where
     I: ryo_language::Instruments,
@@ -16,30 +16,30 @@ where
         Self: 'worker;
 
     /// The kind of the element `at`.
-    fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind;
+    fn kind(&self, tree: &FileColumns, at: Position) -> Kind;
 
     /// The elements directly below `at`, in order.
     fn children<'t>(
         &self,
-        tree: &'t FileTree<I>,
+        tree: &'t FileColumns,
         at: Position,
     ) -> impl Iterator<Item = Position> + use<'t, I, Self>;
 
     /// The element `at` is in; the root is its own.
-    fn parent(&self, tree: &FileTree<I>, at: Position) -> Position;
+    fn parent(&self, tree: &FileColumns, at: Position) -> Position;
 
     /// Every element of the file, in order.
-    fn elements(&self, tree: &FileTree<I>) -> impl Iterator<Item = Position>;
+    fn elements(&self, tree: &FileColumns) -> impl Iterator<Item = Position>;
 
     /// A decoded DOM property of the element `at`: empty where it has none.
-    fn property<'t>(&self, tree: &'t FileTree<I>, at: Position, property: Property)
+    fn property<'t>(&self, tree: &'t FileColumns, at: Position, property: Property)
     -> NameText<'t>;
 
     /// The path of the run a URL-valued attribute points at, as the adapter wrote it on the attribute.
-    fn target<'t>(&self, tree: &'t FileTree<I>, at: Position) -> NameText<'t>;
+    fn target<'t>(&self, tree: &'t FileColumns, at: Position) -> NameText<'t>;
 
     /// Where an element is, as a row's span.
-    fn span_at(&self, tree: &FileTree<I>, at: Position) -> ByteSpan;
+    fn span_at(&self, tree: &FileColumns, at: Position) -> ByteSpan;
 
     /// An element as a row's node cell.
     fn node_cell(&self, file: FileId, at: Position) -> NodeId;
@@ -51,9 +51,5 @@ where
 /// Opens one file with the worker and reusable buffers bound at construction.
 pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Borrow the completed tree and bind the file's reusable side tables.
-    fn open(
-        self,
-        tree: &'f FileTree<I>,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> HtmlFile<'f, I>;
+    fn open(self, tree: &'f FileColumns, request: &ryo_language::WalkRequest<'f>) -> HtmlFile<'f>;
 }

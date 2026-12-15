@@ -34,7 +34,7 @@ macro_rules! dispatch {
         $(
             fn $method(
                 &self,
-                file: &mut MarkdownFile<'_, I>,
+                file: &mut MarkdownFile<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

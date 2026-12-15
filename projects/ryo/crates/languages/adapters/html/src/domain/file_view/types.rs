@@ -1,6 +1,6 @@
 //! The types of the `file_view` concept: the language as the engine's walk names it, reusable scratch buffers, and the view of one walked file the fillers read.
 
-use ryo_language::{ByteSlice, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, FileColumns, FileId, Offset};
 
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,9 +17,9 @@ pub(crate) struct HtmlScratch {
 
 /// One walked file as the fillers read it: its finished file tree, raw source bytes, file id, and scratch buffers.
 #[derive(Debug)]
-pub(crate) struct HtmlFile<'f, I> {
+pub(crate) struct HtmlFile<'f> {
     /// The file's tree, finished.
-    pub tree: &'f FileTree<I>,
+    pub tree: &'f FileColumns,
     /// The file's bytes.
     pub source: ByteSlice<'f>,
     /// The file's number.
@@ -32,7 +32,9 @@ pub(crate) struct HtmlFile<'f, I> {
 
 /// Collaborators retained by a view worker between files.
 #[derive(Clone, Debug)]
-pub(super) struct ViewPorts<C, D> {
+pub(super) struct ViewPorts<C, D, L> {
+    /// Resolves property text for this worker.
+    pub(super) lookup: L,
     /// Worker dictionary operations.
     pub(super) dictionaries: D,
     /// Encode a file and position as a catalog node.

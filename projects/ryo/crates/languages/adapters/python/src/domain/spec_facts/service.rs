@@ -12,7 +12,7 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Position, TreeRead as _};
+use ryo_language::Position;
 
 /// The `spec_facts` concept's implementation.
 #[derive(Debug)]
@@ -31,30 +31,24 @@ impl<I, G> SpecFactsService<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFactsService<I, G> {
-    fn owner(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
         let mut below = at;
-        let mut above = (file.table).parent_of(at);
+        let mut above = ryo_language::Element::from((file.table, at)).parent;
         while above != below {
-            if kind_of((file.table).kind_of(above)) == Kind::Node(Node::JoinedStr)
-                && (file.table).field_of(above) != self.nodes.field_code(Field::FormatSpec)
+            if kind_of(ryo_language::Element::from((file.table, above)).kind)
+                == Kind::Node(Node::JoinedStr)
+                && ryo_language::Element::from((file.table, above)).field
+                    != self.nodes.field_code(Field::FormatSpec)
             {
                 return Some(above);
             }
             below = above;
-            above = (file.table).parent_of(above);
+            above = ryo_language::Element::from((file.table, above)).parent;
         }
         None
     }
 
-    fn owned_fields(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        owned: &mut Vec<OwnedField>,
-    ) {
+    fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut Vec<OwnedField>) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -63,10 +57,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFa
                 stringify!(SpecFactsService.owned_fields)
             )));
         owned.clear();
-        for field in file
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::FormattedValue)))
-        {
+        for field in &file.table[kind_bits(Kind::Node(Node::FormattedValue))] {
             if let Some(owner) = self.owner(file, *field) {
                 owned.push(OwnedField {
                     owner,
@@ -80,11 +71,11 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFa
 
     fn parent_place(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         group: &[OwnedField],
         field: OwnedField,
     ) -> Option<SpecOrdinal> {
-        let mut above = (file.table).parent_of(field.field);
+        let mut above = ryo_language::Element::from((file.table, field.field)).parent;
         loop {
             if above == field.owner {
                 return None;
@@ -92,7 +83,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFa
             if let Some(found) = group.iter().position(|each| each.field == above) {
                 return Some(SpecOrdinal(found));
             }
-            let next = (file.table).parent_of(above);
+            let next = ryo_language::Element::from((file.table, above)).parent;
             if next == above {
                 return None;
             }

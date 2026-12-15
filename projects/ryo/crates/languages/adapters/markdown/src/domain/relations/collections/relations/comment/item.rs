@@ -7,7 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
+use ryo_language::{Comment, CommentRow, Flag, NameText};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
@@ -28,11 +28,11 @@ impl<I, V> CommentItem<I, V> {
 impl<I, V> FillItem for CommentItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = Comment;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
@@ -42,7 +42,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let syntax = file.syntax;
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
+            for &id in &syntax.table[kind_bits(Kind::Node(Node::Html))] {
                 let text = <&str>::from(self.view.written(&syntax, id)).trim_start();
                 if !text.starts_with(COMMENT_OPEN) {
                     continue;

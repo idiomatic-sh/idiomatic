@@ -34,7 +34,7 @@ impl<
 > FillItem for StaticCallItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = StaticCall;
     ryo_language::fills! {
         method StaticCallItem, self, kit = &self.instruments;

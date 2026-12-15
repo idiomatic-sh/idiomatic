@@ -7,10 +7,12 @@ use crate::types::IndexedFile;
 
 use crate::domain::relations::collections::relations::compiler_feature::feature_flag;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
-use ryo_language::{Position, TreeText as _};
+use ryo_language::Position;
 
 /// Reads when each element of an annotation is evaluated.
-pub(super) struct AnnotationEvaluationItem<I, E, Voc> {
+pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q> {
+    /// Resolves syntax properties on the current file.
+    lookup: Q,
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Recorder selected by the worker.
@@ -19,12 +21,17 @@ pub(super) struct AnnotationEvaluationItem<I, E, Voc> {
     evaluations: E,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, E>
-    AnnotationEvaluationItem<I, E, Voc>
+impl<
+    Q: ryo_language::TreeLookup,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I,
+    E,
+> AnnotationEvaluationItem<I, E, Voc, Q>
 {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(spelling: Voc, instruments: I, evaluations: E) -> Self {
+    pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I, evaluations: E) -> Self {
         Self {
+            lookup,
             spelling,
             instruments,
             evaluations,
@@ -34,10 +41,11 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, E>
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
 impl<
+    Q: ryo_language::TreeLookup,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     E: AnnotationEvaluationServicePort,
-> ryo_language::FillItem for AnnotationEvaluationItem<I, E, Voc>
+> ryo_language::FillItem for AnnotationEvaluationItem<I, E, Voc, Q>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -55,7 +63,7 @@ impl<
             if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
                 rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
             } else if self.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
-                let future = feature_flag(file.syntax.table.property_of(Position::from(0), MODULE_FUTURE_ANNOTATIONS));
+                let future = feature_flag(self.lookup.property_of(file.syntax.table,Position::from(0), MODULE_FUTURE_ANNOTATIONS));
                 let target = self.evaluations.target(future, file.target);
                 let memo = &mut file.model.words.get_mut().fixed;
                 let number = file.syntax.file;

@@ -1,4 +1,5 @@
 //! Link or register this provider with caller-supplied dependencies.
+use ryo_language::FileTrees as _;
 
 use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -24,6 +25,7 @@ where
 fn build_walk<I, L>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -36,6 +38,7 @@ where
         build_worker(
             instruments.clone(),
             dictionaries.clone(),
+            lookup.clone(),
             language(instruments.clone()),
         )
     }
@@ -74,6 +77,7 @@ where
 pub(crate) fn build_worker<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
 where
@@ -82,6 +86,7 @@ where
     let views = crate::domain::file_view::factory::new(
         instruments.clone(),
         dictionaries.clone(),
+        lookup,
         |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
     );
     let readers = build_readers(instruments.clone(), dictionaries, views.clone());
@@ -126,6 +131,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         dictionaries.clone(),
+        registrar.trees().lookup().clone(),
         crate::domain::language::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);

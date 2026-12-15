@@ -22,7 +22,7 @@ pub(crate) trait WriteStandardLibrary {
     /// Emit the complete result of one file request.
     fn standard_library_import_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         target: TargetVersion,
         names: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,

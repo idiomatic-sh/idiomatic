@@ -34,7 +34,7 @@ macro_rules! dispatch {
         $(
             fn $method(
                 &self,
-                file: &mut TomlFile<'_, I>,
+                file: &mut TomlFile<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

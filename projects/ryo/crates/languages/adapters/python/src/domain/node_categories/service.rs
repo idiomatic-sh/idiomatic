@@ -4,7 +4,7 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Position, TreeRead as _};
+use ryo_language::Position;
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {
@@ -153,12 +153,12 @@ impl<I: ryo_language::Instruments> NodeCategoriesServicePort for NodeCategoriesS
     }
     fn expressions_of(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         id: Position,
     ) -> impl Iterator<Item = Position> {
         let table = file.table;
-        table.children_of(id).iter().copied().filter(move |&child| {
-            matches!(kind_of(table.kind_of(child)), Kind::Node(node) if self.category(node) == Category::Expression)
+        ryo_language::Element::from((table,id)).children.iter().copied().filter(move |&child| {
+            matches!(kind_of(ryo_language::Element::from((table,child)).kind), Kind::Node(node) if self.category(node) == Category::Expression)
         })
     }
 }

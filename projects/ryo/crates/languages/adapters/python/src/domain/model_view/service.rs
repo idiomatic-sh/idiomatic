@@ -28,11 +28,7 @@ use crate::domain::model_schedule::types::ScheduleSource;
 pub(crate) struct ModelViewService;
 
 impl ModelView for ModelViewService {
-    fn read<'a, V>(
-        &self,
-        view: &'a mut V,
-        part: ModelPart,
-    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
     where
         V: SemanticsAccess,
     {

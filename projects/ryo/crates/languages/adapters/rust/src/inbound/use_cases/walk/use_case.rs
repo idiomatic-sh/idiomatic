@@ -34,12 +34,11 @@ use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     Builders as _, BuildersService, Count, CountName, Elements, ExpansionId, ExpansionMarks as _,
-    Expansions, FieldRequest, FileRelation, FileTree, FileTreeWriter, Flag, Instruments, KindBits,
+    Expansions, FieldRequest, FileColumns, FileRelation, Flag, Instruments, KindBits,
     MeasurementCount, NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
     ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
     Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
-    SymbolTableService, Symbols, TableBuilder, TreeRead as _, TreeText as _, UnknownName,
-    WalkError, WalkRequest,
+    SymbolTableService, Symbols, TableBuilder, UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -57,7 +56,7 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-/// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
+/// Open node frame kept while lazily hydrating `Elements` from `FileColumns`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OpenHydrateFrame {
     /// Exclusive preorder end position of the open node's subtree.
@@ -86,7 +85,7 @@ pub(crate) struct RustScratch {
     pub(crate) model: ReadIndexes,
     /// Parser-owned buffers and token positions for this file.
     pub(crate) parser: ParserScratch,
-    /// Reusable open-node stack used while lazily hydrating `elements` from `FileTree`.
+    /// Reusable open-node stack used while lazily hydrating `elements` from `FileColumns`.
     pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
 }
 
@@ -129,14 +128,14 @@ impl WalkScratch for RustScratch {
     }
 }
 
-/// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
+/// Walked file lent to `Fillers`, pairing the finished `FileColumns` with lazily hydrated `RustFile`
 /// buffers and the worker collaborators used during deferred hydration.
 #[derive(Debug)]
-pub(crate) struct WalkFile<'f, P, I> {
+pub(crate) struct WalkFile<'f, P> {
     /// Worker collaborators available to deferred hydration and relation fills.
     pub(crate) ports: &'f P,
     /// Finished syntax tree written during the walk.
-    pub(crate) tree: &'f FileTree<I>,
+    pub(crate) tree: &'f FileColumns,
     /// Bitset marking which positions in `tree` were emitted as tokens.
     pub(crate) token_bits: &'f [TokenBitWord],
     /// Reusable open-node stack for lazy `Elements` hydration.
@@ -147,8 +146,9 @@ pub(crate) struct WalkFile<'f, P, I> {
     pub(crate) view: RustFile<'f>,
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>
 where
+    Q: ryo_language::TreeLookup,
     I: Instruments,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
@@ -157,7 +157,7 @@ where
     /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
     fn hydrate_segment(
         &self,
-        tree: &FileTree<impl Instruments>,
+        tree: &FileColumns,
         token_bits: &[TokenBitWord],
         open: &mut Vec<OpenHydrateFrame>,
         table_builder: &mut TableBuilder<'_>,
@@ -176,10 +176,10 @@ where
                 self.expansion_marks
                     .mark_expansion(table_builder, pos, origin.host, origin.id);
             }
-            let kind = tree.kind_of(pos);
-            let span = tree.span_of(pos);
+            let kind = ryo_language::Element::from((tree, pos)).kind;
+            let span = ryo_language::Element::from((tree, pos)).span;
             if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
-                match tree.property_of(pos, PropertyId::from(0_u16)) {
+                match self.lookup.property_of(tree, pos, PropertyId::from(0_u16)) {
                     PropertyText::Recorded(decoded) => {
                         self.builders.decoded_token(
                             table_builder,
@@ -198,13 +198,15 @@ where
                 self.builders.enter_node(table_builder, kind, span.start);
                 if kind_of(kind) == Kind::Node(Node::Literal) {
                     for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
-                        if let PropertyText::Recorded(val) = tree.property_of(pos, prop) {
+                        if let PropertyText::Recorded(val) =
+                            self.lookup.property_of(tree, pos, prop)
+                        {
                             self.builders.node_property(table_builder, prop, val);
                         }
                     }
                 }
                 open.push(OpenHydrateFrame {
-                    subtree_end: tree.subtree_end_of(pos),
+                    subtree_end: ryo_language::Element::from((tree, pos)).subtree_end,
                     end: span.end,
                 });
             }
@@ -214,9 +216,10 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, V, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>, I>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
 where
+    Q: ryo_language::TreeLookup,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
     A: FieldsServicePort<Instruments = I>,
@@ -233,7 +236,7 @@ where
             self.view.symbols,
             self.view.source,
         );
-        for diagnostic in self.tree.diagnostics() {
+        for diagnostic in ryo_language::FileDiagnostics::from(self.tree) {
             self.ports.builders.diagnose(
                 &mut table_builder,
                 ReportText::from(<&str>::from(diagnostic.message)),
@@ -242,11 +245,12 @@ where
             );
         }
         let total = Position::from(
-            u32::try_from(usize::from(self.tree.element_count())).unwrap_or(u32::MAX),
+            u32::try_from(usize::from(
+                ryo_language::FileSummary::from(self.tree).elements,
+            ))
+            .unwrap_or(u32::MAX),
         );
-        let own_end = self
-            .tree
-            .embedded_segments()
+        let own_end = ryo_language::EmbeddedSpans::from(self.tree)
             .next()
             .map_or(total, |seg| seg.root);
         self.ports.hydrate_segment(
@@ -263,7 +267,7 @@ where
             );
         let mut exp_number = 0_u32;
         let mut last_host: Option<Position> = None;
-        for seg in self.tree.embedded_segments() {
+        for seg in ryo_language::EmbeddedSpans::from(self.tree) {
             let exp_id = if last_host == Some(seg.host) {
                 ExpansionId::from(exp_number.saturating_sub(1_u32))
             } else {
@@ -301,10 +305,12 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>
 where
     I: Instruments,
 {
+    /// Read selected parser properties.
+    pub(crate) lookup: Q,
     /// Writes lazy semantic elements.
     pub(crate) builders: B,
     /// Attaches macro origins to replayed elements.
@@ -331,9 +337,10 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A>>
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>
 where
+    Q: ryo_language::TreeLookup,
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
@@ -348,12 +355,10 @@ where
     I: Instruments,
 {
     type Scratch = RustScratch;
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, V>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, V>;
 
-    const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
-        (Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes(),
-    );
+    const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -477,32 +482,22 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
-    From<(
-        &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
-        &'a mut W::Scratch,
-        &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+    From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
-        (provider, tree, scratch, visit): (
-            &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
-            &'a mut W::Scratch,
-            &'a mut V,
-        ),
+        (provider, tree, scratch, visit): (&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V),
     ) -> Self {
         Self {
             provider,
@@ -513,14 +508,16 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, V> WalkUseCase
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
-        '_,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A>>,
+        Tree,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>,
         V,
     >
 where
+    Q: ryo_language::TreeLookup,
+    Tree: ryo_language::TreeRead,
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
@@ -534,7 +531,7 @@ where
     N: NotesOutboundPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A>>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -557,10 +554,17 @@ where
                 .instruments
                 .enter(PointName::from(RustPoint::WalkTree));
             if request.fields == FieldRequest::Wanted {
-                ryo_language::classify_written_fields(
-                    tree,
-                    provider.ports.fields.classify(&scratch.parser.token_bits),
-                );
+                let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
+                let mut fields = tree.take_fields();
+                for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
+                    *field = classify(
+                        tree.as_ref(),
+                        Position::from(
+                            index,
+                        ),
+                    );
+                }
+                tree.publish_fields(fields);
             }
             provider.ports.instruments.leave(
                 start,
@@ -577,12 +581,12 @@ where
                 .ports
                 .instruments
                 .enter(PointName::from(RustPoint::WalkFinished));
-            let built = ryo_language::finished(tree);
+            let built = tree.finished().as_ref();
             provider.ports.instruments.leave(start, &[]);
             built
         };
         debug_assert_eq!(
-            finished_tree.element_count(),
+            ryo_language::FileSummary::from(finished_tree).elements,
             scratch.parser.written,
             "the measured Rust element count must include every written node and token"
         );
@@ -648,9 +652,10 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A> Fillers
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q> Fillers
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
 where
+    Q: ryo_language::TreeLookup,
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
@@ -669,7 +674,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>, I>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
     where
         Self: 'f;
 
@@ -738,7 +743,7 @@ where
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(file.tree.syntax_error_count()) == 0 {
+        let whole = if usize::from(ryo_language::FileSummary::from(file.tree).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete

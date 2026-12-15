@@ -34,7 +34,7 @@ impl<
 > FillItem for DirectiveItem<I, V, C>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Directive;
     ryo_language::fills! {
         method DirectiveItem, self, kit = &self.instruments;

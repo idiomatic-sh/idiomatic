@@ -49,7 +49,7 @@ impl<
     /// Both direct file views and linked walks share the same complete and partial row policy.
     fn write_regions(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         regions: &[IndentationRegion],
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
@@ -120,7 +120,7 @@ impl<
 {
     fn fill(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
         words: &mut Dictionary,

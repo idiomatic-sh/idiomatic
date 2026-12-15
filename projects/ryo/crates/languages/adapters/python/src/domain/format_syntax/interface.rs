@@ -13,7 +13,7 @@ pub(crate) trait FormatSyntaxServicePort {
     /// Stream all `FormatParse` rows.
     fn parse_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
@@ -22,7 +22,7 @@ pub(crate) trait FormatSyntaxServicePort {
     /// Stream all `FormatField` rows.
     fn field_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
