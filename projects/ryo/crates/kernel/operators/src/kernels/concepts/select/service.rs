@@ -13,6 +13,7 @@ use crate::operands::types::{EdgeKeys, FileDomain};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, ProjectedColumn, Selection,
 };
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -273,8 +274,8 @@ pub(crate) fn finish_seeded_table<D, S, P, R>(
 where
     S: Tables,
 {
-    let out = crate::run::concepts::writers::service::writer(
-        run.buffers,
+    let out = run.buffers.store.writer(
+        &mut run.buffers.scratch,
         run.node,
         StoredReadServicePort::rows(driving),
     )?;

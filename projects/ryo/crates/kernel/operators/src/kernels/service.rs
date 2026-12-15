@@ -35,7 +35,9 @@ use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerSe
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use instrumentation::MeasurementCount;
 
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
@@ -679,7 +681,12 @@ where
             return Ok(None);
         };
         let bound = evaluate::bound_node(self.run.program, id)?;
-        let step = if let Some(found) = evaluate::cached_recipe(self.run.buffers, id, bound) {
+        let step = if let Some(found) =
+            self.run
+                .buffers
+                .store
+                .cached_recipe(&mut self.run.buffers.scratch, id, bound)
+        {
             found
         } else {
             let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -690,7 +697,10 @@ where
                 self.run.inputs.kind_words(),
                 self.run.resources.symbols(),
             )?;
-            evaluate::store_recipe(self.run.buffers, id, bound, built)?
+            self.run
+                .buffers
+                .store
+                .store_recipe(&mut self.run.buffers.scratch, id, bound, built)?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             self.run.buffers.store.release(filtered);
@@ -717,8 +727,7 @@ where
                         term.source,
                         &filtered,
                     );
-                    let mut out =
-                        writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+                    let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
                     let scratch = SelectScratch {
                         seen: &mut state.projected,
                         answers: &mut state.answers,
@@ -776,8 +785,7 @@ where
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let mut out =
-                writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+            let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
             let scratch = SelectScratch {
                 seen: &mut state.projected,
                 answers: &mut state.answers,
@@ -850,8 +858,8 @@ where
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_left = writers::gather_keys_ordered(
-            self.run.buffers,
+        let filtered_left = self.run.buffers.store.gather_keys_ordered(
+            &mut self.run.buffers.scratch,
             left_shape,
             &left_reader,
             target_col,
@@ -952,8 +960,8 @@ where
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_source = writers::gather_keys_ordered(
-            self.run.buffers,
+        let filtered_source = self.run.buffers.store.gather_keys_ordered(
+            &mut self.run.buffers.scratch,
             keyed_shape,
             &keyed_reader,
             sel_key.term.column,
@@ -1025,8 +1033,7 @@ where
         Store: 't,
     {
         let st = &mut self.run.buffers.scratch;
-        let slot = crate::run::concepts::writers::service::ensure_output_slot(
-            &mut self.run.buffers.store,
+        let slot = self.run.buffers.store.ensure_output_slot(
             st,
             WriterSlot::Output(frame.id),
             &frame.node.shape,
@@ -1038,7 +1045,7 @@ where
         let readers = self
             .order
             .order_pair_readers(frame.other_source, filtered_read, other_read);
-        let mut out = writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+        let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
         let scratch = SelectScratch {
             seen: &mut st.projected,
             answers: &mut st.answers,
@@ -1100,23 +1107,31 @@ where
         filtered_source: Store::Table,
         current: Option<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
-        let step_result =
-            if let Some(found) = evaluate::cached_recipe(self.run.buffers, frame.id, frame.node) {
-                Ok(found)
-            } else {
-                let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
-                self.owner
-                    .prepare(
-                        self.run.program,
+        let step_result = if let Some(found) = self.run.buffers.store.cached_recipe(
+            &mut self.run.buffers.scratch,
+            frame.id,
+            frame.node,
+        ) {
+            Ok(found)
+        } else {
+            let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
+            self.owner
+                .prepare(
+                    self.run.program,
+                    frame.id,
+                    &shapes,
+                    self.run.inputs.kind_words(),
+                    self.run.resources.symbols(),
+                )
+                .and_then(|built| {
+                    self.run.buffers.store.store_recipe(
+                        &mut self.run.buffers.scratch,
                         frame.id,
-                        &shapes,
-                        self.run.inputs.kind_words(),
-                        self.run.resources.symbols(),
+                        frame.node,
+                        built,
                     )
-                    .and_then(|built| {
-                        evaluate::store_recipe(self.run.buffers, frame.id, frame.node, built)
-                    })
-            };
+                })
+        };
         let phase = if frame.node.profile.file_domain == FileDomain::SingleFileClean {
             PairPhase::SingleFileClean
         } else {
@@ -1244,9 +1259,11 @@ where
         entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault> {
-        let step = if let Some(found) =
-            evaluate::cached_recipe(self.run.buffers, entry.entry_id, entry.entry_node)
-        {
+        let step = if let Some(found) = self.run.buffers.store.cached_recipe(
+            &mut self.run.buffers.scratch,
+            entry.entry_id,
+            entry.entry_node,
+        ) {
             found
         } else {
             let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
@@ -1257,7 +1274,12 @@ where
                 self.run.inputs.kind_words(),
                 self.run.resources.symbols(),
             )?;
-            evaluate::store_recipe(self.run.buffers, entry.entry_id, entry.entry_node, built)?
+            self.run.buffers.store.store_recipe(
+                &mut self.run.buffers.scratch,
+                entry.entry_id,
+                entry.entry_node,
+                built,
+            )?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             return Err(OperatorFault::WrongOperation);
@@ -1283,8 +1305,7 @@ where
                 .map(Some)
         } else {
             let st = &mut self.run.buffers.scratch;
-            let slot = crate::run::concepts::writers::service::ensure_output_slot(
-                &mut self.run.buffers.store,
+            let slot = self.run.buffers.store.ensure_output_slot(
                 st,
                 WriterSlot::Output(entry.entry_id),
                 &entry.entry_node.shape,
@@ -1293,8 +1314,7 @@ where
                 return Err(OperatorFault::NotRun);
             };
             let filtered_read = self.run.buffers.store.read(filtered_source);
-            let mut out =
-                writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+            let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
             let scratch = SelectScratch {
                 seen: &mut st.projected,
                 answers: &mut st.answers,

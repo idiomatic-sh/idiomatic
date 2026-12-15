@@ -24,8 +24,8 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources as _;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs as _;
 use crate::run::service as execution;
 use crate::run::types::RunPhase;
@@ -120,7 +120,10 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let result = {
-                    let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+                    let mut out =
+                        run.buffers
+                            .store
+                            .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
                     let outcome = worker.paired(left, right, [], &mut out).write_as_of(
                         arguments,
                         left_shape,
@@ -148,7 +151,10 @@ where
             return Err(OperatorFault::ShapeMismatch);
         };
         let result = {
-            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
             let outcome = worker
                 .paired(left, right, [], &mut out)
                 .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
@@ -166,7 +172,10 @@ where
             let BoundOperation::Rows(rows) = &step.data else {
                 return Err(OperatorFault::Unbound);
             };
-            let mut out = writers::writer(run.buffers, run.node, rows.len().into())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .writer(&mut run.buffers.scratch, run.node, rows.len().into())?;
             worker.write_rows(rows, &mut out);
             out.finish()
         };
@@ -188,7 +197,10 @@ where
             return Err(OperatorFault::Unbound);
         };
         let result = {
-            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
             let outcome = match expected {
                 RowHit::Miss => worker.paired(left, right, [], &mut out).difference(order),
                 RowHit::Hit => worker.paired(left, right, [], &mut out).intersection(order),
@@ -263,7 +275,10 @@ where
         } else {
             Vec::new()
         };
-        let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+        let mut out = run
+            .buffers
+            .store
+            .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
         let answer = worker.paired(left, right, [], &mut out).antijoin(
             arguments,
             AntijoinShapes {

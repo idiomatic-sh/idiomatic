@@ -28,7 +28,7 @@ use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::service as execution;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
@@ -62,7 +62,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let run = self.frame();
         let shapes = &node.source_shapes;
         let result = {
-            let mut out = writers::writer(run.buffers, run.node, input.rows())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .writer(&mut run.buffers.scratch, run.node, input.rows())?;
             if let Some(tables) = rest {
                 worker
                     .paired(input, tables.edges, [tables.nodes, tables.leaves], &mut out)
@@ -89,7 +92,11 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             || {
                 let shapes = &node.source_shapes;
                 let result = {
-                    let mut out = writers::writer(run.buffers, run.node, roots.rows())?;
+                    let mut out = run.buffers.store.writer(
+                        &mut run.buffers.scratch,
+                        run.node,
+                        roots.rows(),
+                    )?;
                     worker
                         .paired(roots, edges, [], &mut out)
                         .write_ordered_dfs(
@@ -120,7 +127,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let [roots_position, edges_position, lattice_position] = positions;
         let [roots, edges, lattice] = readers;
         let result = {
-            let mut out = writers::writer(run.buffers, run.node, roots.rows())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
             worker
                 .paired(roots, edges, [lattice], &mut out)
                 .write_worklist(

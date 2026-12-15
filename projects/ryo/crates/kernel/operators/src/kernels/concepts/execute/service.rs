@@ -26,8 +26,8 @@ use crate::operator_catalog::types::{
 };
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
@@ -240,7 +240,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let worker = self.worker();
         let run = self.frame();
         let result = {
-            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+            let mut out =
+                run.buffers
+                    .store
+                    .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
             let outcome = worker
                 .axis::<S, _, _>(source, domain.as_ref(), edge_rows, run.inputs, &mut out)
                 .run_axis(run.program, node, args);
@@ -285,11 +288,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = writers::lazy_writer_from(
-                        &mut run.buffers.store,
-                        prepared,
-                        unary::lazy_room(&node.call, source.rows()),
-                    );
+                    let mut out = run
+                        .buffers
+                        .store
+                        .lazy_writer_from(prepared, unary::lazy_room(&node.call, source.rows()));
                     let ctx = UnaryContext {
                         shape,
                         phase,

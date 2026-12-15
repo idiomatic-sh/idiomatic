@@ -6,7 +6,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::types::NodeTable;
 use crate::run::types::WriterSlot;
@@ -87,8 +87,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
     let output = &crate::prepare::service::bound_node(&work.plan, work.node).shape;
-    let _slot = writers::ensure_output_slot(
-        &mut buffers.store,
+    let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),
         output,

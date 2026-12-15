@@ -21,7 +21,7 @@ use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccountingServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, WriterSlot};
@@ -155,7 +155,9 @@ where
     let [left_shape, _] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let left = writers::gather_keys(buffers, left_shape, whole, column, keys)?;
+    let left = buffers
+        .store
+        .gather_keys(&mut buffers.scratch, left_shape, whole, column, keys)?;
     Ok(Some(left))
 }
 
@@ -188,7 +190,10 @@ where
     let Some(shape) = node.source_shapes.get(source) else {
         return Err(OperatorFault::MissingInput);
     };
-    writers::gather_keys(buffers, shape, selected, term.column, keys).map(Some)
+    buffers
+        .store
+        .gather_keys(&mut buffers.scratch, shape, selected, term.column, keys)
+        .map(Some)
 }
 
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.
@@ -467,7 +472,15 @@ pub(crate) fn empty_table_of<S>(
 where
     S: Tables,
 {
-    Ok(writers::temporary_writer(buffers, WriterSlot::Output(id), shape, 0.into())?.finish())
+    Ok(buffers
+        .store
+        .temporary_writer(
+            &mut buffers.scratch,
+            WriterSlot::Output(id),
+            shape,
+            0.into(),
+        )?
+        .finish())
 }
 
 /// Release all owned restricted tables held in `stack` during abort cleanup.
@@ -546,16 +559,26 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = writers::gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
-        let result = match writers::gather_keys(buffers, right_shape, rhs, right_column, keys) {
+        let left = buffers.store.gather_keys(
+            &mut buffers.scratch,
+            left_shape,
+            lhs,
+            column,
+            keys.clone(),
+        )?;
+        let result = match buffers.store.gather_keys(
+            &mut buffers.scratch,
+            right_shape,
+            rhs,
+            right_column,
+            keys,
+        ) {
             Ok(right) => {
                 let state = &mut buffers.scratch;
-                let slot = writers::ensure_output_slot(
-                    &mut buffers.store,
-                    state,
-                    WriterSlot::Output(id),
-                    &node.shape,
-                );
+                let slot =
+                    buffers
+                        .store
+                        .ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
                 let combined = state
                     .prepared_shapes
                     .get(slot.0)
@@ -604,8 +627,8 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             return Err(OperatorFault::MissingInput);
         };
         let left_read = buffers.store.read(left);
-        let mut writer = writers::temporary_writer(
-            buffers,
+        let mut writer = buffers.store.temporary_writer(
+            &mut buffers.scratch,
             WriterSlot::Output(id),
             &node.shape,
             left_read.rows(),
@@ -618,7 +641,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             },
             FileDomain::General.into(),
         );
-        writers::finish(&mut buffers.store, writer, outcome)
+        buffers.store.finish_output(writer, outcome)
     }
     /// Complete a nested restricted antijoin against an owned right table, releasing that right table.
     fn finish_restricted_anti_owned<S>(
@@ -712,8 +735,8 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             return Err(OperatorFault::MissingInput);
         };
         let left_read = buffers.store.read(left);
-        let mut writer = writers::temporary_writer(
-            buffers,
+        let mut writer = buffers.store.temporary_writer(
+            &mut buffers.scratch,
             WriterSlot::Output(id),
             &node.shape,
             left_read.rows(),
@@ -726,6 +749,6 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             },
             node.profile.file_domain.into(),
         );
-        writers::finish(&mut buffers.store, writer, outcome)
+        buffers.store.finish_output(writer, outcome)
     }
 }

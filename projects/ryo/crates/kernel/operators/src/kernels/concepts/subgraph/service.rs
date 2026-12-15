@@ -8,6 +8,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
@@ -123,8 +124,8 @@ impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
                 .source_shapes
                 .get(usize::from(entry.keyed_source))
                 .ok_or(OperatorFault::MissingInput)?;
-            let selected = crate::run::concepts::writers::service::gather_keys_ordered(
-                buffers,
+            let selected = buffers.store.gather_keys_ordered(
+                &mut buffers.scratch,
                 shape,
                 source,
                 entry.keyed_col,

@@ -12,7 +12,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::prepare::service as prepare;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
@@ -271,8 +271,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = writers::ensure_output_slot(
-                    &mut buffers.store,
+                let _slot = buffers.store.ensure_output_slot(
                     &mut buffers.scratch,
                     WriterSlot::Output(work.node),
                     &bound.shape,
@@ -366,8 +365,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         &Err(OperatorFault::NotRun),
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = writers::ensure_output_slot(
-        &mut frame.buffers.store,
+    let _slot = frame.buffers.store.ensure_output_slot(
         &mut frame.buffers.scratch,
         WriterSlot::Output(frame.node),
         &shape,

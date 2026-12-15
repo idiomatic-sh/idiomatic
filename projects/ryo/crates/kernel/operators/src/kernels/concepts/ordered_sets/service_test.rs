@@ -10,7 +10,7 @@ use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
@@ -138,8 +138,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             panic!("expected a bound antijoin")
         };
         if prepared {
-            let _slot = writers::ensure_output_slot(
-                &mut buffers.store,
+            let _slot = buffers.store.ensure_output_slot(
                 &mut buffers.scratch,
                 WriterSlot::Output(work.node),
                 &node.shape,
@@ -220,8 +219,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = writers::ensure_output_slot(
-        &mut frame.buffers.store,
+    let _slot = frame.buffers.store.ensure_output_slot(
         &mut frame.buffers.scratch,
         WriterSlot::Output(frame.node),
         &node.shape,
@@ -286,8 +284,7 @@ fn ordered_operations_require_their_output_slot() {
             &Err(OperatorFault::NotRun),
         );
         assert!(matches!(frame.output, NodeTable::Absent));
-        let _slot = writers::ensure_output_slot(
-            &mut frame.buffers.store,
+        let _slot = frame.buffers.store.ensure_output_slot(
             &mut frame.buffers.scratch,
             WriterSlot::Output(frame.node),
             &node.shape,
@@ -366,8 +363,7 @@ where
 {
     let node = prepare::bound_node(&work.plan, work.node);
     let (driver, buffers) = work.worker.split_frame();
-    let _slot = writers::ensure_output_slot(
-        &mut buffers.store,
+    let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),
         &node.shape,

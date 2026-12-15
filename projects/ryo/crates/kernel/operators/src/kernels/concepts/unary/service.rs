@@ -30,7 +30,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, RunPhase};
 use crate::steps::types::PlanNodeId;
@@ -153,7 +153,7 @@ where
     } else {
         source.rows()
     };
-    writers::writer(buffers, node, room)
+    buffers.store.writer(&mut buffers.scratch, node, room)
 }
 
 /// Report the effective file-domain guarantee for `run` in its active phase.
