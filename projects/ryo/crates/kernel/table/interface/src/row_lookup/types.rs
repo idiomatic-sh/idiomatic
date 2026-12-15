@@ -96,11 +96,12 @@ impl AsRef<PostingStorage> for ColumnIndex {
 }
 
 /// Working memory shared across index builds by one worker.
-#[derive(Clone, Default)]
+/// A clone starts a separate worker without borrowing or charging the original buffers.
+#[derive(Default)]
 pub struct IndexSpare(PostingBuffers);
 
 /// Internal representation of the reusable index buffers.
-#[derive(Clone, Default, Debug)]
+#[derive(Default, Debug)]
 pub(super) struct PostingBuffers {
     /// Input keys retained after a fitting build.
     pub keys: Vec<IndexKey>,

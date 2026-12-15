@@ -86,26 +86,11 @@ where
     answers: A,
     /// Injected readers.
     readers: R,
-    /// Injected share.
-    share: Option<H>,
+    /// Fields drop in declaration order. Restore this thread's share only after
+    /// all store-owned services have released the worker-bound pool.
+    _share: H,
 }
-impl<C, I, D, W, E, T, B, S, A, R, H> Drop for StoreService<C, I, D, W, E, T, B, S, A, R, H>
-where
-    C: WorkerTableServicePort<Kit = I>,
-    I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
-    W: WorkerWriterServicePort<C>,
-    E: PackedWordsServicePort,
-    T: TableServicePort,
-    B: PackedTableServicePort,
-    S: PreparedShapeServicePort,
-    A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
-{
-    fn drop(&mut self) {
-        drop(self.share.take());
-    }
-}
+
 impl<C, I, D, W, E, T, B, S, A, R, H> StoreService<C, I, D, W, E, T, B, S, A, R, H>
 where
     C: WorkerTableServicePort<Kit = I>,
@@ -148,7 +133,7 @@ where
             shapes,
             answers,
             readers,
-            share: Some(share),
+            _share: share,
         }
     }
     /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.

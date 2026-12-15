@@ -574,6 +574,14 @@ impl core::fmt::Debug for ColumnIndex {
     }
 }
 
+impl Clone for IndexSpare {
+    fn clone(&self) -> Self {
+        // Retained arrays are cleared. Cloning their contents would lose their capacity
+        // while copying the capacity charge, leaving a worker with phantom allocations.
+        Self::default()
+    }
+}
+
 impl core::fmt::Debug for IndexSpare {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let data = self.as_ref();
