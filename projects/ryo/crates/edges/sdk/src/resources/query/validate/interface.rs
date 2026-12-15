@@ -6,7 +6,7 @@ use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Executes validation with the SDK's instrumentation.
 pub trait ValidateEntryServicePort: Send + Sync {
-    /// Validate a checked request against the registered languages.
+    /// Check the request and dispatch it to the selected workflow.
     ///
     /// # Errors
     /// Returns the syntax, typing, lowering or kind-checking failure.

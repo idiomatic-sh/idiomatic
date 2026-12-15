@@ -1,9 +1,8 @@
-//! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
+//! Once-at-construction composition of [`super::Validator`] and catalog spelling lookup for
 //! `query::operator_word`.
 
 use super::super::types::LanguageRegistrations;
 use super::interface::ValidateEntryServicePort;
-use super::types::Validator;
 use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
@@ -97,60 +96,28 @@ where
     bind(parts.workflow, parts.instruments)
 }
 
-impl Validator<()> {
-    /// Builds and wires a validator once over `languages` with silent instrumentation.
-    ///
-    /// Functions borrowing this handle can accept `&Validator<impl ValidateEntryServicePort>`
-    /// with both names imported from `ryo::query`.
-    #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn new(
-        languages: LanguageRegistrations<
-            InstrumentsOff,
-            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
-            impl ryo_tree::trees::interface::TreesServicePort,
-        >,
-    ) -> Validator<impl ValidateEntryServicePort> {
-        build_silent_validator(languages)
-    }
-
-    /// Builds and wires a validator once over `languages` while recording instrumentation points
-    /// on the registration bundle's kit.
-    #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<I>(
-        languages: LanguageRegistrations<
-            I,
-            impl ryo_language::Dictionaries<Instruments = I>,
-            impl ryo_tree::trees::interface::TreesServicePort,
-        >,
-    ) -> Validator<impl ValidateEntryServicePort>
-    where
-        I: Instruments,
-    {
-        build_validator(languages)
-    }
+/// Bind the SDK entry to the selected workflow and dispatcher measurements.
+pub(crate) fn build(
+    workflow: impl ValidateUseCase,
+    instruments: impl Instruments,
+) -> impl ValidateEntryServicePort {
+    compose(
+        QueryValidateParts {
+            workflow,
+            instruments,
+        },
+        super::factory::new,
+    )
 }
 
-/// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
-#[must_use = "invoke validate() on the returned Validator"]
-fn build_silent_validator(
-    languages: LanguageRegistrations<
-        InstrumentsOff,
-        impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
-) -> Validator<impl ValidateEntryServicePort> {
-    build_validator(languages)
-}
-
-/// Builds a [`Validator`] wired once from `languages` and its own kit.
-#[must_use = "invoke validate() on the returned Validator"]
-fn build_validator<I>(
+/// Assemble the registered language workflow for the SDK's registration-based handle.
+pub(crate) fn build_registered<I>(
     languages: LanguageRegistrations<
         I,
         impl ryo_language::Dictionaries<Instruments = I>,
         impl ryo_tree::trees::interface::TreesServicePort,
     >,
-) -> Validator<impl ValidateEntryServicePort>
+) -> QueryValidateParts<impl ValidateUseCase, I>
 where
     I: Instruments,
 {
@@ -210,14 +177,9 @@ where
         LanguagePortService::new(Languages(languages.connections), kit.clone()),
         kit.clone(),
     );
-    Validator {
-        inner: compose(
-            QueryValidateParts {
-                workflow,
-                instruments: kit,
-            },
-            super::factory::new,
-        ),
+    QueryValidateParts {
+        workflow,
+        instruments: kit,
     }
 }
 

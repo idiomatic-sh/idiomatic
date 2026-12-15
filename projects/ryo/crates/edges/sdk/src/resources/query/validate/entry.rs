@@ -17,8 +17,7 @@ impl<U: ValidateEntryServicePort> Validator<U> {
     /// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the
     /// query.
     pub fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-        let checked = read_validate_request(request)?;
-        self.inner.validate(checked)
+        self.inner.validate(request)
     }
 }
 
@@ -42,9 +41,10 @@ impl<V: ValidateUseCase, I: Instruments> ValidateEntryService<V, I> {
 
 impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEntryService<V, I> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
+        let checked = read_validate_request(request)?;
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {
-                self.workflow.validate(request)
+                self.workflow.validate(checked)
             })
     }
 }

@@ -24,7 +24,7 @@ use core::fmt;
 /// ```
 pub struct Validator<U> {
     /// Composed validation use case built once in `new` or `instrumented`.
-    pub(super) inner: U,
+    pub(crate) inner: U,
 }
 
 impl<U> fmt::Debug for Validator<U> {

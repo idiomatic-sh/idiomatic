@@ -1236,6 +1236,44 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
 }
 
 #[test]
+fn validation_factory_uses_the_supplied_workflow_and_recorder_for_each_dispatch() {
+    use ryo::query::{StepCount, ValidateEntryServicePort as _, ValidateReport};
+    use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+
+    struct Scripted(StepCount);
+
+    impl ValidateUseCase for Scripted {
+        fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
+            assert_eq!(request.text, query_of(FILES_QUERY).expect("query"));
+            Ok(ValidateReport {
+                steps: self.0,
+                relations: Vec::new(),
+                operators: Vec::new(),
+            })
+        }
+    }
+
+    let request = ValidateRequest {
+        text: query_of(FILES_QUERY).expect("query"),
+        hosted: Vec::new(),
+        observations: Vec::new(),
+        named: Vec::new(),
+    };
+    for steps in [3_u64, 7] {
+        let kit = RecordingInstruments::default();
+        let entry = ryo::factory::new(Scripted(StepCount::from(steps)), kit.clone());
+        for _ in 0_usize..2_usize {
+            let report = entry.validate(request.clone()).expect("accepted");
+            assert_eq!(u64::from(report.steps), steps);
+        }
+        assert_eq!(
+            *kit.completed.lock().expect("dispatch log"),
+            ["sdk.validate.dispatch", "sdk.validate.dispatch"]
+        );
+    }
+}
+
+#[test]
 fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     let kit = RecordingInstruments::default();
     let languages = demo_registrations(DemoWalk::new(kit.clone())).expect("demo");
