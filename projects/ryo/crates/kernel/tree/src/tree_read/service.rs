@@ -515,7 +515,7 @@ impl<
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
         self.text.property_of(&self.columns, at, property)
     }
-    fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
+    fn diagnostics(&self) -> impl ExactSizeIterator<Item = Diagnostic<'_>> + '_ {
         let columns = &self.columns;
         columns.diagnostics.iter().map(|entry| Diagnostic {
             start: entry.key.span.start,

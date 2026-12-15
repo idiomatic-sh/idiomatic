@@ -49,7 +49,7 @@ pub trait TreeReportsServicePort {
     /// let diagnostic=tree.diagnostics().next().unwrap();
     /// assert_eq!(<&str>::from(diagnostic.message), "bad input");
     /// ```
-    fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_;
+    fn diagnostics(&self) -> impl ExactSizeIterator<Item = Diagnostic<'_>> + '_;
     /// Every embedded segment (a region parsed as a tree inside its host node), in order.
     ///
     /// ```
