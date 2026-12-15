@@ -9,9 +9,11 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
+use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 #[test]
@@ -69,7 +71,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::prefix::PrefixService::new(kit.clone(), tree.lookup().clone());
+    let service = PrefixPass::new(&kit, tree.lookup());
     service.run_active_pass(
         &program,
         &PrefixPassInput {
@@ -103,5 +105,3 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_eval::service::run_active_pass"];
     assert_eq!(point.calls, 3);
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

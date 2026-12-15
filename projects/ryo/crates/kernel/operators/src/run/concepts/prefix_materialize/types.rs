@@ -40,3 +40,23 @@ pub(crate) struct PendingMatcher<'a> {
     /// Index within that program.
     pub matcher_id: crate::prepare::concepts::prefix::types::PrefixMatcherId,
 }
+
+/// File columns and vocabulary slices used while projecting matches.
+pub(crate) struct HitColumns<'a> {
+    /// Native syntax columns.
+    pub tree: &'a ryo_tree::tree_read::types::FileColumns,
+    /// Interned syntax kinds.
+    pub kind_words: &'a [CellWord],
+    /// Interned field labels.
+    pub field_words: &'a [CellWord],
+    /// Whether each kind carries a token.
+    pub text_kinds: &'a [crate::run::types::TextCarriage],
+}
+
+/// An immediately usable cell or a spelling awaiting interning.
+pub(crate) enum ProjectedWord<'a> {
+    /// Already represented in physical table form.
+    Ready(CellWord),
+    /// Text to intern in the active file dictionary.
+    Text(ryo_symbols::lookup::types::TextBytes<'a>),
+}
