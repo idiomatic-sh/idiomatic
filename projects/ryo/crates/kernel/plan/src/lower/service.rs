@@ -39,14 +39,12 @@ use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 
-/// Collaborator environment required to construct [`LowerService`].
+/// Collaborator environment required to construct a lowerer.
 pub trait LowerEnv: crate::lower::interface::MergeSessionsServicePort {
     /// Pack expansion seam.
     type Expand: Expand;
     /// Syntax kind check seam.
     type KindCheck: KindCheck;
-    /// Typed query checking seam run by `judge`.
-    type Typing: Typing;
     /// Marking passes run over expanded steps.
     type Passes: Passes;
     /// Cut analysis run over each planned rule.
@@ -57,7 +55,7 @@ pub trait LowerEnv: crate::lower::interface::MergeSessionsServicePort {
 
 /// Collaborator bundle passed to [`crate::factory::new`].
 #[derive(Debug)]
-pub struct LowerParts<E: LowerEnv> {
+pub struct LowerParts<E: LowerEnv, Checker: Typing> {
     /// Merge sessions selected by the caller.
     pub sessions: E,
     /// Pack expansion seam.
@@ -65,7 +63,7 @@ pub struct LowerParts<E: LowerEnv> {
     /// Syntax kind check seam.
     pub kind_check: E::KindCheck,
     /// Typed query checking seam.
-    pub typing: E::Typing,
+    pub typing: Checker,
     /// Marking passes seam.
     pub passes: E::Passes,
     /// Partition seam.
@@ -92,9 +90,9 @@ struct PackFinishInput<'a> {
 }
 
 /// Concrete [`Lower`] service holding its injected collaborators.
-pub struct LowerService<E: LowerEnv> {
+pub(crate) struct LowerService<E: LowerEnv, Checker: Typing> {
     /// Collaborators and merge sessions bound at the composition root.
-    parts: LowerParts<E>,
+    parts: LowerParts<E, Checker>,
     /// Push file-local filters before partitioning.
     cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
@@ -103,10 +101,10 @@ pub struct LowerService<E: LowerEnv> {
     query_packs: QueryPacks<E::Instruments>,
 }
 
-impl<E> std::fmt::Debug for LowerService<E>
+impl<E, Checker: Typing> std::fmt::Debug for LowerService<E, Checker>
 where
     E: LowerEnv,
-    LowerParts<E>: std::fmt::Debug,
+    LowerParts<E, Checker>: std::fmt::Debug,
     E::Instruments: std::fmt::Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -119,10 +117,10 @@ where
     }
 }
 
-impl<E: LowerEnv> LowerService<E> {
+impl<E: LowerEnv, Checker: Typing> LowerService<E, Checker> {
     /// Construct the plan service from its injected collaborators.
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
-    pub(crate) fn new(parts: LowerParts<E>) -> Self {
+    pub(crate) fn new(parts: LowerParts<E, Checker>) -> Self {
         Self {
             cut_filters: CutFilters::new(parts.instruments.clone()),
             reachability: StepReachability::new(parts.instruments.clone()),
@@ -293,7 +291,7 @@ impl<E: LowerEnv> LowerService<E> {
     }
 }
 
-impl<E: LowerEnv> Lower for LowerService<E> {
+impl<E: LowerEnv, Checker: Typing> Lower for LowerService<E, Checker> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         let lower_start = self.parts.instruments.enter(PlanPoint::Lower.into());
         let mut plan = Plan {

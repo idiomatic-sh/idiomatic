@@ -24,8 +24,7 @@ use ryo_operators::{
 };
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, LowerEnv, LowerParts, OperatorsService,
-    ParsersService, PartitionService, PassesService, TextOpsService, TypingService,
-    factory::QuerySessions,
+    ParsersService, PartitionService, PassesService, TextOpsService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
@@ -522,8 +521,6 @@ impl LowerEnv for ReplayLowerEnv {
         InnerOff,
     >;
     type KindCheck = KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing =
-        TypingService<CatalogService, DescriptionService, TermsService, QuerySessions<InnerOff>>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -602,7 +599,7 @@ fn admit_replay_rules(
             CatalogService,
             DescriptionService,
             TermsService,
-            QuerySessions(InnerOff),
+            ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(InnerOff),

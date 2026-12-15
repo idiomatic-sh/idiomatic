@@ -90,7 +90,7 @@ impl From<LocatedFault> for CheckError {
 
 /// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct TypingService<C, D, T, S> {
+pub(crate) struct TypingService<C, D, T, S> {
     /// Built-in relation catalog.
     catalog: C,
     /// Column descriptions for vocabulary lookup.

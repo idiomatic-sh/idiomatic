@@ -80,12 +80,6 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
         I,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Typing = ryo_plan::TypingService<
-        CatalogReader<CatalogService, I>,
-        DescriptionReader<DescriptionService, I>,
-        VocabularyReader<I>,
-        ryo_plan::factory::QuerySessions<I>,
-    >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -175,7 +169,7 @@ where
             CatalogReader::new(CatalogService, kit.clone()),
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
-            ryo_plan::factory::QuerySessions(kit.clone()),
+            ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(kit.clone()),

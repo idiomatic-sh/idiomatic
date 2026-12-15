@@ -1,12 +1,12 @@
 //! Replay and growth benchmarks for [`ryo_programs::BindService`].
 
 use crate::fixtures::{
-    BenchLowerEnv, build_loader, build_lower, expected_lines, format_cut, generate_rules,
-    load_inputs, matches_rows, run_corpus_load,
+    build_loader, build_lower, expected_lines, format_cut, generate_rules, load_inputs,
+    matches_rows, run_corpus_load,
 };
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, KernelsService, PrepareService, RelationInput};
-use ryo_plan::{LowerService, lower::types::WorkerRule};
+use ryo_plan::lower::types::WorkerRule;
 use ryo_programs::bind::service::{
     BindEnv, BindService, crossings, cut as bound_cut, emit as bound_emit, input as bound_input,
     reads as bound_reads,
@@ -27,16 +27,17 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use std::marker::PhantomData;
 
 /// Production [`BindEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchBindEnv<I, D, P>(PhantomData<(I, D, P)>);
+pub(crate) struct BenchBindEnv<I, D, P, L>(PhantomData<(I, D, P, L)>);
 
 impl<
+    L: ryo_plan::lower::interface::Lower,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     P: ryo_symbols::intern::interface::InternServicePort,
-> BindEnv for BenchBindEnv<I, D, P>
+> BindEnv for BenchBindEnv<I, D, P, L>
 {
     type Dictionaries = D;
-    type Lower = LowerService<BenchLowerEnv>;
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, P>, Off, P>;
     type Catalog = CatalogService;
     type Instruments = I;
@@ -57,7 +58,7 @@ where
         ryo_symbols::factory::new(Off),
         Off,
     );
-    BindService::<BenchBindEnv<I, _, _>>::new(
+    BindService::<BenchBindEnv<I, _, _, _>>::new(
         build_lower(),
         prepare,
         CatalogService,

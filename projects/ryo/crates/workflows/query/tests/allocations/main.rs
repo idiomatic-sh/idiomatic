@@ -28,7 +28,6 @@ use ryo_plan::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerEnv, LowerParts};
 use ryo_plan::{
-    LowerService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
@@ -425,12 +424,6 @@ impl LowerEnv for AllocLowerEnv {
         AllocOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<AllocOff>,
-    >;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
@@ -449,7 +442,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
     }
 }
 
-fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
+fn build_alloc_lower() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,
@@ -478,7 +471,7 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(AllocOff),
+            ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(AllocOff),

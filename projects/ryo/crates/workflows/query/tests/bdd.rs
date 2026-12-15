@@ -27,8 +27,6 @@ use ryo_plan::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerEnv, LowerParts};
 use ryo_plan::{
-    LowerService,
-    lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
@@ -522,12 +520,6 @@ impl LowerEnv for BddLoadEnv {
         Recorder,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Recorder>,
-    >;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -584,7 +576,7 @@ fn bdd_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -
 /// Loads one BDD rule group into [`LoadedRules`].
 fn bdd_load_group(
     group: &ryo_query::outbound::load::types::LoadGroup<'_>,
-    lower: &LowerService<BddLoadEnv>,
+    lower: &impl ryo_plan::lower::interface::Lower,
     prepare: &impl ryo_operators::Prepare,
 ) -> LoadedRules {
     let dictionary_service = ryo_symbols::factory::new(instrumentation::Off);
@@ -707,7 +699,7 @@ impl LoadOutboundPort for BddLoad {
                 CatalogService,
                 DescriptionService,
                 TermsService,
-                ryo_plan::factory::QuerySessions(rec.clone()),
+                ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),
             passes: PassesService::new(rec.clone()),

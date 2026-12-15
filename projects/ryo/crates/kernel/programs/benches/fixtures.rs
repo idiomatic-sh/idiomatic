@@ -8,7 +8,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, DeclaredShape, RuleId, RuleRole, WorkerRule, WrittenText,
     },
@@ -84,12 +84,6 @@ impl LowerEnv for BenchLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -108,8 +102,8 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
     }
 }
 
-/// Construct the production [`LowerService`] with zero-cost instrumentation.
-pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
+/// Construct the production lowerer with zero-cost instrumentation.
+pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,
@@ -138,7 +132,7 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),

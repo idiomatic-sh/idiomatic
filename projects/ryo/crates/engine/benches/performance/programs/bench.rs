@@ -1,7 +1,7 @@
 //! engine's programs workload.
 
 use crate::corpus::relation_shape;
-use crate::screening::{BenchLowerEnv, build_lower};
+use crate::screening::build_lower;
 use instrumentation::Off;
 use ryo_operators::prepare::service as op_prep;
 use ryo_operators::{
@@ -13,8 +13,6 @@ use ryo_operators::{
     SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
-    LowerService,
-    lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -254,7 +252,7 @@ fn build_split_rule(
 
 /// Lowers and admits one file-local rule from `plan`.
 fn admit_local_rule(
-    lower: &LowerService<BenchLowerEnv>,
+    lower: &impl ryo_plan::lower::interface::Lower,
     prepare: &BenchPrepare<
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     >,

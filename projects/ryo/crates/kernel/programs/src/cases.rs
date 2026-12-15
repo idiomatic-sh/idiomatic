@@ -95,12 +95,6 @@ where
 {
     type Expand = FixtureExpansion;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
     type Instruments = Off;
@@ -327,7 +321,7 @@ pub(crate) fn lower_with(
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: ryo_plan::passes::service::PassesService::new(Off),

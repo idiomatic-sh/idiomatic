@@ -655,12 +655,6 @@ impl LowerEnv for PointsLowerEnv {
         InnerOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<InnerOff>,
-    >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -739,7 +733,7 @@ fn admit_planned_rules(
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(InnerOff),
+            ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(InnerOff),

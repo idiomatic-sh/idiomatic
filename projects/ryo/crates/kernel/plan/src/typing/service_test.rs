@@ -245,24 +245,20 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn const_typing_service_accepts_a_query_with_select_and_call() {
-    use crate::{TypingService, typing::interface::Typing as _};
+    use crate::typing::interface::Typing as _;
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
-    const SERVICE: TypingService<
+    let service = crate::factory::new((
         CatalogService,
         DescriptionService,
         TermsService,
-        crate::factory::QuerySessions<Off>,
-    > = TypingService::new(
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        crate::factory::QuerySessions(Off),
-    );
+        crate::factory::new(Off).sessions(),
+    ))
+    .typing();
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );
-    let typed = SERVICE.check(&checked).expect("typed projection");
+    let typed = service.check(&checked).expect("typed projection");
     assert_eq!(u64::from(typed.steps), 2);
     assert_eq!(
         typed.headings.iter().map(AsRef::as_ref).collect::<Vec<_>>(),

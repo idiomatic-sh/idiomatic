@@ -23,16 +23,16 @@ pub(crate) enum Adapter {
 
 /// A validation sample with a clock selecting the outbound operation under test.
 /// The second set of requests is used only by the independent untimed oracle.
-pub(crate) struct AdapterInput {
+pub(crate) struct AdapterInput<L> {
     /// Selected production dispatch and query batch.
-    sample: ValidateInput<ComponentKit>,
+    sample: ValidateInput<ComponentKit, L>,
     /// Original requests retained for the untimed oracle.
     pub(crate) requests: Vec<ValidateRequest>,
     /// Unmodified corpus vocabulary.
     pub(crate) kinds: KindVocabularies,
 }
 
-impl AdapterInput {
+impl<L: ryo_plan::lower::interface::Lower + 'static> AdapterInput<L> {
     /// Load the requested stage and select the recorded rules.
     pub(crate) fn prepare(
         capture: &Capture,
@@ -40,6 +40,7 @@ impl AdapterInput {
         single: bool,
         stage: Adapter,
         kit: ComponentKit,
+        lower: L,
     ) -> Result<Preparation<Self, RuleAnswers>, ReplayError> {
         let mut inputs = load_inputs(capture)?;
         // The unknown-kind control is a valid front check. Link kinds only when
@@ -76,7 +77,12 @@ impl AdapterInput {
             .collect();
         Ok(Preparation {
             prepared: Self {
-                sample: ValidateInput::new(CorpusLanguage::new(kinds, &[]), kit, requests.clone()),
+                sample: ValidateInput::new(
+                    CorpusLanguage::new(kinds, &[]),
+                    kit,
+                    requests.clone(),
+                    lower,
+                ),
                 requests,
                 kinds: inputs.kinds,
             },

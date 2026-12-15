@@ -39,17 +39,17 @@ where
 {
     /// Bind catalog lookup, vocabulary checks and statement sessions.
     #[must_use = "The typing service must be used to validate a query."]
-    pub fn typing(self) -> TypingService<C, D, T, S> {
+    pub fn typing(self) -> impl typing::interface::Typing {
         let (catalog, description, terms, sessions) = self.inputs;
         TypingService::new(catalog, description, terms, sessions)
     }
 }
 
-impl<E: LowerEnv> Planner<LowerParts<E>> {
+impl<E: LowerEnv, T: typing::interface::Typing> Planner<LowerParts<E, T>> {
     /// Bind the selected lowering graph.
     #[must_use = "Use the planner to lower or judge a query."]
-    pub fn lower(self) -> crate::LowerService<E> {
-        crate::LowerService::new(self.inputs)
+    pub fn lower(self) -> impl crate::lower::interface::Lower {
+        crate::lower::service::LowerService::new(self.inputs)
     }
 }
 
@@ -76,11 +76,19 @@ where
     }
 }
 
+impl<I: Instruments> Planner<I> {
+    /// Bind statement sessions to the selected recorder before constructing a type checker.
+    #[must_use = "Pass the chosen sessions into the typing service."]
+    pub fn sessions(self) -> impl TypingSessionsServicePort<Instruments = I> {
+        TypingSessionsService(self.inputs)
+    }
+}
+
 /// Use the standard RyoQL statement checks with the supplied recorder.
 #[derive(Debug)]
-pub struct QuerySessions<I>(pub I);
+struct TypingSessionsService<I>(I);
 
-impl<I: Instruments> TypingSessionsServicePort for QuerySessions<I> {
+impl<I: Instruments> TypingSessionsServicePort for TypingSessionsService<I> {
     type Instruments = I;
 
     fn instruments(&self) -> &Self::Instruments {

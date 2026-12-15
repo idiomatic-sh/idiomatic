@@ -157,7 +157,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
     assert_eq!(judge_outcomes, vec!["accepted", "refused"]);
 }
 
-use ryo_plan::factory::{QuerySessions, new};
+use ryo_plan::factory::new;
 use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
 use ryo_plan::{
@@ -172,9 +172,11 @@ use ryo_ryoql::Attribution;
 struct RefuseOutput<S>(S);
 
 /// Select the decorator while keeping the recorder owned by the standard session.
-struct RefusingSessions(QuerySessions<IsolatedRecorder>);
+struct RefusingSessions<S>(S);
 
-impl TypingSessionsServicePort for RefusingSessions {
+impl<S: TypingSessionsServicePort<Instruments = IsolatedRecorder>> TypingSessionsServicePort
+    for RefusingSessions<S>
+{
     type Instruments = IsolatedRecorder;
 
     fn instruments(&self) -> &Self::Instruments {
@@ -211,14 +213,14 @@ fn caller_selects_the_statement_session_and_its_recorder() {
         CatalogService,
         DescriptionService,
         TermsService,
-        QuerySessions(IsolatedRecorder(standard_log.clone())),
+        new(IsolatedRecorder(standard_log.clone())).sessions(),
     ))
     .typing();
     let alternate = new((
         CatalogService,
         DescriptionService,
         TermsService,
-        RefusingSessions(QuerySessions(IsolatedRecorder(alternate_log.clone()))),
+        RefusingSessions(new(IsolatedRecorder(alternate_log.clone())).sessions()),
     ))
     .typing();
     let typed = standard.check(&query).expect("standard statement checker");
@@ -270,7 +272,7 @@ fn typing_counts_only_steps_completed_before_a_refusal() {
         CatalogService,
         DescriptionService,
         TermsService,
-        QuerySessions(log.clone()),
+        new(log.clone()).sessions(),
     ))
     .typing();
     let fault = standard.check(&query).expect_err("invalid second step");

@@ -17,10 +17,10 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerEnv;
+use ryo_plan::LowerParts;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
 };
@@ -123,12 +123,6 @@ impl LowerEnv for AllocLowerEnv {
         AllocOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<AllocOff>,
-    >;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
@@ -270,7 +264,7 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
-fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
+fn build_alloc_lower() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,
@@ -299,7 +293,7 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(AllocOff),
+            ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(AllocOff),

@@ -13,7 +13,6 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
@@ -69,12 +68,6 @@ where
         I,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<I>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = I;
@@ -97,24 +90,25 @@ where
 }
 
 /// Bind a lowered program with the selected dictionary services.
-pub(crate) struct BindFixture<I, D, O>(std::marker::PhantomData<(I, D, O)>);
+pub(crate) struct BindFixture<I, D, O, L>(std::marker::PhantomData<(I, D, O, L)>);
 impl<
+    L: ryo_plan::lower::interface::Lower,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> BindEnv for BindFixture<I, D, O>
+> BindEnv for BindFixture<I, D, O, L>
 where
     I: Instruments + Clone,
 {
     type Dictionaries = D;
-    type Lower = LowerService<BuilderEnv<I>>;
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
     type Catalog = CatalogService;
     type Instruments = I;
 }
 
 /// Builds a real `LowerService` with `instruments`.
-pub(crate) fn lower_service<I>(instruments: I) -> LowerService<BuilderEnv<I>>
+pub(crate) fn lower_service<I>(instruments: I) -> impl ryo_plan::lower::interface::Lower
 where
     I: Instruments + Clone,
 {
@@ -147,7 +141,7 @@ where
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(instruments.clone()),
+            ryo_plan::factory::new(instruments.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),
@@ -186,15 +180,7 @@ where
 }
 
 /// Builds a real `BindService` backed by real `LowerService` and `PrepareService`.
-pub(crate) fn bind_service<I>(
-    instruments: I,
-) -> BindService<
-    BindFixture<
-        I,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
->
+pub(crate) fn bind_service<I>(instruments: I) -> impl ryo_programs::Bind
 where
     I: Instruments + Clone,
 {
@@ -205,17 +191,13 @@ where
     )
 }
 /// Bind with the scan fixture services.
-pub(crate) fn bind_with<I, D, O>(
-    instruments: I,
-    words: D,
-    kernels: O,
-) -> BindService<BindFixture<I, D, O>>
+pub(crate) fn bind_with<I, D, O>(instruments: I, words: D, kernels: O) -> impl ryo_programs::Bind
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     I: Instruments + Clone,
 {
-    BindService::new(
+    BindService::<BindFixture<_, _, _, _>>::new(
         lower_service(instruments.clone()),
         prepare_with(kernels),
         CatalogService,

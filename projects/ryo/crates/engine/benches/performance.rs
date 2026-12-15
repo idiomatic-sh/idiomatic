@@ -84,7 +84,8 @@ fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers)?;
-    suite.run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, workers)?;
+    suite
+        .run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, |kit| scan::bind_scan(workers(kit)))?;
     suite.run_corpus_matrix_with::<cross_file::CrossFileReplay, _>(&dir, workers)?;
     suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;

@@ -163,7 +163,7 @@ where
             CatalogReader::new(CatalogService, kit.clone()),
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
-            ryo_plan::factory::QuerySessions(kit.clone()),
+            ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(kit.clone()),
@@ -220,12 +220,6 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
         K,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Typing = ryo_plan::TypingService<
-        CatalogReader<CatalogService, K>,
-        DescriptionReader<DescriptionService, K>,
-        VocabularyReader<K>,
-        ryo_plan::factory::QuerySessions<K>,
-    >;
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;

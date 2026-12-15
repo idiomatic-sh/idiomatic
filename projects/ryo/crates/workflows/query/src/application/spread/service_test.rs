@@ -30,7 +30,6 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
@@ -332,12 +331,6 @@ impl LowerEnv for TestLowerEnv {
         Recorder,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Recorder>,
-    >;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -356,7 +349,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for TestLowerEnv {
     }
 }
 
-fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
+fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::Lower + use<> {
     ryo_plan::factory::new(LowerParts {
         sessions: TestLowerEnv {
             catalog: CatalogService,
@@ -388,7 +381,7 @@ fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(rec.clone()),
+            ryo_plan::factory::new(rec.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(rec.clone()),

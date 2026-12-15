@@ -65,7 +65,6 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
@@ -735,12 +734,6 @@ impl LowerEnv for ParityLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -759,7 +752,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ParityLowerEnv {
     }
 }
 
-fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
+fn lower_service(instruments: Off) -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: ParityLowerEnv {
             catalog: CatalogService,
@@ -788,7 +781,7 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(instruments),
+            ryo_plan::factory::new(instruments).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),
@@ -1826,12 +1819,14 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
     }
 }
 
-struct C3aBindEnv<D>(std::marker::PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ryo_programs::BindEnv
-    for C3aBindEnv<D>
+struct C3aBindEnv<D, L>(std::marker::PhantomData<fn() -> (D, L)>);
+impl<
+    L: ryo_plan::lower::interface::Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> ryo_programs::BindEnv for C3aBindEnv<D, L>
 {
     type Dictionaries = D;
-    type Lower = LowerService<ParityLowerEnv>;
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -1936,7 +1931,7 @@ fn build_and_bind_c3a(
     let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
-    let binder = ryo_programs::BindService::<C3aBindEnv<_>>::new(
+    let binder = ryo_programs::BindService::<C3aBindEnv<_, _>>::new(
         lower_service(Off),
         PrepareService::new(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),

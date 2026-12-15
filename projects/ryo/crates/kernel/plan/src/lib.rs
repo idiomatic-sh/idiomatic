@@ -33,7 +33,6 @@ pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 pub use crate::expansion::concepts::text_ops::service::TextOpsService;
 pub use crate::expansion::service::ExpansionService;
 pub use crate::kind_check::service::KindCheckService;
-pub use crate::lower::service::{LowerEnv, LowerParts, LowerService};
+pub use crate::lower::service::{LowerEnv, LowerParts};
 pub use crate::partition::service::PartitionService;
 pub use crate::passes::service::PassesService;
-pub use crate::typing::service::TypingService;

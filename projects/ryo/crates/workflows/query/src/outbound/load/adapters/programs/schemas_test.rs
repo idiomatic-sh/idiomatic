@@ -15,7 +15,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts, TypingService,
+    ExpansionService, KindCheckService, LowerEnv, LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
@@ -71,12 +71,6 @@ impl LowerEnv for SchemaTestEnv {
         Off,
     >;
     type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -158,7 +152,7 @@ fn sample_programs() -> Programs {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),

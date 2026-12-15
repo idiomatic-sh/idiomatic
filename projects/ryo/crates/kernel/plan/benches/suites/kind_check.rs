@@ -1,13 +1,11 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
 
 use crate::builder::matches_rows;
-use crate::fixtures::{Environment, service};
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    LowerService,
     lower::errors::PlanError,
-    lower::interface::Lower as _,
+    lower::interface::Lower,
     lower::types::{
         DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
         WrittenText,
@@ -257,28 +255,25 @@ pub(crate) fn expected_lines(capture: &Capture, prefix: &str) -> Result<Vec<Stri
     Ok(lines)
 }
 
-/// Replay case verifying known and unknown syntax kind verdicts through [`LowerService::lower`].
+/// Replay case verifying known and unknown syntax kind verdicts through [`Lower::lower`].
 pub(crate) struct KindCheckReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`KindCheckReplay`].
-pub(crate) struct KindCheckInput<I>
-where
-    I: Instruments,
-{
+pub(crate) struct KindCheckInput<L> {
     /// Lowering service bound to the active recording kit.
-    service: LowerService<Environment<I>>,
+    service: L,
     /// Restored corpus inputs with populated syntax kind vocabulary.
     inputs: CorpusInputs,
     /// Empty syntax kind vocabulary used to exercise unknown-kind refusal.
     empty_kinds: KindVocabularies,
 }
 
-impl<I> ReplayCase<I> for KindCheckReplay<I>
+impl<I, L: Lower + 'static> ReplayCase<I, L> for KindCheckReplay<I>
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("plan.kind_check");
-    type Prepared = KindCheckInput<I>;
+    type Prepared = KindCheckInput<L>;
     type Expected = Vec<String>;
     type Output<'a>
         = (Plan, Plan)
@@ -287,10 +282,10 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
-        if capture.operation_count(Self::OPERATION)? != 2_u64 {
+        if capture.operation_count(<Self as ReplayCase<I, L>>::OPERATION)? != 2_u64 {
             return Err(ReplayError::new(
                 "expected two kind-check load operations (known and empty vocabulary)",
             ));
@@ -298,7 +293,7 @@ where
         let expected = expected_lines(capture, "KIND_CHECK\t")?;
         Ok(Preparation {
             prepared: KindCheckInput {
-                service: service(kit),
+                service: kit,
                 inputs,
                 empty_kinds: KindVocabularies(Vec::new()),
             },
@@ -345,25 +340,22 @@ where
 /// Identify the first unsatisfied word of the primary rule with no linked vocabulary.
 pub(crate) struct UnknownKindReplay;
 
-impl ReplayCase<ryo_replay::RecordingKit> for UnknownKindReplay {
+impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for UnknownKindReplay {
     const OPERATION: OperationId = OperationId::new("plan.unknown-kind");
-    type Prepared = (
-        LowerService<Environment<ryo_replay::ComponentKit>>,
-        CorpusInputs,
-    );
+    type Prepared = (L, CorpusInputs);
     type Expected = Vec<String>;
     type Output<'a> = Plan;
 
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let mut inputs = load_inputs(capture)?;
         inputs.pack.rules.truncate(1);
         inputs.kinds.0.clear();
         Ok(Preparation {
             expected: expected_lines(capture, "UNKNOWN_KIND\t")?,
-            prepared: (service(kit.at_point("plan.kind_check")), inputs),
+            prepared: (kit, inputs),
         })
     }
 

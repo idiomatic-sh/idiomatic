@@ -72,12 +72,11 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, PrepareService,
     RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
@@ -620,12 +619,6 @@ impl LowerEnv for MatrixLowerEnv {
         Recorder,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Recorder>,
-    >;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -651,7 +644,7 @@ struct MatrixLoad {
 
 fn load_matrix_group(
     group: &LoadGroup<'_>,
-    lower: &LowerService<MatrixLowerEnv>,
+    lower: &impl ryo_plan::lower::interface::Lower,
     prepare: &impl ryo_operators::Prepare,
 ) -> LoadedRules {
     let dict_service = ryo_symbols::factory::new(instrumentation::Off);
@@ -775,7 +768,7 @@ impl LoadOutboundPort for MatrixLoad {
                 CatalogService,
                 DescriptionService,
                 TermsService,
-                ryo_plan::factory::QuerySessions(rec.clone()),
+                ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),
             passes: PassesService::new(rec.clone()),

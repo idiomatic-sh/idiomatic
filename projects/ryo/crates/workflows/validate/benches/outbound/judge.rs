@@ -64,25 +64,37 @@ impl<L: Lower> Lower for JudgeProbe<'_, L> {
 
 /// Replay one real adapter call or the complete recorded batch.
 pub(crate) struct JudgeReplay<const SINGLE: bool = false>;
-impl<const SINGLE: bool> ReplayCase<RecordingKit> for JudgeReplay<SINGLE> {
+impl<const SINGLE: bool, L: Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+    for JudgeReplay<SINGLE>
+{
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "validate.judge.plan"
     } else {
         "validate.judge"
     });
-    type Prepared = AdapterInput;
+    type Prepared = AdapterInput<L>;
     type Expected = RuleAnswers;
-    type Output<'a> = (Vec<Result<ValidateReport, ValidateError>>, &'a AdapterInput);
+    type Output<'a> = (
+        Vec<Result<ValidateReport, ValidateError>>,
+        &'a AdapterInput<L>,
+    );
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, lower): (RecordingKit, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let clock = if SINGLE {
             kit.at_point("validate.judge.plan")
         } else {
             kit.at_batch_point("validate.judge.plan")
         };
-        AdapterInput::prepare(capture, Self::OPERATION, SINGLE, Adapter::Judge, clock)
+        AdapterInput::prepare(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, L)>>::OPERATION,
+            SINGLE,
+            Adapter::Judge,
+            clock,
+            lower,
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.run()

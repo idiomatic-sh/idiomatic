@@ -83,7 +83,6 @@ struct CaptureEnv {
 impl LowerEnv for CaptureEnv {
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = <crate::fixtures::Environment<Off> as LowerEnv>::Typing;
     type Passes = CapturePasses;
     type Partition = CapturePartition;
     type Instruments = Off;
@@ -126,7 +125,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: CapturePasses {

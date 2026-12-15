@@ -117,12 +117,15 @@ fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<ValidationLanguagesReplay>(&dir)?;
-    suite.run_corpus_matrix::<SingleValidationReplay>(&dir)?;
-    suite.run_corpus_matrix::<ValidateReplay<ryo_replay::RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<CheckReplay>(&dir)?;
-    suite.run_corpus_matrix::<CheckReplay<true>>(&dir)?;
-    suite.run_corpus_matrix::<JudgeReplay>(&dir)?;
-    suite.run_corpus_matrix::<JudgeReplay<true>>(&dir)?;
+    suite
+        .run_corpus_matrix_with::<SingleValidationReplay, _>(&dir, |kit| (kit, lower_service()))?;
+    suite.run_corpus_matrix_with::<ValidateReplay<ryo_replay::RecordingKit>, _>(&dir, |kit| {
+        (kit, lower_service())
+    })?;
+    suite.run_corpus_matrix_with::<CheckReplay, _>(&dir, |kit| (kit, lower_service()))?;
+    suite.run_corpus_matrix_with::<CheckReplay<true>, _>(&dir, |kit| (kit, lower_service()))?;
+    suite.run_corpus_matrix_with::<JudgeReplay, _>(&dir, |kit| (kit, lower_service()))?;
+    suite.run_corpus_matrix_with::<JudgeReplay<true>, _>(&dir, |kit| (kit, lower_service()))?;
     suite.finish()
 }
 

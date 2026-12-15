@@ -1,7 +1,7 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
 
 use crate::lower::interface::CanonicalServicePort;
-use crate::lower::service::{LowerEnv, LowerParts, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, GivenBase, PackPrograms, PackRule, RuleContext, RuleId,
     RuleRole, WorkerRule, WrittenText,
@@ -69,12 +69,6 @@ where
 {
     type Expand = FixtureExpansion<I>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = crate::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        crate::factory::QuerySessions<I>,
-    >;
     type Passes = P;
     type Partition = R;
     type Instruments = I;
@@ -211,7 +205,7 @@ pub(crate) fn lower_with<I, N, P, R>(
     normalization: N,
     passes: P,
     partition: R,
-) -> LowerService<impl LowerEnv>
+) -> impl crate::lower::interface::Lower
 where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
@@ -237,7 +231,7 @@ where
             CatalogService,
             DescriptionService,
             TermsService,
-            crate::factory::QuerySessions(kit.clone()),
+            crate::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
         passes,
@@ -247,8 +241,8 @@ where
     .lower()
 }
 
-/// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
-pub(crate) fn lower_service() -> LowerService<impl LowerEnv> {
+/// Build a lowerer with real lower-layer services and `Off` instrumentation.
+pub(crate) fn lower_service() -> impl crate::lower::interface::Lower {
     lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
@@ -257,8 +251,8 @@ pub(crate) fn lower_service() -> LowerService<impl LowerEnv> {
     )
 }
 
-/// Build a [`LowerService`] recording all plan events into `log`.
-pub(crate) fn recording_lower_service(log: &TestEventLog) -> LowerService<impl LowerEnv + '_> {
+/// Build a lowerer recording all plan events into `log`.
+pub(crate) fn recording_lower_service(log: &TestEventLog) -> impl crate::lower::interface::Lower {
     lower_with(
         log.clone(),
         crate::factory::new(log).canonical(),

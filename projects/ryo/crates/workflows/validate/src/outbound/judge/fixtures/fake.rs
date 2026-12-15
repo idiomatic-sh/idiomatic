@@ -10,7 +10,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerParts,
     lower::errors::PlanError,
     lower::types::{JudgedQuery, PlanLoweringError, UnknownKind, WrittenText},
 };
@@ -65,12 +65,6 @@ impl LowerEnv for ContractLowerEnv {
         CompareService<NoopInstruments>,
         NoopInstruments,
     >;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<NoopInstruments>,
-    >;
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
     type Instruments = NoopInstruments;
@@ -90,7 +84,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ContractLowerEnv {
 }
 
 /// Builds a real plan lowering service for adapter contract proofs.
-pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
+pub(crate) fn real_lower_service() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: ContractLowerEnv {
             catalog: CatalogService,
@@ -122,7 +116,7 @@ pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(NoopInstruments),
+            ryo_plan::factory::new(NoopInstruments).sessions(),
         ))
         .typing(),
         passes: PassesService::new(NoopInstruments),

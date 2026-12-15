@@ -36,7 +36,7 @@ pub(crate) struct ScanHarnessSpec<'a> {
 }
 
 /// Shared scan service underlying the borrowed worker scratch.
-type SessionService<D, O, T, A> = ScanService<DemoScanEnv<PointLog, D, O, T, A>>;
+type SessionService<D, O, T, A, B> = ScanService<DemoScanEnv<PointLog, D, O, T, A, B>>;
 
 /// Active worker handle yielded by `with_scan_worker`.
 pub(crate) struct ScanSession<
@@ -46,9 +46,10 @@ pub(crate) struct ScanSession<
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    B: ryo_programs::Bind + 'static,
 > {
-    pub service: &'s SessionService<D, O, T, A>,
-    pub scratch: <SessionService<D, O, T, A> as ScanWorkers>::Scratch<'s>,
+    pub service: &'s SessionService<D, O, T, A, B>,
+    pub scratch: <SessionService<D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -61,7 +62,8 @@ impl<
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-> ScanSession<'_, '_, T, A, D, O>
+    B: ryo_programs::Bind + 'static,
+> ScanSession<'_, '_, T, A, D, O, B>
 {
     /// Scans an available claimed file and returns `(outcome, answers)`.
     pub(crate) fn scan_claimed(
@@ -141,17 +143,18 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F, D, O, T, A>(
-    service: &SessionService<D, O, T, A>,
+pub(crate) fn with_scan_worker<F, D, O, T, A, B>(
+    service: &SessionService<D, O, T, A, B>,
     log: &PointLog,
     spec: &ScanHarnessSpec<'_>,
     body: F,
 ) where
+    B: ryo_programs::Bind + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    F: FnOnce(&mut ScanSession<'_, '_, T, A, D, O>),
+    F: FnOnce(&mut ScanSession<'_, '_, T, A, D, O, B>),
 {
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
@@ -288,12 +291,13 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv<D, T, A>(std::marker::PhantomData<(D, T, A)>);
+pub(crate) struct HostScanEnv<D, T, A, B>(std::marker::PhantomData<(D, T, A, B)>);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-> crate::subject::ScanEnv for HostScanEnv<D, T, A>
+    B: ryo_programs::Bind,
+> crate::subject::ScanEnv for HostScanEnv<D, T, A, B>
 {
     type Host = LargeTextHost;
     type Project = DemoProjectTables;
@@ -312,8 +316,7 @@ impl<
         ryo_operators::StopsService<instrumentation::Off>,
         instrumentation::Off,
     >;
-    type Bind =
-        ryo_programs::BindService<crate::program_builder::BindFixture<instrumentation::Off, D, D>>;
+    type Bind = B;
     type PrepareScreens = crate::subject::ScreenService<
         crate::screen_fixture::RecordedScreenEnv<instrumentation::Off, D>,
     >;
@@ -353,6 +356,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
         impl TreesServicePort,
         impl TableServicePort,
+        impl ryo_programs::Bind,
     >,
 > {
     use crate::program_builder::bind_with;

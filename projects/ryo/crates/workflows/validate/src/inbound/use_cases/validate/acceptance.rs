@@ -24,12 +24,12 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerEnv;
+use ryo_plan::LowerParts;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -128,12 +128,6 @@ impl LowerEnv for BddLowerEnv {
     >;
     type KindCheck =
         ryo_plan::KindCheckService<CatalogService, CompareService<BddInstruments>, BddInstruments>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<BddInstruments>,
-    >;
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
     type Instruments = BddInstruments;
@@ -184,7 +178,7 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 }
 
 /// Builds a real `LowerService` for multi-fault acceptance scenarios.
-fn bdd_lower_service() -> LowerService<BddLowerEnv> {
+fn bdd_lower_service() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: BddLowerEnv {
             catalog: CatalogService,
@@ -216,7 +210,7 @@ fn bdd_lower_service() -> LowerService<BddLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(BddInstruments),
+            ryo_plan::factory::new(BddInstruments).sessions(),
         ))
         .typing(),
         passes: PassesService::new(BddInstruments),

@@ -11,11 +11,11 @@ use ryo_language::{
     TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::LowerParts;
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
@@ -126,12 +126,6 @@ impl LowerEnv for BenchLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -167,8 +161,8 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     )
 }
 
-/// Build an uninstrumented production [`LowerService`].
-pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
+/// Build an uninstrumented production lowerer.
+pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::Lower {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
@@ -192,7 +186,7 @@ pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),
@@ -610,11 +604,11 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
 pub(crate) struct ValidateReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`ValidateReplay`], keeping all collaborators concrete for static dispatch.
-pub(crate) struct ValidateInput<I: Instruments> {
+pub(crate) struct ValidateInput<I: Instruments, L> {
     /// Concrete front-check service handed to `factory::ryoql` without trait-object boxing.
     check: Option<CheckService<BenchCheckEnv>>,
     /// Concrete plan lowering service handed to `factory::plan` without trait-object boxing.
-    lower: Option<LowerService<BenchLowerEnv>>,
+    lower: Option<L>,
     /// Corpus language port supplying kinds and linked named declarations.
     language: Option<CorpusLanguage<I>>,
     /// Active measurement kit.
@@ -623,12 +617,17 @@ pub(crate) struct ValidateInput<I: Instruments> {
     requests: Vec<ValidateRequest>,
 }
 
-impl<I: Instruments> ValidateInput<I> {
+impl<I: Instruments, L> ValidateInput<I, L> {
     /// Bind corpus inputs and instruments before the replay starts.
-    pub(crate) fn new(language: CorpusLanguage<I>, kit: I, requests: Vec<ValidateRequest>) -> Self {
+    pub(crate) fn new(
+        language: CorpusLanguage<I>,
+        kit: I,
+        requests: Vec<ValidateRequest>,
+        lower: L,
+    ) -> Self {
         Self {
             check: Some(check_service()),
-            lower: Some(lower_service()),
+            lower: Some(lower),
             language: Some(language),
             kit,
             requests,
@@ -650,9 +649,11 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for RuleAnswers {
     }
 }
 
-impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
+impl<I: Instruments + 'static, L: ryo_plan::lower::interface::Lower + 'static> ReplayCase<I, (I, L)>
+    for ValidateReplay<I>
+{
     const OPERATION: OperationId = OperationId::new("validate.validate");
-    type Prepared = ValidateInput<I>;
+    type Prepared = ValidateInput<I, L>;
     type Expected = RuleAnswers;
     type Output<'a>
         = Vec<Result<ValidateReport, ValidateError>>
@@ -661,7 +662,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, lower): (I, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
         // Named declarations arrive through `CorpusLanguage::connections()` so replay covers the merge path.
@@ -675,7 +676,9 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
                 hosted: req.hosted,
             })
             .collect();
-        if u64::try_from(requests.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
+        if u64::try_from(requests.len()).ok()
+            != Some(capture.operation_count(<Self as ReplayCase<I, (I, L)>>::OPERATION)?)
+        {
             return Err(ReplayError::new(
                 "validate query count differs from capture",
             ));
@@ -683,7 +686,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         let rows = expected_lines(capture, "VALIDATE\t")?;
         let language = CorpusLanguage::new(inputs.kinds, &inputs.declared);
         Ok(Preparation {
-            prepared: ValidateInput::new(language, kit, requests),
+            prepared: ValidateInput::new(language, kit, requests, lower),
             expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
@@ -748,17 +751,20 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
 /// Isolate the first complete validation call, retaining the multi-query workflow separately.
 pub(crate) struct SingleValidationReplay;
 
-impl ReplayCase<RecordingKit> for SingleValidationReplay {
+impl<L: ryo_plan::lower::interface::Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+    for SingleValidationReplay
+{
     const OPERATION: OperationId = OperationId::new("validate.single");
-    type Prepared = ValidateInput<ComponentKit>;
+    type Prepared = ValidateInput<ComponentKit, L>;
     type Expected = RuleAnswers;
     type Output<'a> = Vec<Result<ValidateReport, ValidateError>>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, lower): (RecordingKit, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut case = ValidateReplay::prepare(capture, kit.at_point("validate.validate"))?;
+        let mut case =
+            ValidateReplay::prepare(capture, (kit.at_point("validate.validate"), lower))?;
         if case.prepared.requests.is_empty()
             || case.expected.rows.len() != case.prepared.requests.len()
             || case.expected.rule_ids.len() != case.prepared.requests.len()
@@ -781,6 +787,8 @@ impl ReplayCase<RecordingKit> for SingleValidationReplay {
     where
         Self::Prepared: 'a,
     {
-        ValidateReplay::<ComponentKit>::verify(expected, actual, checks);
+        <ValidateReplay<ComponentKit> as ReplayCase<ComponentKit, (ComponentKit, L)>>::verify(
+            expected, actual, checks,
+        );
     }
 }

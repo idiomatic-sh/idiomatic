@@ -79,12 +79,6 @@ impl LowerEnv for ReplayLoadLowerEnv {
         InnerOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<InnerOff>,
-    >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -155,7 +149,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
                 CatalogService,
                 DescriptionService,
                 TermsService,
-                ryo_plan::factory::QuerySessions(InnerOff),
+                ryo_plan::factory::new(InnerOff).sessions(),
             ))
             .typing(),
             passes: PassesService::new(InnerOff),

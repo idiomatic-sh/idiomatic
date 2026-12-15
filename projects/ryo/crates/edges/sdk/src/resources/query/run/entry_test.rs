@@ -941,7 +941,7 @@ fn check_headings_spec_parity() -> RunVerdict {
                 CatalogReader::new(CatalogService, kit),
                 DescriptionReader::new(DescriptionService, kit),
                 ryo_relations::terms::service::VocabularyReader::new(kit),
-                ryo_plan::factory::QuerySessions(kit),
+                ryo_plan::factory::new(kit).sessions(),
             ))
             .typing(),
             passes: PassesService::new(kit),

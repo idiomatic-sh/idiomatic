@@ -1,14 +1,13 @@
 //! Replay for pack expansion step and relation counts.
 
 use crate::builder::{matches_rows, relation_rows, verify_scan};
-use crate::fixtures::{Environment, service};
+use crate::fixtures::Environment;
 use crate::suites::kind_check::{CorpusInputs, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems};
 use ryo_plan::expansion::{service::calls, types::ExpandedPack};
 use ryo_plan::{
-    LowerService,
-    lower::interface::Lower as _,
+    lower::interface::Lower,
     lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit},
 };
 use ryo_relations::{CatalogService, catalog::types::Relation};
@@ -18,26 +17,23 @@ use ryo_replay::{
 };
 use std::marker::PhantomData;
 
-/// Replay case verifying expanded rule steps and relation declarations through [`LowerService`].
+/// Replay case verifying expanded rule steps and relation declarations through [`Lower`].
 pub(crate) struct ExpansionReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`ExpansionReplay`].
-pub(crate) struct ExpansionInput<I>
-where
-    I: Instruments,
-{
+pub(crate) struct ExpansionInput<L> {
     /// Lowering service bound to the active recording kit.
-    service: LowerService<Environment<I>>,
+    service: L,
     /// Restored corpus pack inputs.
     inputs: CorpusInputs,
 }
 
-impl<I> ReplayCase<I> for ExpansionReplay<I>
+impl<I, L: Lower + 'static> ReplayCase<I, L> for ExpansionReplay<I>
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("plan.expansion");
-    type Prepared = ExpansionInput<I>;
+    type Prepared = ExpansionInput<L>;
     type Expected = Vec<String>;
     type Output<'a>
         = Plan
@@ -46,16 +42,16 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
-        if capture.operation_count(Self::OPERATION)? != 1_u64 {
+        if capture.operation_count(<Self as ReplayCase<I, L>>::OPERATION)? != 1_u64 {
             return Err(ReplayError::new("expected one expansion load operation"));
         }
         let expected = expected_lines(capture, "EXPANSION\t")?;
         Ok(Preparation {
             prepared: ExpansionInput {
-                service: service(kit),
+                service: kit,
                 inputs,
             },
             expected,
@@ -206,7 +202,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
     }
 }
 
-/// Run the real expansion service with the instruments selected in preparation.
+/// Run the real expansion service with the instruments kit in preparation.
 fn expand_pack<I>(state: &PackInput<I>) -> ExpandedPack
 where
     I: Instruments,

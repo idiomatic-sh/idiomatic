@@ -11,7 +11,7 @@ pub mod interface;
 mod schema;
 #[cfg(test)]
 mod schema_test;
-/// Concrete [`crate::LowerService`] and `StepNodes` helpers.
+/// Lowering inputs and `StepNodes` helpers.
 pub mod service;
 #[cfg(test)]
 mod service_test;

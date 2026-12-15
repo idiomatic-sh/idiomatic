@@ -7,7 +7,7 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
         WorkerRule, WrittenText,
@@ -50,12 +50,6 @@ pub(crate) struct StandardMerge<M, N> {
 impl<S: MergeSessions> LowerEnv for PlanEnv<S> {
     type Expand = FixtureExpansion<EventLog>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<EventLog>,
-    >;
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
     type Instruments = EventLog;
@@ -127,8 +121,8 @@ where
     }
 }
 
-/// Construct a recording [`LowerService`] with the selected merge provider.
-pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> LowerService<PlanEnv<S>>
+/// Construct a recording lowerer with the selected merge provider.
+pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> impl ryo_plan::lower::interface::Lower
 where
     S: MergeSessions,
 {
@@ -148,7 +142,7 @@ where
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(log.clone()),
+            ryo_plan::factory::new(log.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(log.clone()),

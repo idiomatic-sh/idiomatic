@@ -25,7 +25,7 @@ use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerParts,
     lower::interface::Lower,
     lower::types::{LowerRequest, Plan, StepNodes, WorkerRule},
 };
@@ -167,12 +167,6 @@ impl LowerEnv for PointLowerEnv {
         InnerOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<InnerOff>,
-    >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -357,7 +351,7 @@ fn point_checker() -> CheckService<PointCheckEnv> {
 }
 
 /// Bind the real planner with its internal clocks disabled for point isolation.
-fn point_lower() -> LowerService<PointLowerEnv> {
+fn point_lower() -> impl Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: PointLowerEnv {
             catalog: CatalogService,
@@ -386,7 +380,7 @@ fn point_lower() -> LowerService<PointLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(InnerOff),
+            ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(InnerOff),

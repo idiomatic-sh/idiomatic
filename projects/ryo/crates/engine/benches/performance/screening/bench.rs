@@ -11,7 +11,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
 };
-use ryo_plan::LowerService;
+
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -50,12 +50,6 @@ impl LowerEnv for BenchLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -75,17 +69,19 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 }
 
 /// Keep planning outside the measurement while recording literal preparation on the selected worker.
-pub(crate) struct BenchBindEnv<O, D>(PhantomData<(O, D)>);
-impl<O: Words<Instruments = Off>, D: Words> BindEnv for BenchBindEnv<O, D> {
-    type Lower = LowerService<BenchLowerEnv>;
+pub(crate) struct BenchBindEnv<O, D, L>(PhantomData<(O, D, L)>);
+impl<L: ryo_plan::lower::interface::Lower, O: Words<Instruments = Off>, D: Words> BindEnv
+    for BenchBindEnv<O, D, L>
+{
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Dictionaries = O;
     type Instruments = Off;
 }
 
-/// Builds the production [`LowerService`].
-pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
+/// Builds the production lowerer.
+pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,
@@ -114,7 +110,7 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(Off),
+            ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
         passes: PassesService::new(Off),
@@ -125,7 +121,7 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
 }
 
 /// Bind without measuring the planner. Literal interning belongs to the caller’s dictionary worker.
-pub(crate) fn build_binder<O, D>(words: O, literals: D) -> BindService<BenchBindEnv<O, D>>
+pub(crate) fn build_binder<O, D>(words: O, literals: D) -> impl ryo_programs::Bind
 where
     O: Words<Instruments = Off>,
     D: Words,
@@ -140,7 +136,7 @@ where
         literals,
         Off,
     );
-    BindService::new(build_lower(), prepare, CatalogService, words, Off)
+    BindService::<BenchBindEnv<_, _, _>>::new(build_lower(), prepare, CatalogService, words, Off)
 }
 
 /// Builds the production [`RunService`].

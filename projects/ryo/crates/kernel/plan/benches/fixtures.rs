@@ -5,6 +5,7 @@ use ryo_operators::{
     OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::LowerParts;
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -14,7 +15,6 @@ use ryo_plan::{
     OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, ReadArguments as _,
     TextOpsService, lower::types::PlanLoweringError,
 };
-use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;
@@ -108,12 +108,6 @@ where
 {
     type Expand = FixtureExpansion<I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<I>,
-    >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -135,8 +129,8 @@ where
     }
 }
 
-/// Construct the production [`LowerService`] over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
+/// Construct the production lowerer over the supplied measuring kit.
+pub(crate) fn service<I>(kit: I) -> impl ryo_plan::lower::interface::Lower
 where
     I: Instruments,
 {
@@ -160,7 +154,7 @@ where
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(kit.clone()),
+            ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
         passes: PassesService::new(kit.clone()),

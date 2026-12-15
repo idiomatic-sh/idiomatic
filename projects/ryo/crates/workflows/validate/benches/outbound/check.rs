@@ -52,25 +52,37 @@ impl<L: Lower> Lower for LocateProbe<L> {
 
 /// Replay one real adapter call or the complete recorded batch.
 pub(crate) struct CheckReplay<const SINGLE: bool = false>;
-impl<const SINGLE: bool> ReplayCase<RecordingKit> for CheckReplay<SINGLE> {
+impl<const SINGLE: bool, L: Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+    for CheckReplay<SINGLE>
+{
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "validate.check.ryoql"
     } else {
         "validate.check"
     });
-    type Prepared = AdapterInput;
+    type Prepared = AdapterInput<L>;
     type Expected = RuleAnswers;
-    type Output<'a> = (Vec<Result<ValidateReport, ValidateError>>, &'a AdapterInput);
+    type Output<'a> = (
+        Vec<Result<ValidateReport, ValidateError>>,
+        &'a AdapterInput<L>,
+    );
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, lower): (RecordingKit, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let clock = if SINGLE {
             kit.at_point("validate.check.ryoql")
         } else {
             kit.at_batch_point("validate.check.ryoql")
         };
-        AdapterInput::prepare(capture, Self::OPERATION, SINGLE, Adapter::Check, clock)
+        AdapterInput::prepare(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, L)>>::OPERATION,
+            SINGLE,
+            Adapter::Check,
+            clock,
+            lower,
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.run()

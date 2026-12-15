@@ -8,7 +8,7 @@ use crate::corpus::{
 use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::{
-    BenchBindEnv, BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
+    BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
     build_exact_service, build_run_service, build_screen_service, screen_vocab,
 };
 use crate::walk::{CountingSink, EmptyHost, ScanWalk, mk_scan_file};
@@ -51,7 +51,7 @@ use std::sync::Arc;
 /// Worker store type used by scan benchmarks.
 type BenchStore = Store;
 /// Concrete scan service alias used by scan benchmarks.
-type ScanSvc<I, D, O, T, A> = ScanService<BenchScanEnv<I, D, O, T, A>>;
+type ScanSvc<I, D, O, T, A, B> = ScanService<BenchScanEnv<I, D, O, T, A, B>>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner<O> =
     RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
@@ -106,14 +106,15 @@ impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> WholeFileOp
 }
 
 /// Production [`ScreeningPassEnv`] and [`ScanEnv`] wired over measuring adapter `I`.
-struct BenchScanEnv<I, D, O, T, A>(PhantomData<(I, D, O, T, A)>);
+struct BenchScanEnv<I, D, O, T, A, B>(PhantomData<(I, D, O, T, A, B)>);
 impl<
     I,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
-> ScreeningPassEnv for BenchScanEnv<I, D, O, T, A>
+    B: ryo_programs::Bind + 'static,
+> ScreeningPassEnv for BenchScanEnv<I, D, O, T, A, B>
 where
     I: Instruments,
 {
@@ -130,7 +131,8 @@ impl<
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
-> ScanEnv for BenchScanEnv<I, D, O, T, A>
+    B: ryo_programs::Bind + 'static,
+> ScanEnv for BenchScanEnv<I, D, O, T, A, B>
 where
     I: Instruments,
 {
@@ -144,7 +146,7 @@ where
     type Table = A;
     type ScreeningPass = ScreeningPassService<Self>;
     type Run = BenchRunner<O>;
-    type Bind = ryo_programs::BindService<BenchBindEnv<O, D>>;
+    type Bind = B;
     type PrepareScreens = ryo_engine::ScreenService<BenchScreenEnv<Off, O>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
@@ -217,8 +219,9 @@ pub(crate) struct ScanPrepared<
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
 >(
-    ScanSvc<I, D, O, T, A>,
+    ScanSvc<I, D, O, T, A, B>,
     Programs,
     LanguageConnection,
     Vec<(String, Vec<u8>)>,
@@ -226,26 +229,43 @@ pub(crate) struct ScanPrepared<
 where
     I: Instruments;
 
+/// Bind the scan worker to a planner using the worker's own dictionary services.
+pub(crate) fn bind_scan<I, D, O, T, A>(
+    workers: Workers<I, D, O, T, A>,
+) -> (Workers<I, D, O, T, A>, impl ryo_programs::Bind + 'static)
+where
+    I: Instruments,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+{
+    let binder = build_binder(workers.unmeasured.clone(), workers.dictionaries.clone());
+    (workers, binder)
+}
+
 /// Builds a [`ScanPrepared`] harness from decoded corpus files and measuring kit `kit`.
-fn build_scan_state<I, D, O, T, A>(
+fn build_scan_state<I, D, O, T, A, B>(
     programs: Programs,
     raw: Vec<FixtureFile>,
-    kit: Workers<I, D, O, T, A>,
-) -> Result<ScanPrepared<I, D, O, T, A>, ReplayError>
+    kit: (Workers<I, D, O, T, A>, B),
+) -> Result<ScanPrepared<I, D, O, T, A, B>, ReplayError>
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
 {
-    let Workers {
-        kit,
-        dictionaries,
-        unmeasured,
-        trees,
-        table,
-    } = kit;
+    let (
+        Workers {
+            kit,
+            dictionaries,
+            unmeasured,
+            trees,
+            table,
+        },
+        binder,
+    ) = kit;
     let (mut map, mut files) = (
         HashMap::with_capacity(raw.len()),
         Vec::with_capacity(raw.len()),
@@ -290,7 +310,7 @@ where
         ),
         run: build_run_service(unmeasured.clone()),
         stores: Store::default(),
-        bind: build_binder(unmeasured.clone(), dictionaries.clone()),
+        bind: binder,
         prepare_screens: build_screen_service(unmeasured.clone(), Off, build_exact_service(Off)),
         locate: trees.locate(),
         catalog: CatalogService,
@@ -307,18 +327,19 @@ where
 }
 
 /// Opens a shared scan session and executes `body` with `(service, scratch)`.
-fn with_session<I, D, O, T, A, Out>(
-    state: &ScanPrepared<I, D, O, T, A>,
+fn with_session<I, D, O, T, A, B, Out>(
+    state: &ScanPrepared<I, D, O, T, A, B>,
     programs: &Programs,
     rule_ords: &[u32],
     body: impl for<'s> FnOnce(
-        &'s ScanSvc<I, D, O, T, A>,
-        &mut <ScanSvc<I, D, O, T, A> as ScanWorkers>::Scratch<'s>,
+        &'s ScanSvc<I, D, O, T, A, B>,
+        &mut <ScanSvc<I, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
     ) -> Out,
 ) -> Out
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -393,7 +414,7 @@ where
     O: Words<Instruments = Off>,
     I: Instruments,
 {
-    let state = build_scan_state(build_engine_programs(present), raw.to_vec(), kit)?;
+    let state = build_scan_state(build_engine_programs(present), raw.to_vec(), bind_scan(kit))?;
     let place = BindingPlace(Count::from(0));
     let enabled = [0_u32, 1].map(|req| EnabledRule {
         binding: place,
@@ -437,13 +458,14 @@ where
 }
 
 /// Runs one `share` + `open` + `scan` batch over all 3 rules, optionally inside `bencher`.
-fn run_scan_all<I, D, O, T, A, const N: usize>(
-    state: &ScanPrepared<I, D, O, T, A>,
+fn run_scan_all<I, D, O, T, A, B, const N: usize>(
+    state: &ScanPrepared<I, D, O, T, A, B>,
     bencher: Option<Bencher<'_, '_>>,
 ) -> ScanObserved
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -504,8 +526,9 @@ impl<
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     const N: usize,
-> ReplayCase<I, Workers<I, D, O, T, A>> for ScanReplay<N>
+> ReplayCase<I, (Workers<I, D, O, T, A>, B)> for ScanReplay<N>
 where
     I: Instruments,
 {
@@ -514,7 +537,7 @@ where
     } else {
         OperationId::new("engine.scan.visit_and_publish")
     };
-    type Prepared = ScanPrepared<I, D, O, T, A>;
+    type Prepared = ScanPrepared<I, D, O, T, A, B>;
     type Expected = ScanExpected;
     type Output<'a>
         = ScanObserved
@@ -522,7 +545,7 @@ where
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: Workers<I, D, O, T, A>,
+        kit: (Workers<I, D, O, T, A>, B),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         if N == 1 {
             let (word, file) = crate::corpus::select_file(capture, Branch::Match)?;
@@ -540,7 +563,7 @@ where
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
-            <Self as ReplayCase<I, Workers<I, D, O, T, A>>>::OPERATION,
+            <Self as ReplayCase<I, (Workers<I, D, O, T, A>, B)>>::OPERATION,
             fixture.files.len(),
         )?;
         let exp = fixture.expected;
@@ -566,7 +589,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        run_scan_all::<_, _, _, _, _, N>(state, None)
+        run_scan_all::<_, _, _, _, _, _, N>(state, None)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -594,8 +617,12 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
-    if let Ok(state) = build_scan_state(build_engine_programs("target"), raw, crate::workers(Off)) {
-        let _ignored = run_scan_all::<_, _, _, _, _, 3>(&state, Some(bencher));
+    if let Ok(state) = build_scan_state(
+        build_engine_programs("target"),
+        raw,
+        bind_scan(crate::workers(Off)),
+    ) {
+        let _ignored = run_scan_all::<_, _, _, _, _, _, 3>(&state, Some(bencher));
     }
 }
 
@@ -603,20 +630,21 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
 type ScanExpected = ProjectionAnswers<PublishedRows, 7>;
 
 /// Prepared component replay for a single selected scan branch.
-type BranchPreparation<D, O, T, A> = Result<
-    Preparation<ScanPrepared<ryo_replay::ComponentKit, D, O, T, A>, ScanExpected>,
+type BranchPreparation<D, O, T, A, B> = Result<
+    Preparation<ScanPrepared<ryo_replay::ComponentKit, D, O, T, A, B>, ScanExpected>,
     ReplayError,
 >;
 
 /// One file with both local projections certified or the filtered projection skipped.
-pub(crate) fn branch_case<D, O, T, A>(
+pub(crate) fn branch_case<D, O, T, A, B>(
     capture: &Capture,
-    kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
+    kit: (Workers<ryo_replay::ComponentKit, D, O, T, A>, B),
     branch: Branch,
-) -> BranchPreparation<D, O, T, A>
+) -> BranchPreparation<D, O, T, A, B>
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {
@@ -642,13 +670,14 @@ where
 }
 
 /// Replay the non-certifiable lower(name) expression, including real row location.
-pub(crate) fn folded_case<D, O, T, A>(
+pub(crate) fn folded_case<D, O, T, A, B>(
     capture: &Capture,
-    kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
-) -> BranchPreparation<D, O, T, A>
+    kit: (Workers<ryo_replay::ComponentKit, D, O, T, A>, B),
+) -> BranchPreparation<D, O, T, A, B>
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    B: ryo_programs::Bind + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {

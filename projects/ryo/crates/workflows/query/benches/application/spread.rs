@@ -19,7 +19,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -80,12 +80,6 @@ impl LowerEnv for SpreadLowerEnv {
         InnerOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<InnerOff>,
-    >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -119,8 +113,8 @@ where
     )
 }
 
-/// Builds the concrete [`LowerService`] used to construct the spread replay fixtures.
-fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
+/// Builds the concrete lowerer used to construct the spread replay fixtures.
+fn build_spread_lower() -> impl ryo_plan::lower::interface::Lower {
     ryo_plan::factory::new(LowerParts {
         sessions: SpreadLowerEnv {
             catalog: CatalogService,
@@ -149,7 +143,7 @@ fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(InnerOff),
+            ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
         passes: PassesService::new(InnerOff),

@@ -26,43 +26,46 @@ macro_rules! single_dispatch {
         );
     };
     ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
+        single_dispatch!(@impl $case, $batch, $op, $point, $prepare, Workers<ComponentKit,D,O,T,A>, Workers<
+                ComponentKit,
+                impl Words<Instruments = ComponentKit>,
+                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
+            >, crate::workers);
+    };
+    (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident)?) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
         pub(crate) struct $case;
         impl $case {
             pub(crate) fn bind(
                 kit: RecordingKit,
-            ) -> Workers<
-                ComponentKit,
-                impl Words<Instruments = ComponentKit>,
-                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
-            > {
-                crate::workers(kit.at_point($point))
+            ) -> $return {
+                ($bind)(kit.at_point($point))
             }
         }
-        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static>
-            ReplayCase<RecordingKit, Workers<ComponentKit,D,O,T,A>> for $case
+        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static $(,$binder:ryo_programs::Bind+'static)?>
+            ReplayCase<RecordingKit, $input> for $case
         {
             const OPERATION: OperationId = OperationId::new($op);
             type Prepared =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Prepared;
+                <$batch as ReplayCase<ComponentKit, $input>>::Prepared;
             type Expected =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Expected;
+                <$batch as ReplayCase<ComponentKit, $input>>::Expected;
             type Output<'a> =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Output<'a>;
+                <$batch as ReplayCase<ComponentKit, $input>>::Output<'a>;
 
             fn prepare(
                 capture: &Capture,
-                kit: Workers<ComponentKit,D,O,T,A>,
+                kit: $input,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
                 check_ops(
                     capture,
-                    <Self as ReplayCase<RecordingKit, Workers<ComponentKit,D,O,T,A>>>::OPERATION,
+                    <Self as ReplayCase<RecordingKit, $input>>::OPERATION,
                     1,
                 )?;
                 ($prepare)(capture, kit)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::run(state)
+                <$batch as ReplayCase<ComponentKit, $input>>::run(state)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -71,16 +74,32 @@ macro_rules! single_dispatch {
             ) where
                 Self::Prepared: 'a,
             {
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::verify(
+                <$batch as ReplayCase<ComponentKit, $input>>::verify(
                     expected, actual, checks,
                 );
             }
         }
     };
 }
+/// Scan dispatches additionally retain the planner selected at worker construction.
+macro_rules! scan_dispatch {
+    ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
+        single_dispatch!(@impl $case, $batch, $op, $point, $prepare, (Workers<ComponentKit,D,O,T,A>, B), (Workers<
+                ComponentKit,
+                impl Words<Instruments = ComponentKit>,
+                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
+            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers(kit)), B);
+    };
+}
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");
 single_dispatch!(ScreenOrder, screen::ScreenReplay, "screen.prepare.arrange");
-single_dispatch!(OpenWorker, scan::ScanReplay, "execute.open");
+scan_dispatch!(
+    OpenWorker,
+    scan::ScanReplay,
+    "engine.execute.open",
+    "execute.open",
+    <scan::ScanReplay as ReplayCase<ComponentKit, (Workers<ComponentKit, D, O, T, A>, B)>>::prepare
+);
 single_dispatch!(
     JoinRequests,
     cross_file::CrossFileReplay,
@@ -136,42 +155,42 @@ single_dispatch!(
     "screen.screen.checks",
     |capture, kit| screen::branch_case(capture, kit, Branch::Recovered)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanMatch,
     scan::ScanReplay,
     "engine.scan.match",
     "execute.scan",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanMiss,
     scan::ScanReplay,
     "engine.scan.miss",
     "execute.scan",
     |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanRead,
     scan::ScanReplay,
     "engine.scan.read",
     "execute.scan.read_parse",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanCheck,
     scan::ScanReplay,
     "engine.scan.checks",
     "execute.scan.checks",
     |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanEvaluation,
     scan::ScanReplay,
     "engine.scan.evaluation",
     "execute.scan.evaluation",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     ScanPublish,
     scan::ScanReplay,
     "engine.scan.publish",
@@ -180,14 +199,14 @@ single_dispatch!(
 );
 single_dispatch!(CompileRoots, screen::ScreenReplay, "screen.prepare.roots");
 single_dispatch!(FinalizeProofs, screen::ScreenReplay, "screen.prepare.proof");
-single_dispatch!(
+scan_dispatch!(
     EvaluateFold,
     scan::ScanReplay,
     "engine.scan.evaluate-fold",
     "execute.rule.evaluate",
     scan::folded_case
 );
-single_dispatch!(
+scan_dispatch!(
     LocateFold,
     scan::ScanReplay,
     "engine.scan.locate-fold",
@@ -244,42 +263,42 @@ single_dispatch!(
     screen::ScreenReplay,
     "screen.prepare.pattern"
 );
-single_dispatch!(
+scan_dispatch!(
     CaptureCatalog,
     scan::ScanReplay,
     "engine.scan.share.catalog",
     "execute.share.catalog",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, (Workers<ComponentKit, D, O, T, A>, B)>>::prepare
 );
-single_dispatch!(
+scan_dispatch!(
     UpfrontIndex,
     scan::ScanReplay,
     "engine.scan.share.upfront",
     "execute.share.upfront",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, (Workers<ComponentKit, D, O, T, A>, B)>>::prepare
 );
-single_dispatch!(
+scan_dispatch!(
     RegisterCrossings,
     scan::ScanReplay,
     "engine.scan.share.crossings",
     "execute.share.crossings",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, (Workers<ComponentKit, D, O, T, A>, B)>>::prepare
 );
-single_dispatch!(
+scan_dispatch!(
     GroupEntries,
     scan::ScanReplay,
     "engine.scan.scan.group_entries",
     "execute.scan.group_entries",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     ResetFacts,
     scan::ScanReplay,
     "engine.scan.scan.reset_facts",
     "execute.scan.reset_facts",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     ResolveDemand,
     scan::ScanReplay,
     "engine.scan.demand",
@@ -293,26 +312,26 @@ single_dispatch!(
     "screen.checks.row_guards",
     |capture, kit| screen::branch_case(capture, kit, Branch::Recovered)
 );
-single_dispatch!(
+scan_dispatch!(
     PublishFrontier,
     scan::ScanReplay,
     "engine.scan.rule.frontier",
     "execute.rule.frontier",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-single_dispatch!(
+scan_dispatch!(
     RuleCoverage,
     scan::ScanReplay<1>,
     "engine.scan.rule.coverage",
     "execute.rule.coverage",
-    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit, (Workers<ComponentKit,D,O,T,A>, B)>>::prepare
 );
-single_dispatch!(
+scan_dispatch!(
     FillCatalog,
     scan::ScanReplay<1>,
     "engine.scan.facts.fill",
     "execute.facts.fill",
-    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit, (Workers<ComponentKit,D,O,T,A>, B)>>::prepare
 );
 single_dispatch!(
     FactWords,

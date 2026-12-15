@@ -1,7 +1,7 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
-use crate::program_builder::{BindFixture, bind_with};
+use crate::program_builder::bind_with;
 use crate::screen_fixture::{RecordedScreenEnv, screen_with};
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
@@ -20,7 +20,6 @@ use ryo_operators::{
     RunService, StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
-use ryo_programs::BindService;
 use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::{
@@ -164,8 +163,8 @@ where
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<I, D, O, T, A, C = NoCount>(
-    std::marker::PhantomData<(I, D, O, T, A, C)>,
+pub(crate) struct DemoScanEnv<I, D, O, T, A, B, C = NoCount>(
+    std::marker::PhantomData<(I, D, O, T, A, B, C)>,
 );
 
 impl<
@@ -175,7 +174,8 @@ impl<
     C,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> ScanEnv for DemoScanEnv<I, D, O, T, A, C>
+    B: ryo_programs::Bind,
+> ScanEnv for DemoScanEnv<I, D, O, T, A, B, C>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
@@ -189,7 +189,7 @@ where
     type Openers = DemoOpeners<T, I, D>;
     type ScreeningPass = ScreeningPassService<DemoPassEnv<I, D, T, A>>;
     type Run = EngineRun<O>;
-    type Bind = BindService<BindFixture<I, D, O>>;
+    type Bind = B;
     type PrepareScreens = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
@@ -210,6 +210,7 @@ pub(crate) fn scan_service_with<I, C>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         impl TreesServicePort,
         impl TableServicePort,
+        impl ryo_programs::Bind,
         C,
     >,
 >
@@ -280,6 +281,7 @@ pub(crate) fn scan_service<I>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         impl TreesServicePort,
         impl TableServicePort,
+        impl ryo_programs::Bind,
         NoCount,
     >,
 >
