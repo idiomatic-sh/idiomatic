@@ -163,6 +163,7 @@ pub trait RowsEnv: Send + Sync {
                 <Self::CrossFile as CrossFile>::Instruments,
                 <Self::CrossFile as CrossFile>::Symbols,
                 <Self::CrossFile as CrossFile>::Projector,
+                <Self::CrossFile as CrossFile>::Dictionaries,
             >,
         >;
     /// Linked languages port.
