@@ -18,19 +18,6 @@ pub(super) struct ExpressionShapeItem<I, W, Voc> {
     writer: W,
 }
 
-impl<Voc: crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static, I, W>
-    ExpressionShapeItem<I, W, Voc>
-{
-    /// Bind the reader at worker construction.
-    pub(super) const fn new(facts: Voc, instruments: I, writer: W) -> Self {
-        Self {
-            facts,
-            instruments,
-            writer,
-        }
-    }
-}
-
 /// Whether the parser read the whole file, so that its shapes can be told; when it did not, the relation is said read only in
 /// part.
 fn told_whole(
@@ -55,6 +42,14 @@ fn told_whole(
 impl<Voc: crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static, I, W>
     ExpressionShapeItem<I, W, Voc>
 {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(facts: Voc, instruments: I, writer: W) -> Self {
+        Self {
+            facts,
+            instruments,
+            writer,
+        }
+    }
     /// Finds the shapes of the file's nodes, when no fill of the file has yet: a shape's class is named by a member of it, so the
     /// shapes are found whole, once, by the first fill that asks, whole or by key.
     fn shaped(

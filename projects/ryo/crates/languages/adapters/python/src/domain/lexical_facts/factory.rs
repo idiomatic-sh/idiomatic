@@ -17,7 +17,7 @@ pub(crate) fn new(
     cells: impl ryo_language::Cells + Send + Sync + 'static,
     resolution: impl ModelResolutionServicePort + Send + Sync + 'static,
     vocabulary: LexicalVocabulary<
-        impl NameBatchServicePort + Send + Sync + 'static,
+        impl NameBatchServicePort + 'static,
         impl OriginSymbolsServicePort + Send + Sync + 'static,
         impl BuiltinWriterServicePort + Send + Sync + 'static,
     >,
