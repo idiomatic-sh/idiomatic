@@ -63,7 +63,7 @@ struct EmptyLanguage;
 
 impl LanguagePort for EmptyLanguage {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {

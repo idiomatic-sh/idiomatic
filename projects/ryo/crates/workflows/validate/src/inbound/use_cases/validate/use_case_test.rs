@@ -58,14 +58,14 @@ fn located_origin(source: &str, start: usize, end: usize) -> QueryOrigin {
 
 struct ScriptedLanguage {
     kinds: KindVocabularies,
-    connections: Vec<LanguageConnection<NoopInstruments>>,
+    connections: Vec<LanguageConnection>,
     log: Option<CallLog>,
 }
 
 impl ScriptedLanguage {
     const fn new(
         kinds: KindVocabularies,
-        connections: Vec<LanguageConnection<NoopInstruments>>,
+        connections: Vec<LanguageConnection>,
         log: Option<CallLog>,
     ) -> Self {
         Self {
@@ -84,7 +84,7 @@ impl LanguagePort for ScriptedLanguage {
         }
         self.kinds.clone()
     }
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         if let Some(entries) = &self.log {
             entries.push(CallStep::Connections);
         }

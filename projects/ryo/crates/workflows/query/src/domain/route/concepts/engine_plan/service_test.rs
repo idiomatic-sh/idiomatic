@@ -567,7 +567,7 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 pub(crate) struct ExtLanguagePort {
-    connections: Vec<LanguageConnection<Off>>,
+    connections: Vec<LanguageConnection>,
 }
 
 impl ExtLanguagePort {
@@ -594,7 +594,7 @@ impl ExtLanguagePort {
 
 impl LanguagePort for ExtLanguagePort {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &self.connections
     }
 

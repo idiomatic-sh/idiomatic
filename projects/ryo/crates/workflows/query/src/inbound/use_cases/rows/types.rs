@@ -22,7 +22,6 @@ use ryo_engine::{CrossFile, ProjectPopulation, Scan};
 use ryo_language::LanguagePort;
 use ryo_plan::lower::types::RuleId;
 use ryo_ryoql::RyoQlQuery;
-use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::table::types::{ColumnName, RowCount};
 use std::path::PathBuf;
 
@@ -159,7 +158,7 @@ pub trait RowsEnv: Send + Sync {
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,
             Project = ProjectPopulation<
-                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
+                <Self::CrossFile as CrossFile>::Stores,
                 <Self::CrossFile as CrossFile>::Instruments,
                 <Self::CrossFile as CrossFile>::Symbols,
                 <Self::CrossFile as CrossFile>::Projector,

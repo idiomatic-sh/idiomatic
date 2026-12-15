@@ -402,7 +402,7 @@ pub(crate) struct CorpusLanguage<I> {
     /// Linked syntax kind vocabulary for the corpus.
     kinds: KindVocabularies,
     /// Linked language connections exposing corpus-declared named relations.
-    connections: Vec<LanguageConnection<I>>,
+    connections: Vec<LanguageConnection>,
 }
 
 impl<I: Instruments> CorpusLanguage<I> {
@@ -431,7 +431,7 @@ impl<I: Instruments> LanguagePort for CorpusLanguage<I> {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &self.connections
     }
 
