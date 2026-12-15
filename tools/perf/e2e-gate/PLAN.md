@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · dependency selection and replay** · 2026-12-15
+
+- The workspace scan at [Relations 2ee7a3813](https://github.com/idiomatic-sh/idiomatic/commit/2ee7a38135e307e8813fd1ae598acf99632a0486) found 7,099 findings and 28 suppressions with the stricter assets. Of these, 1,679 are in Operators. The single Relations diagnostic reports a duplicate WordBlock in Operators. The duplicate is renamed on this branch. Confirm in the next workspace run.
+- The rebase retains all downstream work already present on #1121. This PR changes only Operators and this tracker. Test and benchmark roots choose the relation graph. The caller supplies the worker's driver, store and recorder, and chooses the driver's kernel, stop and installation policies. Opus identified an exposed ownership decision. An opaque publication now prevents callers from forging ownership.
+- At 018f4f263 strict Clippy, formatting, 732 unit, 12 allocation, 21 contract, 3 fit and 29 documentation checks passed locally. A concurrent test run tripped the planning growth check at 10.1×. Both a serial and a normal rerun measured about 4× with the original 8× limit. Watch CI. At bcc7ed417 rustdoc passed again and all 14 targeted negative probes produced their intended diagnostics.
+- The audit passed 2,353 checks. Project and run.driver verify their own production entry and the captured rows across four corpora. A join request exercises one worker call and two node demands. These are inclusive measurements and must not be summed. Historical 413-rule inputs remain separate from full parity evidence.
+- With new assets the isolated Operators scan moved from 2,156 to 2,136 during this batch, including 367 fixture-name findings in isolation. Four suppressions remain. This is separate from the workspace count. Next cover active kernel entry, move the remaining root choices out to callers, and close contract and wiring findings. Remote checks are pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122)** · 2026-12-15
 
 - The comparable isolated operator scan went from 1,908 to 1,842 to 1,808 at a762db128. Four suppressions remain. Isolation changes name resolution and fixture findings. Keep the full workspace count separate.
