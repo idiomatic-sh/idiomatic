@@ -541,6 +541,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         .first()
         .ok_or_else(|| ReplayError::new("missing three-token file"))?;
     let view = CorpusScreenFile(file, &state.3, &state.4, &state.5, &state.7);
+    crate::screening::verify_corpus_file(&view)?;
     // A known skip is final. An unknown binding survives without witness work.
     let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
     let unknown = BindingNumber(Count::from(2_usize));

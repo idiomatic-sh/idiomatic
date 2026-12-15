@@ -7,13 +7,26 @@ use ryo_engine::{
     Availability, ExactServicePort, Numbering, Offered, RelationOffer, ScreenLanguage, ScreenParts,
     ScreenServicePort,
 };
+use ryo_engine::{
+    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
+    ScreenFile, ScreenWord, WordMatch, WordScan,
+};
+use ryo_language::{ByteSlice, SourcePath};
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
 };
+use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_replay::ReplayError;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{schema::ColumnNumber, types::Count},
+};
 
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -220,7 +233,7 @@ where
     let (price, clauses, witness) = (
         ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
             compactor: ryo_engine::factory::new(kit.clone()).compact(),
-            price: ryo_table::table::types::Count::from,
+            price: Count::from,
             instruments: kit.clone(),
         })
         .cost(),
@@ -286,4 +299,90 @@ where
     let exact = build_exact_service(workers.kit.clone());
     let screen = build_screen_service(workers.dictionaries, workers.kit, exact);
     (screen, workers.unmeasured, workers.trees)
+}
+
+/// Compare the borrowed worker view to the known five positions and two links of the fixture.
+pub(crate) fn verify_corpus_file(file: &impl ScreenFile) -> Result<(), ReplayError> {
+    let summary = ryo_tree::tree_read::types::FileSummary::from(file.tree());
+    let complete = ProjectionCoverage::Complete;
+    if summary.elements != Count::from(5_usize)
+        || summary.nodes != Count::from(2_usize)
+        || file.source() != ByteSlice::from(b"target alpha beta gamma".as_slice())
+        || file.path() != SourcePath::from("src/mod_0000.src")
+        || file.parse() != ParseRecovery::Whole
+        || file.complete()
+            != (Completeness {
+                kinds: complete,
+                fields: complete,
+                words: complete,
+            })
+        || !file.field_words().is_empty()
+        || !file.read_in_part().is_empty()
+        || file.projection_domain(
+            BindingNumber(Count::from(0_usize)),
+            FrontierPlace {
+                rule: RuleOrdinal::from(0_u32),
+                input: InputNumber::from(0_usize),
+            },
+        ) != DomainDemand::Unneeded
+    {
+        return Err(ReplayError::new(
+            "three-token worker view does not match its source",
+        ));
+    }
+    let PositionWords::Projected([_, _, target, alpha, beta]) = file.words() else {
+        return Err(ReplayError::new(
+            "missing words for two nodes and three tokens",
+        ));
+    };
+    for (word, bytes) in [
+        (*target, b"target".as_slice()),
+        (*alpha, b"alpha".as_slice()),
+        (*beta, b"beta".as_slice()),
+    ] {
+        if file.test_text(word, |value| {
+            if value == TextBytes::from(bytes) {
+                WordMatch::Matches
+            } else {
+                WordMatch::Misses
+            }
+        }) != WordMatch::Matches
+        {
+            return Err(ReplayError::new(
+                "projected word differs from the token spelling",
+            ));
+        }
+    }
+    for (relation, expected) in [
+        (Relation::Function, 3_usize),
+        (Relation::TokenLink, 2),
+        (Relation::Comment, 0),
+    ] {
+        let Facts::Rows(reader) = file.facts(relation) else {
+            return Err(ReplayError::new("missing fixture relation"));
+        };
+        let known = if expected == 0 {
+            RowsKnown::NoRows
+        } else {
+            RowsKnown::Rows
+        };
+        if usize::from(reader.rows()) != expected || file.rows_known(relation) != known {
+            return Err(ReplayError::new("fixture relation cardinality mismatch"));
+        }
+    }
+    let mut visits = 0_usize;
+    let scan = file.any_word(Relation::Function, ColumnNumber::from(1_u32), |word| {
+        visits += 1;
+        if word == ScreenWord::Known(*alpha) {
+            WordMatch::Matches
+        } else {
+            WordMatch::Misses
+        }
+    });
+    if scan != WordScan::Matched || visits != 2 {
+        return Err(ReplayError::new(
+            "name scan must stop at alpha, the second function",
+        ));
+    }
+    Ok(())
 }
