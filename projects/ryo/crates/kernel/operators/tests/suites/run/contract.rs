@@ -2,14 +2,15 @@
 use crate::builder;
 use crate::builder::Work;
 use crate::projection::{ProjectionKit, SELECT};
-use crate::tables::TestTable;
+use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ops::{CompareServicePort as _, Function, OperatorCatalog as _, Prepare as _, Stops as _};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
     ExpressionColumn, FunctionCall, FunctionItems, KernelsService, LogicalNode, NodeTable,
@@ -445,8 +446,12 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let functions = FunctionItems::all();
     let compare = CompareService::new(functions.clone(), Off);
     let kernels = KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
-    let swapped = builder::kernels(ryo_symbols::factory::new(Off), Off)
-        .with(OperatorName::Rows, kernels.clone());
+    let lookup = builder::empty_tree();
+    let swapped = ops::factory::new(Off, lookup.lookup().clone()).replace::<Store, _, _>(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        OperatorName::Rows,
+        kernels.clone(),
+    );
     let prepare = PrepareService::new(
         swapped,
         ryo_symbols::factory::new(Off),
@@ -574,7 +579,11 @@ fn scalar_work<Fns>(
     subject: PlanExpression,
     right: PlanExpression,
     items: Fns,
-) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort, Fns>
+) -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+>
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -586,7 +595,11 @@ fn predicate_work<Fns>(
     subject: PlanExpression,
     right: PlanExpression,
     items: Fns,
-) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort, Fns>
+) -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+>
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {

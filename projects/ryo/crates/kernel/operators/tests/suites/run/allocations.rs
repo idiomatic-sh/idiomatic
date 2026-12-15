@@ -7,9 +7,8 @@ use instrumentation::Off;
 use ops::Prepare as _;
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
-use ops::run::service::RunService;
 use ryo_operators as ops;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     AntijoinArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark, CountedRows,
     ExpressionColumn, FileBuffers, FunctionItems, GroupCountArguments, GroupOrderArguments,
@@ -287,10 +286,9 @@ fn build_declared_work<'plan>(
     tables: Vec<TestTable>,
     dictionary: Dictionary,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let mut logical = preparing::logical_program();
     for (index, table_shape) in shapes.iter().enumerate() {
@@ -337,7 +335,7 @@ fn build_declared_work<'plan>(
     .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
     Work {
-        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
+        driver: ryo_operators::run::factory::new::<Store, Store<true>, _, _, _>(
             kernels,
             StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
             Off,
@@ -364,7 +362,11 @@ fn build_declared_work<'plan>(
 /// Measure one cold execution window (peak bytes, total bytes, total blocks) and verify warm zero-leak
 /// inside the same `dhat::Profiler` session so pooled buffer replacements track frees accurately.
 fn measure_declared_run(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     expected_rows: usize,
 ) -> ScaleMetrics {
     let _profiler = Profiler::builder().testing().build();

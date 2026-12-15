@@ -1,7 +1,9 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
-use crate::run::interface::RunServicePort as _;
+
+use crate::run::interface::RunServicePort;
 use crate::test_observed::{Observed, Supply};
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -10,7 +12,6 @@ use crate::{
     test_probes, test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
@@ -47,7 +48,11 @@ fn elements() -> PlanInput<'static> {
     })
 }
 fn open(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> [u32; 4] {
     let ids = test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;

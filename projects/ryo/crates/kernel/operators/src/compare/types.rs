@@ -352,7 +352,7 @@ pub(crate) struct BitMask(pub u64);
 
 /// One populated 64-word block inside a sparse [`SymbolSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WordBlock {
+pub(crate) struct SymbolSetBlock {
     /// Block index (`word / 64`).
     pub block: BlockIndex,
     /// Bit `word % 64` is set for each member word in this block.
@@ -363,7 +363,7 @@ pub(crate) struct WordBlock {
 #[derive(Clone, Debug)]
 pub(crate) struct SymbolSet {
     /// Sorted blocks covering all distinct valid member words.
-    pub blocks: Arc<[WordBlock]>,
+    pub blocks: Arc<[SymbolSetBlock]>,
     /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
     pub words: Arc<[LiteralWord]>,
 }

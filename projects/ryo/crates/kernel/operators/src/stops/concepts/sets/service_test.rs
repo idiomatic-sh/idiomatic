@@ -1,7 +1,7 @@
 //! Unit tests for `SymbolSet` bitmask lookup and physical column projection mapping.
 use super::interface::SetsServicePort as _;
 use super::service::{physical_column, symbol_set_contains};
-use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, WordBlock};
+use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, SymbolSetBlock};
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{
@@ -23,9 +23,9 @@ fn symbol_set_contains_handles_linear_and_binary_search_paths() {
         .into_iter()
         .map(LiteralWord)
         .collect();
-    let blocks: Vec<WordBlock> = words
+    let blocks: Vec<SymbolSetBlock> = words
         .iter()
-        .map(|word| WordBlock {
+        .map(|word| SymbolSetBlock {
             block: BlockIndex(word.0 / 64_u64),
             bits: BitMask(1_u64 << (word.0 % 64_u64)),
         })

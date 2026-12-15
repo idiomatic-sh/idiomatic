@@ -80,7 +80,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         ..Default::default()
     });
     let owner = crate::builder::prefix(kit.clone(), &work.input.tree);
-    let attempt = |state: &mut Work<Off, _, _, _>| {
+    let attempt = |state: &mut Work<_, _, _>| {
         owner.try_materialize(
             &state.plan,
             state.node,

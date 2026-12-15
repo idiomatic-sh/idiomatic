@@ -102,6 +102,7 @@ pub mod completeness;
 pub mod factory;
 /// Bind and execute operator kernels.
 pub mod kernel_prepare;
+/// Execute prepared steps against the worker store.
 pub mod kernels;
 /// Bind scalar cell matching to one worker file.
 pub mod match_binding;

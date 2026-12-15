@@ -3,8 +3,9 @@ use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::TableHandle;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -14,7 +15,6 @@ use crate::{
     SourceAlias, StepScope, StopAnswer, Stops as _, StopsService, TreeInput, test_worker as worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
@@ -63,7 +63,11 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
 }
 
 fn stop(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> StopAnswer {
     StopsService::new(
         FunctionItems::all(),

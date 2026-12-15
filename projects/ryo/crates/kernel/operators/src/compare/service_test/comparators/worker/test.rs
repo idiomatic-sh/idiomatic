@@ -3,6 +3,8 @@
 use crate::compare::types::{AnswerScope, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -11,7 +13,6 @@ use crate::{
     SelectSource, SelectedColumns, SourceAlias, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -42,10 +43,9 @@ pub(in super::super) fn worker(
     names: &[&str],
     pattern: &str,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     prepared_select(names, pattern, Function::GlobAny, false)
 }
@@ -57,10 +57,9 @@ pub(in super::super) fn prepared_select(
     function: Function,
     join: bool,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     select_with(names, pattern, function, join, std::convert::identity)
 }
@@ -72,10 +71,9 @@ fn select_with<F>(
     join: bool,
     condition: F,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<F>,
     impl InternServicePort + use<F>,
-    impl PrefixServicePort + use<F>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<F>,
 >
 where
     F: FnOnce(PlanExpression) -> PlanExpression,
@@ -143,7 +141,11 @@ where
 
 /// Count actual predicate computations inside this worker's bound literal.
 pub(in super::super) fn measured(
-    worker: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    worker: &Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> usize {
     let bound = worker.worker.scratch.steps[0]
         .as_ref()
@@ -164,10 +166,9 @@ pub(in super::super) fn measured(
 /// Return only the retained text IDs, in original row order.
 pub(in super::super) fn kept(
     worker: &mut Work<
-        Off,
         impl TreeReadServicePort,
         impl InternServicePort,
-        impl PrefixServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
     >,
 ) -> Vec<Vec<u64>> {
     let NodeTable::Materialized(result) = test_worker::execute(worker).expect("valid select")

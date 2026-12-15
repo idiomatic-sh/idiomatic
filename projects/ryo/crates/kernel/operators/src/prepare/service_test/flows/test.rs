@@ -1,8 +1,10 @@
 //! Exercise the historical dependency topologies with the whole-node planner and worker.
 #![cfg(test)]
 use crate::prepare::service as preparing;
+use crate::run::interface::RunServicePort;
 use crate::run::service as running;
 use crate::test_streams::node;
+use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{
     CaptureArguments, CaptureSeparator, CountedRows, GroupCountArguments, LogicalNode, NodeTable,
@@ -10,7 +12,6 @@ use crate::{
     Resources as _, SetArguments, StepInputs, StepScope, cases, test_streams,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 
@@ -41,10 +42,9 @@ fn worker(
     steps: &[Step],
 ) -> Result<
     Work<
-        Off,
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl PrefixServicePort + use<>,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
     >,
     OperatorFault,
 > {
@@ -77,10 +77,9 @@ fn emitted(
     roots: &[u32],
 ) -> Result<
     Work<
-        Off,
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl PrefixServicePort + use<>,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
     >,
     OperatorFault,
 > {

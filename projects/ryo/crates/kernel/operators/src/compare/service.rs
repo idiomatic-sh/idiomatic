@@ -17,7 +17,7 @@ use super::types::{
     AliasName, AliasSpelling, AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BaseSymbolCount,
     BitMask, BlockIndex, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate,
     BoundSuccessor, CachedDynamicPattern, DynamicPatternKey, ExpressionTree, LiteralWord, MadeText,
-    NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet, WordBlock,
+    NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet, SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
@@ -582,7 +582,7 @@ impl FromIterator<LiteralWord> for SymbolSet {
                         .iter()
                         .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
                 );
-                blocks.push(WordBlock { block, bits });
+                blocks.push(SymbolSetBlock { block, bits });
             }
         }
         let dedup_words = sorted.into_iter().map(LiteralWord).collect::<Vec<_>>();

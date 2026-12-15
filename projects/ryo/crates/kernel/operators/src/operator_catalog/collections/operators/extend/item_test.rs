@@ -2,6 +2,8 @@
 use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::{Context, Work};
 use crate::{
@@ -10,7 +12,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -63,10 +64,9 @@ fn appending(
     right: PlanConstant,
 ) -> Result<
     Work<
-        Off,
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl PrefixServicePort + use<>,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
     >,
     OperatorFault,
 > {
@@ -91,7 +91,7 @@ fn extend_succeeds() -> Result<(), OperatorFault> {
         crate::test_streams::number(1),
         crate::test_streams::number(7),
     )?;
-    let schema = |work: &Work<Off, _, _, _>| {
+    let schema = |work: &Work<_, _, _>| {
         crate::prepare::service::shape(&work.plan, work.node)
             .as_ref()
             .iter()
