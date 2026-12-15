@@ -27,7 +27,7 @@ pub(super) struct SeededCounts {
 }
 
 /// Per-kind position slices and vocabulary metadata passed to `eval_kind_bucket`.
-pub(super) struct KindBucketSlice<'a> {
+pub(crate) struct KindBucketSlice<'a> {
     /// Interned dictionary word for the active kind.
     pub(super) kind_word: LiteralWord,
     /// Whether elements of this kind carry source text.

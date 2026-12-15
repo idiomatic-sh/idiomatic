@@ -1,15 +1,15 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
 
-use super::service::{
-    PatternEvalCtx, WalkOutcome, eval_guards, slice_for_extent, validate_all_spans,
-};
+use super::service::{PatternEvalCtx, WalkOutcome, slice_for_extent};
 use crate::compare::types::Comparator;
 use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
 use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixScratch};
+use crate::run::concepts::prefix_match::service::Scan;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 #[test]
@@ -46,7 +46,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    let input = crate::run::concepts::prefix::service::Scan {
+    let input = Scan {
         reader: tree.lookup(),
         file: &input,
     };
@@ -59,7 +59,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         file_epoch: PrefixEpoch(1),
     };
     assert_eq!(
-        eval_guards(&guard_ctx, &guards, &[], &regs),
+        guard_ctx.eval_guards(&guards, &[], &regs),
         crate::run::concepts::prefix_match::service::EvalOutcome::Match
     );
     assert_eq!(
@@ -83,10 +83,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         file_epoch: PrefixEpoch(1),
         ..PrefixScratch::default()
     };
-    assert_eq!(
-        validate_all_spans(&ctx, &mut scratch),
-        WalkOutcome::Fallback
-    );
+    assert_eq!(ctx.validate_all_spans(&mut scratch), WalkOutcome::Fallback);
     assert_eq!(scratch.all_spans_invalid_own, PrefixEpoch(1));
 }
 
@@ -133,5 +130,3 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
         "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch";
     assert_eq!(points[point].calls, 4);
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

@@ -12,11 +12,12 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::run::concepts::prefix_match::service::{
-    ChildCountOutcome, GuardEvalCtx, count_matching_children,
-};
+use crate::run::concepts::prefix_match::service::Scan;
+use crate::run::concepts::prefix_match::service::TokenReader;
+use crate::run::concepts::prefix_match::service::{ChildCountOutcome, GuardEvalCtx};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables;
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_pattern_eval::service::PrefixPass;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{
@@ -24,6 +25,7 @@ use crate::run::types::{
     WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
@@ -48,35 +50,6 @@ pub(crate) fn slice_for_extent(
     }
     let end = slice.partition_point(|pos| *pos < own_end);
     slice.get(..end).unwrap_or(slice)
-}
-
-/// Validate that a `Carries + AsWritten` element span lies inside `source` (`InvalidSpan` otherwise).
-pub(crate) fn validate_text_span<T>(
-    tree: &ryo_tree::tree_read::types::FileColumns,
-    reader: &T,
-    source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
-    text_kinds: &[TextCarriage],
-    at: Position,
-) -> Result<(), OperatorFault>
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let kind = usize::from(u16::from(
-        ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-    ));
-    if text_kinds.get(kind) == Some(&TextCarriage::Carries)
-        && matches!(reader.decoded_of(tree, at), TokenText::AsWritten)
-    {
-        let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
-        let start =
-            usize::try_from(u32::from(range.start)).map_err(|_ovf| OperatorFault::InvalidSpan)?;
-        let end =
-            usize::try_from(u32::from(range.end)).map_err(|_ovf| OperatorFault::InvalidSpan)?;
-        if <&[u8]>::from(source).get(start..end).is_none() {
-            return Err(OperatorFault::InvalidSpan);
-        }
-    }
-    Ok(())
 }
 
 /// Evaluate one `ChildCount` output column on matched position `at`.
@@ -120,10 +93,7 @@ where
         field_words,
         text_kinds: inputs.text_kinds(),
     };
-    let pass_in = crate::run::concepts::prefix::service::Scan {
-        file: &pass_in,
-        reader: inputs.tree_reader(),
-    };
+    let pass_in = Scan::new(inputs.tree_reader(), &pass_in);
     let guard_ctx = GuardEvalCtx {
         predicates: &spec.program.predicates,
         input: &pass_in,
@@ -131,7 +101,7 @@ where
         limit,
         has_embedded,
     };
-    match count_matching_children(&guard_ctx, at, count_spec) {
+    match guard_ctx.count_matching_children(at, count_spec) {
         ChildCountOutcome::Count(count) => {
             Ok(crate::run::concepts::resources::service::count_word(
                 RowCount::from(usize::from(count)),
@@ -308,11 +278,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 field_words,
                 text_kinds: inputs.text_kinds(),
             };
-            crate::run::concepts::prefix::service::PendingScan::new(
-                self.operation_observer(),
-                inputs.tree_reader(),
-            )
-            .eval_pending_matcher(
+            PrefixPass::new(self.operation_observer(), inputs.tree_reader()).eval_pending_matcher(
                 program,
                 matcher_id,
                 &pass_in,
@@ -415,9 +381,8 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                         if spec.validate_base_text == Presence::Present
                             && let Some(&first) = tuple.first()
                         {
-                            validate_text_span(
+                            TokenReader(inputs.tree_reader()).validate_text_span(
                                 inputs.tree(),
-                                inputs.tree_reader(),
                                 resources.source(),
                                 inputs.text_kinds(),
                                 first,
@@ -682,5 +647,3 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
         self.materialize_resolved_state(matcher, state, &spec, buffers, inputs, resources)
     }
 }
-
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

@@ -37,4 +37,14 @@ pub(crate) trait PatternEvaluation {
         has_embedded: Presence,
         scratch: &mut PrefixScratch,
     );
+    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
+    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
+    fn eval_pending_union(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_>,
+        budget: Option<Count>,
+        scratch: &mut PrefixScratch,
+    );
 }

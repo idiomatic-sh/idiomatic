@@ -5,23 +5,23 @@ use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol,
-    SyntaxPrefixProgram, UnionBranch,
+    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixOutCol, PrefixPhysicalCol, SyntaxPrefixProgram,
+    UnionBranch,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
+use crate::run::concepts::prefix_match::service::TokenReader;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_materialize::service::{
-    matcher_child_counts, matcher_hit_stride, out_word, slice_for_extent, validate_text_span,
+    matcher_child_counts, matcher_hit_stride, out_word, slice_for_extent,
 };
 use crate::run::concepts::prefix_materialize::types::WriteSpec;
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::prefix_union::interface::PrefixUnion;
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::writers::service::temporary_writer;
 use crate::run::interface::PlanInputs;
-use crate::run::types::{
-    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle, WriterSlot,
-};
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot};
 use crate::steps::types::RelationInput;
+use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::{
     table::types::{Count, Position},
     table_write::interface::TableWriteServicePort as _,
@@ -448,9 +448,8 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                             if spec.validate_base_text == Presence::Present
                                 && let Some(&first) = tuple.first()
                             {
-                                validate_text_span(
+                                TokenReader(inputs.tree_reader()).validate_text_span(
                                     inputs.tree(),
-                                    inputs.tree_reader(),
                                     resources.source(),
                                     inputs.text_kinds(),
                                     first,
@@ -493,109 +492,5 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                 .map(Some)
             },
         )
-    }
-}
-
-use ryo_table::table_fill::interface::TableFillServicePort;
-
-use crate::run::concepts::writers::service::temporary_writer;
-
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PendingUnion
-    for crate::run::concepts::prefix::service::PendingScan<'_, I, T>
-{
-    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
-    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
-    fn eval_pending_union(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_>,
-        budget: Option<Count>,
-        scratch: &mut PrefixScratch,
-    ) {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
-        else {
-            return;
-        };
-        let MatcherPlan::Union(branches) = &matcher.plan else {
-            return;
-        };
-        let (pending_status, empty_status) = match state.status {
-            MatcherEvalStatus::PendingOwn => {
-                (MatcherEvalStatus::PendingOwn, MatcherEvalStatus::EmptyOwn)
-            }
-            MatcherEvalStatus::PendingWhole => (
-                MatcherEvalStatus::PendingWhole,
-                MatcherEvalStatus::EmptyWhole,
-            ),
-            MatcherEvalStatus::Unevaluated
-            | MatcherEvalStatus::Fallback
-            | MatcherEvalStatus::EmptyOwn
-            | MatcherEvalStatus::EmptyWhole
-            | MatcherEvalStatus::HitsOwn
-            | MatcherEvalStatus::HitsWhole
-            | MatcherEvalStatus::MultiOwn
-            | MatcherEvalStatus::MultiWhole
-            | MatcherEvalStatus::AllKindsOwn
-            | MatcherEvalStatus::AllKindsWhole => return,
-        };
-        // O(branches) fast check: if any branch is already non-empty or fallback, union cannot be empty.
-        for branch in branches {
-            let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-            let Some(&b_state) = scratch.states.get(b_idx) else {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    slot.status = MatcherEvalStatus::Fallback;
-                }
-                return;
-            };
-            if b_state.epoch != scratch.file_epoch
-                || matches!(
-                    b_state.status,
-                    MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
-                )
-            {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    slot.status = MatcherEvalStatus::Fallback;
-                }
-                return;
-            }
-            if b_state.status != empty_status && b_state.status != pending_status {
-                return;
-            }
-        }
-        // Evaluate pending branches one at a time, bailing immediately on the first non-empty/fallback hit.
-        let mut all_empty = true;
-        for branch in branches {
-            let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-            if scratch.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
-                self.eval_pending_matcher(program, branch.matcher, input, budget, scratch);
-            }
-            let Some(&b_state) = scratch.states.get(b_idx) else {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    slot.status = MatcherEvalStatus::Fallback;
-                }
-                return;
-            };
-            if b_state.epoch != scratch.file_epoch
-                || matches!(
-                    b_state.status,
-                    MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
-                )
-            {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    slot.status = MatcherEvalStatus::Fallback;
-                }
-                return;
-            }
-            if b_state.status != empty_status {
-                all_empty = false;
-                break;
-            }
-        }
-        if all_empty && let Some(slot) = scratch.states.get_mut(idx) {
-            slot.status = empty_status;
-        }
     }
 }

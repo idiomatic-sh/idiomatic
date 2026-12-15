@@ -46,20 +46,3 @@ pub(crate) trait PrefixUnion {
     where
         S: Tables;
 }
-
-/// Resolve branches using one borrowed worker.
-pub(crate) trait PendingUnion {
-    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
-    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
-    fn eval_pending_union(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_>,
-        budget: Option<Count>,
-        scratch: &mut PrefixScratch,
-    );
-}
-use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
-use crate::run::concepts::prefix::types::PrefixScratch;
-use crate::run::types::PrefixPassInput;

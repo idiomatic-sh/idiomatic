@@ -11,6 +11,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
@@ -36,36 +37,6 @@ pub(crate) enum SpanBytes<'a> {
     NoSpan,
     /// Out-of-bounds span that faults with `InvalidSourceMatchSpan`.
     Invalid,
-}
-
-/// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
-#[inline]
-pub(crate) fn resolve_text<'a, T>(
-    tree: &'a ryo_tree::tree_read::types::FileColumns,
-    reader: &T,
-    source: OpenFileBytes<'a>,
-    pos: Position,
-    carriage: TextCarriage,
-) -> Option<TextBytes<'a>>
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    if carriage != TextCarriage::Carries {
-        return Some([].as_slice().into());
-    }
-    match reader.decoded_of(tree, pos) {
-        TokenText::Decoded(text) => Some(<&str>::from(text).as_bytes().into()),
-        TokenText::AsWritten => {
-            let range = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
-            let Ok(start) = usize::try_from(u32::from(range.start)) else {
-                return None;
-            };
-            let Ok(end) = usize::try_from(u32::from(range.end)) else {
-                return None;
-            };
-            <&[u8]>::from(source).get(start..end).map(TextBytes::from)
-        }
-    }
 }
 
 /// Extract raw source span bytes for `SourceMatches` (`NoSpan` skipped, `Invalid` triggers fallback).
@@ -291,79 +262,6 @@ pub(crate) const fn eval_ordinal_cmp(
     }
 }
 
-/// Evaluate a complete [`NodeCheck`] on tree position `pos` with zero dictionary interning.
-#[inline]
-pub(crate) fn eval_node_check<T>(
-    check: &NodeCheck,
-    predicates: &[BytePredicate],
-    input: &crate::run::concepts::prefix::service::Scan<'_, T>,
-    pos: Position,
-) -> EvalOutcome
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    if check.must_have_parent == Presence::Present
-        && (u32::from(pos) == 0
-            || ryo_tree::tree_read::types::Element::from((input.file.tree, pos)).parent == pos)
-    {
-        return EvalOutcome::NoMatch;
-    }
-    if field_is_always(&check.field) == Presence::Absent
-        && eval_field_condition(
-            &check.field,
-            ryo_tree::tree_read::types::Element::from((input.file.tree, pos)).field,
-            input.file.field_words,
-        ) == Presence::Absent
-    {
-        return EvalOutcome::NoMatch;
-    }
-    let kind_code = usize::from(u16::from(
-        ryo_tree::tree_read::types::Element::from((input.file.tree, pos)).kind,
-    ));
-    let Some(&raw_kind_word) = input.file.kind_words.get(kind_code) else {
-        return EvalOutcome::Fallback;
-    };
-    let kind_word = LiteralWord(u64::from(raw_kind_word));
-    if !check.required_kinds.is_empty() {
-        let matched = if check.required_kinds.len() <= 8 {
-            check.required_kinds.contains(&kind_word)
-        } else {
-            check.required_kinds.binary_search(&kind_word).is_ok()
-        };
-        if !matched {
-            return EvalOutcome::NoMatch;
-        }
-    }
-    let text =
-        if check.needs_text == Presence::Present || check.reads_base_text == Presence::Present {
-            let carriage = input
-                .file
-                .text_kinds
-                .get(kind_code)
-                .copied()
-                .unwrap_or(TextCarriage::Omitted);
-            let resolved = resolve_text(
-                input.file.tree,
-                input.reader,
-                input.file.source,
-                pos,
-                carriage,
-            );
-            if check.reads_base_text == Presence::Present && resolved.is_none() {
-                return EvalOutcome::Fallback;
-            }
-            resolved
-        } else {
-            Some(TextBytes::from([].as_slice()))
-        };
-    let span = if check.needs_span == Presence::Present {
-        resolve_span(input.file.tree, input.file.source, pos)
-    } else {
-        SpanBytes::NoSpan
-    };
-    eval_condition(&check.condition, predicates, kind_word, text, span)
-}
-
 /// Compare a signed 64-bit child count against a literal using `op`.
 #[inline]
 pub(crate) const fn eval_count_cmp(
@@ -400,136 +298,13 @@ pub(crate) struct GuardEvalCtx<'a, T: ryo_tree::tree_lookup::interface::TreeLook
     /// Compiled byte predicates shared across the program.
     pub predicates: &'a [BytePredicate],
     /// Current file tree, source bytes, and kind-word tables.
-    pub input: &'a crate::run::concepts::prefix::service::Scan<'a, T>,
+    pub input: &'a Scan<'a, T>,
     /// Whether the walk extent is restricted to the host file's own nodes.
     pub is_own: Presence,
     /// Upper position bound for visible tree nodes.
     pub limit: Position,
     /// Whether the file tree carries embedded subtrees.
     pub has_embedded: Presence,
-}
-
-/// Count visible direct children of `parent` satisfying `spec` under `ctx`.
-pub(crate) fn count_matching_children<T>(
-    ctx: &GuardEvalCtx<'_, T>,
-    parent: Position,
-    spec: &ChildCountSpec,
-) -> ChildCountOutcome
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let tree = ctx.input.file.tree;
-    let mut count = 0_usize;
-    let mut check_child = |child: Position| -> Result<(), ()> {
-        for guard in &spec.child_ordinals {
-            if eval_ordinal_cmp(
-                PatternChildOrdinal(u32::from(
-                    ryo_tree::tree_read::types::Element::from((tree, child)).ordinal,
-                )),
-                guard.ordinal,
-                guard.op,
-            ) == Presence::Absent
-            {
-                return Ok(());
-            }
-        }
-        match eval_node_check(&spec.child_check, ctx.predicates, ctx.input, child) {
-            EvalOutcome::Fallback => Err(()),
-            EvalOutcome::NoMatch => Ok(()),
-            EvalOutcome::Match => {
-                count += 1;
-                Ok(())
-            }
-        }
-    };
-    if ctx.has_embedded == Presence::Present && ctx.is_own == Presence::Absent {
-        for child in ctx.input.reader.child_rows(tree, parent) {
-            if u32::from(child) != 0 && child < ctx.limit && check_child(child).is_err() {
-                return ChildCountOutcome::Fallback;
-            }
-        }
-    } else {
-        for &child in ryo_tree::tree_read::types::Element::from((tree, parent)).children {
-            if u32::from(child) != 0
-                && child < ctx.limit
-                && child != parent
-                && ryo_tree::tree_read::types::Element::from((tree, child)).parent == parent
-                && check_child(child).is_err()
-            {
-                return ChildCountOutcome::Fallback;
-            }
-        }
-    }
-    ChildCountOutcome::Count(count.into())
-}
-
-/// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
-pub(crate) fn eval_pattern_guards<T>(
-    ctx: &GuardEvalCtx<'_, T>,
-    guards: &[PatternGuard],
-    child_counts: &[ChildCountSpec],
-    regs: &[Position; MAX_PATTERN_REGS],
-) -> EvalOutcome
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let tree = ctx.input.file.tree;
-    for guard in guards {
-        let holds = match *guard {
-            PatternGuard::RegNe(lhs, rhs) => {
-                regs.get(usize::from(lhs.0)) != regs.get(usize::from(rhs.0))
-            }
-            PatternGuard::OrdinalCmp(lhs, rhs, op) => {
-                let (Some(&lp), Some(&rp)) =
-                    (regs.get(usize::from(lhs.0)), regs.get(usize::from(rhs.0)))
-                else {
-                    return EvalOutcome::NoMatch;
-                };
-                eval_ordinal_cmp(
-                    PatternChildOrdinal(u32::from(
-                        ryo_tree::tree_read::types::Element::from((tree, lp)).ordinal,
-                    )),
-                    PatternChildOrdinal(u32::from(
-                        ryo_tree::tree_read::types::Element::from((tree, rp)).ordinal,
-                    )),
-                    op,
-                ) == Presence::Present
-            }
-            PatternGuard::OrdinalLit(reg, op, lit) => {
-                let Some(&pos) = regs.get(usize::from(reg.0)) else {
-                    return EvalOutcome::NoMatch;
-                };
-                eval_ordinal_cmp(
-                    PatternChildOrdinal(u32::from(
-                        ryo_tree::tree_read::types::Element::from((tree, pos)).ordinal,
-                    )),
-                    lit,
-                    op,
-                ) == Presence::Present
-            }
-            PatternGuard::ChildCountLit(reg, idx, op, lit) => {
-                let (Some(&pos), Some(spec)) = (
-                    regs.get(usize::from(reg.0)),
-                    child_counts.get(usize::from(idx.0)),
-                ) else {
-                    return EvalOutcome::Fallback;
-                };
-                match count_matching_children(ctx, pos, spec) {
-                    ChildCountOutcome::Fallback => return EvalOutcome::Fallback,
-                    ChildCountOutcome::Count(cnt) => {
-                        let Ok(signed) = i64::try_from(usize::from(cnt)) else {
-                            return EvalOutcome::Fallback;
-                        };
-                        eval_count_cmp(PatternCountLit(signed), lit, op) == Presence::Present
-                    }
-                }
-            }
-        };
-        if !holds {
-            return EvalOutcome::NoMatch;
-        }
-    }
-    EvalOutcome::Match
 }
 
 /// Evaluate one [`BytePredicate`] directly against a raw byte slice (zero dictionary interning).
@@ -666,4 +441,262 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             },
         )
     }
+}
+
+impl<T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> GuardEvalCtx<'_, T> {
+    /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
+    pub(crate) fn eval_pattern_guards(
+        &self,
+        guards: &[PatternGuard],
+        child_counts: &[ChildCountSpec],
+        regs: &[Position; MAX_PATTERN_REGS],
+    ) -> EvalOutcome {
+        let tree = self.input.file.tree;
+        for guard in guards {
+            let holds = match *guard {
+                PatternGuard::RegNe(lhs, rhs) => {
+                    regs.get(usize::from(lhs.0)) != regs.get(usize::from(rhs.0))
+                }
+                PatternGuard::OrdinalCmp(lhs, rhs, op) => {
+                    let (Some(&lp), Some(&rp)) =
+                        (regs.get(usize::from(lhs.0)), regs.get(usize::from(rhs.0)))
+                    else {
+                        return EvalOutcome::NoMatch;
+                    };
+                    eval_ordinal_cmp(
+                        PatternChildOrdinal(u32::from(
+                            ryo_tree::tree_read::types::Element::from((tree, lp)).ordinal,
+                        )),
+                        PatternChildOrdinal(u32::from(
+                            ryo_tree::tree_read::types::Element::from((tree, rp)).ordinal,
+                        )),
+                        op,
+                    ) == Presence::Present
+                }
+                PatternGuard::OrdinalLit(reg, op, lit) => {
+                    let Some(&pos) = regs.get(usize::from(reg.0)) else {
+                        return EvalOutcome::NoMatch;
+                    };
+                    eval_ordinal_cmp(
+                        PatternChildOrdinal(u32::from(
+                            ryo_tree::tree_read::types::Element::from((tree, pos)).ordinal,
+                        )),
+                        lit,
+                        op,
+                    ) == Presence::Present
+                }
+                PatternGuard::ChildCountLit(reg, idx, op, lit) => {
+                    let (Some(&pos), Some(spec)) = (
+                        regs.get(usize::from(reg.0)),
+                        child_counts.get(usize::from(idx.0)),
+                    ) else {
+                        return EvalOutcome::Fallback;
+                    };
+                    match self.count_matching_children(pos, spec) {
+                        ChildCountOutcome::Fallback => return EvalOutcome::Fallback,
+                        ChildCountOutcome::Count(cnt) => {
+                            let Ok(signed) = i64::try_from(usize::from(cnt)) else {
+                                return EvalOutcome::Fallback;
+                            };
+                            eval_count_cmp(PatternCountLit(signed), lit, op) == Presence::Present
+                        }
+                    }
+                }
+            };
+            if !holds {
+                return EvalOutcome::NoMatch;
+            }
+        }
+        EvalOutcome::Match
+    }
+    /// Count visible direct children of `parent` satisfying `spec` under `ctx`.
+    pub(crate) fn count_matching_children(
+        &self,
+        parent: Position,
+        spec: &ChildCountSpec,
+    ) -> ChildCountOutcome {
+        let tree = self.input.file.tree;
+        let mut count = 0_usize;
+        let mut check_child = |child: Position| -> Result<(), ()> {
+            for guard in &spec.child_ordinals {
+                if eval_ordinal_cmp(
+                    PatternChildOrdinal(u32::from(
+                        ryo_tree::tree_read::types::Element::from((tree, child)).ordinal,
+                    )),
+                    guard.ordinal,
+                    guard.op,
+                ) == Presence::Absent
+                {
+                    return Ok(());
+                }
+            }
+            match self
+                .input
+                .eval_node_check(&spec.child_check, self.predicates, child)
+            {
+                EvalOutcome::Fallback => Err(()),
+                EvalOutcome::NoMatch => Ok(()),
+                EvalOutcome::Match => {
+                    count += 1;
+                    Ok(())
+                }
+            }
+        };
+        if self.has_embedded == Presence::Present && self.is_own == Presence::Absent {
+            for child in self.input.reader.child_rows(tree, parent) {
+                if u32::from(child) != 0 && child < self.limit && check_child(child).is_err() {
+                    return ChildCountOutcome::Fallback;
+                }
+            }
+        } else {
+            for &child in ryo_tree::tree_read::types::Element::from((tree, parent)).children {
+                if u32::from(child) != 0
+                    && child < self.limit
+                    && child != parent
+                    && ryo_tree::tree_read::types::Element::from((tree, child)).parent == parent
+                    && check_child(child).is_err()
+                {
+                    return ChildCountOutcome::Fallback;
+                }
+            }
+        }
+        ChildCountOutcome::Count(count.into())
+    }
+}
+
+impl<'a, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> Scan<'a, T> {
+    /// Bind a file to the worker's syntax lookup.
+    pub(crate) const fn new(reader: &'a T, file: &'a PrefixPassInput<'a>) -> Self {
+        Self { reader, file }
+    }
+
+    /// Evaluate a complete [`NodeCheck`] on tree position `pos` with zero dictionary interning.
+    #[inline]
+    pub(crate) fn eval_node_check(
+        &self,
+        check: &NodeCheck,
+        predicates: &[BytePredicate],
+        pos: Position,
+    ) -> EvalOutcome {
+        if check.must_have_parent == Presence::Present
+            && (u32::from(pos) == 0
+                || ryo_tree::tree_read::types::Element::from((self.file.tree, pos)).parent == pos)
+        {
+            return EvalOutcome::NoMatch;
+        }
+        if field_is_always(&check.field) == Presence::Absent
+            && eval_field_condition(
+                &check.field,
+                ryo_tree::tree_read::types::Element::from((self.file.tree, pos)).field,
+                self.file.field_words,
+            ) == Presence::Absent
+        {
+            return EvalOutcome::NoMatch;
+        }
+        let kind_code = usize::from(u16::from(
+            ryo_tree::tree_read::types::Element::from((self.file.tree, pos)).kind,
+        ));
+        let Some(&raw_kind_word) = self.file.kind_words.get(kind_code) else {
+            return EvalOutcome::Fallback;
+        };
+        let kind_word = LiteralWord(u64::from(raw_kind_word));
+        if !check.required_kinds.is_empty() {
+            let matched = if check.required_kinds.len() <= 8 {
+                check.required_kinds.contains(&kind_word)
+            } else {
+                check.required_kinds.binary_search(&kind_word).is_ok()
+            };
+            if !matched {
+                return EvalOutcome::NoMatch;
+            }
+        }
+        let text = if check.needs_text == Presence::Present
+            || check.reads_base_text == Presence::Present
+        {
+            let carriage = self
+                .file
+                .text_kinds
+                .get(kind_code)
+                .copied()
+                .unwrap_or(TextCarriage::Omitted);
+            let resolved = TokenReader(self.reader).resolve_text(
+                self.file.tree,
+                self.file.source,
+                pos,
+                carriage,
+            );
+            if check.reads_base_text == Presence::Present && resolved.is_none() {
+                return EvalOutcome::Fallback;
+            }
+            resolved
+        } else {
+            Some(TextBytes::from([].as_slice()))
+        };
+        let span = if check.needs_span == Presence::Present {
+            resolve_span(self.file.tree, self.file.source, pos)
+        } else {
+            SpanBytes::NoSpan
+        };
+        eval_condition(&check.condition, predicates, kind_word, text, span)
+    }
+}
+
+/// Token text resolution using the worker's selected lookup.
+pub(crate) struct TokenReader<'a, T>(pub(crate) &'a T);
+
+impl<T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> TokenReader<'_, T> {
+    /// Check that a text-carrying token has either a decoded value or an in-bounds span.
+    pub(crate) fn validate_text_span(
+        &self,
+        tree: &ryo_tree::tree_read::types::FileColumns,
+        source: OpenFileBytes<'_>,
+        text_kinds: &[TextCarriage],
+        at: Position,
+    ) -> Result<(), crate::operator_catalog::errors::OperatorFault> {
+        let kind = usize::from(u16::from(
+            ryo_tree::tree_read::types::Element::from((tree, at)).kind,
+        ));
+        if text_kinds.get(kind) == Some(&TextCarriage::Carries)
+            && self
+                .resolve_text(tree, source, at, TextCarriage::Carries)
+                .is_none()
+        {
+            return Err(crate::operator_catalog::errors::OperatorFault::InvalidSpan);
+        }
+        Ok(())
+    }
+    /// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
+    #[inline]
+    pub(crate) fn resolve_text<'a>(
+        &self,
+        tree: &'a ryo_tree::tree_read::types::FileColumns,
+        source: OpenFileBytes<'a>,
+        pos: Position,
+        carriage: TextCarriage,
+    ) -> Option<TextBytes<'a>> {
+        if carriage != TextCarriage::Carries {
+            return Some([].as_slice().into());
+        }
+        match self.0.decoded_of(tree, pos) {
+            TokenText::Decoded(text) => Some(<&str>::from(text).as_bytes().into()),
+            TokenText::AsWritten => {
+                let range = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
+                let Ok(start) = usize::try_from(u32::from(range.start)) else {
+                    return None;
+                };
+                let Ok(end) = usize::try_from(u32::from(range.end)) else {
+                    return None;
+                };
+                <&[u8]>::from(source).get(start..end).map(TextBytes::from)
+            }
+        }
+    }
+}
+
+/// Lookup and borrowed data bound for one pass.
+pub(crate) struct Scan<'a, T> {
+    /// Reader owned by the syntax scan.
+    pub(crate) reader: &'a T,
+    /// File-local input.
+    pub(crate) file: &'a PrefixPassInput<'a>,
 }

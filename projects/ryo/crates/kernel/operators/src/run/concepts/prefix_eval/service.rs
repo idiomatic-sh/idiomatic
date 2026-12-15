@@ -2,6 +2,7 @@
 
 use super::types::{CachedRelationExtent, KindBucketSlice, SeededCounts};
 use crate::compare::types::LiteralWord;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
     SyntaxPrefixProgram,
@@ -11,11 +12,13 @@ use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
     PrefixKindDispatch, PrefixScratch,
 };
+use crate::run::concepts::prefix_match::service::Scan;
+use crate::run::concepts::prefix_match::service::TokenReader;
 use crate::run::concepts::prefix_match::service::{
-    EvalOutcome, SpanBytes, eval_condition, resolve_span, resolve_text,
+    EvalOutcome, SpanBytes, eval_condition, resolve_span,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
-use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::concepts::prefix_pattern_eval::service::PrefixPass;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
 use ryo_symbols::lookup::types::TextBytes;
@@ -43,12 +46,8 @@ struct KindDispatchView<'a> {
 struct KindSliceCtx<'a, T> {
     /// Syntax prefix program supplying matchers and predicates.
     program: &'a SyntaxPrefixProgram,
-    /// Syntax tree being scanned.
-    tree: &'a ryo_tree::tree_read::types::FileColumns,
-    /// Bound lookup.
-    reader: &'a T,
-    /// Raw UTF-8 source bytes of the open file.
-    source: OpenFileBytes<'a>,
+    /// Source and reader bound for this pass.
+    input: &'a Scan<'a, T>,
     /// Dictionary word for the active kind.
     kind_word: LiteralWord,
     /// Whether elements of the active kind carry text.
@@ -175,185 +174,6 @@ const fn mark_multi_staged(status: MatcherEvalStatus) -> MatcherEvalStatus {
         | MatcherEvalStatus::AllKindsWhole
         | MatcherEvalStatus::PendingOwn
         | MatcherEvalStatus::PendingWhole) => other,
-    }
-}
-
-/// Evaluate one active matcher over `slice` (single-matcher fast path).
-fn eval_single_matcher<T>(
-    ctx: &KindSliceCtx<'_, T>,
-    mid: PrefixMatcherId,
-    matcher: &PrefixMatcher,
-    slice: &[Position],
-    state: &mut MatcherFileState,
-    hit_positions: &mut Vec<Position>,
-    multi_hits: &mut Vec<PrefixHit>,
-) where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    if slice.is_empty() {
-        return;
-    }
-    let MatcherPlan::SingleNode {
-        required_kinds,
-        condition,
-        reads_base_text,
-        ..
-    } = &matcher.plan
-    else {
-        return;
-    };
-    let direct_hits = required_kinds.len() == 1
-        && matches!(
-            state.status,
-            MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::EmptyWhole
-        );
-    if !direct_hits {
-        spill_prior_direct_hits(mid, state, hit_positions, multi_hits);
-    }
-    let hit_start = hit_positions.len();
-    for &pos in slice {
-        let text = if ctx.any_needs_text == Presence::Present {
-            resolve_text(ctx.tree, ctx.reader, ctx.source, pos, ctx.carriage)
-        } else {
-            Some(TextBytes::from([].as_slice()))
-        };
-        if *reads_base_text == Presence::Present && text.is_none() {
-            if direct_hits {
-                hit_positions.truncate(hit_start);
-            }
-            state.status = MatcherEvalStatus::Fallback;
-            return;
-        }
-        let span = if ctx.any_needs_span == Presence::Present {
-            resolve_span(ctx.tree, ctx.source, pos)
-        } else {
-            SpanBytes::NoSpan
-        };
-        match eval_condition(
-            condition,
-            &ctx.program.predicates,
-            ctx.kind_word,
-            text,
-            span,
-        ) {
-            EvalOutcome::Fallback => {
-                if direct_hits {
-                    hit_positions.truncate(hit_start);
-                }
-                state.status = MatcherEvalStatus::Fallback;
-                return;
-            }
-            EvalOutcome::Match => {
-                if direct_hits {
-                    hit_positions.push(pos);
-                } else {
-                    multi_hits.push(PrefixHit {
-                        matcher: mid,
-                        position: pos,
-                    });
-                    state.status = mark_multi_staged(state.status);
-                }
-            }
-            EvalOutcome::NoMatch => {}
-        }
-    }
-    if direct_hits && hit_positions.len() > hit_start {
-        if let (Ok(start), Ok(end)) = (u32::try_from(hit_start), u32::try_from(hit_positions.len()))
-        {
-            state.hit_start = PrefixHitOffset(start);
-            state.hit_end = PrefixHitOffset(end);
-            state.status = match state.status {
-                MatcherEvalStatus::EmptyOwn => MatcherEvalStatus::HitsOwn,
-                MatcherEvalStatus::EmptyWhole
-                | MatcherEvalStatus::Unevaluated
-                | MatcherEvalStatus::Fallback
-                | MatcherEvalStatus::HitsOwn
-                | MatcherEvalStatus::HitsWhole
-                | MatcherEvalStatus::MultiOwn
-                | MatcherEvalStatus::MultiWhole
-                | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole
-                | MatcherEvalStatus::PendingOwn
-                | MatcherEvalStatus::PendingWhole => MatcherEvalStatus::HitsWhole,
-            };
-        } else {
-            hit_positions.truncate(hit_start);
-            state.status = MatcherEvalStatus::Fallback;
-        }
-    }
-}
-
-/// Evaluate multiple active matchers on the same kind in one fused pass over `slice`.
-fn eval_multi_matchers<T>(
-    ctx: &KindSliceCtx<'_, T>,
-    active: &[PrefixMatcherId],
-    slice: &[Position],
-    scope: ExtentScope,
-    states: &mut [MatcherFileState],
-    multi_hits: &mut Vec<PrefixHit>,
-) where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    for &pos in slice {
-        let text = if ctx.any_needs_text == Presence::Present {
-            resolve_text(ctx.tree, ctx.reader, ctx.source, pos, ctx.carriage)
-        } else {
-            Some(TextBytes::from([].as_slice()))
-        };
-        let span = if ctx.any_needs_span == Presence::Present {
-            resolve_span(ctx.tree, ctx.source, pos)
-        } else {
-            SpanBytes::NoSpan
-        };
-        for &mid in active {
-            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-            let (Some(matcher), Some(state)) = (ctx.program.matchers.get(idx), states.get_mut(idx))
-            else {
-                continue;
-            };
-            if state.status == MatcherEvalStatus::Fallback {
-                continue;
-            }
-            if scope == ExtentScope::WholeOnly
-                && !matches!(
-                    state.status,
-                    MatcherEvalStatus::EmptyWhole
-                        | MatcherEvalStatus::HitsWhole
-                        | MatcherEvalStatus::MultiWhole
-                )
-            {
-                continue;
-            }
-            let MatcherPlan::SingleNode {
-                condition,
-                reads_base_text,
-                ..
-            } = &matcher.plan
-            else {
-                continue;
-            };
-            if *reads_base_text == Presence::Present && text.is_none() {
-                state.status = MatcherEvalStatus::Fallback;
-                continue;
-            }
-            match eval_condition(
-                condition,
-                &ctx.program.predicates,
-                ctx.kind_word,
-                text,
-                span,
-            ) {
-                EvalOutcome::Fallback => state.status = MatcherEvalStatus::Fallback,
-                EvalOutcome::Match => {
-                    multi_hits.push(PrefixHit {
-                        matcher: mid,
-                        position: pos,
-                    });
-                    state.status = mark_multi_staged(state.status);
-                }
-                EvalOutcome::NoMatch => {}
-            }
-        }
     }
 }
 
@@ -548,188 +368,8 @@ fn collect_kind_active(
     }
 }
 
-/// Evaluate all non-trivial active matchers gathered in `scratch.kind_active` for one kind bucket.
-fn eval_kind_bucket<T>(
-    program: &SyntaxPrefixProgram,
-    input: &crate::run::concepts::prefix::service::Scan<'_, T>,
-    bucket: &KindBucketSlice<'_>,
-    scratch: &mut PrefixScratch,
-) where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let mut any_needs_text = Presence::Absent;
-    let mut any_needs_span = Presence::Absent;
-    let mut any_whole = Presence::Absent;
-    for &mid in &scratch.kind_active {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        if let (Some(matcher), Some(state)) = (program.matchers.get(idx), scratch.states.get(idx)) {
-            if let MatcherPlan::SingleNode {
-                reads_base_text,
-                needs_text,
-                needs_span,
-                ..
-            } = &matcher.plan
-            {
-                if *needs_text == Presence::Present || *reads_base_text == Presence::Present {
-                    any_needs_text = Presence::Present;
-                }
-                if *needs_span == Presence::Present {
-                    any_needs_span = Presence::Present;
-                }
-            }
-            if matches!(
-                state.status,
-                MatcherEvalStatus::EmptyWhole
-                    | MatcherEvalStatus::HitsWhole
-                    | MatcherEvalStatus::MultiWhole
-            ) {
-                any_whole = Presence::Present;
-            }
-        }
-    }
-    let ctx = KindSliceCtx {
-        program,
-        tree: input.file.tree,
-        reader: input.reader,
-        source: input.file.source,
-        kind_word: bucket.kind_word,
-        carriage: bucket.carriage,
-        any_needs_text,
-        any_needs_span,
-    };
-    if let &[mid] = scratch.kind_active.as_slice() {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        if let (Some(matcher), Some(state)) =
-            (program.matchers.get(idx), scratch.states.get_mut(idx))
-        {
-            let slice = if matches!(
-                state.status,
-                MatcherEvalStatus::EmptyOwn
-                    | MatcherEvalStatus::HitsOwn
-                    | MatcherEvalStatus::MultiOwn
-            ) {
-                bucket.own_ids
-            } else {
-                bucket.ids
-            };
-            eval_single_matcher(
-                &ctx,
-                mid,
-                matcher,
-                slice,
-                state,
-                &mut scratch.hit_positions,
-                &mut scratch.multi_hits,
-            );
-        }
-        return;
-    }
-    for &mid in &scratch.kind_active {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        if let Some(state) = scratch.states.get_mut(idx) {
-            spill_prior_direct_hits(mid, state, &scratch.hit_positions, &mut scratch.multi_hits);
-        }
-    }
-    if !bucket.own_ids.is_empty() {
-        eval_multi_matchers(
-            &ctx,
-            &scratch.kind_active,
-            bucket.own_ids,
-            ExtentScope::All,
-            &mut scratch.states,
-            &mut scratch.multi_hits,
-        );
-    }
-    if bucket.has_embedded == Presence::Present
-        && any_whole == Presence::Present
-        && bucket.own_ids.len() < bucket.ids.len()
-        && let Some(tail) = bucket.ids.get(bucket.own_ids.len()..)
-    {
-        eval_multi_matchers(
-            &ctx,
-            &scratch.kind_active,
-            tail,
-            ExtentScope::WholeOnly,
-            &mut scratch.states,
-            &mut scratch.multi_hits,
-        );
-    }
-}
-
-/// Scan all present kind buckets with the active single-node matchers.
-fn scan_kind_buckets<T>(
-    program: &SyntaxPrefixProgram,
-    input: &crate::run::concepts::prefix::service::Scan<'_, T>,
-    own_end: Position,
-    has_embedded: Presence,
-    scratch: &mut PrefixScratch,
-) where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
-    {
-        let dispatch = resolve_dispatch(program, input.file.kind_words, &mut dispatch_cache);
-        let kind_offsets = dispatch.offsets;
-        let kind_entries = dispatch.entries;
-
-        for kind in input.reader.kinds(input.file.tree) {
-            let code = usize::from(u16::from(kind));
-            let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
-                continue;
-            };
-            if off_start == off_end {
-                continue;
-            }
-            let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
-            else {
-                continue;
-            };
-            let Some(bucket) = kind_entries.get(from..to) else {
-                continue;
-            };
-            let ids = &input.file.tree[kind];
-            if ids.is_empty() {
-                continue;
-            }
-            let own_ids = if has_embedded == Presence::Present {
-                let split = ids.partition_point(|pos| *pos < own_end);
-                ids.get(..split).unwrap_or(ids)
-            } else {
-                ids
-            };
-            collect_kind_active(program, bucket, own_ids, ids, scratch);
-            if scratch.kind_active.is_empty() {
-                continue;
-            }
-            let Some(&kind_word) = input.file.kind_words.get(code) else {
-                continue;
-            };
-            let carriage = input
-                .file
-                .text_kinds
-                .get(code)
-                .copied()
-                .unwrap_or(TextCarriage::Omitted);
-            eval_kind_bucket(
-                program,
-                input,
-                &KindBucketSlice {
-                    kind_word: LiteralWord(u64::from(kind_word)),
-                    carriage,
-                    has_embedded,
-                    own_ids,
-                    ids,
-                },
-                scratch,
-            );
-        }
-    }
-    scratch.dispatch_cache = dispatch_cache;
-    finalize_multi_hits(scratch);
-}
-
 impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::ActivePass for crate::run::concepts::prefix::service::PrefixService<I, T>
+    super::interface::ActivePass for PrefixPass<'_, I, T>
 {
     fn run_active_pass(
         &self,
@@ -738,10 +378,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         scratch: &mut PrefixScratch,
     ) {
-        let input = &crate::run::concepts::prefix::service::Scan {
-            reader: &self.reader,
-            file: input,
-        };
+        let input = &Scan::new(self.reader, input);
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
@@ -782,14 +419,10 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                     Presence::Absent
                 };
                 if usize::from(seeded.single_nodes) > 0 {
-                    scan_kind_buckets(program, input, own_end, has_embedded, scratch);
+                    self.scan_kind_buckets(input.file, program, own_end, has_embedded, scratch);
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    crate::run::concepts::prefix::service::PendingScan::new(
-                        self.operation_observer(),
-                        &self.reader,
-                    )
-                    .prescreen_pattern_matchers(
+                    self.prescreen_pattern_matchers(
                         program,
                         input.file,
                         own_end,
@@ -805,6 +438,369 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             },
         );
     }
+    /// Scan all present kind buckets with the active single-node matchers.
+    fn scan_kind_buckets(
+        &self,
+        input: &PrefixPassInput<'_>,
+        program: &SyntaxPrefixProgram,
+        own_end: Position,
+        has_embedded: Presence,
+        scratch: &mut PrefixScratch,
+    ) {
+        let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
+        {
+            let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let kind_offsets = dispatch.offsets;
+            let kind_entries = dispatch.entries;
+
+            for kind in self.reader.kinds(input.tree) {
+                let code = usize::from(u16::from(kind));
+                let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
+                    continue;
+                };
+                if off_start == off_end {
+                    continue;
+                }
+                let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
+                else {
+                    continue;
+                };
+                let Some(bucket) = kind_entries.get(from..to) else {
+                    continue;
+                };
+                let ids = &input.tree[kind];
+                if ids.is_empty() {
+                    continue;
+                }
+                let own_ids = if has_embedded == Presence::Present {
+                    let split = ids.partition_point(|pos| *pos < own_end);
+                    ids.get(..split).unwrap_or(ids)
+                } else {
+                    ids
+                };
+                collect_kind_active(program, bucket, own_ids, ids, scratch);
+                if scratch.kind_active.is_empty() {
+                    continue;
+                }
+                let Some(&kind_word) = input.kind_words.get(code) else {
+                    continue;
+                };
+                let carriage = input
+                    .text_kinds
+                    .get(code)
+                    .copied()
+                    .unwrap_or(TextCarriage::Omitted);
+                self.eval_kind_bucket(
+                    input,
+                    program,
+                    &KindBucketSlice {
+                        kind_word: LiteralWord(u64::from(kind_word)),
+                        carriage,
+                        has_embedded,
+                        own_ids,
+                        ids,
+                    },
+                    scratch,
+                );
+            }
+        }
+        scratch.dispatch_cache = dispatch_cache;
+        finalize_multi_hits(scratch);
+    }
+    /// Evaluate all non-trivial active matchers gathered in `scratch.kind_active` for one kind bucket.
+    fn eval_kind_bucket(
+        &self,
+        input: &PrefixPassInput<'_>,
+        program: &SyntaxPrefixProgram,
+        bucket: &KindBucketSlice<'_>,
+        scratch: &mut PrefixScratch,
+    ) {
+        let mut any_needs_text = Presence::Absent;
+        let mut any_needs_span = Presence::Absent;
+        let mut any_whole = Presence::Absent;
+        for &mid in &scratch.kind_active {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            if let (Some(matcher), Some(state)) =
+                (program.matchers.get(idx), scratch.states.get(idx))
+            {
+                if let MatcherPlan::SingleNode {
+                    reads_base_text,
+                    needs_text,
+                    needs_span,
+                    ..
+                } = &matcher.plan
+                {
+                    if *needs_text == Presence::Present || *reads_base_text == Presence::Present {
+                        any_needs_text = Presence::Present;
+                    }
+                    if *needs_span == Presence::Present {
+                        any_needs_span = Presence::Present;
+                    }
+                }
+                if matches!(
+                    state.status,
+                    MatcherEvalStatus::EmptyWhole
+                        | MatcherEvalStatus::HitsWhole
+                        | MatcherEvalStatus::MultiWhole
+                ) {
+                    any_whole = Presence::Present;
+                }
+            }
+        }
+        let ctx = KindSliceCtx {
+            program,
+            input: &Scan::new(self.reader, input),
+            kind_word: bucket.kind_word,
+            carriage: bucket.carriage,
+            any_needs_text,
+            any_needs_span,
+        };
+        if let &[mid] = scratch.kind_active.as_slice() {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            if let (Some(matcher), Some(state)) =
+                (program.matchers.get(idx), scratch.states.get_mut(idx))
+            {
+                let slice = if matches!(
+                    state.status,
+                    MatcherEvalStatus::EmptyOwn
+                        | MatcherEvalStatus::HitsOwn
+                        | MatcherEvalStatus::MultiOwn
+                ) {
+                    bucket.own_ids
+                } else {
+                    bucket.ids
+                };
+                ctx.eval_single_matcher(
+                    mid,
+                    matcher,
+                    slice,
+                    state,
+                    &mut scratch.hit_positions,
+                    &mut scratch.multi_hits,
+                );
+            }
+            return;
+        }
+        for &mid in &scratch.kind_active {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            if let Some(state) = scratch.states.get_mut(idx) {
+                spill_prior_direct_hits(
+                    mid,
+                    state,
+                    &scratch.hit_positions,
+                    &mut scratch.multi_hits,
+                );
+            }
+        }
+        if !bucket.own_ids.is_empty() {
+            ctx.eval_multi_matchers(
+                &scratch.kind_active,
+                bucket.own_ids,
+                ExtentScope::All,
+                &mut scratch.states,
+                &mut scratch.multi_hits,
+            );
+        }
+        if bucket.has_embedded == Presence::Present
+            && any_whole == Presence::Present
+            && bucket.own_ids.len() < bucket.ids.len()
+            && let Some(tail) = bucket.ids.get(bucket.own_ids.len()..)
+        {
+            ctx.eval_multi_matchers(
+                &scratch.kind_active,
+                tail,
+                ExtentScope::WholeOnly,
+                &mut scratch.states,
+                &mut scratch.multi_hits,
+            );
+        }
+    }
 }
 
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+impl<T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> KindSliceCtx<'_, T> {
+    /// Evaluate multiple active matchers on the same kind in one fused pass over `slice`.
+    fn eval_multi_matchers(
+        &self,
+        active: &[PrefixMatcherId],
+        slice: &[Position],
+        scope: ExtentScope,
+        states: &mut [MatcherFileState],
+        multi_hits: &mut Vec<PrefixHit>,
+    ) {
+        for &pos in slice {
+            let text = if self.any_needs_text == Presence::Present {
+                TokenReader(self.input.reader).resolve_text(
+                    self.input.file.tree,
+                    self.input.file.source,
+                    pos,
+                    self.carriage,
+                )
+            } else {
+                Some(TextBytes::from([].as_slice()))
+            };
+            let span = if self.any_needs_span == Presence::Present {
+                resolve_span(self.input.file.tree, self.input.file.source, pos)
+            } else {
+                SpanBytes::NoSpan
+            };
+            for &mid in active {
+                let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+                let (Some(matcher), Some(state)) =
+                    (self.program.matchers.get(idx), states.get_mut(idx))
+                else {
+                    continue;
+                };
+                if state.status == MatcherEvalStatus::Fallback {
+                    continue;
+                }
+                if scope == ExtentScope::WholeOnly
+                    && !matches!(
+                        state.status,
+                        MatcherEvalStatus::EmptyWhole
+                            | MatcherEvalStatus::HitsWhole
+                            | MatcherEvalStatus::MultiWhole
+                    )
+                {
+                    continue;
+                }
+                let MatcherPlan::SingleNode {
+                    condition,
+                    reads_base_text,
+                    ..
+                } = &matcher.plan
+                else {
+                    continue;
+                };
+                if *reads_base_text == Presence::Present && text.is_none() {
+                    state.status = MatcherEvalStatus::Fallback;
+                    continue;
+                }
+                match eval_condition(
+                    condition,
+                    &self.program.predicates,
+                    self.kind_word,
+                    text,
+                    span,
+                ) {
+                    EvalOutcome::Fallback => state.status = MatcherEvalStatus::Fallback,
+                    EvalOutcome::Match => {
+                        multi_hits.push(PrefixHit {
+                            matcher: mid,
+                            position: pos,
+                        });
+                        state.status = mark_multi_staged(state.status);
+                    }
+                    EvalOutcome::NoMatch => {}
+                }
+            }
+        }
+    }
+    /// Evaluate one active matcher over `slice` (single-matcher fast path).
+    fn eval_single_matcher(
+        &self,
+        mid: PrefixMatcherId,
+        matcher: &PrefixMatcher,
+        slice: &[Position],
+        state: &mut MatcherFileState,
+        hit_positions: &mut Vec<Position>,
+        multi_hits: &mut Vec<PrefixHit>,
+    ) {
+        if slice.is_empty() {
+            return;
+        }
+        let MatcherPlan::SingleNode {
+            required_kinds,
+            condition,
+            reads_base_text,
+            ..
+        } = &matcher.plan
+        else {
+            return;
+        };
+        let direct_hits = required_kinds.len() == 1
+            && matches!(
+                state.status,
+                MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::EmptyWhole
+            );
+        if !direct_hits {
+            spill_prior_direct_hits(mid, state, hit_positions, multi_hits);
+        }
+        let hit_start = hit_positions.len();
+        for &pos in slice {
+            let text = if self.any_needs_text == Presence::Present {
+                TokenReader(self.input.reader).resolve_text(
+                    self.input.file.tree,
+                    self.input.file.source,
+                    pos,
+                    self.carriage,
+                )
+            } else {
+                Some(TextBytes::from([].as_slice()))
+            };
+            if *reads_base_text == Presence::Present && text.is_none() {
+                if direct_hits {
+                    hit_positions.truncate(hit_start);
+                }
+                state.status = MatcherEvalStatus::Fallback;
+                return;
+            }
+            let span = if self.any_needs_span == Presence::Present {
+                resolve_span(self.input.file.tree, self.input.file.source, pos)
+            } else {
+                SpanBytes::NoSpan
+            };
+            match eval_condition(
+                condition,
+                &self.program.predicates,
+                self.kind_word,
+                text,
+                span,
+            ) {
+                EvalOutcome::Fallback => {
+                    if direct_hits {
+                        hit_positions.truncate(hit_start);
+                    }
+                    state.status = MatcherEvalStatus::Fallback;
+                    return;
+                }
+                EvalOutcome::Match => {
+                    if direct_hits {
+                        hit_positions.push(pos);
+                    } else {
+                        multi_hits.push(PrefixHit {
+                            matcher: mid,
+                            position: pos,
+                        });
+                        state.status = mark_multi_staged(state.status);
+                    }
+                }
+                EvalOutcome::NoMatch => {}
+            }
+        }
+        if direct_hits && hit_positions.len() > hit_start {
+            if let (Ok(start), Ok(end)) =
+                (u32::try_from(hit_start), u32::try_from(hit_positions.len()))
+            {
+                state.hit_start = PrefixHitOffset(start);
+                state.hit_end = PrefixHitOffset(end);
+                state.status = match state.status {
+                    MatcherEvalStatus::EmptyOwn => MatcherEvalStatus::HitsOwn,
+                    MatcherEvalStatus::EmptyWhole
+                    | MatcherEvalStatus::Unevaluated
+                    | MatcherEvalStatus::Fallback
+                    | MatcherEvalStatus::HitsOwn
+                    | MatcherEvalStatus::HitsWhole
+                    | MatcherEvalStatus::MultiOwn
+                    | MatcherEvalStatus::MultiWhole
+                    | MatcherEvalStatus::AllKindsOwn
+                    | MatcherEvalStatus::AllKindsWhole
+                    | MatcherEvalStatus::PendingOwn
+                    | MatcherEvalStatus::PendingWhole => MatcherEvalStatus::HitsWhole,
+                };
+            } else {
+                hit_positions.truncate(hit_start);
+                state.status = MatcherEvalStatus::Fallback;
+            }
+        }
+    }
+}
