@@ -39,6 +39,8 @@ struct CountingWalk {
 struct StubReader;
 
 impl NumberedReader for StubReader {
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,

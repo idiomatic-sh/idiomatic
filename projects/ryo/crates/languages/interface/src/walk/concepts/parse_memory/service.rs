@@ -167,7 +167,7 @@ where
     Ok(report)
 }
 
-/// Runs one shrink-contract visit with reusable file storage and fresh symbols.
+/// Runs one shrink-contract visit, releasing the file tree and symbols before sampling.
 fn run_shrink_visit<R>(
     reader: &mut R,
     path: SourcePath<'_>,
@@ -195,6 +195,7 @@ where
         let _notes = black_box(file.notes);
         let _words = black_box(file.words);
     })?;
+    reader.release_tree();
     if usize::from(elements) == 0_usize {
         return Err(ScratchShrinkError::EmptyTree);
     }
