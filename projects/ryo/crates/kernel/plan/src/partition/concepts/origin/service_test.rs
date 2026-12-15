@@ -1,11 +1,10 @@
 //! Unit tests for backward node-origin tracing, join-equivalence origin, and cycle safety.
 
-use crate::cases::{
-    TestEventLog, count_enters, count_leaves, lower_service, sample_kinds, single_pack,
-};
+use crate::cases::{TestEventLog, count_enters, count_leaves, sample_kinds};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::{lower_service, single_pack};
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::service::{
@@ -50,12 +49,13 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     assert_eq!(
         native_child_extent(&expanded.steps, StepNumber::from(0_usize)),
         Some(ryo_relations::catalog::types::NodeExtent::Own)

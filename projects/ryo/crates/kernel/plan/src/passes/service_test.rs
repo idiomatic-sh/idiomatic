@@ -1,11 +1,12 @@
 //! Unit tests for marking passes (`axes`, `counts`, `semijoins`, `joins`, and seam injection).
 
-use crate::cases::{
-    LogEvent, TestEventLog, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
-};
+use crate::cases::{LogEvent, TestEventLog, sample_kinds};
 use crate::expansion::service::{calls, emit, emitted, readers, shape};
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::{
+    lower_service, pack_rule, parse_modules, single_pack,
+};
 
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::partition::service::PartitionService;
@@ -146,7 +147,7 @@ emit j subject \"file\" key(\"span\");";
         marked_plan.unplanned
     );
 
-    let noop_service = crate::cases::lower_with(
+    let noop_service = crate::lower::service_test::lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         NoopPasses,
@@ -188,7 +189,7 @@ emit filtered subject \"file\" key(\"span\");";
     };
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
-    let service = crate::cases::lower_with(
+    let service = crate::lower::service_test::lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         InspectingPasses {

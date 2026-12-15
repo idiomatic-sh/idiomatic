@@ -1,8 +1,9 @@
 //! Unit tests for fixed-point step locality classification.
 
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::lower::service_test::lower_fixture::single_pack;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::locality::service::RuleLocality;
 use instrumentation::Off;
@@ -13,12 +14,13 @@ use ryo_relations::CatalogService;
 fn compute_local_steps_marks_file_local_rule_steps_local() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let log = TestEventLog::default();
     let owner = RuleLocality::new(log.clone());
     let point = "ryo_plan::partition::concepts::locality::service::classify_scopes";

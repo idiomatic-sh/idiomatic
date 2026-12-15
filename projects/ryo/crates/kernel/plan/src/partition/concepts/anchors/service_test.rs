@@ -1,7 +1,8 @@
 //! Unit tests for file-anchoring rules and base relation scope checks.
 
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::lower::service_test::lower_fixture::single_pack;
 use crate::partition::concepts::anchors::service::{
     ProjectRelations, all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
 };
@@ -34,12 +35,13 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
     );
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     assert_eq!(all_bases_scope_only(&expanded.steps), ScopeOnly::No);
     assert_eq!(
         is_wide_base(&expanded.steps, StepNumber::from(0_usize), &[]),
@@ -59,7 +61,7 @@ let joined = select l.file, l.id from n as l join a as r on l.file = r.file;
 let answer = select l.file, l.id from joined as l join b as r on l.file = r.file;
 emit answer subject file key(id);"#,
     );
-    let expanded = crate::cases::expansion(
+    let expanded = crate::lower::service_test::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,

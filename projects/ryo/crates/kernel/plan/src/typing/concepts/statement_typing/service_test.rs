@@ -23,7 +23,7 @@ fn check(service: &impl StatementTypingServicePort) {
     };
     use ryo_operators::StepCount;
     let query = check_query(crate::cases::ALPHA_ROOT_QUERY);
-    let state = crate::cases::typing_state(&query);
+    let state = crate::lower::service_test::lower_fixture::typing_state(&query);
     let prepared = PreparedTyping {
         query: &query,
         catalog_steps: state.catalog_steps,
@@ -41,7 +41,7 @@ fn check(service: &impl StatementTypingServicePort) {
     );
     let mut invalid = query.clone();
     invalid.linked.emit.subject = ColumnName::from("absent".to_owned());
-    let invalid_state = crate::cases::typing_state(&invalid);
+    let invalid_state = crate::lower::service_test::lower_fixture::typing_state(&invalid);
     let invalid_prepared = PreparedTyping {
         query: &invalid,
         catalog_steps: invalid_state.catalog_steps,

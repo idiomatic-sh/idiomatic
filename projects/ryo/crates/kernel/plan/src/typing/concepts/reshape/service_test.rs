@@ -1,7 +1,8 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
 
 use super::interface::ReshapeServicePort;
-use crate::cases::{check_query, typing_state};
+use crate::cases::check_query;
+use crate::lower::service_test::lower_fixture::typing_state;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;

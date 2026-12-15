@@ -1,10 +1,11 @@
 //! Sibling type proofs for `lower/types.rs` wrappers and conversions.
 
-use crate::cases::{
-    lower_service, pack_rule, parse_modules, sample_kinds, single_pack, worker_rule,
-};
+use crate::cases::{sample_kinds, worker_rule};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::{
+    lower_service, pack_rule, parse_modules, single_pack,
+};
 use crate::lower::types::{
     BaseAlias, BindingNodes, BindingNumber, BindingSlice, ContextObservation, ContextValue,
     EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,

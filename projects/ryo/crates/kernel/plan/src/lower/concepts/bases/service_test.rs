@@ -1,14 +1,14 @@
 //! Unit tests for worker base resolution and logical program assembly.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, sample_kinds,
-    single_pack, worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
 };
 use crate::lower::concepts::bases::service::{
     BaseInputs, borrow_input, catalog_owned_input, resolve_non_catalog_base,
 };
 use crate::lower::concepts::bases::types::{CatalogBaseInfo, OwnedInput, WorkerBaseLookup};
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::{lower_service, single_pack};
 use crate::lower::types::{BindingSlice, LowerRequest};
 use ryo_operators::{PlanInput, RelationInput};
 use ryo_relations::{
