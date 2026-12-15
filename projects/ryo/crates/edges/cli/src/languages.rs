@@ -302,7 +302,22 @@ where
             files: (self.files)(self.kit.clone()),
             context: (self.context)(self.kit.clone()),
         };
-        ryo_toml::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(observer.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                relations: (),
+            },
+        })
+        .registration();
+        ryo_toml::factory::new(self.kit.clone(), selected, dictionaries, registrar)
     }
 
     /// Bind the typescript provider to this registry's selected policies.
