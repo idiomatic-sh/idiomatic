@@ -301,6 +301,7 @@ fn registration(
             "FlowRoles {
             keys: KeysService,
             flow_source: LosslessTreesService,
+            decoded: ryo_language::factory::new(observer).decoded(),
         }",
         ),
         "html" => (
@@ -322,7 +323,7 @@ fn registration(
     };
     let own_source = matches!(name, "python" | "rust");
     let own_diagnostics = name == "rust";
-    let observer = if matches!(name, "rust" | "html" | "json") {
+    let observer = if matches!(name, "rust" | "html" | "json" | "typescript") {
         "observer: I"
     } else {
         "_"

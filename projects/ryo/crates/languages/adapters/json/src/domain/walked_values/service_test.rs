@@ -318,7 +318,7 @@ fn uses_the_selected_decoder() {
     assert_eq!(decoder.calls.load(Ordering::Relaxed), 1);
 }
 
-/// The only collaborator using the worker clock is the ordinal service.
+/// Only ordinal lookup runs on these inputs. The worker also owns the decoder.
 fn measured_places() {
     let point = PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
     let view = crate::domain::file_view::factory::new(

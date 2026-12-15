@@ -286,9 +286,10 @@ where
         ryo_toml::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_typescript = {
-        let roles = |_| FlowRoles {
+        let roles = |observer: I| FlowRoles {
             keys: KeysService,
             flow_source: LosslessTreesService,
+            decoded: ryo_language::factory::new(observer).decoded(),
         };
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();

@@ -19,6 +19,7 @@ use std::cell::Cell;
 fn selecting_one_project_input_never_constructs_its_sibling() {
     let calls = Cell::new((0_u8, 0_u8));
     let shape_calls = Cell::new(0_u8);
+    let decoder_calls = Cell::new(0_u8);
     let binding = || {
         super::factory::new(
             Off,
@@ -36,7 +37,10 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
                 shape_calls.set(shape_calls.get() + 1);
                 shapes::factory::new(kit)
             },
-            decoded::factory::new,
+            |kit| {
+                decoder_calls.set(decoder_calls.get() + 1);
+                decoded::factory::new(kit)
+            },
             |_| "registered",
         )
     };
@@ -50,6 +54,9 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
     assert_eq!(calls.get(), (1, 1), "context needs no classifier");
     assert_eq!(shape_calls.get(), 0);
     let _index = binding().shapes();
+    assert_eq!(decoder_calls.get(), 0);
+    let _decoder = binding().decoded();
+    assert_eq!(decoder_calls.get(), 1);
     assert_eq!(shape_calls.get(), 1);
     assert_eq!(calls.get(), (1, 1));
 }

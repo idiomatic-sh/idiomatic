@@ -98,7 +98,15 @@ where
             || (self.shapes)(self.kit),
         )
     }
+
     fn decoded(self) -> impl DecodedServicePort + Clone + Send + Sync + 'static {
-        (self.decoded)(self.kit)
+        self.kit.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectInputsService.decoded)
+            )),
+            || (self.decoded)(self.kit),
+        )
     }
 }

@@ -69,6 +69,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Retain the published replay point across the service rename.
                 stringify!(Binary64Writer.binary64_text)
             )),
             || spell(bits, buffer),

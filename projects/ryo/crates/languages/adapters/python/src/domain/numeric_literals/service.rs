@@ -161,6 +161,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
         let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
+            // Retain the published replay point across the service rename.
             stringify!(NumericLiteralWriter.numeric_literal_rows)
         ));
         let rows = self
