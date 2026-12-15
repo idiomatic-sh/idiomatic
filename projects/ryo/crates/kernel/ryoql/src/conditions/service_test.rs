@@ -45,11 +45,11 @@ fn root_locations_require_exactly_one_matching_comparison() {
 
 #[test]
 fn checker_accepts_its_collaborators_in_a_const_constructor() {
-    use crate::{CheckService, SyntaxService, cases::Environment};
+    use crate::{CheckService, RyoQlSyntaxService, cases::Environment};
     use instrumentation::Off;
     use ryo_operators::operator_catalog::service::OperatorCatalogService;
     const fn bind(
-        syntax: SyntaxService<Environment<Off>>,
+        syntax: RyoQlSyntaxService<Environment<Off>>,
         operators: OperatorCatalogService<Off>,
         validation_operators: OperatorCatalogService<Off>,
     ) -> CheckService<Environment<Off>> {

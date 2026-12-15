@@ -13,7 +13,7 @@ use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
-use crate::syntax::types::RyoQlQuery;
+use crate::ryo_ql_syntax::types::RyoQlQuery;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -155,14 +155,14 @@ pub(crate) fn validate_import_targets(
     for (source, aliases) in imports {
         for import in aliases.0.values() {
             let target = source_id(source, import)?;
-            if !indexed(crate::syntax::service::modules(bundle)).contains_key(&target) {
+            if !indexed(crate::ryo_ql_syntax::service::modules(bundle)).contains_key(&target) {
                 return Err(located(
                     source,
                     import.span,
                     &[trace_site(source, &target, import.span)],
                     format!(
                         "query module `{}` was not supplied in the bundle",
-                        <&str>::from(crate::syntax::service::query_source_id_text(&target))
+                        <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&target))
                     ),
                 ));
             }
@@ -195,7 +195,7 @@ fn visit(
                 &trace,
                 format!(
                     "query module import cycle reaches `{}`",
-                    <&str>::from(crate::syntax::service::query_source_id_text(&target))
+                    <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&target))
                 ),
             ));
         }
@@ -226,7 +226,7 @@ pub(crate) fn reject_root_cycles(
                 &[edge],
                 format!(
                     "query module import cycle reaches `{}`",
-                    <&str>::from(crate::syntax::service::query_source_id_text(&target))
+                    <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&target))
                 ),
             ));
         }

@@ -17,7 +17,7 @@ use instrumentation::Instruments;
 use ryo_operators::SourceAlias;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::syntax::service::{written_literal_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service::{written_literal_text, written_parameter_text};
 use ryo_ryoql::{
     Condition, Filter, ParameterType, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
 };

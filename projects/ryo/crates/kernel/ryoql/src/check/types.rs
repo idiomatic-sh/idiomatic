@@ -3,7 +3,7 @@ use crate::parse::types::ParsedModules;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::OwnedSpelling;
-use crate::syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
+use crate::ryo_ql_syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
 /// Checked Query.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedQuery {

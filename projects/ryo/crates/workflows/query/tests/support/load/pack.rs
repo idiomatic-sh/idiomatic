@@ -26,7 +26,7 @@ use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-use ryo_ryoql::syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{QueryText, RuleText};
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellKind;

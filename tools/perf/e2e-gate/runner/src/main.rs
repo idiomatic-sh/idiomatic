@@ -22,7 +22,7 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::domain::admit::types::HostCell;
 use ryo_query::outbound::corpus::types::PathList;
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use serde::{Deserialize, Serialize};

@@ -34,7 +34,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
 };
 use ryo_ryoql::{
-    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
+    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
@@ -58,7 +58,7 @@ pub(crate) struct TestEnv {
     /// Recorder for merge and normalization.
     pub(crate) instruments: Off,
 }
-impl SyntaxEnv for TestEnv {
+impl RyoQlSyntaxEnv for TestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -128,7 +128,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for ServiceEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = Scripted<D>;
     type Terms = TermsService;
@@ -156,7 +156,7 @@ pub(crate) fn assert_refused_ordinals(actual: &[RuleOrdinal], expected: &[RuleOr
 
 /// Build an empty [`QueryModuleCatalog`].
 pub(crate) fn empty_catalog() -> QueryModuleCatalog {
-    let Ok(cat) = ryo_ryoql::syntax::service::query_module_catalog_try_new([]) else {
+    let Ok(cat) = ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new([]) else {
         panic!("empty catalog");
     };
     cat
@@ -511,7 +511,7 @@ where
 /// Run a single-pack load with a fresh `LoadService` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
     let svc = LoadService::<ServiceEnv<_>>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(plan),
         MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         TermsService,
@@ -547,7 +547,7 @@ pub(crate) fn bind_with(
 }
 
 /// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <TestEnv as SyntaxEnv>::Documents {
+pub(crate) const fn grammar() -> <TestEnv as RyoQlSyntaxEnv>::Documents {
     ryo_ryoql::ProgramTextService::new(
         ryo_ryoql::ProgramLineService::new(
             ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

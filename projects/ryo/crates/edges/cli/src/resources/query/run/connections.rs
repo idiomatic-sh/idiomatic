@@ -32,10 +32,12 @@ use ryo_query::{
     SkippedDirectories,
 };
 use ryo_relations::description::types::{HostedRelation, KindVocabularies};
-use ryo_ryoql::syntax::errors::SyntaxError;
-use ryo_ryoql::syntax::interface::Syntax;
-use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
-use ryo_ryoql::syntax::types::{
+use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
+use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
+use ryo_ryoql::ryo_ql_syntax::service::{
+    query_source_id_text, root as query_root, sites as trace_sites,
+};
+use ryo_ryoql::ryo_ql_syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, WrittenProgram,
 };
 use ryo_ryoql::{

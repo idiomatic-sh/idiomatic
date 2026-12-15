@@ -1,9 +1,9 @@
 //! External reader for original Ruff documents.
 use instrumentation::Off;
-use ryo_ryoql::{QuerySourceId, QueryView, Syntax as _, SyntaxEnv, SyntaxService};
+use ryo_ryoql::{QuerySourceId, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax as _};
 
 struct Environment;
-impl SyntaxEnv for Environment {
+impl RyoQlSyntaxEnv for Environment {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -21,7 +21,7 @@ impl SyntaxEnv for Environment {
 
 #[test]
 fn reads_the_shipped_log009_root_and_all_twelve_reachable_fragments() {
-    let parser = SyntaxService::<Environment>::new(
+    let parser = RyoQlSyntaxService::<Environment>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

@@ -18,15 +18,15 @@ use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
-use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
+use ryo_ryoql::{CheckEnv, CheckService, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::sync::Arc;
 
-/// Static [`SyntaxEnv`] binding the SDK's injected measuring kit `I`.
+/// Static [`RyoQlSyntaxEnv`] binding the SDK's injected measuring kit `I`.
 #[derive(Debug)]
 pub(super) struct ValidateSyntax<I>(PhantomData<fn() -> I>);
 
-impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+impl<I: Instruments> RyoQlSyntaxEnv for ValidateSyntax<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -51,18 +51,18 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SharedSyntax<SyntaxService<ValidateSyntax<I>>>;
+    type Syntax = SharedSyntax<RyoQlSyntaxService<ValidateSyntax<I>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
 }
 
 /// Bind the validation command's document reader to its recorder.
-pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<ValidateSyntax<I>>
+pub(super) fn build_syntax<I>(kit: I) -> RyoQlSyntaxService<ValidateSyntax<I>>
 where
     I: Instruments,
 {
-    SyntaxService::<ValidateSyntax<I>>::new(
+    RyoQlSyntaxService::<ValidateSyntax<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

@@ -12,7 +12,7 @@ pub(crate) struct Known<'a> {
     /// Caller-declared typed sources.
     pub named: &'a [crate::check::types::NamedRelationSchema],
     /// Whole-root span for conflicting caller-provided declarations.
-    pub span: crate::syntax::types::QuerySpan,
+    pub span: crate::ryo_ql_syntax::types::QuerySpan,
     /// Language-provided sources, in caller order.
     pub hosted: &'a [ryo_relations::description::types::HostedRelation],
     /// Exact typed external sources declared by this compilation request, not host tables.

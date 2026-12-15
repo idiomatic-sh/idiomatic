@@ -288,12 +288,12 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
 #[test]
 fn read_records_one_entry_for_each_complete_root_and_refusal() {
     use crate::{
-        Syntax as _, SyntaxError, SyntaxService,
+        RyoQlSyntaxService, Syntax as _, SyntaxError,
         cases::{Environment, ROOT},
     };
     use instrumentation::recording::Recorder;
     let kit = Recorder::default();
-    let reader = SyntaxService::<Environment<Recorder>>::new(
+    let reader = RyoQlSyntaxService::<Environment<Recorder>>::new(
         crate::cases::grammar(kit.clone()),
         kit.clone(),
     );
@@ -311,9 +311,9 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
 
 #[test]
 fn truncated_step_preserves_the_captured_refusal_and_offset() {
-    use crate::{Syntax as _, SyntaxService, cases::Environment};
+    use crate::{RyoQlSyntaxService, Syntax as _, cases::Environment};
     use instrumentation::Off;
-    let reader = SyntaxService::<Environment<Off>>::new(crate::cases::grammar(Off), Off);
+    let reader = RyoQlSyntaxService::<Environment<Off>>::new(crate::cases::grammar(Off), Off);
     let refusal = reader
         .read("let nope = ;".into())
         .expect_err("missing right-hand side");
@@ -323,11 +323,11 @@ fn truncated_step_preserves_the_captured_refusal_and_offset() {
     );
 }
 
-use crate::{FragmentProgram, ReadDocuments, SyntaxEnv, SyntaxError, WrittenProgram};
+use crate::{FragmentProgram, ReadDocuments, RyoQlSyntaxEnv, SyntaxError, WrittenProgram};
 
 struct Selected;
 struct Grammar(WrittenProgram, FragmentProgram);
-impl SyntaxEnv for Selected {
+impl RyoQlSyntaxEnv for Selected {
     type Instruments = instrumentation::recording::Recorder;
     type Documents = Grammar;
 }
@@ -343,7 +343,7 @@ impl ReadDocuments for Grammar {
 }
 #[test]
 fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
-    use crate::{Syntax as _, SyntaxService, cases};
+    use crate::{RyoQlSyntaxService, Syntax as _, cases};
     let kit = instrumentation::recording::Recorder::default();
     let root = cases::parser()
         .read(cases::ROOT.into())
@@ -359,7 +359,8 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
     let module = cases::parser()
         .read_fragment(id, cases::FRAGMENT.into())
         .expect("fixture fragment");
-    let parser = SyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), kit.clone());
+    let parser =
+        RyoQlSyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), kit.clone());
     let actual = parser.read_bundle(&request.text).expect("selected grammar");
     assert_eq!(actual.root, root);
     assert_eq!(

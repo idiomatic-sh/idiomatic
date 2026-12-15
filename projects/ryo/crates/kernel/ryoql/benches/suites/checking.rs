@@ -14,7 +14,7 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_ryoql::syntax::service::{modules, root_id, with_modules};
+        use ryo_ryoql::ryo_ql_syntax::service::{modules, root_id, with_modules};
         let mut data = restore(capture, kit, "checking")?;
         let mutations = crate::fixtures::mutations(capture)?;
         let mut request = data
@@ -25,9 +25,9 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
             .clone();
         let primary_id = root_id(&request.text).to_string();
         let mut found = false;
-        let documents = ryo_ryoql::syntax::service::sources(modules(&request.text))
+        let documents = ryo_ryoql::ryo_ql_syntax::service::sources(modules(&request.text))
             .map(|source| {
-                let id = ryo_ryoql::syntax::service::query_source_id_text(source.id);
+                let id = ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.id);
                 if <&str>::from(id).rsplit('/').next() == Some(mutations.checking_fragment.as_str())
                 {
                     if found {
@@ -37,12 +37,12 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                     let changed =
                         original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
                     found = changed != original;
-                    ryo_ryoql::syntax::service::query_module_source_try_new(
+                    ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(
                         id,
                         changed.as_str().into(),
                     )
                 } else {
-                    ryo_ryoql::syntax::service::query_module_source_try_new(id, source.text)
+                    ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(id, source.text)
                 }
                 .map_err(|error| ReplayError::new(error.to_string()))
             })
@@ -50,11 +50,11 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
         if !found {
             return Err(ReplayError::new("captured output declaration changed"));
         }
-        let catalog = ryo_ryoql::syntax::service::query_module_catalog_try_new(documents)
+        let catalog = ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(documents)
             .map_err(|error| ReplayError::new(error.to_string()))?;
         request.text = with_modules(
             primary_id.as_str().into(),
-            ryo_ryoql::syntax::service::root(&request.text),
+            ryo_ryoql::ryo_ql_syntax::service::root(&request.text),
             &catalog,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -101,7 +101,9 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                             format!(
                                 "{}={}",
                                 col.name.as_ref(),
-                                <&str>::from(ryo_ryoql::syntax::service::type_name_text(&col.kind))
+                                <&str>::from(ryo_ryoql::ryo_ql_syntax::service::type_name_text(
+                                    &col.kind
+                                ))
                             )
                         })
                         .collect::<Vec<_>>()

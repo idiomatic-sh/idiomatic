@@ -45,10 +45,10 @@ macro_rules! register {
         }
     };
 }
-register!(syntax, syntax_read);
-register!(syntax, syntax_root);
-register!(syntax, syntax_fragment);
-register!(syntax, syntax_bundle);
+register!(ryo_ql_syntax, syntax_read);
+register!(ryo_ql_syntax, syntax_root);
+register!(ryo_ql_syntax, syntax_fragment);
+register!(ryo_ql_syntax, syntax_bundle);
 register!(parse, parse_rules);
 register!(parse, parse_modules);
 register!(check, check);
@@ -61,7 +61,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite
         .run_corpus_matrix::<suites::check::CheckReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::syntax::SyntaxReplay<ryo_replay::RecordingKit>>(
+    suite.run_corpus_matrix::<suites::ryo_ql_syntax::SyntaxReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
     suite
@@ -73,8 +73,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
     )?;
     suite.run_corpus_matrix::<suites::check::SummaryReplay>(&subject_dir)?;
-    suite
-        .run_corpus_matrix::<suites::syntax::ReadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::ryo_ql_syntax::ReadReplay<ryo_replay::RecordingKit>>(
+        &subject_dir,
+    )?;
     suite.run_corpus_matrix::<suites::parse::RulesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::observation_inputs::ColumnsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::checking::SignatureReplay>(&subject_dir)?;

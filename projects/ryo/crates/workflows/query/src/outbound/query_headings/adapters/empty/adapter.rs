@@ -9,7 +9,7 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_ryoql::RyoQlQuery;
-use ryo_ryoql::syntax::service::root;
+use ryo_ryoql::ryo_ql_syntax::service::root;
 
 /// Fallback [`QueryHeadingsOutboundPort`] adapter used when no external validator/planner edge is wired.
 #[derive(Debug)]

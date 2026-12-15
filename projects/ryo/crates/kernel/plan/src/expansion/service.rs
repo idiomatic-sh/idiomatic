@@ -37,7 +37,7 @@ use ryo_operators::{
 use ryo_relations::catalog::interface::Catalog;
 use ryo_ryoql::check::service::observation_name_text;
 use ryo_ryoql::parse::service::{program as shared_program, text as unread_text};
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, word_text_text,
     written_literal_text, written_name_text, written_relation_text,
 };

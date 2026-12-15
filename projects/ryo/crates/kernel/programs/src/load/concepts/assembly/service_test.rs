@@ -34,7 +34,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
-    QueryView, RuleText, SyntaxService,
+    QueryView, RuleText, RyoQlSyntaxService,
 };
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::types::{ColumnName, NameText};
@@ -82,7 +82,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for AssemblyTestEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = crate::cases::Scripted<D>;
     type Terms = SampleTerms;
@@ -98,7 +98,7 @@ fn load_with_specs(
 ) -> LoadedRules {
     let loader = LoadService::<AssemblyTestEnv<_>>::new(
         ParseService::new(
-            SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         MockLower::with_plan(plan_data),

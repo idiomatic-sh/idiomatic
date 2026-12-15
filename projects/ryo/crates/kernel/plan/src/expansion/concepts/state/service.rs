@@ -9,7 +9,9 @@ use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
-use ryo_ryoql::syntax::service::{written_literal_text, written_name_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    written_literal_text, written_name_text, written_parameter_text,
+};
 use ryo_ryoql::{ImportDeclaration, QueryView, WrittenProgram};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_tree::tree_read::types::Presence;

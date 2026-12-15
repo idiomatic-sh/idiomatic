@@ -3,7 +3,7 @@ use crate::{Expression, SourceReference, Syntax as _};
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
     let kit = instrumentation::recording::Recorder::default();
-    let reader = crate::SyntaxService::<crate::cases::Environment<_>>::new(
+    let reader = crate::RyoQlSyntaxService::<crate::cases::Environment<_>>::new(
         crate::cases::grammar(kit.clone()),
         kit.clone(),
     );
@@ -97,8 +97,8 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
     assert_eq!(original.cmp(&cloned), std::cmp::Ordering::Equal);
     assert_eq!(hash_of(&original), hash_of(&cloned));
     assert_eq!(
-        crate::syntax::service::identity(&original),
-        crate::syntax::service::identity(&cloned)
+        crate::ryo_ql_syntax::service::identity(&original),
+        crate::ryo_ql_syntax::service::identity(&cloned)
     );
 
     let rebuilt = crate::cases::catalog(&[

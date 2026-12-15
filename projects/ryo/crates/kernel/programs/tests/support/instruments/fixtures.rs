@@ -22,7 +22,7 @@ use ryo_programs::{
 use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
 use ryo_ryoql::{
     CheckedQuery, ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog,
-    QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,
+    QueryText, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, UnreadFragment,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::{
@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap};
 /// Syntax environment for the contract fixture's real parser.
 struct ContractSyntaxEnv;
 
-impl SyntaxEnv for ContractSyntaxEnv {
+impl RyoQlSyntaxEnv for ContractSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -61,7 +61,7 @@ impl Parse for ContractParse {
 
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
         let parser = ParseService::new(
-            SyntaxService::<ContractSyntaxEnv>::new(
+            RyoQlSyntaxService::<ContractSyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(
                         ryo_ryoql::QuerySyntaxService::new(
@@ -206,8 +206,9 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
         recorder.clone(),
     );
 
-    let catalog = ryo_ryoql::syntax::service::query_module_catalog_try_new(std::iter::empty())
-        .unwrap_or_else(|err| panic!("empty catalog: {err}"));
+    let catalog =
+        ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(std::iter::empty())
+            .unwrap_or_else(|err| panic!("empty catalog: {err}"));
     let id0 = RuleId::try_from(WrittenText::from("r0".to_owned()))
         .unwrap_or_else(|err| panic!("valid rule id: {err}"));
     let id1 = RuleId::try_from(WrittenText::from("r1".to_owned()))

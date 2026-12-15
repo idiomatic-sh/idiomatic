@@ -22,8 +22,8 @@ use ryo_plan::{
     lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule},
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::{ParseService, QueryText, RuleText, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::types::Count;
 use std::sync::Arc;
@@ -35,7 +35,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for RealLoadEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
@@ -64,7 +64,7 @@ fn real_services() -> (
         RealBindEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     >,
 ) {
-    let syntax = SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
+    let syntax = RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);

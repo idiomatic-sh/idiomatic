@@ -1,6 +1,6 @@
 //! Parse a shared module catalog and ordered rule sources.
 use crate::parse::types::{ParsedModules, RuleProgram, RuleText, UnreadFragment};
-use crate::syntax::types::QueryModuleCatalog;
+use crate::ryo_ql_syntax::types::QueryModuleCatalog;
 /// Admission of the program texts supplied by a caller.
 pub trait Parse: Send + Sync {
     /// Read all modules once; refuse the catalog on its first unreadable fragment.

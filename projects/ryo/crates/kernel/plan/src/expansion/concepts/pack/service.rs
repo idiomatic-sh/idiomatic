@@ -13,7 +13,7 @@ use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::parse::service::fragments as parsed_fragments;
-use ryo_ryoql::syntax::service::step_spelling_text;
+use ryo_ryoql::ryo_ql_syntax::service::step_spelling_text;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 

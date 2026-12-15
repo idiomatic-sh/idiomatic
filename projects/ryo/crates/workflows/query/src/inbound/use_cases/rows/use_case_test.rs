@@ -1204,7 +1204,7 @@ struct RegressionHeadings;
 
 impl QueryHeadingsOutboundPort for RegressionHeadings {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
-        let root_text: &str = ryo_ryoql::syntax::service::root(query).into();
+        let root_text: &str = ryo_ryoql::ryo_ql_syntax::service::root(query).into();
         if root_text.contains("filesystem.file") {
             Ok(vec![Heading::from("path")])
         } else {

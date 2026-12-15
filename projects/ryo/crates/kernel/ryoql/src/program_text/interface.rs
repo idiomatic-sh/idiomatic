@@ -1,7 +1,7 @@
 //! Read written documents and expand syntax paths.
 use crate::program::types::{FragmentProgram, WrittenProgram};
-use crate::syntax::errors::SyntaxError;
-use crate::syntax::types::QueryView;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::types::QueryView;
 
 /// Read written documents and expand syntax paths.
 pub(crate) trait ProgramGrammar<Cursor, Fault>: ReadDocuments {

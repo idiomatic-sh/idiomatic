@@ -16,7 +16,9 @@ use ryo_relations::{
         KindWord, LanguageName,
     },
 };
-use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    query_module_catalog_try_new, query_module_source_try_new,
+};
 use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};
 
 /// Published v1 format, pinned independently of the chosen encoder.

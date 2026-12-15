@@ -11,7 +11,9 @@ use ryo_query::{
     Refusal, RefusalOutboundPort,
 };
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
-use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    query_source_id_text, root as query_root, sites as trace_sites,
+};
 use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, NamedRelationSchema, QueryOrigin,
     QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery, RyoQlQuery,

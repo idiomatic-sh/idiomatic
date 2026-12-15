@@ -4,22 +4,24 @@ use crate::fixtures::text;
 use instrumentation::Instruments;
 use ryo_operators::SourceAlias;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{modules, root, root_id, sources};
-use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_relation_text};
+use ryo_ryoql::ryo_ql_syntax::service::{modules, root, root_id, sources};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    type_name_text, written_literal_text, written_relation_text,
+};
 use ryo_ryoql::{
-    Check as _, CheckError, CheckService, CheckedQuery, QueryRequest, Syntax as _, SyntaxError,
-    SyntaxService, WrittenProgram,
+    Check as _, CheckError, CheckService, CheckedQuery, QueryRequest, RyoQlSyntaxService,
+    Syntax as _, SyntaxError, WrittenProgram,
 };
 use ryo_ryoql::{
     ColumnReference, Columns, Condition, Expression, Joining, Linking, QuerySource, Renaming,
     SelectedValue, SourceReference, StepIdentified, StepName, WrittenOperand, WrittenTest,
 };
-use ryo_ryoql::{FragmentProgram, QuerySourceId, ReadDocuments as _, SyntaxEnv};
+use ryo_ryoql::{FragmentProgram, QuerySourceId, ReadDocuments as _, RyoQlSyntaxEnv};
 use std::marker::PhantomData;
 /// Truncated root and parser with instrumentation retained before timing.
 pub(crate) struct Truncated<I: Instruments> {
     /// Actual root reader.
-    parser: SyntaxService<Environment<I>>,
+    parser: RyoQlSyntaxService<Environment<I>>,
     /// The original prefix through the first equals sign.
     source: String,
 }
@@ -51,7 +53,7 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: Truncated {
-                parser: SyntaxService::new(grammar(kit.clone()), kit),
+                parser: RyoQlSyntaxService::new(grammar(kit.clone()), kit),
                 source: format!("{start}="),
             },
             expected,
@@ -172,7 +174,7 @@ fn verify_plan(
     expected: &str,
 ) -> Result<(), ReplayError> {
     let query = output.map_err(|err| ReplayError::new(err.to_string()))?;
-    if <&str>::from(ryo_ryoql::syntax::service::query_source_id_text(
+    if <&str>::from(ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(
         &query.source,
     )) != source_id
     {
@@ -310,7 +312,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ProgramReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = super::syntax::primary(capture)?;
+        let data = super::ryo_ql_syntax::primary(capture)?;
         Ok(Preparation {
             prepared: RootInput {
                 request: data.prepared,
@@ -327,7 +329,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for ProgramReplay {
     where
         Self::Prepared: 'a,
     {
-        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::verify(
+            expected, actual, checks,
+        );
     }
 }
 
@@ -336,7 +340,7 @@ pub(crate) struct RootInput {
     /// Original source bundle.
     request: QueryRequest,
     /// Root-selected document reader.
-    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+    reader: <Environment<ryo_replay::ComponentKit> as RyoQlSyntaxEnv>::Documents,
 }
 
 /// Read the first named module before the syntax layer attaches its source ID.
@@ -348,7 +352,7 @@ pub(crate) struct ModuleInput {
     /// Original UTF-8 bytes.
     source: String,
     /// Reader selecting just the fragment entry clock.
-    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+    reader: <Environment<ryo_replay::ComponentKit> as RyoQlSyntaxEnv>::Documents,
 }
 impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.module-program");

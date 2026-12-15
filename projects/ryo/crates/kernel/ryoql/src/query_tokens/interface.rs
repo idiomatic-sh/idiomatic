@@ -3,7 +3,7 @@ use super::types::{BareWord, WrittenLiteral, WrittenParameter};
 use crate::query_syntax::types::{
     Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenOperand,
 };
-use crate::syntax::constants::{Keyword, Mark};
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use ryo_relations::cells::types::Integer;
 
 /// Read operations, literals, operands and names.

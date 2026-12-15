@@ -68,7 +68,7 @@ fn call_reader_accepts_trailing_commas_and_rejects_incomplete_arguments() {
 }
 
 use super::types::BareWord;
-use crate::syntax::constants::{Keyword, Mark};
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use instrumentation::Off;
 use winnow::{
     ModalResult, Parser as _,

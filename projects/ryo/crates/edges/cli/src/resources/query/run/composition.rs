@@ -41,8 +41,8 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService, description::types::RelationName,
 };
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::syntax::service::SyntaxEnv;
-use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
+use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, RyoQlSyntaxService};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{ColumnName, ShapeColumn};
@@ -163,11 +163,11 @@ where
     })
 }
 
-/// Static [`SyntaxEnv`] binding the CLI's injected kit `I`.
+/// Static [`RyoQlSyntaxEnv`] binding the CLI's injected kit `I`.
 #[derive(Debug)]
 pub(crate) struct CliSyntax<I>(PhantomData<fn() -> I>);
 
-impl<I: Instruments> SyntaxEnv for CliSyntax<I> {
+impl<I: Instruments> RyoQlSyntaxEnv for CliSyntax<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -192,7 +192,7 @@ impl<I: Instruments> CheckEnv for CliCheck<I> {
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SharedSyntax<SyntaxService<CliSyntax<I>>>;
+    type Syntax = SharedSyntax<RyoQlSyntaxService<CliSyntax<I>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -255,7 +255,7 @@ impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> LoadEnv
     for CliLoad<I, Words>
 {
     type Dictionaries = Words;
-    type Parse = ParseService<SharedSyntax<SyntaxService<CliSyntax<I>>>, I>;
+    type Parse = ParseService<SharedSyntax<RyoQlSyntaxService<CliSyntax<I>>>, I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I, Words>;
     type Terms = TermsService;
@@ -591,7 +591,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = I>,
 {
     /// Shared RyoQL syntax service.
-    syntax: SharedSyntax<SyntaxService<CliSyntax<I>>>,
+    syntax: SharedSyntax<RyoQlSyntaxService<CliSyntax<I>>>,
     /// Shared RyoQL check service.
     check: SharedCheck<CheckService<CliCheck<I>>>,
     /// Shared plan lowerer.
@@ -607,11 +607,11 @@ where
 }
 
 /// Bind the run command's document reader to its recorder.
-pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<CliSyntax<I>>
+pub(super) fn build_syntax<I>(kit: I) -> RyoQlSyntaxService<CliSyntax<I>>
 where
     I: Instruments,
 {
-    SyntaxService::<CliSyntax<I>>::new(
+    RyoQlSyntaxService::<CliSyntax<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

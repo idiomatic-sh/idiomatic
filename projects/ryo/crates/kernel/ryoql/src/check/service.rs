@@ -36,9 +36,9 @@ use crate::rooting::service::{
     RootAttribution, check_declared_step_conflicts, rewrite_call_declared_arguments,
     rewrite_select_declared_sources,
 };
-use crate::syntax::errors::SyntaxError;
-use crate::syntax::interface::Syntax;
-use crate::syntax::types::RyoQlQuery;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::interface::Syntax;
+use crate::ryo_ql_syntax::types::RyoQlQuery;
 use crate::validation::interface::Validation;
 use instrumentation::{Instruments, PointName};
 use ryo_operators::{OperatorCatalog, OperatorLookup};
@@ -400,7 +400,7 @@ impl<E: CheckEnv> CheckService<E> {
                 trace,
                 format!(
                     "query module `{}` was not parsed",
-                    <&str>::from(crate::syntax::service::query_source_id_text(source))
+                    <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(source))
                 ),
             )
         })?;
@@ -508,7 +508,7 @@ impl<E: CheckEnv> CheckService<E> {
         })?;
         let parameters = self.validation.validate(&linked, &request)?;
         Ok(CheckedQuery {
-            source: crate::syntax::service::root_id(&request.text).clone(),
+            source: crate::ryo_ql_syntax::service::root_id(&request.text).clone(),
             root,
             modules,
             linked,

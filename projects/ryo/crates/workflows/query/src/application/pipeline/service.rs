@@ -115,7 +115,7 @@ use ryo_relations::{
     description::interface::Description as _,
 };
 use ryo_ryoql::QueryModuleCatalog;
-use ryo_ryoql::syntax::service::identity as catalog_identity;
+use ryo_ryoql::ryo_ql_syntax::service::identity as catalog_identity;
 use ryo_table::{table::types::Count, tables::types::WorkerShare};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;

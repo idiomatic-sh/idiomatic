@@ -40,12 +40,12 @@ use ryo_ryoql::check::types::{
     BoundObservationInput, ObservationBindingName, ObservationColumn, QuerySummary, RefusalMessage,
     RefusedQuery,
 };
-use ryo_ryoql::syntax::types::{
+use ryo_ryoql::ryo_ql_syntax::types::{
     Attribution, ByteOffset, QueryOrigin, QuerySpan, QueryTrace, RyoQlQuery,
 };
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryView,
-    SyntaxEnv, SyntaxService,
+    RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::types::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
@@ -71,7 +71,7 @@ impl Instruments for BddInstruments {
 
 /// Syntax environment for building real `CheckedQuery` values in BDD steps.
 struct BddSyntaxEnv;
-impl SyntaxEnv for BddSyntaxEnv {
+impl RyoQlSyntaxEnv for BddSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -90,7 +90,7 @@ impl SyntaxEnv for BddSyntaxEnv {
 /// Check environment for building real `CheckedQuery` values in BDD steps.
 struct BddCheckEnv;
 impl CheckEnv for BddCheckEnv {
-    type Syntax = SyntaxService<BddSyntaxEnv>;
+    type Syntax = RyoQlSyntaxService<BddSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<BddInstruments>;
     type Instruments = BddInstruments;
@@ -155,7 +155,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLowerEnv {
 /// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
 fn bdd_check_service() -> CheckService<BddCheckEnv> {
     CheckService::new(
-        SyntaxService::new(
+        RyoQlSyntaxService::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

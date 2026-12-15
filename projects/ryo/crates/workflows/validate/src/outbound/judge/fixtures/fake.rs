@@ -20,7 +20,7 @@ use ryo_relations::{
     catalog::types::{NameRef, RelationLookup},
     description::types::{KindVocabularies, KindWord},
 };
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, written_literal_text,
     written_relation_text,
 };
@@ -372,7 +372,7 @@ fn check_root_admission(checked: &CheckedQuery) -> Result<(), PlanError> {
                         root_cols.get(<&str>::from(step_spelling_text(&name.0)))
                     }
                     Some(ArgumentValue::Word(word)) => root_cols.get(<&str>::from(
-                        ryo_ryoql::syntax::service::word_text_text(word),
+                        ryo_ryoql::ryo_ql_syntax::service::word_text_text(word),
                     )),
                     _ => None,
                 };

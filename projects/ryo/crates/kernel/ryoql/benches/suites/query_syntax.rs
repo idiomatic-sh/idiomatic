@@ -41,7 +41,7 @@ impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
                         ryo_ryoql::Expression::Call(call) => rows.push(format!(
                             "query_syntax\t{id}\t{}\tcall\t{}",
                             step.name.0,
-                            <&str>::from(ryo_ryoql::syntax::service::operation_name_text(
+                            <&str>::from(ryo_ryoql::ryo_ql_syntax::service::operation_name_text(
                                 &call.name
                             ))
                         )),
@@ -56,7 +56,7 @@ impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
 pub(crate) struct ExpressionReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for ExpressionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.expression");
-    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = super::ryo_ql_syntax::ReadInput<ryo_replay::ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = (
         &'a ryo_ryoql::QuerySourceId,
@@ -66,19 +66,19 @@ impl ReplayCase<ryo_replay::RecordingKit> for ExpressionReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::syntax::written_call(
+        super::ryo_ql_syntax::written_call(
             capture,
             kit.at_point("ryo_ryoql::query_syntax::service::expression"),
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        use ryo_ryoql::syntax::service::{
+        use ryo_ryoql::ryo_ql_syntax::service::{
             argument_name_text, operation_name_text, written_literal_text,
         };
         let mut rows = Vec::new();
