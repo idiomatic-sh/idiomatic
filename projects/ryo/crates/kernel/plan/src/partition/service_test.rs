@@ -238,7 +238,7 @@ emit joined subject \"file\" key(\"span\");";
             let raw: &[u8] = bytes(&key.text).into();
             assert_ne!(raw, b"");
         }
-        assert_ne!(ryo_table::table::schema::Shape::as_ref(&crossing.shape), []);
+        assert_ne!(crossing.shape.as_ref(), []);
     }
 }
 

@@ -25,7 +25,7 @@ use ryo_operators::{
     PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition, RuleOrdinal,
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::table::{types::Count, schema::Shape};
+use ryo_table::table::{schema::Shape, types::Count};
 use ryo_tree::tree_read::types::Presence;
 
 /// Push predicates across the file boundary before partitioning a rule.

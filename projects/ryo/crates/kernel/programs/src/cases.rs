@@ -38,7 +38,10 @@ use ryo_ryoql::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::table::{types::{CellKind, CellWord, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

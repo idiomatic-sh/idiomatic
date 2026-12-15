@@ -9,7 +9,10 @@ use crate::partition::concepts::anchors::types::{AnchorMode, AnchorStatus, BaseS
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, StepNumber};
 use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 #[test]
 fn anchor_rules_distinguish_ordinary_and_sliced_modes() {

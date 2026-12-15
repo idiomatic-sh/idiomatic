@@ -16,7 +16,10 @@ use ryo_operators::{
     ColumnSet, OperatorCall, PlanExpression, RowCondition, RuleOrdinal, SelectArguments,
     SelectedColumns, StepNumber,
 };
-use ryo_table::table::{schema::{ColumnNumber, Shape}, types::{Count, NameText}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{Count, NameText},
+};
 use std::collections::BTreeSet;
 
 /// Whether a crossing source column is inspected by any cross-file reader.

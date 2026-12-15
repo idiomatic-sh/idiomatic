@@ -11,7 +11,10 @@ use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{EdgeKeys, StepNumber};
 use ryo_relations::catalog::types::{Relation, RowScope};
-use ryo_table::table::{types::{CellKind, ColumnName, NameText}, schema::Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, NameText},
+};
 
 /// Report whether a cell kind anchors rows to one file under `mode`.
 pub(crate) const fn anchors(mode: AnchorMode, kind: CellKind) -> AnchorStatus {

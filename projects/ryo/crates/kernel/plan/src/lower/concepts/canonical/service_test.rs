@@ -292,19 +292,11 @@ fn check(
         Presence::Absent
     );
     assert_eq!(
-        service.resolves_condition(
-            &predicate,
-            &alias,
-            ryo_table::table::schema::Shape::as_ref(&shape)
-        ),
+        service.resolves_condition(&predicate, &alias, shape.as_ref()),
         Presence::Present
     );
     assert_eq!(
-        service.resolves_condition(
-            &predicate,
-            &zero,
-            ryo_table::table::schema::Shape::as_ref(&shape)
-        ),
+        service.resolves_condition(&predicate, &zero, shape.as_ref()),
         Presence::Absent
     );
     assert_eq!(

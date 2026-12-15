@@ -16,7 +16,10 @@ use ryo_relations::{
     catalog::interface::Catalog,
     catalog::types::{NameRef, Relation, TreeReading},
 };
-use ryo_table::table::{schema::{ColumnNumber, Shape}, types::{Count, NameText}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{Count, NameText},
+};
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
 pub(crate) fn catalog_owned_input(
@@ -108,7 +111,8 @@ pub(crate) fn resolve_non_catalog_base(
 
 /// Project a node relation's columns onto its native catalog column order.
 fn project_node_columns(native: &[NameRef<'_>], target: &Shape) -> Vec<ColumnNumber> {
-    ryo_table::table::schema::Shape::as_ref(target)
+    target
+        .as_ref()
         .iter()
         .enumerate()
         .map(|(fallback, col)| {
@@ -123,7 +127,8 @@ fn project_node_columns(native: &[NameRef<'_>], target: &Shape) -> Vec<ColumnNum
 
 /// Project a relation's columns onto a fixed native column order (`Edges`, `Places`, `TokenLinks`).
 fn project_named_columns(native: &[NameText<'_>], target: &Shape) -> Vec<ColumnNumber> {
-    ryo_table::table::schema::Shape::as_ref(target)
+    target
+        .as_ref()
         .iter()
         .enumerate()
         .map(|(fallback, col)| {

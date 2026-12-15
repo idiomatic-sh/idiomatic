@@ -3,7 +3,7 @@
 use super::service::{bytes, partitioned_rule};
 use super::types::{KeyBytes, RuleCut, RuleSlice};
 use ryo_operators::StepScope;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 
 #[test]
 fn key_bytes_round_trip_and_order_lexicographically() {

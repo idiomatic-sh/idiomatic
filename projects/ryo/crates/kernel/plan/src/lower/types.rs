@@ -14,7 +14,10 @@ use ryo_relations::{
     description::types::{HostedRelation, KindVocabularies, RelationName},
 };
 use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
-use ryo_table::table::{types::{ColumnName, Count}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{ColumnName, Count},
+};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::expansion::types::Steps;
