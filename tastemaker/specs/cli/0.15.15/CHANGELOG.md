@@ -1,6 +1,6 @@
 ## 0.15.15
 
-Use crate-visible command contracts throughout the command tree.
+Use crate-visible command contracts throughout the command tree. Reject public runner signatures exposing command roles, parsed arguments or internal outcomes.
 
 ## 0.15.14
 

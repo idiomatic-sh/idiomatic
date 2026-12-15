@@ -63,6 +63,7 @@ rules = [
   { rule = "render-layout", include = [{ placed-by = "output-render" }, { placed-by = "render-adapter-module" }, { placed-by = "render-adapter" }, { placed-by = "render-adapter-test" }], description = "Require a complete module, implementation and test per renderer whenever the CLI has a dedicated presentation layer." },
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "command-module" }, { placed-by = "output-render" }, { placed-by = "render-adapters" }, { placed-by = "render-adapter-module" }], params = { case-table = "refused" }, description = "Renderer and command namespaces contain module declarations only." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "command-module" }], params = { implementation = "command" }, description = "Keep the implementation private and expose its component constructor within the crate." },
+  { rule = "command-privacy", include = ["src/lib.rs", "src/factory.rs", "src/resources.rs", "src/resources/*/*/interface.rs"], description = "Keep command ports, parsed arguments and internal outcomes out of public runner signatures." },
   { rule = "entry-dispatch", params = { library = { param = "library" } }, include = ["src/main.rs", "src/resources.rs", "src/resources/service.rs"], description = "Check the startup and dispatch calls in the command tree." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/main.rs", "src/resources.rs", "src/edge.rs", "src/languages.rs", "src/timings.rs", "src/timings_test.rs", "src/output.rs", "src/output_test.rs", "src/outcome.rs", "src/outcome_test.rs", "src/output/**/*.rs", "src/outcome/*.rs", "src/timings/*.rs", "src/resources/*.rs", "src/resources/*/*.rs", "tests/smoke.rs", "tests/command_tree.rs", "tests/readme.rs", "tests/command_line.rs"], description = "Complete each CLI slot. The nested command owns the files in its directory." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the command line is a module its crate roots reach: a file no `mod` declares is never compiled." },
@@ -91412,3 +91413,25 @@ pub(crate) mod factory;
 given.files.'apps/beacon/src/resources/maps/locate/command.rs' = "pub(super) struct LocateCommandService;"
 then.only = ["idiomatic.arch/component-module"]
 then.findings = [{ rule = "idiomatic.arch/component-module", path = "apps/beacon/src/resources/maps/locate.rs", line = 1 }]
+
+[[scenarios]]
+id = "public-command-leaks"
+scenario = "A crate-visible command stays private across the public factory and runner."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/cli", include = ["apps/beacon"], params = { product = "beacon", library = "beacon" } }]
+'''
+given.files.'apps/beacon/src/factory.rs' = 'pub fn new() -> impl ShowCommandServicePort { todo!() }'
+given.files.'apps/beacon/src/resources.rs' = 'pub trait CliRunnerServicePort { fn run(&self, args: ShowArguments) -> Outcome; }'
+given.files.'apps/beacon/src/resources/greeting/show/interface.rs' = '''
+pub(crate) trait ShowCommandServicePort { fn run(&self, args: ShowArguments) -> Outcome; }
+pub trait Extra { fn run(&self); }
+'''
+then.only = ["idiomatic.arch/cli/command-privacy"]
+then.findings = [
+  { rule = "idiomatic.arch/cli/command-privacy", path = "apps/beacon/src/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/cli/command-privacy", path = "apps/beacon/src/resources.rs", line = 1 },
+  { rule = "idiomatic.arch/cli/command-privacy", path = "apps/beacon/src/resources.rs", line = 1 },
+  { rule = "idiomatic.arch/cli/command-privacy", path = "apps/beacon/src/resources/greeting/show/interface.rs", line = 2 },
+]

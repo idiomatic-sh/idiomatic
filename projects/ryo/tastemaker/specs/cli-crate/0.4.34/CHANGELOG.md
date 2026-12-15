@@ -1,6 +1,6 @@
 ## 0.4.34
 
-Keep the CLI command contracts internal to the executable crate.
+Keep command contracts internal to the CLI library. The binary calls the public runner.
 
 ## 0.4.33
 
