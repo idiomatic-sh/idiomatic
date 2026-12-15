@@ -26,239 +26,58 @@ use crate::operator_catalog::types::{
     AxisArguments, OperatorCall as Call, RenderSyntaxArguments, WorklistArguments,
 };
 use crate::prepare::concepts::demands::service as demands;
-use crate::prepare::types::{BoundNode, PreparedProgram, Producer};
-use crate::run::concepts::inputs::service as inputs;
+use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs;
 use crate::run::service as execution;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::{Instruments as _, MeasurementCount};
-use ryo_table::stored_read::interface::StoredReadServicePort;
+use crate::run::types::NativeExtent;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
-pub(crate) fn check_step_ready<'a, S>(
-    program: &'a PreparedProgram,
-    buffers: &FileBuffers<S>,
-    node_id: PlanNodeId,
-    step: &PreparedStep,
-) -> Result<&'a BoundNode, OperatorFault>
-where
-    S: Tables,
-{
-    let index = demands::plan_index(node_id).0;
-    let Some(node) = program.as_ref().nodes.get(index) else {
-        return Err(OperatorFault::NotRun);
-    };
-    if step.as_ref().name != catalog::identity(&node.call) {
-        return Err(OperatorFault::WrongOperation);
-    }
-    if !buffers.scratch.prepared.contains_key(&node_id) {
-        return Err(OperatorFault::NotRun);
-    }
-    Ok(node)
-}
-
-/// Return the upstream `PlanNodeId` that must be evaluated before pulling `(owner, ordinal)`,
-/// or `None` if that input is already ready (or is a non-node / lent-relation input).
-pub(crate) fn missing_node<D, S, P, R>(
-    run: &Evaluation<'_, D, S, P, R>,
-    owner: PlanNodeId,
-    ordinal: SourceOrdinal,
-) -> Result<Option<PlanNodeId>, OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let Some(bound) = run.program.as_ref().nodes.get(demands::plan_index(owner).0) else {
-        return Err(OperatorFault::NotRun);
-    };
-    let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    if let Producer::Node(id) = source
-        && inputs::lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_none()
-        && matches!(inputs::stored(run.buffers, id), NodeTable::Absent)
-    {
-        Ok(Some(id))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Primary input ordinal for a standard operator that uses `run.primary_reader`, if any.
-pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, OperatorFault> {
-    match call {
-        Call::Base(_)
-        | Call::Rows(_)
-        | Call::Worklist(_)
-        | Call::Select(_)
-        | Call::Antijoin(_)
-        | Call::Union(_) => Ok(None),
-        Call::Intersection(args) | Call::Difference(args) => Ok(Some(
-            WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
-        )),
-        Call::AsOf(_)
-        | Call::OrderedMatch(_)
-        | Call::OrderedDfs(_)
-        | Call::SubtreeClass(_)
-        | Call::Axis(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => Ok(Some(0.into())),
-    }
-}
-
-/// Find the first unmaterialized upstream node among `ordinals` for `owner`.
-pub(crate) fn first_missing_node<D, S, P, R>(
-    run: &Evaluation<'_, D, S, P, R>,
-    owner: PlanNodeId,
-    ordinals: impl IntoIterator<Item = SourceOrdinal>,
-) -> Result<Option<PlanNodeId>, OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    for ordinal in ordinals {
-        if let Some(id) = missing_node(run, owner, ordinal)? {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
-}
-
-/// Check if any extra input of a standard operator requires an upstream node run before opening readers.
-pub(crate) fn missing_standard_node<D, S, P, R>(
-    run: &Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    primary: Option<&S::Reader<'_>>,
-) -> Result<Option<PlanNodeId>, OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
-    let owner = run.node;
-    match &node.call {
-        Call::Intersection(args) | Call::Difference(args) => missing_node(
-            run,
-            owner,
-            WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
-        ),
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
-            missing_node(run, owner, 1.into())
-        }
-        Call::SubtreeClass(_) if primary_nonempty => {
-            first_missing_node(run, owner, [1.into(), 2.into(), 3.into()])
-        }
-        Call::Worklist(args) => first_missing_node(
-            run,
-            owner,
-            [
-                WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
-                WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal,
-                WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
-            ],
-        ),
-        Call::Axis(args) if primary_nonempty => {
-            let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-            if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-                == TreeDomainCoverage::Universal
-            {
-                Ok(None)
-            } else {
-                missing_node(run, owner, 2.into())
-            }
-        }
-        Call::Base(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::Antijoin(_)
-        | Call::Union(_)
-        | Call::SubtreeClass(_)
-        | Call::Axis(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => Ok(None),
-    }
-}
-
 /// Route one bound operator call to its execution path without wildcard matching.
-pub(crate) fn classify(call: &Call) -> KernelDispatch<'_> {
-    match call {
-        Call::Base(_) => KernelDispatch::Base,
-        Call::AsOf(_) | Call::OrderedMatch(_) => KernelDispatch::Paired,
-        Call::Select(args) => KernelDispatch::Select(args),
-        Call::Antijoin(args) => KernelDispatch::Antijoin(args),
-        Call::RenderSyntax(args) => KernelDispatch::RenderSyntax(args),
-        Call::Union(_) => KernelDispatch::Union,
-        Call::Rows(_)
-        | Call::Intersection(_)
-        | Call::Difference(_)
-        | Call::SubtreeClass(_)
-        | Call::OrderedDfs(_)
-        | Call::Worklist(_)
-        | Call::Axis(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => KernelDispatch::Standard,
+impl<'a> TryFrom<&'a Call> for KernelDispatch<'a> {
+    type Error = OperatorFault;
+    fn try_from(call: &'a Call) -> Result<Self, Self::Error> {
+        Ok(match call {
+            Call::Base(_) => Self::Base,
+            Call::AsOf(_) | Call::OrderedMatch(_) => Self::Paired,
+            Call::Select(args) => Self::Select(args),
+            Call::Antijoin(args) => Self::Antijoin(args),
+            Call::RenderSyntax(args) => Self::RenderSyntax(args),
+            Call::Union(_) => Self::Union,
+            Call::Rows(_) | Call::Worklist(_) => Self::Standard(None),
+            Call::Intersection(args) | Call::Difference(args) => Self::Standard(Some(
+                WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
+            )),
+            Call::SubtreeClass(_)
+            | Call::OrderedDfs(_)
+            | Call::Axis(_)
+            | Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Extend(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Order(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::Replace(_)
+            | Call::SourceMatches(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::Words(_) => Self::Standard(Some(0.into())),
+        })
     }
 }
 
@@ -270,54 +89,6 @@ fn extra_count<R>(extras: &[Option<R>; 3]) -> SourceOrdinal {
         [Some(_), Some(_), None] => 2.into(),
         [Some(_), Some(_), Some(_)] => 3.into(),
     }
-}
-
-/// Borrow the next unused handle slot corresponding to `extras`.
-pub(crate) fn next_extra_slot<'a, T, R>(
-    slots: &'a [T; 3],
-    extras: &[Option<R>; 3],
-) -> Result<&'a T, OperatorFault> {
-    let Some(slot) = slots.get(usize::from(extra_count(extras))) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    Ok(slot)
-}
-
-/// Append one opened extra reader into the next empty stack slot of `extras`.
-pub(crate) fn push_extra<R>(extras: &mut [Option<R>; 3], reader: R) -> Result<(), OperatorFault> {
-    let idx = usize::from(extra_count(extras));
-    let Some(slot) = extras.get_mut(idx) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    *slot = Some(reader);
-    Ok(())
-}
-
-/// Take the pre-opened primary reader from `run` or fail with `MissingInput`.
-pub(crate) fn take_primary<'r, D, S, P, R>(
-    run: &mut Evaluation<'r, D, S, P, R>,
-) -> Result<S::Reader<'r>, OperatorFault>
-where
-    S: Tables,
-{
-    let Some(reader) = std::mem::take(&mut run.primary_reader) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    Ok(reader)
-}
-
-/// Build the single `ROWS_OUT` instrumentation count payload for a relation fill result.
-pub(crate) fn fill_rows_count<R>(filled: &Result<R, OperatorFault>) -> [MeasurementCount; 1]
-where
-    R: StoredReadServicePort,
-{
-    let rows = filled
-        .as_ref()
-        .map_or(0, |reader| usize::from(reader.rows()));
-    [MeasurementCount {
-        name: crate::run::constants::ROWS_OUT.into(),
-        value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
-    }]
 }
 
 /// Build one pull request.
@@ -389,89 +160,111 @@ where
     }
 }
 
-/// Decide the next input pull needed for a standard operator given `primary` and `extras`.
-pub(crate) fn next_pull<D, S, P, R>(
-    run: &Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    primary: Option<&S::Reader<'_>>,
-    extras: &[Option<S::Reader<'_>>; 3],
-) -> Result<Option<PullRequest>, OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
-    let count = usize::from(extra_count(extras));
-    match &node.call {
-        Call::Base(_) | Call::Rows(_) | Call::Select(_) | Call::Antijoin(_) | Call::Union(_) => {
-            Ok(None)
-        }
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => Ok(if primary.is_none() {
-            Some(pull_request(0.into(), PullKind::Primary))
-        } else if count == 0 {
-            Some(pull_request(1.into(), PullKind::Standard))
-        } else {
-            None
-        }),
-        Call::Intersection(args) | Call::Difference(args) => {
-            if primary.is_none() {
-                Ok(Some(pull_request(
-                    WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
-                    PullKind::Primary,
-                )))
-            } else if count == 0 {
-                Ok(Some(pull_request(
-                    WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
-                    PullKind::Standard,
-                )))
-            } else {
-                Ok(None)
-            }
-        }
-        Call::SubtreeClass(_) => Ok(if primary.is_none() {
-            Some(pull_request(0.into(), PullKind::Primary))
-        } else if primary_nonempty && count < 3 {
-            Some(pull_request((count + 1).into(), PullKind::Standard))
-        } else {
-            None
-        }),
-        Call::Worklist(args) => next_worklist_pull::<S>(args, extras),
-        Call::Axis(args) => {
-            if primary.is_none() {
-                Ok(Some(pull_request(0.into(), PullKind::Primary)))
-            } else {
-                next_axis_pull(run, node, args, primary, extras)
-            }
-        }
-        Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => Ok(primary
-            .is_none()
-            .then(|| pull_request(0.into(), PullKind::Primary))),
-    }
-}
-
 impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
     ExecuteServicePort<'scope, 'frame, S> for T
 {
+    /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
+    fn check_step_ready(
+        &mut self,
+        step: &PreparedStep,
+    ) -> Result<&'frame BoundNode, OperatorFault> {
+        let frame = self.frame();
+        let node_id = frame.node;
+        let program = frame.program;
+        let buffers = &frame.buffers;
+        let index = demands::plan_index(node_id).0;
+        let Some(node) = program.as_ref().nodes.get(index) else {
+            return Err(OperatorFault::NotRun);
+        };
+        if step.as_ref().name != catalog::identity(&node.call) {
+            return Err(OperatorFault::WrongOperation);
+        }
+        if !buffers.scratch.prepared.contains_key(&node_id) {
+            return Err(OperatorFault::NotRun);
+        }
+        Ok(node)
+    }
+
+    /// Decide the next input pull needed for a standard operator given `primary` and `extras`.
+    fn next_pull(
+        &mut self,
+        node: &BoundNode,
+        primary: Option<&S::Reader<'_>>,
+        extras: &[Option<S::Reader<'_>>; 3],
+    ) -> Result<Option<PullRequest>, OperatorFault> {
+        let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
+        let count = usize::from(extra_count(extras));
+        match &node.call {
+            Call::Base(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::Antijoin(_)
+            | Call::Union(_) => Ok(None),
+            Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
+                Ok(if primary.is_none() {
+                    Some(pull_request(0.into(), PullKind::Primary))
+                } else if count == 0 {
+                    Some(pull_request(1.into(), PullKind::Standard))
+                } else {
+                    None
+                })
+            }
+            Call::Intersection(args) | Call::Difference(args) => {
+                if primary.is_none() {
+                    Ok(Some(pull_request(
+                        WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
+                        PullKind::Primary,
+                    )))
+                } else if count == 0 {
+                    Ok(Some(pull_request(
+                        WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
+                        PullKind::Standard,
+                    )))
+                } else {
+                    Ok(None)
+                }
+            }
+            Call::SubtreeClass(_) => Ok(if primary.is_none() {
+                Some(pull_request(0.into(), PullKind::Primary))
+            } else if primary_nonempty && count < 3 {
+                Some(pull_request((count + 1).into(), PullKind::Standard))
+            } else {
+                None
+            }),
+            Call::Worklist(args) => next_worklist_pull::<S>(args, extras),
+            Call::Axis(args) => {
+                if primary.is_none() {
+                    Ok(Some(pull_request(0.into(), PullKind::Primary)))
+                } else {
+                    next_axis_pull(self.frame(), node, args, primary, extras)
+                }
+            }
+            Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Extend(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Order(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::RenderSyntax(_)
+            | Call::Replace(_)
+            | Call::SourceMatches(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::Words(_) => Ok(primary
+                .is_none()
+                .then(|| pull_request(0.into(), PullKind::Primary))),
+        }
+    }
+
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
     fn run_render(
         &mut self,

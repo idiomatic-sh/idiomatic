@@ -1,13 +1,17 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
-use super::service::check_step_ready;
+use super::interface::ExecuteServicePort as _;
 use crate::compare::service::CompareService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::service::KernelsService;
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use crate::run::interface::FrameAccess as _;
 use crate::test_tables::Store;
 use crate::{FileBuffers, FunctionItems, OperatorCatalogService, OperatorItems, test_operations};
 use instrumentation::Off;
+use std::cell::OnceCell;
 
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
@@ -29,9 +33,26 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
             &mut work.context.dictionary,
         )
         .expect("prepare kernel step");
-    let buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let (driver, _) = work.worker.split_frame();
+    let mut frame = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: crate::NodeTable::Absent,
+    };
     assert_eq!(
-        check_step_ready(&work.plan, &buffers, work.node, &prepared_step).err(),
+        kernels
+            .execution(&mut frame)
+            .check_step_ready(&prepared_step)
+            .err(),
         Some(OperatorFault::NotRun)
     );
 }

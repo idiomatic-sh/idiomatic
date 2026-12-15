@@ -37,8 +37,8 @@ pub(crate) enum KernelDispatch<'a> {
     RenderSyntax(&'a RenderSyntaxArguments),
     /// Two-or-more-input deduplicating union.
     Union,
-    /// Standard pull-loop operator executed by `run_standard`.
-    Standard,
+    /// Standard pull-loop operator and the ordinal of its primary input, if any.
+    Standard(Option<SourceOrdinal>),
 }
 
 /// Result of one non-recursive step of kernel execution.

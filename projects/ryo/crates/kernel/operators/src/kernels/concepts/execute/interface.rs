@@ -1,5 +1,6 @@
 //! Methods that dispatch a prepared step to its physical kernels.
-use crate::kernels::concepts::recipe::types::StepRecipe;
+use super::schema::PullRequest;
+use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::operator_catalog::types::RenderSyntaxArguments;
@@ -7,6 +8,16 @@ use crate::prepare::types::BoundNode;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Execute a standard prepared row-kernel step.
 pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
+    /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
+    fn check_step_ready(&mut self, step: &PreparedStep)
+    -> Result<&'frame BoundNode, OperatorFault>;
+    /// Decide the next input pull needed for a standard operator given `primary` and `extras`.
+    fn next_pull(
+        &mut self,
+        node: &BoundNode,
+        primary: Option<&S::Reader<'_>>,
+        extras: &[Option<S::Reader<'_>>; 3],
+    ) -> Result<Option<PullRequest>, OperatorFault>;
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
     fn run_render(
         &mut self,

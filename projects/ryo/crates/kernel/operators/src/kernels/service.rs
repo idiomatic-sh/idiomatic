@@ -27,7 +27,9 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
-use crate::kernels::concepts::execute::service as execute;
+
+use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
+use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget,
@@ -58,12 +60,14 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::OperatorItems;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
 };
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
@@ -372,6 +376,137 @@ impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native, Orde
 where
     Store: Tables,
 {
+    /// Return the upstream `PlanNodeId` that must be evaluated before pulling `(owner, ordinal)`,
+    /// or `None` if that input is already ready (or is a non-node / lent-relation input).
+    fn missing_node(
+        &self,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        P: PlanInputs<Store>,
+    {
+        let Some(bound) = self
+            .run
+            .program
+            .as_ref()
+            .nodes
+            .get(demands::plan_index(owner).0)
+        else {
+            return Err(OperatorFault::NotRun);
+        };
+        let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        if let Producer::Node(id) = source
+            && inputs::lent_relation(
+                self.run.program,
+                id,
+                self.run.buffers,
+                &self.run.inputs.phase(),
+            )
+            .is_none()
+            && matches!(inputs::stored(self.run.buffers, id), NodeTable::Absent)
+        {
+            Ok(Some(id))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Find the first unmaterialized upstream node among `ordinals` for `owner`.
+    fn first_missing_node(
+        &self,
+        owner: PlanNodeId,
+        ordinals: impl IntoIterator<Item = SourceOrdinal>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        P: PlanInputs<Store>,
+    {
+        for ordinal in ordinals {
+            if let Some(id) = self.missing_node(owner, ordinal)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Check if any extra input of a standard operator requires an upstream node run before opening readers.
+    fn missing_standard_node(&self, node: &BoundNode) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        P: PlanInputs<Store>,
+    {
+        let primary_nonempty = self
+            .run
+            .primary_reader
+            .as_ref()
+            .is_some_and(|reader| usize::from(reader.rows()) > 0);
+        let owner = self.run.node;
+        match &node.call {
+            OperatorCall::Intersection(args) | OperatorCall::Difference(args) => self.missing_node(
+                owner,
+                WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
+            ),
+            OperatorCall::AsOf(_) | OperatorCall::OrderedMatch(_) | OperatorCall::OrderedDfs(_) => {
+                self.missing_node(owner, 1.into())
+            }
+            OperatorCall::SubtreeClass(_) if primary_nonempty => {
+                self.first_missing_node(owner, [1.into(), 2.into(), 3.into()])
+            }
+            OperatorCall::Worklist(args) => self.first_missing_node(
+                owner,
+                [
+                    WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
+                    WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal,
+                    WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
+                ],
+            ),
+            OperatorCall::Axis(args) if primary_nonempty => {
+                let extent = axis_kernel::axis_extent(self.run.program, node, self.run.inputs)?;
+                if axis_kernel::is_universal_tree_domain(
+                    self.run.program,
+                    node,
+                    args,
+                    self.run.inputs,
+                    extent,
+                ) == TreeDomainCoverage::Universal
+                {
+                    Ok(None)
+                } else {
+                    self.missing_node(owner, 2.into())
+                }
+            }
+            OperatorCall::Base(_)
+            | OperatorCall::Rows(_)
+            | OperatorCall::Select(_)
+            | OperatorCall::Antijoin(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Axis(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::Project(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::SourceMatches(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::Words(_) => Ok(None),
+        }
+    }
+
     /// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
     fn select_candidate_reaches(
         &self,
@@ -418,7 +553,7 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<Store, I>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
@@ -431,6 +566,13 @@ where
     P: PlanInputs<Store>,
     R: Resources,
 {
+    fn take_primary(&mut self) -> Result<Store::Reader<'r>, OperatorFault> {
+        self.run
+            .primary_reader
+            .take()
+            .ok_or(OperatorFault::MissingInput)
+    }
+
     /// Open an already-materialized or non-node input `(owner, ordinal)` into `slot`.
     fn pull_ready<'t>(
         &mut self,
@@ -458,7 +600,16 @@ where
                         fact,
                         slot,
                     );
-                    self.kit.leave(start, &execute::fill_rows_count(&filled));
+                    let rows = filled
+                        .as_ref()
+                        .map_or(0, |reader| usize::from(reader.rows()));
+                    self.kit.leave(
+                        start,
+                        &[instrumentation::MeasurementCount {
+                            name: crate::run::constants::ROWS_OUT.into(),
+                            value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
+                        }],
+                    );
                     filled?
                 };
                 inputs::count_input(&mut self.run.rows_in, reader.rows());
@@ -500,7 +651,7 @@ where
             }
             return Ok(None);
         }
-        if let Some(id) = execute::missing_node(self.run, owner, ordinal)? {
+        if let Some(id) = self.missing_node(owner, ordinal)? {
             return Ok(Some(id));
         }
         let slot = &self.run.frame_slots[0];
@@ -723,7 +874,7 @@ where
             keys,
             policy,
         } = descent;
-        if let Some(missing) = execute::missing_node(self.run, target_id, 0.into())? {
+        if let Some(missing) = self.missing_node(target_id, 0.into())? {
             probe.phase = Some(PairProbePhase::Descend {
                 target_id,
                 target_col,
@@ -825,7 +976,7 @@ where
         } = descent;
         let keyed_ord = sel_key.term.source;
         let other_ord = self.order.kept_ordinal(keyed_ord);
-        if let Some(missing) = execute::missing_node(self.run, target_id, keyed_ord)? {
+        if let Some(missing) = self.missing_node(target_id, keyed_ord)? {
             probe.phase = Some(PairProbePhase::Descend {
                 target_id,
                 target_col,
@@ -1053,7 +1204,7 @@ where
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
                 let missing_id = *frame_id;
                 if current.is_none()
-                    && let Some(missing) = execute::missing_node(self.run, missing_id, 1.into())?
+                    && let Some(missing) = self.missing_node(missing_id, 1.into())?
                 {
                     probe.phase = Some(PairProbePhase::Unwind { current });
                     return Ok(Some(PairProbeOutcome::NeedNode(missing)));
@@ -1080,7 +1231,7 @@ where
             }) => {
                 let (missing_id, missing_ord) = (*frame_id, *frame_other);
                 if current.is_none()
-                    && let Some(missing) = execute::missing_node(self.run, missing_id, missing_ord)?
+                    && let Some(missing) = self.missing_node(missing_id, missing_ord)?
                 {
                     probe.phase = Some(PairProbePhase::Unwind { current });
                     return Ok(Some(PairProbeOutcome::NeedNode(missing)));
@@ -1543,7 +1694,7 @@ where
                 })
             }
             PairProbeOutcome::Fallback => {
-                if let Some(id) = execute::missing_node(self.run, owner, partner)? {
+                if let Some(id) = self.missing_node(owner, partner)? {
                     return Ok(PairPartner::Suspend(KernelProgress::NeedNode(id)));
                 }
                 Ok(PairPartner::Ready {
@@ -1614,7 +1765,7 @@ where
         if let Some(done) = self.ensure_nonempty_primary(owner, kept_ord, state)? {
             return Ok(done);
         }
-        let kept = execute::take_primary(self.run)?;
+        let kept = self.take_primary()?;
         let (matched, partner_bucket) =
             match self.resolve_pair_partner(node, select, partner, &kept, state)? {
                 PairPartner::Ready { reader, bucket } => (reader, bucket),
@@ -1663,10 +1814,10 @@ where
             if let Some(done) = self.ensure_nonempty_primary(owner, 0.into(), state)? {
                 return Ok(done);
             }
-            if let Some(id) = execute::missing_node(self.run, target.closure_id, 0.into())? {
+            if let Some(id) = self.missing_node(target.closure_id, 0.into())? {
                 return Ok(KernelProgress::NeedNode(id));
             }
-            let driving = execute::take_primary(self.run)?;
+            let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
             let start = self.kit.enter(crate::kernels::constants::ADJACENCY.into());
@@ -1696,7 +1847,7 @@ where
                     return Ok(KernelProgress::Done);
                 }
                 BucketedScan::Declined => {
-                    if let Some(id) = execute::missing_node(self.run, owner, 0.into())? {
+                    if let Some(id) = self.missing_node(owner, 0.into())? {
                         return Ok(KernelProgress::NeedNode(id));
                     }
                     (self.pull_ready(owner, 0.into(), &slot)?, None)
@@ -1720,9 +1871,7 @@ where
             );
         }
         let count = node.source_shapes.len();
-        if let Some(id) =
-            execute::first_missing_node(self.run, owner, (0..count).map(SourceOrdinal::from))?
-        {
+        if let Some(id) = self.first_missing_node(owner, (0..count).map(SourceOrdinal::from))? {
             return Ok(KernelProgress::NeedNode(id));
         }
         let handles = std::iter::repeat_with(OnceCell::new)
@@ -1770,9 +1919,7 @@ where
         };
         let next_phase = match form {
             Form::Union(mapping) => {
-                if let Some(missing) =
-                    execute::first_missing_node(self.run, id, [0.into(), 1.into()])?
-                {
+                if let Some(missing) = self.first_missing_node(id, [0.into(), 1.into()])? {
                     return Ok(Some(missing));
                 }
                 let (l_slot, r_slot) = (OnceCell::new(), OnceCell::new());
@@ -1790,7 +1937,7 @@ where
             Form::Select(selection_key) => {
                 let count = node.producers.len();
                 if let Some(missing) =
-                    execute::first_missing_node(self.run, id, (0..count).map(SourceOrdinal::from))?
+                    self.first_missing_node(id, (0..count).map(SourceOrdinal::from))?
                 {
                     return Ok(Some(missing));
                 }
@@ -1811,7 +1958,7 @@ where
                 AntiPhase::Unwind { current: ans }
             }
             Form::Anti(inner_args) => {
-                if let Some(missing) = execute::missing_node(self.run, id, 0.into())? {
+                if let Some(missing) = self.missing_node(id, 0.into())? {
                     return Ok(Some(missing));
                 }
                 let whole_slot = OnceCell::new();
@@ -1870,7 +2017,7 @@ where
                 Some(AntiPhase::Unwind { mut current }) => {
                     if let Some(frame_id) = state.anti_stack.last().map(|frame| frame.id) {
                         if current.is_none()
-                            && let Some(id) = execute::missing_node(self.run, frame_id, 1.into())?
+                            && let Some(id) = self.missing_node(frame_id, 1.into())?
                         {
                             state.anti_phase = Some(AntiPhase::Unwind { current });
                             return Ok(KernelProgress::NeedNode(id));
@@ -1895,19 +2042,19 @@ where
                     }
                     if let Some(owned) = current {
                         self.leave_probe(state);
-                        let left = execute::take_primary(self.run)?;
+                        let left = self.take_primary()?;
                         self.ordered_sets()
                             .finish_anti_owned(node, args, &left, owned)?;
                         return Ok(KernelProgress::Done);
                     }
-                    if let Some(id) = execute::missing_node(self.run, owner, 1.into())? {
+                    if let Some(id) = self.missing_node(owner, 1.into())? {
                         state.anti_phase = Some(AntiPhase::Unwind { current: None });
                         return Ok(KernelProgress::NeedNode(id));
                     }
                     let slot = OnceCell::new();
                     let right = self.pull_ready(owner, 1.into(), &slot)?;
                     self.leave_probe(state);
-                    let left = execute::take_primary(self.run)?;
+                    let left = self.take_primary()?;
                     self.ordered_sets()
                         .finish_antijoin(node, args, &left, &right, slot.get())?;
                     return Ok(KernelProgress::Done);
@@ -1930,10 +2077,10 @@ where
             if let Some(id) = self.ensure_primary(owner, 0.into(), state)? {
                 return Ok(KernelProgress::NeedNode(id));
             }
-            if let Some(id) = execute::missing_node(self.run, owner, 1.into())? {
+            if let Some(id) = self.missing_node(owner, 1.into())? {
                 return Ok(KernelProgress::NeedNode(id));
             }
-            let left = execute::take_primary(self.run)?;
+            let left = self.take_primary()?;
             let right = self.pull_ready(owner, 1.into(), &self.run.frame_slots[1])?;
             let mut non_empty = Vec::with_capacity(2);
             if usize::from(left.rows()) > 0 {
@@ -1956,7 +2103,7 @@ where
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
-            if let Some(id) = execute::missing_node(self.run, owner, ord.into())? {
+            if let Some(id) = self.missing_node(owner, ord.into())? {
                 state.union_next = ord;
                 return Ok(KernelProgress::NeedNode(id));
             }
@@ -2007,9 +2154,9 @@ where
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.run.node;
-        match execute::classify(&node.call) {
+        match KernelDispatch::try_from(&node.call)? {
             KernelDispatch::Base => {
-                if let Some(id) = execute::missing_node(self.run, owner, 0.into())? {
+                if let Some(id) = self.missing_node(owner, 0.into())? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
                 let mark = self.run.buffers.scratch.temporaries.len().into();
@@ -2041,10 +2188,10 @@ where
                 if let Some(done) = self.ensure_nonempty_primary(owner, first, state)? {
                     return Ok(done);
                 }
-                if let Some(id) = execute::missing_node(self.run, owner, second)? {
+                if let Some(id) = self.missing_node(owner, second)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let first_reader = execute::take_primary(self.run)?;
+                let first_reader = self.take_primary()?;
                 let second_reader = self.pull_ready(owner, second, &self.run.frame_slots[1])?;
                 if usize::from(second_reader.rows()) == 0 {
                     self.run.output = NodeTable::Empty;
@@ -2062,7 +2209,7 @@ where
                 if let Some(id) = self.ensure_primary(owner, 0.into(), state)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let source = execute::take_primary(self.run)?;
+                let source = self.take_primary()?;
                 let start = self.kit.enter(crate::kernels::constants::RENDER.into());
                 let answer = self.run_render(node, args, &source);
                 self.kit.leave(start, &[]);
@@ -2070,32 +2217,30 @@ where
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Union => self.step_union(node, step, state),
-            KernelDispatch::Standard => {
-                if let Some(prim) = execute::primary_ordinal(&node.call)?
+            KernelDispatch::Standard(primary_ordinal) => {
+                if let Some(prim) = primary_ordinal
                     && let Some(id) = self.ensure_primary(owner, prim, state)?
                 {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                if let Some(id) = execute::missing_standard_node(
-                    self.run,
-                    node,
-                    self.run.primary_reader.as_ref(),
-                )? {
+                if let Some(id) = self.missing_standard_node(node)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
                 let primary = std::mem::take(&mut self.run.primary_reader);
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
-                while let Some(req) = execute::next_pull(self.run, node, primary.as_ref(), &extras)?
-                {
+                while let Some(req) = self.next_pull(node, primary.as_ref(), &extras)? {
                     if req.kind == PullKind::Standard {
-                        if let Some(id) = execute::missing_node(self.run, owner, req.ordinal)? {
+                        if let Some(id) = self.missing_node(owner, req.ordinal)? {
                             self.run.primary_reader = primary;
                             return Ok(KernelProgress::NeedNode(id));
                         }
-                        let slot = execute::next_extra_slot(&slots, &extras)?;
-                        let reader = self.pull_ready(owner, req.ordinal, slot)?;
-                        execute::push_extra(&mut extras, reader)?;
+                        let (slot, extra) = slots
+                            .iter()
+                            .zip(&mut extras)
+                            .find(|(_, reader)| reader.is_none())
+                            .ok_or(OperatorFault::MissingInput)?;
+                        *extra = Some(self.pull_ready(owner, req.ordinal, slot)?);
                     }
                 }
                 self.run_standard(node, step, primary.as_ref(), extras)?;
@@ -2167,12 +2312,7 @@ where
     fn execute(mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit
             .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
-                let node = execute::check_step_ready(
-                    self.run.program,
-                    self.run.buffers,
-                    self.run.node,
-                    step,
-                )?;
+                let node = self.check_step_ready(step)?;
                 let mut state = KernelState {
                     primary_counted: PrimaryCount::Pending,
                     primary_bucket: None,
