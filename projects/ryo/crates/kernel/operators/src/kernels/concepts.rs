@@ -3,6 +3,7 @@ pub(crate) mod as_of_kernel;
 pub(crate) mod axis;
 pub(crate) mod axis_kernel;
 pub(crate) mod band;
+pub(crate) mod band_binding;
 pub(crate) mod base_kernel;
 pub(crate) mod binding;
 pub(crate) mod capture_kernel;

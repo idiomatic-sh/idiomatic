@@ -5,6 +5,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     SourceAlias, WholeNumber,
 };
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -539,15 +540,15 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
     }
 }
 
-/// Runs `run_pair_pushed` for a single-key equijoin over two `NoRowsOfTable` inputs.
+/// Runs the pair dispatcher for a single-key equijoin over two `NoRowsOfTable` inputs.
 fn run_no_rows_of_join(
     lhs: &NoRowsOfTable<'_>,
     rhs: &NoRowsOfTable<'_>,
     probe: &ProbeMark,
     reaches: [ryo_table::table::types::KeyReach; 2],
 ) -> Vec<(u32, u32)> {
+    use super::interface::BandServicePort as _;
     use super::schema::{PairContext, PairPhase};
-    use super::service::run_pair_pushed;
     use crate::compare::schema::ScalarCell;
     use crate::compare::types::Scalar;
     use crate::operator_catalog::collections::operators::select::types::{
@@ -584,16 +585,20 @@ fn run_no_rows_of_join(
         phase: PairPhase::CrossFile,
         reaches,
     };
-    let mut eval =
-        |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
-            panic!("exact single-column equijoin requires no residual eval")
-        };
+    let eval = |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
+        panic!("exact single-column equijoin requires no residual eval")
+    };
     let mut pairs = Vec::new();
-    run_pair_pushed(&select, probe, lhs, rhs, ctx, &mut eval, &mut |pair, _| {
-        pairs.push((u32::from(pair[0]), u32::from(pair[1])));
-        Ok(())
-    })
-    .expect("cross-file equijoin succeeds");
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    assert_eq!(
+        kernels
+            .band(Some([lhs, rhs]), ctx, eval, |pair, _| {
+                pairs.push((u32::from(pair[0]), u32::from(pair[1])));
+                Ok(())
+            })
+            .run_pair(&select, probe),
+        Ok(super::schema::BandHandled::Handled)
+    );
     pairs
 }
 
@@ -714,20 +719,24 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
         };
-        kernels.run_pair(
-            &select,
-            &ProbeMark::Unmarked,
-            &readers[..count],
-            ctx,
-            &mut |term, _| {
-                if let Scalar::Value(CellKind::Flag, word) = term {
-                    Ok(crate::compare::schema::ScalarCell(CellKind::Flag, *word))
-                } else {
-                    Err(OperatorFault::SourceNotText)
-                }
-            },
-            &mut |_, _| Err(OperatorFault::NotRun),
-        )
+        let pair = match &readers[..count] {
+            [left, right] => Some([left, right]),
+            _ => None,
+        };
+        kernels
+            .band(
+                pair,
+                ctx,
+                |term, _| {
+                    if let Scalar::Value(CellKind::Flag, word) = term {
+                        Ok(crate::compare::schema::ScalarCell(CellKind::Flag, *word))
+                    } else {
+                        Err(OperatorFault::SourceNotText)
+                    }
+                },
+                |_, _| Err(OperatorFault::NotRun),
+            )
+            .run_pair(&select, &ProbeMark::Unmarked)
     };
     let constant = Scalar::Value(CellKind::Flag, 1_u64.into());
     assert_eq!(
@@ -748,4 +757,80 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
+}
+
+/// A sink fault must leave the band ready to run the same request again.
+fn check(worker: &mut impl super::interface::BandServicePort) {
+    use super::schema::BandHandled;
+    use crate::compare::types::Scalar;
+    use crate::operator_catalog::collections::operators::select::types::{
+        Candidates, Multiplicity, Selection,
+    };
+    let select = Selection {
+        admission: None,
+        candidates: Candidates::All,
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        values: Vec::new(),
+    };
+    assert_eq!(
+        worker.run_pair(&select, &ProbeMark::Unmarked),
+        Err(crate::OperatorFault::NotRun)
+    );
+    assert_eq!(
+        worker.run_pair(&select, &ProbeMark::Unmarked),
+        Ok(BandHandled::Handled)
+    );
+}
+
+#[test]
+fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
+    use super::schema::{PairContext, PairPhase};
+    use crate::compare::schema::ScalarCell;
+    use ryo_table::{
+        table::types::KeyReach, table_columns::interface::TableColumnsServicePort as _,
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let shape = schema(&[("n", CellKind::Number)]);
+    let left = TestTable::from_rows(&shape, &[&[8]]);
+    let right = TestTable::from_rows(&shape, &[&[9], &[10]]);
+    let readers = [left.reader(), right.reader()];
+    let columns = readers
+        .each_ref()
+        .map(|reader| vec![reader.column(0.into())]);
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    let mut evaluated = 0_usize;
+    let mut observed = Vec::new();
+    {
+        let mut worker = kernels.band(
+            Some(readers.each_ref()),
+            ctx,
+            |_, _| {
+                evaluated += 1;
+                Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
+            },
+            |pair, _| {
+                observed.push(pair.map(u32::from));
+                if observed.len() == 1 {
+                    Err(crate::OperatorFault::NotRun)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        check(&mut worker);
+    }
+    assert_eq!(observed, [[0, 0], [0, 0], [0, 1]]);
+    assert_eq!(evaluated, 2);
+    let snapshot = kit.snapshot().expect("both calls closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Failed"], 1);
+    assert_eq!(point.outcomes["Succeeded"], 1);
 }

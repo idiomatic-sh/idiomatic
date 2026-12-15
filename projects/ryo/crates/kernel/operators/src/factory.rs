@@ -162,3 +162,36 @@ where
         crate::operator_catalog::concepts::columns::factory::new(self, left, right, related, writer)
     }
 }
+
+use crate::compare::schema::ScalarCell;
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::band::{interface::BandServicePort, schema::PairContext};
+use crate::operator_catalog::errors::OperatorFault;
+use ryo_table::{
+    table::types::RowNumber, table_read::interface::TableReadServicePort as TableRead,
+};
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    crate::kernels::concepts::band_binding::interface::BandBindingServicePort for Owner
+{
+    fn band<'scan, 'cols, S, E, F>(
+        &'scan self,
+        inputs: Option<[&'scan S; 2]>,
+        ctx: PairContext<'scan, S::Cursor<'cols>>,
+        eval: E,
+        emit: F,
+    ) -> impl BandServicePort + 'scan
+    where
+        'cols: 'scan,
+        S: TableRead + 'cols,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+    {
+        crate::kernels::concepts::band::factory::new(
+            self.operation_observer(),
+            inputs,
+            ctx,
+            eval,
+            emit,
+        )
+    }
+}

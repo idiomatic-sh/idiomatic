@@ -10,6 +10,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -642,7 +643,7 @@ impl<
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
         let mut evaluator = self.evaluation(resources);
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
+        let eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, answers)
         };
         let ctx = PairContext {
@@ -651,13 +652,12 @@ impl<
             phase: spec.phase,
             reaches: spec.reaches,
         };
-        let outcome = self.run_pair(
-            select,
-            &spec.args.probe,
-            inputs,
-            ctx,
-            &mut eval,
-            &mut |pair, eval_fn| {
+        let pair = match inputs {
+            [left, right] => Some([left, right]),
+            _ => None,
+        };
+        let outcome = self
+            .band(pair, ctx, eval, |pair, eval_fn| {
                 if width == 0 {
                     if empty_emit == EmptyEmit::Emitted {
                         return Ok(());
@@ -695,8 +695,8 @@ impl<
                     }
                 }
                 Ok(())
-            },
-        );
+            })
+            .run_pair(select, &spec.args.probe);
         if !fields.is_empty() {
             let out = open_lazy(writer);
             for mut field in fields {
@@ -744,7 +744,7 @@ impl<
         let mut fields = Vec::new();
         let answers = &mut *scratch.answers;
         let mut evaluator = self.evaluation(resources);
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
+        let eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, answers)
         };
         let ctx = PairContext {
@@ -753,13 +753,12 @@ impl<
             phase: spec.phase,
             reaches: spec.reaches,
         };
-        let outcome = self.run_pair(
-            select,
-            &spec.args.probe,
-            inputs,
-            ctx,
-            &mut eval,
-            &mut |pair, eval_fn| {
+        let pair = match inputs {
+            [left, right] => Some([left, right]),
+            _ => None,
+        };
+        let outcome = self
+            .band(pair, ctx, eval, |pair, eval_fn| {
                 if width == 0 {
                     writer.row(&[]);
                     return Ok(());
@@ -777,8 +776,8 @@ impl<
                     field.push(word);
                 }
                 Ok(())
-            },
-        );
+            })
+            .run_pair(select, &spec.args.probe);
         if !fields.is_empty() {
             let out = open_lazy(writer);
             for mut field in fields {
