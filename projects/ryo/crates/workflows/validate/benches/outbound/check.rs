@@ -109,8 +109,15 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for CheckReplay<SINGLE> {
         for ((rule_id, report), request) in
             expected.rule_ids.iter().zip(reports).zip(&inputs.requests)
         {
+            let attribution_probe = probe.validate(request.clone());
+            if let Err(ValidateError::Refused { error }) = &report
+                && attribution_probe == report
+            {
+                found.push(format!("CHECK\t{rule_id}\trefused={error}"));
+                continue;
+            }
             let (Ok(summary), Err(ValidateError::UnknownKind { origin, .. })) =
-                (report, probe.validate(request.clone()))
+                (report, attribution_probe)
             else {
                 checks.check(
                     "check-summary-and-locate",

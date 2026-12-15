@@ -27,6 +27,8 @@ struct JudgeProbe<'a, L> {
     inner: L,
     /// Complete judgments in request order.
     observed: &'a Mutex<Vec<Result<JudgedQuery, PlanError>>>,
+    /// Keep a mismatched vocabulary as a failed oracle check.
+    mismatched: &'a std::sync::atomic::AtomicBool,
     /// Independent expected vocabulary.
     vocabularies: &'a KindVocabularies,
 }
@@ -47,10 +49,10 @@ impl<L: Lower> Lower for JudgeProbe<'_, L> {
         query: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        assert_eq!(
-            kinds, self.vocabularies,
-            "the judge must receive the captured vocabulary"
-        );
+        if kinds != self.vocabularies {
+            self.mismatched
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let answer = self.inner.judge(query, kinds);
         self.observed
             .lock()
@@ -93,11 +95,13 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for JudgeReplay<SINGLE> {
         Self::Prepared: 'a,
     {
         let observed = Mutex::new(Vec::new());
+        let mismatched = std::sync::atomic::AtomicBool::new(false);
         let probe = ryo_validate::factory::new(
             check_service(),
             JudgeProbe {
                 inner: lower_service(),
                 observed: &observed,
+                mismatched: &mismatched,
                 vocabularies: &inputs.kinds,
             },
             CorpusLanguage::new(inputs.kinds.clone(), &[]),
@@ -118,6 +122,15 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for JudgeReplay<SINGLE> {
             return;
         }
         drop(probe);
+        if mismatched.into_inner() {
+            checks.check(
+                "judge-steps-and-headings",
+                Err(ReplayError::new(
+                    "judge did not receive the captured vocabulary",
+                )),
+            );
+            return;
+        }
         let actual = observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
