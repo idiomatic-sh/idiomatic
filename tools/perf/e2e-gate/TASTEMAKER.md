@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 79 | 3 |
+| [Asset bugs](#asset-bugs) | 80 | 3 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,9 +39,10 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **External unit paths lack verified package identity** · A public unit with the same leaf name in a different workspace package does not identify an imported Rust path. Keep the finding until a role can be tied to the actual import, including aliases.
 - [ ] **Owned subjects and imported associated ports can lose checker evidence** · Check direct consuming calls against the original factory argument. Require a verifiable owner and operation for imported projections. Do not accept a substitute that discards the factory output.
 - [x] **Shared checks missed issued writers, associated borrows and exact-size streams** · [Service contract 0.1.11](../../../tastemaker/rules/service-contract-test/0.1.11/rule.toml) accepts an isolated mutation between independent outputs, an unambiguous borrowed projection or a complete ordered collection. Repeated, unrelated, inequality-only, partial and shadowed evidence stays red. The full scan removed 14 findings with none added.
-- [ ] **Unrelated values collide with private service names** · The construction rule treats projected record aliases, unit values and enum variants in other crates as private services. Check declaration visibility and resolve the local path before discarding any finding.
+- [x] **Unrelated values collide with private service names** · [Role construction 0.3.9](../../../tastemaker/rules/role-construction-at-root/0.3.9/rule.toml) requires the exact local projected type or linked enum variant. The isolated comparison removed 11 false positives. An unrelated external unit with a matching name is insufficient evidence. External unit selections still require identity evidence.
 - [x] **Test-only named provider placement was absent from the replay runner** · [Replay runner 0.2.3](https://github.com/idiomatic-sh/idiomatic/pull/1028) requires the provider module and both argument shapes. The omission case and repository checks passed locally.
 - [ ] **Test support placement in a contract crate** · The language interface exposes the fixture dictionary constructor behind a development feature. The closed domain-adapter rules reject the nested testing directory. Resolve a canonical test composition boundary while preserving the provider dependency restriction. Do not grant a general directory exemption.
 - [x] **Provider fixture dictionary selection** · The provider fixture and benchmark templates select the test dictionary service using the development-only feature. All 395 definitions validate. The edge dependency scenarios accept the symbol service at composition and reject a concrete provider in the SDK.

@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Construction checks for names shared by data and services.** The local full scans at `38269d00e` and `74b096bed` used the same Rust sources. The rule change removed 11 false positives with no new findings. Six were block-local projected records in Python and five were declared enum variants across Python and operators. This comparison predates the exact-size stream proof and the allocation harness. Keep those counts separate until the next integrated scan.
+
+**Evidence.** Opus identified that an unrelated public unit could mask a similarly named service. The rule now keeps external unit findings, verifies each linked variant and preserves the source-file constraint for ordinary records. The final 79 native scenarios include guarded and nested declarations, external aliases, re-exports, ambiguous owners and true service constructions. All 395 definitions passed locally. Remote CI and integrated counts remain pending.
+
 **Worker result proofs.** The table now records the local full scan of `0a9935034` against `012255476`. TM removed 14 checker findings and added none, leaving 10,034 active and 30 suppressed. This measured only the rule change. [The allocation harness](https://github.com/idiomatic-sh/idiomatic/pull/1032) is a separate change in the next integration scan.
 
 **Enforcement.** Service contract 0.1.11 checks independent outputs across paired issued handles, borrowed results on a single local port and full ordered output of standard exact-size streams. All 395 definitions passed including 275 scenarios for this rule. Opus raised possible inequality and shadowing bypasses. All 14 writer mutations also failed independently. The new cases reject inequality-only output, an incomplete fallible reader, partial streams and lookalike iterator types. Verifying the ordered elements does not test a custom iterator's size hint. Full-stack verification and CI remain pending.
