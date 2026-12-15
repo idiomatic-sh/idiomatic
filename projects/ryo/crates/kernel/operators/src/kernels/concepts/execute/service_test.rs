@@ -1,5 +1,6 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
 use super::interface::ExecuteServicePort as _;
+use crate::NodeTable;
 use crate::compare::service::CompareService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
@@ -46,7 +47,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         frame_slots: &[const { OnceCell::new() }; 2],
         primary_reader: None,
         rows_in: 0_u64.into(),
-        output: crate::NodeTable::Absent,
+        output: NodeTable::Absent,
     };
     assert_eq!(
         kernels

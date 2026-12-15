@@ -1,5 +1,8 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
+use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::{AntijoinArguments, RenderSyntaxArguments, SelectArguments};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use ryo_table::table::schema::ColumnNumber;
@@ -39,6 +42,48 @@ pub(crate) enum KernelDispatch<'a> {
     Union,
     /// Standard pull-loop operator and the ordinal of its primary input, if any.
     Standard(Option<SourceOrdinal>),
+}
+
+/// Route one bound operator call to its execution path without wildcard matching.
+impl<'a> TryFrom<&'a Call> for KernelDispatch<'a> {
+    type Error = OperatorFault;
+    fn try_from(call: &'a Call) -> Result<Self, Self::Error> {
+        Ok(match call {
+            Call::Base(_) => Self::Base,
+            Call::AsOf(_) | Call::OrderedMatch(_) => Self::Paired,
+            Call::Select(args) => Self::Select(args),
+            Call::Antijoin(args) => Self::Antijoin(args),
+            Call::RenderSyntax(args) => Self::RenderSyntax(args),
+            Call::Union(_) => Self::Union,
+            Call::Rows(_) | Call::Worklist(_) => Self::Standard(None),
+            Call::Intersection(args) | Call::Difference(args) => Self::Standard(Some(
+                WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
+            )),
+            Call::SubtreeClass(_)
+            | Call::OrderedDfs(_)
+            | Call::Axis(_)
+            | Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Extend(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Order(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::Replace(_)
+            | Call::SourceMatches(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::Words(_) => Self::Standard(Some(0.into())),
+        })
+    }
 }
 
 /// Result of one non-recursive step of kernel execution.

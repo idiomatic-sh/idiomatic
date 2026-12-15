@@ -1,5 +1,6 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
 use super::interface::OrderedSetsServicePort;
+use crate::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
@@ -10,17 +11,23 @@ use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service as writers;
 use crate::run::interface::FrameAccess as _;
+use crate::run::interface::{RunDriverServicePort, RunServicePort};
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::stops::service::StopsService;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
-use crate::test_worker::Inputs;
+use crate::test_worker::{Context, Inputs, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OperatorName, test_operations, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
 use std::sync::Arc;
+mod paired;
+mod sets;
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
@@ -114,8 +121,8 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let expected = left.rows_as_words();
         let mut paired = crate::run::factory::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::service::StopsService::new(
-                crate::FunctionItems::all(),
+            StopsService::new(
+                FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,
             ),
@@ -270,7 +277,7 @@ fn ordered_operations_require_their_output_slot() {
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
-        check(
+        check_output_slot(
             super::factory::new(&mut worker.execution(&mut frame)),
             node,
             step.as_ref(),
@@ -284,7 +291,7 @@ fn ordered_operations_require_their_output_slot() {
             WriterSlot::Output(frame.node),
             &node.shape,
         );
-        check(
+        check_output_slot(
             super::factory::new(&mut worker.execution(&mut frame)),
             node,
             step.as_ref(),
@@ -295,7 +302,7 @@ fn ordered_operations_require_their_output_slot() {
     }
 }
 
-fn check<'scope, 'frame>(
+fn check_output_slot<'scope, 'frame>(
     mut service: impl OrderedSetsServicePort<'scope, 'frame, Store>,
     node: &BoundNode,
     step: &StepRecipe,
@@ -345,4 +352,73 @@ fn check<'scope, 'frame>(
     } else {
         panic!("unexpected set workload")
     }
+}
+
+/// Prepare one output and keep all reads on the workspace's selected driver.
+fn prepared_frame<'a, T, W>(
+    work: &'a mut Work<T, W, impl RunServicePort<Store>>,
+    slots: &'a [OnceCell<TestTable>; 2],
+) -> Evaluation<'a, impl RunDriverServicePort<Store> + 'a, Store, Inputs<T>, Context<W>>
+where
+    T: TreeReadServicePort,
+    W: InternServicePort,
+{
+    let node = prepare::bound_node(&work.plan, work.node);
+    let (driver, buffers) = work.worker.split_frame();
+    let _slot = writers::ensure_output_slot(
+        &mut buffers.store,
+        &mut buffers.scratch,
+        WriterSlot::Output(work.node),
+        &node.shape,
+    );
+    Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: slots,
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    }
+}
+
+/// A bound operation with the wrong payload must not leave a partial output.
+#[test]
+fn rows_recover_after_an_unrelated_recipe_is_rejected() {
+    let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
+    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let step = worker
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = prepared_frame(&mut work, &slots);
+    check(
+        &mut super::factory::new(&mut worker.execution(&mut frame)),
+        step.as_ref(),
+    );
+    let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+        panic!("missing recovered rows")
+    };
+    assert_eq!(output.rows_as_words(), [[1], [2], [3], [4]]);
+}
+
+fn check<'scope, 'frame>(
+    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    step: &StepRecipe,
+) {
+    let unrelated = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
+    let node = prepare::bound_node(&unrelated.plan, unrelated.node);
+    let foreign = node.binding.as_deref().unwrap().as_ref();
+    assert_eq!(service.rows(foreign), Err(OperatorFault::Unbound));
+    assert_eq!(service.rows(step), Ok(()));
 }

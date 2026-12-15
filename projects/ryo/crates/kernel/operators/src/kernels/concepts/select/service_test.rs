@@ -2,9 +2,15 @@
 use super::interface::SelectServicePort;
 use super::service::seeded_target;
 use super::types::{AccessPath, Admission, CandidateSource};
+use crate::compare::service::CompareService;
+use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
+use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
+use crate::kernels::service::KernelsService;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -15,6 +21,7 @@ use crate::{
     ExpressionColumn, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanExpression,
     PlanInput, SourceAlias, TreeForm, TreeInput, test_operations, test_worker,
 };
+use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
@@ -188,14 +195,8 @@ impl SelectServicePort for ScanOnly {
 
 #[derive(Clone)]
 struct Deduplicate;
-impl crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort
-    for Deduplicate
-{
-    fn select_multiplicity(
-        &self,
-        facts: crate::kernels::concepts::select_uniqueness::types::ProjectionFacts,
-    ) -> crate::kernels::concepts::select_uniqueness::types::RowDelivery {
-        use crate::kernels::concepts::select_uniqueness::types::{ProjectionFacts, RowDelivery};
+impl SelectUniquenessServicePort for Deduplicate {
+    fn select_multiplicity(&self, facts: ProjectionFacts) -> RowDelivery {
         assert_eq!(facts, ProjectionFacts::Preserve);
         RowDelivery::Distinct
     }
@@ -203,10 +204,6 @@ impl crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessSer
 
 #[test]
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
-    use crate::compare::service::CompareService;
-    use crate::compare::types::Comparator;
-    use crate::kernels::service::KernelsService;
-    use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
     let planner = KernelsService::new(

@@ -19,6 +19,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::service::FunctionItems;
+use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -27,6 +28,15 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
+use crate::kernels::concepts::select::types::{AccessPath, Admission};
+use crate::kernels::concepts::select_uniqueness::{
+    schema::BoundProjectionFacts, types::RowDelivery,
+};
+use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+use crate::prepare::types::PreparedProgram;
+use instrumentation::MeasurementCount;
 
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
@@ -292,24 +302,17 @@ impl<
     Uniqueness: SelectUniquenessServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,
-> crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+> SelectionCompilerServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn build_selection(
         &self,
-        program: &crate::prepare::types::PreparedProgram,
+        program: &PreparedProgram,
         node: PlanNodeId,
         shapes: &[&Shape],
-        condition: crate::compare::types::Scalar,
-        values: Vec<crate::compare::types::Scalar>,
+        condition: Scalar,
+        values: Vec<Scalar>,
         admission: Option<Box<OperatorFault>>,
     ) -> Selection {
-        use crate::kernels::concepts::select::types::{AccessPath, Admission};
-        use crate::kernels::concepts::select_uniqueness::{
-            schema::BoundProjectionFacts, types::RowDelivery,
-        };
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
         let projection = BoundProjectionFacts {
             program,
             node,
@@ -605,7 +608,7 @@ where
                         .map_or(0, |reader| usize::from(reader.rows()));
                     self.kit.leave(
                         start,
-                        &[instrumentation::MeasurementCount {
+                        &[MeasurementCount {
                             name: crate::run::constants::ROWS_OUT.into(),
                             value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
                         }],

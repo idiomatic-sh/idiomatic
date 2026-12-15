@@ -1,5 +1,5 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
-use super::schema::{KernelDispatch, PullKind, PullRequest};
+use super::schema::{PullKind, PullRequest};
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
@@ -17,7 +17,6 @@ use crate::kernels::concepts::unary::service as unary;
 use crate::kernels::concepts::unary::service::UnaryWriterMode;
 use crate::kernels::concepts::unary::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
-use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -29,7 +28,7 @@ use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
-use crate::run::interface::PlanInputs;
+use crate::run::interface::PlanInputs as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
 use crate::steps::types::SourceOrdinal;
@@ -38,48 +37,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-
-/// Route one bound operator call to its execution path without wildcard matching.
-impl<'a> TryFrom<&'a Call> for KernelDispatch<'a> {
-    type Error = OperatorFault;
-    fn try_from(call: &'a Call) -> Result<Self, Self::Error> {
-        Ok(match call {
-            Call::Base(_) => Self::Base,
-            Call::AsOf(_) | Call::OrderedMatch(_) => Self::Paired,
-            Call::Select(args) => Self::Select(args),
-            Call::Antijoin(args) => Self::Antijoin(args),
-            Call::RenderSyntax(args) => Self::RenderSyntax(args),
-            Call::Union(_) => Self::Union,
-            Call::Rows(_) | Call::Worklist(_) => Self::Standard(None),
-            Call::Intersection(args) | Call::Difference(args) => Self::Standard(Some(
-                WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
-            )),
-            Call::SubtreeClass(_)
-            | Call::OrderedDfs(_)
-            | Call::Axis(_)
-            | Call::Capture(_)
-            | Call::Closure(_)
-            | Call::Cycles(_)
-            | Call::Extend(_)
-            | Call::FitsRendered(_)
-            | Call::Follow(_)
-            | Call::GroupCount(_)
-            | Call::GroupDigest(_)
-            | Call::GroupMax(_)
-            | Call::GroupMin(_)
-            | Call::GroupOrdinal(_)
-            | Call::Order(_)
-            | Call::Prefixes(_)
-            | Call::Project(_)
-            | Call::Rank(_)
-            | Call::Replace(_)
-            | Call::SourceMatches(_)
-            | Call::SpanBetween(_)
-            | Call::SpanBounds(_)
-            | Call::Words(_) => Self::Standard(Some(0.into())),
-        })
-    }
-}
 
 /// Count populated extra readers in the stack array.
 fn extra_count<R>(extras: &[Option<R>; 3]) -> SourceOrdinal {
@@ -96,54 +53,12 @@ fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
     PullRequest { ordinal, kind }
 }
 
-/// Decide the next pull for `Call::Axis` given `primary` and `extras`.
-fn next_axis_pull<D, S, P, R>(
-    run: &Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    args: &AxisArguments,
-    primary: Option<&S::Reader<'_>>,
-    extras: &[Option<S::Reader<'_>>; 3],
-) -> Result<Option<PullRequest>, OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
-    let extra_nonempty = extras[0]
-        .as_ref()
-        .is_some_and(|reader| usize::from(reader.rows()) > 0);
-    let count = usize::from(extra_count(extras));
-    if primary_nonempty && count == 0 {
-        let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-        if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-            == TreeDomainCoverage::Universal
-        {
-            return Ok(None);
-        }
-        Ok(Some(pull_request(2.into(), PullKind::Standard)))
-    } else if primary_nonempty
-        && extra_nonempty
-        && count == 1
-        && matches!(
-            axis_kernel::axis_extent(run.program, node, run.inputs)?,
-            NativeExtent::Filled
-        )
-    {
-        Ok(Some(pull_request(1.into(), PullKind::Standard)))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Decide the next pull for `Call::Worklist` given already-pulled `extras`.
-fn next_worklist_pull<S>(
+/// Choose the next worklist source in its authored order.
+fn next_worklist_pull(
     args: &WorklistArguments,
-    extras: &[Option<S::Reader<'_>>; 3],
-) -> Result<Option<PullRequest>, OperatorFault>
-where
-    S: Tables,
-{
-    match usize::from(extra_count(extras)) {
+    count: SourceOrdinal,
+) -> Result<Option<PullRequest>, OperatorFault> {
+    match usize::from(count) {
         0 => Ok(Some(pull_request(
             WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
             PullKind::Standard,
@@ -195,11 +110,6 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
         let count = usize::from(extra_count(extras));
         match &node.call {
-            Call::Base(_)
-            | Call::Rows(_)
-            | Call::Select(_)
-            | Call::Antijoin(_)
-            | Call::Union(_) => Ok(None),
             Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
                 Ok(if primary.is_none() {
                     Some(pull_request(0.into(), PullKind::Primary))
@@ -231,14 +141,41 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             } else {
                 None
             }),
-            Call::Worklist(args) => next_worklist_pull::<S>(args, extras),
-            Call::Axis(args) => {
-                if primary.is_none() {
-                    Ok(Some(pull_request(0.into(), PullKind::Primary)))
-                } else {
-                    next_axis_pull(self.frame(), node, args, primary, extras)
-                }
+            Call::Worklist(args) => next_worklist_pull(args, count.into()),
+            Call::Axis(_) if primary.is_none() => {
+                Ok(Some(pull_request(0.into(), PullKind::Primary)))
             }
+            Call::Axis(args) if primary_nonempty && count == 0 => {
+                let run = self.frame();
+                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                let coverage = axis_kernel::is_universal_tree_domain(
+                    run.program,
+                    node,
+                    args,
+                    run.inputs,
+                    extent,
+                );
+                Ok((coverage != TreeDomainCoverage::Universal)
+                    .then(|| pull_request(2.into(), PullKind::Standard)))
+            }
+            Call::Axis(_)
+                if primary_nonempty
+                    && count == 1
+                    && extras[0]
+                        .as_ref()
+                        .is_some_and(|reader| usize::from(reader.rows()) > 0) =>
+            {
+                let run = self.frame();
+                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                Ok(matches!(extent, NativeExtent::Filled)
+                    .then(|| pull_request(1.into(), PullKind::Standard)))
+            }
+            Call::Base(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::Antijoin(_)
+            | Call::Union(_)
+            | Call::Axis(_) => Ok(None),
             Call::Capture(_)
             | Call::Closure(_)
             | Call::Cycles(_)
