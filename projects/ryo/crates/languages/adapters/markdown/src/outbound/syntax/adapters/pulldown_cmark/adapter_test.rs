@@ -3,7 +3,7 @@
 use super::fixtures::projection::{nesting, projected, walked_table};
 use super::fixtures::walk::{differences, dumped};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
+use crate::domain::syntax::types::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use ryo_language::Position;
 use std::borrow::Cow;

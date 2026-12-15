@@ -1,7 +1,7 @@
 //! The `swc_html_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
+use crate::domain::syntax::types::{kind_bits, kind_name, kind_of};
 use crate::fixtures::contract::{Cell, OracleRows, QuietKit, RelationRows};
 use crate::fixtures::contracts::{syntax, walk};
 use crate::outbound::syntax::fixtures::contract::read;

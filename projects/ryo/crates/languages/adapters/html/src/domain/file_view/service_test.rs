@@ -79,7 +79,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         (0_u32..count)
             .map(Position::from)
             .find(|&at| {
-                crate::domain::syntax::service::kind_of(
+                crate::domain::syntax::types::kind_of(
                     ryo_language::Element::from((tree.as_ref(), at)).kind,
                 ) == Kind::Node(node)
             })

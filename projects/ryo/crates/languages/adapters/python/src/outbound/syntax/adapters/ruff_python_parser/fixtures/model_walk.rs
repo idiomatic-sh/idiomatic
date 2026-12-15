@@ -7,7 +7,7 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
-use crate::domain::syntax::service::{kind_bits, kinds};
+use crate::domain::syntax::types::{kind_bits, kinds};
 use crate::outbound::syntax::adapters::ruff_python_parser::future::service::{
     annotation_timing, module_future_annotations,
 };

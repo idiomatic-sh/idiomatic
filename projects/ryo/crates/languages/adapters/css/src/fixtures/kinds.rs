@@ -7,8 +7,7 @@ use crate::domain::extras::types::{Content, Extra};
 use crate::domain::nodes::constants::STRUCTURE;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::UNREAD_TEXT;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kinds};
 use crate::domain::tokens::constants::{BROKEN, COMPONENT, NEVER_MADE, PUNCTUATION, TRIVIA};
 use crate::domain::tokens::types::Token;
 

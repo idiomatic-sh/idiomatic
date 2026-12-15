@@ -4,8 +4,8 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 
 use crate::domain::go_names::interface::GoNamesServicePort;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::FillItem;
 use ryo_language::{Comment, RelationsItem};

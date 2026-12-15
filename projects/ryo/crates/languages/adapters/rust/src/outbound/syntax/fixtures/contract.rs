@@ -3,8 +3,7 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
-use crate::domain::syntax::service::{kind_of, kinds};
-use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
+use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch, kind_of, kinds};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};

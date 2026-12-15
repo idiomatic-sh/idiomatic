@@ -5,8 +5,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::MarkdownFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Comment, CommentRow, Flag, NameText};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 

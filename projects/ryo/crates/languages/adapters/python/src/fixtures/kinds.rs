@@ -8,8 +8,7 @@ use crate::domain::syntax::constants::{
     EXPRESSION, EXTRA, LITERAL_TOKEN, NEVER_GIVEN, NO_TYPE_COMMENTS, NOT_A_FILE, NOT_IN_A_MODULE,
     NOT_SPLIT, OPERATOR, PART, PATTERN, PUNCTUATION, STATEMENT, TRIVIA, UNREAD_TEXT,
 };
-use crate::domain::syntax::service::{kind_bits, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kinds};
 use crate::domain::tokens::types::Token;
 
 /// Every kind, in the order of their numbers, with how the language shows it.

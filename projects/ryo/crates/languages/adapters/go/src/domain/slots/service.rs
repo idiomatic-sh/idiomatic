@@ -13,8 +13,8 @@ use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 

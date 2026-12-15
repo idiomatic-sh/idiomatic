@@ -6,8 +6,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells, Decoded, DecodedText, Dictionary, ElementReads, Flag, FloatBits, Instruments,

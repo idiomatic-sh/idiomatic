@@ -22,10 +22,10 @@ use super::types::{Declaration, DeclarationReaders, Implementation};
 use crate::domain::bindings::types::{Constness, LetPattern};
 
 use crate::domain::syntax::service::{
-    ancestors, child, end, has_child, is_token, kind, kind_bits, name_text, parent, start,
+    ancestors, child, end, has_child, is_token, kind, name_text, parent, start,
 };
 use crate::domain::syntax::service::{first_node, interned, is_type};
-use crate::domain::syntax::types::{Kind, Leaf, Typeness};
+use crate::domain::syntax::types::{Kind, Leaf, Typeness, kind_bits};
 use ryo_language::{DefinesRow, Dictionary, InheritsRow, Missing, ReportText, Rows, Tree};
 
 /// What a declaration is under the shared closed set of kinds every language answers in.

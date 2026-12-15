@@ -7,8 +7,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::inline_prose::interface::InlineProseServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort as _;
 use crate::factory::build_view;
 use crate::fixtures::contract::QuietKit;

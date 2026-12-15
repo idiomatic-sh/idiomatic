@@ -10,8 +10,7 @@ use crate::domain::syntax::constants::RECEIVER;
 use crate::domain::syntax::constants::REQUIRE;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::service::exactness_of;
-use crate::domain::syntax::service::{kind_name, kind_of};
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::{Kind, Leaf, kind_name, kind_of};
 use ryo_language::{
     Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId,
     PropertyText, Symbol, TextBytes, TextId,

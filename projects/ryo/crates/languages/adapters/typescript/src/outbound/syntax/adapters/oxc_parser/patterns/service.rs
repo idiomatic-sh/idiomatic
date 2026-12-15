@@ -15,8 +15,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
-use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::{Kind, PatternNode};
+use crate::domain::syntax::types::{Kind, PatternNode, kind_bits, kind_of};
 use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
 use oxc_regular_expression::{

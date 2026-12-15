@@ -16,8 +16,7 @@ use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;

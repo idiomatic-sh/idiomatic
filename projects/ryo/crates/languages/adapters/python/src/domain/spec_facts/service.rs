@@ -10,8 +10,7 @@ use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
 use ryo_language::Position;
 
 /// The `spec_facts` concept's implementation.

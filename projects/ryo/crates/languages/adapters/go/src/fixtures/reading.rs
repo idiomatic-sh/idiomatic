@@ -1,8 +1,7 @@
 //! Exercise the production walk and catalog dispatch for a Go relation.
 
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk_with;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};

@@ -13,10 +13,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
 use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{
-    child, end, first_body, first_node, interned, is_root, kind, kind_bits, name_text, node_after,
-    parent, start, written,
+    child, end, first_body, first_node, interned, is_root, kind, name_text, node_after, parent,
+    start, written,
 };
-use crate::domain::syntax::types::{Kind, Rootness};
+use crate::domain::syntax::types::{Kind, Rootness, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     AnnotatesRow, AssignsRow, Dictionary, Integer, NameText, ParameterRow, Rows, Tree,

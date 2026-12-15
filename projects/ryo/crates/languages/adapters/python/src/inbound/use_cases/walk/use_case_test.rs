@@ -9,7 +9,7 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::service::ModelLexicalService;
 
-use crate::domain::syntax::service::{kind_name, kind_of, kinds};
+use crate::domain::syntax::types::{kind_name, kind_of, kinds};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::grown::GrownShape;

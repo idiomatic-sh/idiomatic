@@ -2,7 +2,7 @@
 
 use super::token_kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::{service::kind_name, types::Kind};
+use crate::domain::syntax::types::{Kind, kind_name};
 use swc_common::{BytePos, input::StringInput};
 use swc_html_ast::Token;
 use swc_html_parser::lexer::Lexer;

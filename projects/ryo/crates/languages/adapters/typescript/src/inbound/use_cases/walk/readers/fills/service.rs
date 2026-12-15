@@ -7,8 +7,7 @@ use crate::domain::file_view::types::{PassState, TokenOrdinal, TokenSpellings};
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
-use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, FileColumns, Fill, FillDispatch as _,

@@ -8,8 +8,7 @@ use crate::domain::fact_notes::types::{
 };
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
+use crate::domain::syntax::types::{Kind, Leaf, LexemeText, kind_bits, kind_of};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
 use std::borrow::Cow;

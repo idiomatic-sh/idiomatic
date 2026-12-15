@@ -9,10 +9,8 @@ use crate::domain::references::constants::SEPARATOR;
 use crate::domain::references::interface::ReferencesServicePort;
 use ryo_language::{ByteSpan, StaticImportRow};
 
-use crate::domain::syntax::service::{
-    child, end, kind, kind_bits, last_descendant, name_text, parent, start,
-};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{child, end, kind, last_descendant, name_text, parent, start};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
 

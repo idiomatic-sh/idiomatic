@@ -4,9 +4,8 @@
 use super::fixtures::{FillProbe, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{CssScratch, ParserScratch};
-use crate::domain::syntax::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
-};
+use crate::domain::syntax::service::{field_bits, field_name, fields};
+use crate::domain::syntax::types::{kind_bits, kind_name, kind_of, kinds};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use ryo_language::walk::interface::{

@@ -8,9 +8,9 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::fixtures::contract::{Source, check_with};
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::Level;
+use crate::domain::syntax::service::field_bits;
 use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::types::{Level, kind_bits};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, Count, FileColumns, FileId, NameText, Offset, Position, SourcePath, TreeWrite as _,

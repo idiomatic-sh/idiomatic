@@ -2,16 +2,13 @@
 //! ports. It maps a kind to the number the element table holds and back, says its name, and classifies comments and numeric literals.
 
 use super::constants::{DOC_OPEN, EMPTY_BLOCK, FLOAT_NUMBER, LEGACY_OCTAL_PREFIX};
-use super::types::{Kind, PatternNode};
-use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
+use super::types::{kind_name, kinds};
 use ryo_language::{Decoded as _, DecodedService, Flag, FloatBits, NameText};
 
 /// Stack buffer capacity matching `ryo_language::WRITTEN_DIGITS_BYTES` for formatting written float digits.
 const WRITTEN_DIGITS_CAPACITY: usize = 1026;
 
-ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra), Pattern(PatternNode) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub);
 
 /// Whether a comment written as `raw` is documentation.
 #[must_use = "returns whether the comment is documentation"]

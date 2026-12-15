@@ -88,7 +88,7 @@ impl<
                     }
                     let owner = self.function_owner(&file.syntax, scope_of, id);
                     for &binding in expressions.iter().take(targets) {
-                        if crate::domain::syntax::service::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
+                        if crate::domain::syntax::types::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
                             continue;
                         }
                         rows.write(Row {

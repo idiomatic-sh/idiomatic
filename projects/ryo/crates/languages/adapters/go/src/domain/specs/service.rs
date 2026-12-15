@@ -5,8 +5,8 @@ use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Position, Symbol};
 
 /// Project rows using the worker's specs lookup.

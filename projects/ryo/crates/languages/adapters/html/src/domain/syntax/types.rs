@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
 /// Whether a syntax position is the document root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rootness {

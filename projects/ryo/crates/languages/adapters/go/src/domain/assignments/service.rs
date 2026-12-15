@@ -94,7 +94,8 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
         &'a self,
         tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = ryo_language::AssignsRow> + 'a {
-        use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+        use crate::domain::syntax::service::{node_cell, span_of};
+        use crate::domain::syntax::types::kind_bits;
 
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

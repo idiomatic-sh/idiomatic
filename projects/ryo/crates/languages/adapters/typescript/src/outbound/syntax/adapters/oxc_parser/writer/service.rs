@@ -14,8 +14,7 @@ use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
 
 use crate::domain::file_view::types::{SiblingHandle, WalkBuffers};
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{
     Decoded as _, DecodedService, FieldCode, FloatBuffer, NameText, Offset, SyntaxAcceptance,
 };

@@ -1,8 +1,7 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{FieldCode, Instruments, Offset, WalkError, WalkRequest};

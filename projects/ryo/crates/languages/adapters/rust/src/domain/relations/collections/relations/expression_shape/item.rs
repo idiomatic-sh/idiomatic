@@ -6,8 +6,7 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapesServicePort;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::{Kind, Leaf, kind_bits};
 use ryo_language::{
     ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, FillItem,
     Missing, PreparedShapes, ReportText, Rows, ShapeClass,

@@ -15,8 +15,7 @@ pub(crate) fn found_by(
     source: &'static str,
     build: impl FnOnce(&Concrete<'_>, &mut AstPieces),
 ) -> String {
-    use crate::domain::syntax::service::kind_name;
-    use crate::domain::syntax::types::Kind;
+    use crate::domain::syntax::types::{Kind, kind_name};
     let parsed = crate::outbound::syntax::fixtures::library::concreted(source);
     assert!(
         parsed.is_some(),

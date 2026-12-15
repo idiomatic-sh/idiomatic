@@ -6,8 +6,7 @@ use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServ
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
 use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_name;
-use crate::domain::syntax::types::{Dialect, PatternNode};
+use crate::domain::syntax::types::{Dialect, PatternNode, kind_name};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
 use ryo_language::{Count, FileColumns, Instruments, MeasurementCount, OutcomeName, PointName};

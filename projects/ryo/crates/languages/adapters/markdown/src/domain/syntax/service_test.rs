@@ -1,6 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds};
+use super::service::{field_bits, field_name, fields};
+use super::types::{kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use std::borrow::Cow;
 

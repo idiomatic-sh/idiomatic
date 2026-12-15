@@ -8,11 +8,7 @@ use crate::domain::labels::{
     types::{Category, Field},
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::TokenBitWord;
-use crate::domain::syntax::{
-    service::{kind_bits, kinds},
-    types::{Kind, Leaf},
-};
+use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord, kind_bits, kinds};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     FieldNames, FileTrees as _, Fillers as _, NameText, Position, TreeRead as _, TreeWrite as _,

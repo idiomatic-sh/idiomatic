@@ -8,9 +8,9 @@ use ryo_language::{Position, Tree};
 use super::types::{PathExtent, Segmenthood, Significance};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{
-    end, is_inside, is_token, kind, kind_bits, last_descendant, parent, start,
+    end, is_inside, is_token, kind, last_descendant, parent, start,
 };
-use crate::domain::syntax::types::{Containment, Kind, Leaf};
+use crate::domain::syntax::types::{Containment, Kind, Leaf, kind_bits};
 use crate::domain::tokens::types::Token;
 
 /// The paths the element at `at` writes when it is part of an attribute: the path of a meta (the outermost path node, not one of

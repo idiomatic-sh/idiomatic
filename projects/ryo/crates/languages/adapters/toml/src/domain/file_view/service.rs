@@ -6,8 +6,7 @@ use super::types::{
     DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
 use crate::domain::key_slots::types::KeyText;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, Symbol, TextBytes,

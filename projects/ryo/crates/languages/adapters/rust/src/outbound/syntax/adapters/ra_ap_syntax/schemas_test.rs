@@ -8,8 +8,7 @@ use super::super::types::Step;
 use super::{kind_of as kind_of_library, step_of};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kind_of};
 
 /// Which event of the parser is converted.
 #[derive(Clone, Copy, Debug)]

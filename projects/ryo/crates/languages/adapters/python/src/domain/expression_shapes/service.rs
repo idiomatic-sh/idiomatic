@@ -3,7 +3,8 @@
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::service::{category_of, kind_of};
+use crate::domain::syntax::service::category_of;
+use crate::domain::syntax::types::kind_of;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct ExpressionShapesService<I, N> {

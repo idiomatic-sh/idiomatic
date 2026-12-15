@@ -1,9 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds, value_kind,
-};
-use super::types::Kind;
+use super::service::{field_bits, field_name, fields, value_kind};
+use super::types::{Kind, kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;

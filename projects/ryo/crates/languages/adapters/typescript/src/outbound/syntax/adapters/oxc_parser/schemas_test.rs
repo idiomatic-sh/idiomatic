@@ -78,7 +78,7 @@ fn dropped(kind: oxc_parser::Kind) -> Option<&'static str> {
 fn accounted(kind: oxc_parser::Kind) -> bool {
     match super::token_kind(kind) {
         Ok(token) => {
-            crate::domain::syntax::service::kind_of(crate::domain::syntax::service::kind_bits(
+            crate::domain::syntax::types::kind_of(crate::domain::syntax::types::kind_bits(
                 crate::domain::syntax::types::Kind::Token(token),
             )) == crate::domain::syntax::types::Kind::Token(token)
         }

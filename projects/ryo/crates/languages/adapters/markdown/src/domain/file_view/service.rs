@@ -10,8 +10,7 @@ use super::types::{
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::{Kind, Level};
+use crate::domain::syntax::types::{Kind, Level, kind_of};
 use ryo_language::{
     ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol,
     TargetReach, TextBytes, WrittenTarget,

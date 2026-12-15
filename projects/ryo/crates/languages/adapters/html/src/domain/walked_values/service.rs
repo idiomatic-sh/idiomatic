@@ -9,10 +9,10 @@ use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
     SECTION, STYLE, TEMPLATE, WORD_SPACE,
 };
-use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::service::url_valued;
 use crate::domain::syntax::types::{
     Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
+    kind_name,
 };
 use ryo_language::{DeclarationKind, DefinesRow, NameText, ProseRow, ReferenceRow, ScopeRow};
 use ryo_language::{FileColumns, Position};

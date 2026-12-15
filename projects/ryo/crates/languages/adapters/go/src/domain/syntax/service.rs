@@ -2,17 +2,17 @@
 //! element table holds and back, says its name, and moves about a file's syntax tree: a position is an element of the table; its kind
 //! is the language's own.
 
-use super::types::{Kind, Leaf, Rootness, SiblingOrder, Spelled, Text};
-use crate::domain::extras::types::Extra;
+use super::types::{
+    Kind, Leaf, Rootness, SiblingOrder, Spelled, Text, kind_bits, kind_name, kind_of, kinds,
+};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::interface::Literals as _;
 use crate::domain::literals::service::LiteralsService;
 use crate::domain::literals::types::{Unquoted, Written};
-use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Cells as _, CellsService, NameText, NodeId, Offset, Position};
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));
+ryo_language::kinds!(@names pub(crate));
 
 /// The kind of the element at `at`.
 #[must_use = "returns the Go syntax kind of the tree element"]

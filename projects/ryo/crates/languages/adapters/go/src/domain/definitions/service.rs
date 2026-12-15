@@ -24,9 +24,9 @@ use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::spec_lookup::types::{Declares, Underlying};
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{
-    ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, token, written,
+    ancestors, before, kind, node_cell, nodes, parent, span_of, token, written,
 };
-use crate::domain::syntax::types::{Kind, SiblingOrder};
+use crate::domain::syntax::types::{Kind, SiblingOrder, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{DeclarationKind, NameText, Position, Rows, Symbol};
 

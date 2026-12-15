@@ -9,7 +9,7 @@ use crate::domain::syntax::constants::{
     LINE_OPEN, OUTER_BLOCK_DOC, OUTER_LINE_DOC, PARSE_PHASE, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX,
     UNSPECIFIED_CODE,
 };
-use crate::domain::syntax::{service::kind_bits, types::Kind};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells, ChildOrdinal, CommentRow, Dictionary, ElementReads, Flag, Instruments,
