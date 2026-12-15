@@ -24,7 +24,7 @@ use crate::selection::types::ScanParts;
 use crate::selection::types::ScreeningPassInputs;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
-use crate::{PopulationParts, PopulationServicePort, ProjectPopulation};
+use crate::{PopulationParts, PopulationServicePort, ProjectPopulation, ProjectSourceParts};
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
 use ryo_operators::CompareServicePort;
@@ -52,8 +52,11 @@ impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
-    ) -> impl PopulationServicePort<Instruments = I, Population = ProjectPopulation<F, I, Sym, P, D>>
-    + Send
+    ) -> impl PopulationServicePort<
+        Instruments = I,
+        Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>,
+        Population = ProjectPopulation<F, I, Sym, P, D>,
+    > + Send
     + Sync
     where
         L: LanguagePort<Instruments = I>,
@@ -82,6 +85,14 @@ impl<T> SelectionServicePort for SelectionService<T> {
     where
         E: CrossFileEnv,
         Population: PopulationServicePort<
+                Sources = ProjectSourceParts<
+                    E::Language,
+                    E::Stores,
+                    E::Catalog,
+                    E::Symbols,
+                    E::Instruments,
+                    E::Dictionaries,
+                >,
                 Instruments = E::Instruments,
                 Population = ProjectPopulation<
                     E::Stores,
@@ -95,23 +106,21 @@ impl<T> SelectionServicePort for SelectionService<T> {
         T: Into<CrossFileParts<E, Population>>,
     {
         let parts: CrossFileParts<E, Population> = self.inputs.into();
-        let language = parts.sources.language;
-        let stores = parts.sources.stores;
-        let catalog = parts.sources.catalog;
+        let sources = parts.population.sources().clone();
+        let language = sources.language;
+        let stores = sources.stores;
+        let catalog = sources.catalog;
         let operators = Arc::new(parts.operators);
-        let symbols = parts.sources.symbols;
-        let carry = carry::factory::new(
-            parts.sources.instruments.clone(),
-            parts.sources.dictionaries.clone(),
-        );
+        let symbols = sources.symbols;
+        let carry = carry::factory::new(sources.instruments.clone(), sources.dictionaries.clone());
         let population = parts.population;
         let project_collect = project_collect::factory::new(
             language,
             Arc::clone(&catalog),
             symbols,
             parts.missing,
-            parts.sources.instruments.clone(),
-            parts.sources.dictionaries.clone(),
+            sources.instruments.clone(),
+            sources.dictionaries.clone(),
         );
 
         // The coordinator and shard evaluators own their framing state independently.
@@ -120,13 +129,13 @@ impl<T> SelectionServicePort for SelectionService<T> {
                 Arc::clone(&catalog),
                 joined::factory::new(
                     Arc::clone(&catalog),
-                    parts.sources.dictionaries.clone(),
-                    parts.sources.instruments.clone(),
+                    sources.dictionaries.clone(),
+                    sources.instruments.clone(),
                 ),
                 readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
-                last_reader::factory::new(parts.sources.instruments.clone()),
-                parts.sources.dictionaries.clone(),
-                parts.sources.instruments.clone(),
+                last_reader::factory::new(sources.instruments.clone()),
+                sources.dictionaries.clone(),
+                sources.instruments.clone(),
             )
         };
         let framing = frame();
@@ -134,8 +143,8 @@ impl<T> SelectionServicePort for SelectionService<T> {
             stores: Arc::clone(&stores),
             framing: frame(),
             readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
-            last_reader: last_reader::factory::new(parts.sources.instruments.clone()),
-            repeats: repeats::factory::new(catalog, parts.sources.instruments.clone()),
+            last_reader: last_reader::factory::new(sources.instruments.clone()),
+            repeats: repeats::factory::new(catalog, sources.instruments.clone()),
         };
         let completeness =
             CompletenessService::new(parts.run, evaluate::types::SharedOperators(operators));
@@ -144,8 +153,8 @@ impl<T> SelectionServicePort for SelectionService<T> {
             completeness,
             parts.locate,
             parts.budget,
-            parts.sources.instruments.clone(),
-            parts.sources.dictionaries.clone(),
+            sources.instruments.clone(),
+            sources.dictionaries.clone(),
             parts.trees,
         );
         let workers = crate::cross_file::types::CrossFileWorkers {
@@ -153,15 +162,15 @@ impl<T> SelectionServicePort for SelectionService<T> {
             project_collect,
             framing,
             evaluate,
-            last_reader: last_reader::factory::new(parts.sources.instruments.clone()),
+            last_reader: last_reader::factory::new(sources.instruments.clone()),
         };
         crate::cross_file::factory::new::<E, _, _, _, _, _, _>(
             stores,
             population,
             workers,
-            parts.sources.dictionaries,
+            sources.dictionaries,
             parts.spread,
-            parts.sources.instruments,
+            sources.instruments,
         )
     }
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>

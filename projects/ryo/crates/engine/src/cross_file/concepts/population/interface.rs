@@ -10,6 +10,10 @@ use ryo_tree::tree_read::types::Presence;
 
 /// Plan and populate the project relations required by a run.
 pub trait PopulationServicePort {
+    /// Configured project handles shared with the cross-file coordinator.
+    type Sources;
+    /// Lend the exact sources used by this population service.
+    fn sources(&self) -> &Self::Sources;
     /// Tables retained for the file visits of this run.
     type Population: ProjectTables<Self::Instruments>;
     /// Instruments used by the population and its dictionaries.

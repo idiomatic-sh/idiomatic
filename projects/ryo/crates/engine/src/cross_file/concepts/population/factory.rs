@@ -1,7 +1,7 @@
 //! Construct the component behind its contract.
 use super::{
     interface::PopulationServicePort,
-    service::{PopulationParts, PopulationService, ProjectPopulation},
+    service::{PopulationParts, PopulationService, ProjectPopulation, ProjectSourceParts},
 };
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
@@ -10,8 +10,11 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 /// Bind the shared catalog, writer and selected project reader.
 pub(crate) fn new<L, F, Cat, Desc, Sym, I, P, D>(
     inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>,
-) -> impl PopulationServicePort<Instruments = I, Population = ProjectPopulation<F, I, Sym, P, D>>
-+ Send
+) -> impl PopulationServicePort<
+    Instruments = I,
+    Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>,
+    Population = ProjectPopulation<F, I, Sym, P, D>,
+> + Send
 + Sync
 where
     L: LanguagePort<Instruments = I>,

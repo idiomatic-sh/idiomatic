@@ -442,18 +442,7 @@ where
             dictionaries: ryo_symbols::factory::new(InnerOff),
             instruments: InnerOff,
         };
-        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-            sources: sources.clone(),
-            description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
-                InnerOff,
-            ),
-        })
-        .population();
         let coordinator = CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>, _> {
-            population,
             trees: trees.clone(),
             operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             run: RunService::new(
@@ -465,7 +454,16 @@ where
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: ryo_engine::factory::new(InnerOff).budget(),
             missing: ReplayMissing,
-            sources,
+            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                description: DescriptionService,
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(InnerOff),
+                    ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                    InnerOff,
+                ),
+                sources,
+            })
+            .population(),
         };
         let service = ryo_engine::factory::new(coordinator).cross_file();
         let root = RootPath::from("/repo".to_owned());

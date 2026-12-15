@@ -566,18 +566,7 @@ where
         dictionaries: registered.dictionaries.clone(),
         instruments: kit.clone(),
     };
-    let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-        sources: sources.clone(),
-        description: DescriptionService,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
-    })
-    .population();
     let coordinator = CrossFileParts::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>, _> {
-        population,
         operators: compiler.operators,
         run: compiler.run,
         locate,
@@ -589,7 +578,16 @@ where
             open_corpus,
         },
         trees: registered.trees.clone(),
-        sources,
+        population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+                kit.clone(),
+            ),
+            sources,
+        })
+        .population(),
     };
     let cross_file = ryo_engine::factory::new(coordinator).cross_file();
 

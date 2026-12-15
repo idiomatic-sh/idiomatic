@@ -165,6 +165,10 @@ struct RecordingBuilder<T> {
 }
 
 impl<T: crate::PopulationServicePort> crate::PopulationServicePort for RecordingBuilder<T> {
+    type Sources = T::Sources;
+    fn sources(&self) -> &Self::Sources {
+        self.inner.sources()
+    }
     type Population = T::Population;
     type Instruments = T::Instruments;
 
@@ -294,21 +298,7 @@ where
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        let population = crate::factory::new(crate::PopulationParts {
-            sources: sources.clone(),
-            description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(Off),
-                ryo_relations::row_writer::service::RowWriterService::new(Off),
-                Off,
-            ),
-        })
-        .population();
         CrossFileParts::<TestEnv<_, Sp, B, _, _>, _> {
-            population: RecordingBuilder {
-                builds: std::sync::Arc::clone(&sources.language.0),
-                inner: population,
-            },
             trees: trees.clone(),
             operators: crate::scan::service_test::test_catalog(),
             run: RunService::new(
@@ -324,7 +314,19 @@ where
             spread,
             budget,
             missing: TestMissing,
-            sources,
+            population: RecordingBuilder {
+                builds: std::sync::Arc::clone(&sources.language.0),
+                inner: crate::factory::new(crate::PopulationParts {
+                    description: DescriptionService,
+                    projector: ryo_relations::form::service::FormService::new(
+                        ryo_relations::cells::service::RowEncoder::new(Off),
+                        ryo_relations::row_writer::service::RowWriterService::new(Off),
+                        Off,
+                    ),
+                    sources,
+                })
+                .population(),
+            },
         }
     })
     .cross_file()
@@ -694,18 +696,7 @@ fn make_counting_service(
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        let population = crate::factory::new(crate::PopulationParts {
-            sources: sources.clone(),
-            description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(Off),
-                ryo_relations::row_writer::service::RowWriterService::new(Off),
-                Off,
-            ),
-        })
-        .population();
         CrossFileParts::<CountingEnv<_, _, _, _>, _> {
-            population,
             trees: trees.clone(),
             operators: crate::scan::service_test::test_catalog(),
             run: RunService::new(
@@ -721,7 +712,16 @@ fn make_counting_service(
             spread: SerialSpread::new(Off),
             budget: crate::factory::new(Off).budget(),
             missing: TestMissing,
-            sources,
+            population: crate::factory::new(crate::PopulationParts {
+                description: DescriptionService,
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(Off),
+                    ryo_relations::row_writer::service::RowWriterService::new(Off),
+                    Off,
+                ),
+                sources,
+            })
+            .population(),
         }
     })
     .cross_file();

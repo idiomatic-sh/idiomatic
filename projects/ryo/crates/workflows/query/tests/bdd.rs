@@ -374,18 +374,7 @@ where
                 dictionaries,
                 instruments: rec,
             };
-            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-                sources: sources.clone(),
-                description: DescriptionService,
-                projector: ryo_relations::FormService::new(
-                    ryo_relations::RowEncoder::new(sources.instruments.clone()),
-                    ryo_relations::RowWriterService::new(sources.instruments.clone()),
-                    sources.instruments.clone(),
-                ),
-            })
-            .population();
             CrossFileParts::<BddCrossFileEnv<_, _, _, _>, _> {
-                population,
                 operators: OperatorCatalogService::new(
                     ryo_operators::OperatorItems::all(),
                     sources.instruments.clone(),
@@ -396,7 +385,16 @@ where
                 budget,
                 missing: BddMissing,
                 trees,
-                sources,
+                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                    description: DescriptionService,
+                    projector: ryo_relations::FormService::new(
+                        ryo_relations::RowEncoder::new(sources.instruments.clone()),
+                        ryo_relations::RowWriterService::new(sources.instruments.clone()),
+                        sources.instruments.clone(),
+                    ),
+                    sources,
+                })
+                .population(),
             }
         })
         .cross_file(),

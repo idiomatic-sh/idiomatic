@@ -11,6 +11,7 @@ use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
 use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_engine::PopulationParts;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
@@ -19,7 +20,6 @@ use ryo_engine::{
     MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
     RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
 };
-use ryo_engine::{PopulationParts, PopulationServicePort as _};
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
@@ -267,34 +267,20 @@ fn verify_join<const REQUESTS: usize>(
 }
 
 /// Check the selected builder against the captured reach before timing the coordinator.
-fn check_population<O>(
-    dictionaries: O,
+fn check_population<I, P, D>(
+    builder: &impl ryo_engine::PopulationServicePort<
+        Instruments = I,
+        Population = ryo_engine::ProjectPopulation<BenchStores, I, SymbolTableService, P, D>,
+    >,
     programs: &Programs,
     inventory: &[FilePath],
-    memberships: Vec<(u32, u32)>,
     whole: u64,
 ) -> Result<(), ReplayError>
 where
-    O: Words<Instruments = Off>,
+    I: Instruments,
+    P: ryo_relations::form::interface::ProjectRows + Clone + Send + Sync,
+    D: Words<Instruments = I>,
 {
-    let builder = ryo_engine::factory::new(PopulationParts {
-        sources: ryo_engine::ProjectSourceParts {
-            symbols: Arc::new(SymbolTableService),
-            language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
-            stores: Arc::new(Store::default()),
-            catalog: Arc::new(CatalogService),
-
-            instruments: Off,
-            dictionaries,
-        },
-        description: DescriptionService,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-    })
-    .population();
     if builder.supports_in_visit(
         inventory,
         &[ryo_relations::catalog::types::Relation::WorkspaceMember],
@@ -381,13 +367,18 @@ pub(crate) struct CrossFilePrepared<
     kit: Workers<I, D, O, T, A, Prefix>,
 }
 
+/// A coordinator with its selected reach checked before the clock starts.
+type VerifiedState<I, D, O, T, A, Prefix, S> =
+    Result<CrossFilePrepared<I, D, O, T, A, Prefix, S>, ReplayError>;
+
 /// Builds a [`CrossFilePrepared`] harness from decoded corpus files, memberships, and kit.
 fn build_cross_file_state<I, D, O, T, A, Prefix, B>(
     present: &str,
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
+    whole: u64,
     CrossFileWorkers { workers, budget }: CrossFileWorkers<I, D, O, T, A, Prefix, B>,
-) -> CrossFilePrepared<
+) -> VerifiedState<
     I,
     D,
     O,
@@ -433,15 +424,16 @@ where
             instruments: kit.clone(),
         };
         let population = ryo_engine::factory::new(PopulationParts {
-            sources: sources.clone(),
             description: DescriptionService,
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(kit.clone()),
                 ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
+            sources,
         })
         .population();
+        check_population(&population, &programs, &inv, whole)?;
         CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _> {
             population,
             trees: trees.clone(),
@@ -451,18 +443,17 @@ where
             spread: SerialSpread::new(kit.clone()),
             budget,
             missing: BenchMissing,
-            sources,
         }
     })
     .cross_file();
-    CrossFilePrepared {
+    Ok(CrossFilePrepared {
         service: svc,
         programs,
         present_word: present.to_owned(),
         files,
         inventory: inv,
         kit: workers,
-    }
+    })
 }
 
 /// Populate the project, scan the files, receive both workers and evaluate the requests.
@@ -642,21 +633,13 @@ where
     B: RuleBudgetServicePort + 'static,
 {
     move |fixture: crate::corpus::EngineFixture| {
-        let prepared = build_cross_file_state(
+        build_cross_file_state(
             &fixture.present_word,
             fixture.files,
-            fixture.memberships.clone(),
-            kit,
-        );
-        check_population(
-            prepared.kit.unmeasured.clone(),
-            &prepared.programs,
-            &prepared.inventory,
             fixture.memberships,
             fixture.expected[15],
-        )?;
-
-        Ok(prepared)
+            kit,
+        )
     }
 }
 
@@ -735,14 +718,21 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    let state = build_cross_file_state("target", files, memberships, selected_workers(Off));
-    bencher.bench_local(|| {
-        let result = run_cross_file_pass::<_, _, _, _, _, _, _, 2>(&state);
-        assert!(
-            result.is_ok(),
-            "cross-file sample failed: {:?}",
-            result.as_ref().err()
-        );
-        let _observed = black_box(result);
-    });
+    let state = build_cross_file_state("target", files, memberships, 1_u64, selected_workers(Off));
+    assert!(
+        state.is_ok(),
+        "synthetic project setup failed: {:?}",
+        state.as_ref().err()
+    );
+    if let Ok(state) = state {
+        bencher.bench_local(|| {
+            let result = run_cross_file_pass::<_, _, _, _, _, _, _, 2>(&state);
+            assert!(
+                result.is_ok(),
+                "cross-file sample failed: {:?}",
+                result.as_ref().err()
+            );
+            let _observed = black_box(result);
+        });
+    }
 }

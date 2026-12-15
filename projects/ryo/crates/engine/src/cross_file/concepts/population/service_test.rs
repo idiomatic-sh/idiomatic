@@ -158,15 +158,16 @@ where
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let factory = Arc::new(Store::default());
+    let selected = crate::ProjectSourceParts {
+        symbols: Arc::new(SymbolTableService),
+        language: Arc::new(EmptyLang),
+        stores: Arc::clone(&factory),
+        catalog: Arc::new(CatalogService),
+        instruments: Off,
+        dictionaries: ryo_symbols::factory::new(Off),
+    };
     let svc = super::factory::new(PopulationParts {
-        sources: crate::ProjectSourceParts {
-            symbols: Arc::new(SymbolTableService),
-            language: Arc::new(EmptyLang),
-            stores: Arc::clone(&factory),
-            catalog: Arc::new(CatalogService),
-            instruments: Off,
-            dictionaries: ryo_symbols::factory::new(Off),
-        },
+        sources: selected.clone(),
         description: DescriptionService,
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
@@ -174,6 +175,11 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
             Off,
         ),
     });
+    let shared = svc.sources();
+    assert!(Arc::ptr_eq(&shared.language, &selected.language));
+    assert!(Arc::ptr_eq(&shared.catalog, &selected.catalog));
+    assert!(Arc::ptr_eq(&shared.stores, &selected.stores));
+    assert!(Arc::ptr_eq(&shared.symbols, &selected.symbols));
     let pop = refused_population(&svc);
     assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),

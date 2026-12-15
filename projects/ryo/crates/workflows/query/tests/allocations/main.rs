@@ -301,18 +301,7 @@ where
                 dictionaries,
                 instruments: AllocOff,
             };
-            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-                sources: sources.clone(),
-                description: DescriptionService,
-                projector: ryo_relations::FormService::new(
-                    ryo_relations::RowEncoder::new(AllocOff),
-                    ryo_relations::RowWriterService::new(AllocOff),
-                    AllocOff,
-                ),
-            })
-            .population();
             CrossFileParts::<CfEnv<_, _, _, _>, _> {
-                population,
                 operators: OperatorCatalogService::new(
                     ryo_operators::OperatorItems::all(),
                     AllocOff,
@@ -336,7 +325,16 @@ where
                 budget,
                 missing: AllocMissing,
                 trees,
-                sources,
+                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                    description: DescriptionService,
+                    projector: ryo_relations::FormService::new(
+                        ryo_relations::RowEncoder::new(AllocOff),
+                        ryo_relations::RowWriterService::new(AllocOff),
+                        AllocOff,
+                    ),
+                    sources,
+                })
+                .population(),
             }
         })
         .cross_file(),

@@ -14,8 +14,8 @@
 //! Accept `ScanServicePort` in place of the concrete scanner. Worker state stays
 //! opaque and must be opened, used and closed through that contract.
 //!
-//! For cross-file queries, build one `ProjectSourceParts` and share its handles with
-//! both selections. Select `.population()` with `PopulationParts`, then supply the
+//! For cross-file queries, bind `ProjectSourceParts` once inside `PopulationParts`.
+//! Select `.population()` to own the shared sources. Supply the
 //! resulting `PopulationServicePort` or a replacement in `CrossFileParts` and
 //! select `.cross_file()`. This replaces `ProjectPopulationFactory` and its
 //! implicit builder selection.
@@ -44,7 +44,7 @@ use crate::selection::types::ScanParts;
 use crate::selection::types::ScreeningPassInputs;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
-use crate::{PopulationParts, PopulationServicePort, ProjectPopulation};
+use crate::{PopulationParts, PopulationServicePort, ProjectPopulation, ProjectSourceParts};
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
 use ryo_operators::CompareServicePort;
@@ -61,8 +61,11 @@ pub trait SelectionServicePort {
     /// Bind project table construction to the selected sources and shared catalog.
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
-    ) -> impl PopulationServicePort<Instruments = I, Population = ProjectPopulation<F, I, Sym, P, D>>
-    + Send
+    ) -> impl PopulationServicePort<
+        Instruments = I,
+        Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>,
+        Population = ProjectPopulation<F, I, Sym, P, D>,
+    > + Send
     + Sync
     where
         L: LanguagePort<Instruments = I>,
@@ -89,6 +92,14 @@ pub trait SelectionServicePort {
     where
         E: CrossFileEnv,
         Population: PopulationServicePort<
+                Sources = ProjectSourceParts<
+                    E::Language,
+                    E::Stores,
+                    E::Catalog,
+                    E::Symbols,
+                    E::Instruments,
+                    E::Dictionaries,
+                >,
                 Instruments = E::Instruments,
                 Population = ProjectPopulation<
                     E::Stores,

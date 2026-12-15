@@ -398,24 +398,14 @@ pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
 pub(super) struct PopulationService<L, F, Cat, Desc, Sym, I, P, D> {
-    /// Shared linked-language port.
-    language: Arc<L>,
-    /// Shared table store factory.
-    stores: Arc<F>,
-    /// Shared relation catalog metadata.
-    catalog: Arc<Cat>,
+    /// Shared catalog, providers and worker handles for this run.
+    sources: ProjectSourceParts<L, F, Cat, Sym, I, D>,
     /// Relation writer service owning the shared catalog and symbol table.
     writers: ProjectWriterService<Cat, Sym, D>,
-    /// Shared language symbol table reader.
-    symbols: Arc<Sym>,
-    /// Relation description metadata (`needs_notes`).
+    /// Relation description metadata for project notes.
     description: Desc,
     /// Project typed rows into the existing staging buffers.
     projector: P,
-    /// Measuring adapter.
-    instruments: I,
-    /// Creates worker dictionaries from frozen words.
-    dictionaries: D,
 }
 
 impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
@@ -444,29 +434,16 @@ where
         description: Desc,
         projector: P,
     ) -> Self {
-        let ProjectSourceParts {
-            language,
-            stores,
-            catalog,
-            symbols,
-            instruments,
-            dictionaries,
-        } = sources;
         let writers = ProjectWriterService::new(
-            Arc::clone(&catalog),
-            Arc::clone(&symbols),
-            dictionaries.clone(),
+            Arc::clone(&sources.catalog),
+            Arc::clone(&sources.symbols),
+            sources.dictionaries.clone(),
         );
         Self {
-            language,
-            stores,
-            catalog,
+            sources,
             writers,
-            symbols,
             description,
             projector,
-            instruments,
-            dictionaries,
         }
     }
 
@@ -474,9 +451,9 @@ where
     fn snapshot_catalog(&self) -> PopulationCatalog {
         let mut kinds = FxHashMap::default();
         let mut names = FxHashMap::default();
-        for &rel in self.catalog.all() {
-            let _prev_k = kinds.insert(rel, self.catalog.kinds(rel));
-            let _prev_n = names.insert(rel, self.catalog.name(rel));
+        for &rel in self.sources.catalog.all() {
+            let _prev_k = kinds.insert(rel, self.sources.catalog.kinds(rel));
+            let _prev_n = names.insert(rel, self.sources.catalog.name(rel));
         }
         PopulationCatalog { kinds, names }
     }
@@ -492,9 +469,10 @@ where
             let mut rels = Vec::new();
             for base in ryo_programs::bases(programs, ordinal) {
                 if let RelationLookup::Found(rel) = self
+                    .sources
                     .catalog
                     .relation_named(NameRef::from(base.name.as_ref()))
-                    && self.catalog.scope_of(rel) == RowScope::Project
+                    && self.sources.catalog.scope_of(rel) == RowScope::Project
                     && !rels.contains(&rel)
                 {
                     rels.push(rel);
@@ -525,19 +503,22 @@ where
             given_inventory: inputs.given_inventory.clone(),
             files: inputs.inventory.to_vec(),
             wanted: in_visit.to_vec(),
-            connections: self.language.connections().to_vec(),
+            connections: self.sources.language.connections().to_vec(),
         })
     }
 
     /// Builds the table [`Shape`] of a catalog relation from the injected catalog.
     fn catalog_shape(&self, relation: Relation) -> Shape {
         let columns = self
+            .sources
             .catalog
             .columns(relation)
             .iter()
             .map(|&col| ShapeColumn {
-                name: ColumnName::from(<&str>::from(self.catalog.column_name(col)).to_owned()),
-                kind: self.catalog.kind(col),
+                name: ColumnName::from(
+                    <&str>::from(self.sources.catalog.column_name(col)).to_owned(),
+                ),
+                kind: self.sources.catalog.kind(col),
             })
             .collect::<Vec<_>>();
         Shape::from(columns)
@@ -620,6 +601,7 @@ where
     {
         let empty_notes = vec![FileNote::Unwritten; inputs.inventory.len()];
         let entry_start = self
+            .sources
             .instruments
             .enter(CrossFilePoint::PopulationEntries.into());
         let probe_read = ProjectToRead {
@@ -636,10 +618,10 @@ where
         let mut entries = ProjectEntries::default();
         entries
             .0
-            .extend(self.language.project_entries(&probe_read).0);
+            .extend(self.sources.language.project_entries(&probe_read).0);
         let entry_count = Count::from(entries.0.len());
         let entry_rows = u64::try_from(usize::from(entry_count)).unwrap_or(u64::MAX);
-        self.instruments.leave(
+        self.sources.instruments.leave(
             entry_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -648,22 +630,27 @@ where
         );
 
         let obs_start = self
+            .sources
             .instruments
             .enter(CrossFilePoint::PopulationObserve.into());
         let observed = observe_sorted_entries(inputs.observe, &mut entries);
         drop(entries);
-        self.instruments.leave(obs_start, &[]);
+        self.sources.instruments.leave(obs_start, &[]);
 
         let read_req = ProjectToRead {
             observed_entries: &observed,
             ..probe_read
         };
         let prov_start = self
+            .sources
             .instruments
             .enter(CrossFilePoint::PopulationProvider.into());
         let mut symbols = Symbols::default();
         let mut rows = ProjectFileRows::new();
-        let answer_res = self.language.project(&read_req, &mut symbols, &mut rows);
+        let answer_res = self
+            .sources
+            .language
+            .project(&read_req, &mut symbols, &mut rows);
         drop(empty_notes);
         let collected = match answer_res {
             Ok(answer)
@@ -672,15 +659,16 @@ where
                     && answer.refused.is_empty() =>
             {
                 let collect_start = self
+                    .sources
                     .instruments
                     .enter(CrossFilePoint::PopulationCollect.into());
                 let collector = ProjectRowCollector::from(rows);
-                self.instruments.leave(collect_start, &[]);
+                self.sources.instruments.leave(collect_start, &[]);
                 Some((answer, collector))
             }
             Ok(_) | Err(_) => None,
         };
-        self.instruments.leave(prov_start, &[]);
+        self.sources.instruments.leave(prov_start, &[]);
         let (answer, collector) = collected?;
         if !collector.partials.is_empty() {
             return None;
@@ -712,7 +700,7 @@ where
             collector,
         } = self.query_precollected_provider(inputs, kept)?;
         let all_sliceable = kept.iter().all(|&rel| {
-            let kinds = self.catalog.kinds(rel);
+            let kinds = self.sources.catalog.kinds(rel);
             kinds.iter().filter(|&&kind| kind == CellKind::File).count() == 1_usize
                 && !kinds
                     .iter()
@@ -787,6 +775,7 @@ where
         }
         for &rel in &in_visit {
             let file_cols = self
+                .sources
                 .catalog
                 .kinds(rel)
                 .iter()
@@ -817,7 +806,7 @@ where
                 build.visit_relations.push(rel);
             }
             let _entry = build.parts.entry(rel).or_insert_with(|| PopulationPart {
-                kinds: self.catalog.kinds(rel),
+                kinds: self.sources.catalog.kinds(rel),
                 source: PartSource::InVisit,
                 slices: FxHashMap::default(),
             });
@@ -825,7 +814,7 @@ where
         for slice in new_slices {
             let rel = slice.relation;
             let _entry = build.parts.entry(rel).or_insert_with(|| PopulationPart {
-                kinds: self.catalog.kinds(rel),
+                kinds: self.sources.catalog.kinds(rel),
                 source: PartSource::Precollected,
                 slices: slice.slices,
             });
@@ -847,6 +836,10 @@ where
     I: Instruments + Clone,
 {
     type Instruments = I;
+    type Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>;
+    fn sources(&self) -> &Self::Sources {
+        &self.sources
+    }
     type Population = ProjectPopulation<F, I, Sym, P, D>;
 
     /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
@@ -860,6 +853,7 @@ where
         O: FileProject,
     {
         let start = self
+            .sources
             .instruments
             .enter(CrossFilePoint::ProjectPopulation.into());
         let rule_rels = self.selected_project_relations(programs, selected);
@@ -870,10 +864,13 @@ where
             for item in &rule_rels {
                 let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
             }
-            self.instruments.leave(start, &[]);
+            self.sources.instruments.leave(start, &[]);
             return ProjectPopulation {
-                stores: Arc::clone(&self.stores),
-                interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
+                stores: Arc::clone(&self.sources.stores),
+                interner: SymbolInterner::new(
+                    Arc::clone(&self.sources.symbols),
+                    self.sources.dictionaries.clone(),
+                ),
                 reach,
                 parts: FxHashMap::default(),
                 words: FrozenDictionary::default(),
@@ -881,13 +878,19 @@ where
                 catalog: catalog_snapshot,
 
                 projector: self.projector.clone(),
-                instruments: self.instruments.clone(),
+                instruments: self.sources.instruments.clone(),
             };
         }
 
-        let mut store = self.stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut store = self
+            .sources
+            .stores
+            .worker(WorkerShare(Count::from(1_usize)));
         let mut build = PopulationBuild {
-            words: self.dictionaries.layer(&FrozenDictionary::default()),
+            words: self
+                .sources
+                .dictionaries
+                .layer(&FrozenDictionary::default()),
             parts: FxHashMap::default(),
             visit_relations: Vec::new(),
         };
@@ -914,12 +917,12 @@ where
         } else {
             self.probe_visit_context(inputs, &build.visit_relations)
         };
-        let frozen_words = self.dictionaries.freeze(build.words);
+        let frozen_words = self.sources.dictionaries.freeze(build.words);
         let per_file_count = reach
             .values()
             .filter(|&&verdict| verdict == ProjectReach::PerFile)
             .count();
-        self.instruments.leave(
+        self.sources.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -928,8 +931,11 @@ where
         );
 
         ProjectPopulation {
-            stores: Arc::clone(&self.stores),
-            interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
+            stores: Arc::clone(&self.sources.stores),
+            interner: SymbolInterner::new(
+                Arc::clone(&self.sources.symbols),
+                self.sources.dictionaries.clone(),
+            ),
             reach,
             parts: build.parts,
             words: frozen_words,
@@ -937,7 +943,7 @@ where
             catalog: catalog_snapshot,
 
             projector: self.projector.clone(),
-            instruments: self.instruments.clone(),
+            instruments: self.sources.instruments.clone(),
         }
     }
 
@@ -948,7 +954,7 @@ where
         if inventory.is_empty() || in_visit.is_empty() {
             return Presence::Absent;
         }
-        let connections = self.language.connections();
+        let connections = self.sources.language.connections();
         let mut any_per_file = false;
         for &rel in in_visit {
             for conn in connections {

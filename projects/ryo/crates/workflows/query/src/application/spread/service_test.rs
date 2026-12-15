@@ -234,18 +234,7 @@ where
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-            sources: sources.clone(),
-            description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(Off),
-                ryo_relations::row_writer::service::RowWriterService::new(Off),
-                Off,
-            ),
-        })
-        .population();
         CrossFileParts::<SpreadTestEnv<_, S, B, _, _>, _> {
-            population,
             trees: trees.clone(),
             operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             run,
@@ -253,7 +242,16 @@ where
             spread,
             budget,
             missing: EmptyMissing,
-            sources,
+            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                description: DescriptionService,
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(Off),
+                    ryo_relations::row_writer::service::RowWriterService::new(Off),
+                    Off,
+                ),
+                sources,
+            })
+            .population(),
         }
     })
     .cross_file()

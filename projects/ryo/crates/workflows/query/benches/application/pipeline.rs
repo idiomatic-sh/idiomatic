@@ -432,18 +432,7 @@ where
                 dictionaries,
                 instruments: kit,
             };
-            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
-                sources: sources.clone(),
-                description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(sources.instruments.clone()),
-                    RowWriterService::new(sources.instruments.clone()),
-                    sources.instruments.clone(),
-                ),
-            })
-            .population();
             CrossFileParts::<CfEnv<_, B, Trees, I, D>, _> {
-                population,
                 operators,
                 run: RunService::new(kernels, stops, sources.instruments.clone()),
                 locate: trees.locate(),
@@ -451,7 +440,16 @@ where
                 budget,
                 missing: ReplayMissing,
                 trees,
-                sources,
+                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                    description: DescriptionService,
+                    projector: FormService::new(
+                        RowEncoder::new(sources.instruments.clone()),
+                        RowWriterService::new(sources.instruments.clone()),
+                        sources.instruments.clone(),
+                    ),
+                    sources,
+                })
+                .population(),
             }
         })
         .cross_file(),

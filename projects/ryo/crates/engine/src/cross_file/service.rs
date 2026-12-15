@@ -85,23 +85,11 @@ pub trait CrossFileEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
-/// Shared project sources selected by this cross-file environment.
-type SourcesFor<E> = super::concepts::population::service::ProjectSourceParts<
-    <E as CrossFileEnv>::Language,
-    <E as CrossFileEnv>::Stores,
-    <E as CrossFileEnv>::Catalog,
-    <E as CrossFileEnv>::Symbols,
-    <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Dictionaries,
->;
-
 /// Collaborators supplied to the cross-file selection.
 pub struct CrossFileParts<E, Population>
 where
     E: CrossFileEnv,
 {
-    /// Shared sources for both population and coordination.
-    pub sources: SourcesFor<E>,
     /// Prepared per-file population builder, sharing the selected catalog and stores.
     pub population: Population,
     /// Worker file tree factory.
