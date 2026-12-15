@@ -1,3 +1,7 @@
+## 0.1.18
+
+Prove both outcomes of consuming service operations with separately constructed subjects from the declared factory.
+
 ## 0.1.17
 
 Accept paired success and refusal checks through selected services and local payload views as evidence for the existing service contract.

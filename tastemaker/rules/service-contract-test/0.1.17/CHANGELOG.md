@@ -1,3 +1,7 @@
+## 0.1.17
+
+Verify consuming Result operations on distinct fresh subjects of the same port, with independent fixture setup and the declared error type.
+
 ## 0.1.16
 
 Accept paired success and declared refusal checks on one mapped field through a local AsRef view or a service returned by a consuming selector.

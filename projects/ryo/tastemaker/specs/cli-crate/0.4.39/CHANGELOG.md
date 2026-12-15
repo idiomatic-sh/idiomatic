@@ -1,3 +1,7 @@
+## 0.4.39
+
+Prove both outcomes of consuming service operations with separately constructed subjects from the declared factory.
+
 ## 0.4.38
 
 Keep generated bindings and contract checks aligned with the Rust module import rules.

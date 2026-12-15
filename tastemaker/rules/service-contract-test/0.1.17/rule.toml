@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -579,7 +579,17 @@ let ordinary-examples = antijoin(left=direct-examples,right=selectors,left-on=["
 let selected-service = select c.checker as checker,c.file as file,c.path as path,i.port as port,i.service as service from consumed-return as c join owned as i on c.path=i.path;
 let companion-answers = select c.path as path,c.file as file,c.service as service,a.port as port,a.operation as operation,a.expected as expected from selected-service as c join answers as a on c.checker=a.checker and c.port=a.port;
 let owned-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join companion-answers as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
-let checked-examples = union(left=ordinary-examples,right=owned-measurements);
+let consumed-lists = select o.id as id,e.id as list from fallible as o join edges as e on o.id=e.parent where e.kind="param-list";
+let consumed-params = select l.id as id,e.id as param from consumed-lists as l join edges as e on l.list=e.parent where e.kind="self-param";
+let self-bindings = select id from nodes where kind="self-param";
+let receiver-references = select id from tree where kind="ref-type" or text="&";
+let borrowed-bindings = axis(from=self-bindings,relation="syntax-child",direction=descendant,domain=receiver-references);
+let consumed-results = antijoin(left=consumed-params,right=borrowed-bindings,left-on=["param"],right-on=["id"]);
+let receiver-arguments = select id from nodes where kind="generic-arg-list";
+let wrapped-bindings = axis(from=self-bindings,relation="syntax-child",direction=descendant,domain=receiver-arguments);
+let direct-receivers = antijoin(left=consumed-results,right=wrapped-bindings,left-on=["param"],right-on=["id"]);
+let primary-measurements = union(left=ordinary-examples,right=owned-measurements);
+let checked-examples = antijoin(left=primary-measurements,right=consumed-results,left-on=["id"],right-on=["id"]);
 let measurements = union(left=borrowed-measurements,right=checked-examples);
 let values = select m.id as id,m.expected as expected,m.file as file from measurements as m join valued as v on m.id=v.id;
 let successes = select id,file from measurements where expected="Ok";
@@ -1335,7 +1345,38 @@ let selected-ending-width = group-count(from=selected-endings,keys=["site"],coun
 let selector-endings = select a.site as site,t.text as outcome from selected-ending-width as a join tokens as t on a.site=t.site where a.n=5 and t.pos=12;
 let selected-map-answers = select e.site as site,e.outcome as outcome,t.id as argument from selector-endings as e join tokens as t on e.site=t.site where t.pos=13;
 let complete-maps = union(left=direct-map-answers,right=selected-map-answers);
-let published-answers = union(left=publication-answers,right=complete-maps);
+let missing-fresh = antijoin(left=declared-params,right=common-inputs,left-on=["id"],right-on=["param"]);
+let uniform-checks = antijoin(left=by-value-roles,right=missing-fresh,left-on=["checker"],right-on=["checker"]);
+let setup-lines = select b.id as id,l.checker as checker,l.pos as pos from locals as b join lines as l on b.id=l.stmt;
+let observed-stmts = antijoin(left=lines,right=locals,left-on=["stmt"],right-on=["id"]);
+let late-setup = select s.checker as checker from setup-lines as s join observed-stmts as c on s.checker=c.checker where s.pos>c.pos;
+let stable-inputs = antijoin(left=uniform-checks,right=late-setup,left-on=["checker"],right-on=["checker"]);
+let stable-names = select b.checker as checker,b.subject as subject,b.port as port,b.file as file,b.path as path from stable-inputs as b join plain-checks as p on b.checker=p.checker;
+let separate-fixtures = antijoin(left=stable-names,right=source-values,left-on=["checker"],right-on=["checker"]);
+let unmasked-fixtures = antijoin(left=separate-fixtures,right=hidden-wrappers,left-on=["file"],right-on=["file"]);
+let fresh-equalities = select i.site as site,i.operation as operation,i.checker as checker,i.subject as subject,b.file as file,b.path as path,b.port as port from equal-sites as i join unmasked-fixtures as b on i.checker=b.checker and i.port=b.port and i.subject=b.subject;
+let fresh-direct = antijoin(left=fresh-equalities,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let separate-answers = antijoin(left=fresh-direct,right=dependent-answers,left-on=["site"],right-on=["site"]);
+let fresh-operations = select i.site as site,i.subject as subject,i.checker as checker,i.file as file,o.id as id from separate-answers as i join operations as o on i.path=o.path and i.port=o.port and i.operation=o.operation;
+let fresh-results = select f.site as site,f.subject as subject,f.checker as checker,f.file as file,f.id as id from fresh-operations as f join direct-receivers as c on f.id=c.id;
+let consuming-bodies = select b.id as id,b.owner as checker from bodies as b join fresh-results as r on b.owner=r.checker;
+let checker-tokens = axis(from=consuming-bodies,relation="syntax-child",direction=descendant,domain=words);
+let subject-words = select t.checker as checker,w.id as id,w.text as subject from checker-tokens as t join words as w on t.related=w.id;
+let receiver-uses = select w.checker as checker,w.subject as subject,w.id as id from subject-words as w join fresh-results as f on w.checker=f.checker and w.subject=f.subject;
+let receiver-counts = group-count(from=receiver-uses,keys=["checker","subject"],count="n",distinct="id");
+let reused-inputs = select checker,subject from receiver-counts where n>1;
+let fresh-sites = select site as id from fresh-results;
+let fresh-lines = axis(from=fresh-sites,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
+let extraneous-statements = antijoin(left=observed-stmts,right=fresh-lines,left-on=["stmt"],right-on=["related"]);
+let uninterrupted = antijoin(left=fresh-results,right=extraneous-statements,left-on=["checker"],right-on=["checker"]);
+let used-once = antijoin(left=uninterrupted,right=reused-inputs,left-on=["checker","subject"],right-on=["checker","subject"]);
+let fresh-endings = select site,pos from tokens where pos=5 and kind="comma" or pos=6 and glob_any(text,"{Ok,Err}") or pos=7 and kind="token-tree" or pos=8 and kind="r-paren";
+let fresh-width = group-count(from=fresh-endings,keys=["site"],count="n",distinct="pos");
+let fresh-outcomes = select w.site as site,t.text as outcome from fresh-width as w join tokens as t on w.site=t.site where w.n=4 and t.pos=6;
+let direct-outcomes = select o.site as site,o.outcome as outcome from fresh-outcomes as o join used-once as e on o.site=e.site;
+let fresh-answers = select o.site as site,o.outcome as outcome,t.id as argument from direct-outcomes as o join tokens as t on o.site=t.site where t.pos=7;
+let publication-payloads = union(left=publication-answers,right=complete-maps);
+let published-answers = union(left=publication-payloads,right=fresh-answers);
 
 let published-atoms = select p.site as site,p.outcome as outcome,e.child as id,e.ordinal as pos from published-answers as p join "syntax-child" as e on p.argument=e.parent;
 let published-terms = select p.site as site,p.outcome as outcome,p.id as id,p.pos as pos,t.text as text,t.kind as kind from published-atoms as p join tree as t on p.id=t.id where not glob_any(t.kind,"{whitespace,comment,l-paren,r-paren}");
@@ -1752,8 +1793,8 @@ let owned-map-calls = select c.file as file,c.site as site,c.method as method,o.
 let map-selector-params = select g.id as id,e.id as list from selected-ports as g join edges as e on g.id=e.parent where e.kind="param-list";
 let named-selector-inputs = select m.id as id from map-selector-params as m join edges as e on m.list=e.parent where e.kind="param";
 let selector-params = select m.id as id,e.id as param from map-selector-params as m join edges as e on m.list=e.parent where e.kind="self-param";
-let selector-children = select s.id as id,e.child as child from selector-params as s join "syntax-child" as e on s.param=e.parent;
-let borrowed-selectors = select s.id as id from selector-children as s join tree as t on s.child=t.id where glob_any(t.kind,"{amp,colon}") or t.text="&";
+let indirect-bindings = union(left=borrowed-bindings,right=wrapped-bindings);
+let borrowed-selectors = select s.id as id from selector-params as s join indirect-bindings as b on s.param=b.id;
 let other-selectors = union(left=named-selector-inputs,right=borrowed-selectors);
 let pure-selectors = antijoin(left=selector-params,right=other-selectors,left-on=["id"],right-on=["id"]);
 let consuming-probes = select c.file as file,c.site as site,c.method as method,c.id as id from owned-map-calls as c join pure-selectors as p on c.id=p.id;
@@ -1811,7 +1852,21 @@ let refused-payloads = select p.id as id,p.terminal as terminal,p.file as file,p
 let payload-proof = select p.id as id,p.file as file from successful-payloads as p join refused-payloads as r on p.id=r.id and p.terminal=r.terminal and p.file=r.file and p.field=r.field where p.id=p.terminal and p.subject=r.subject or p.id!=p.terminal and p.subject!=r.subject;
 
 let original-proofs = union(left=single-proof,right=paired-proof);
-let proven = union(left=original-proofs,right=payload-proof);
+
+let success-groups = select p.site as site,p.id as id from published-terms as p join published-counts as c on p.site=c.site where p.outcome="Ok" and c.n=1 and p.kind="token-tree";
+let unit-terms = select g.site as site,e.child as child from success-groups as g join "syntax-child" as e on g.id=e.parent;
+let unit-brackets = select g.site as site,t.kind as kind from unit-terms as g join tree as t on g.child=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let non-unit = select site from unit-brackets where not glob_any(kind,"{l-paren,r-paren}");
+let unit-literals = antijoin(left=unit-brackets,right=non-unit,left-on=["site"],right-on=["site"]);
+let unit-ok = select site from unit-literals where kind="l-paren";
+let success-literals = union(left=literal-ok,right=unit-ok);
+let fresh-success = select f.checker as checker,f.file as file,f.subject as subject,f.id as id from used-once as f join success-literals as t on f.site=t.site;
+let fresh-errors = select f.checker as checker,f.file as file,f.subject as subject,f.id as id,e.name as name from used-once as f join published-err as e on f.site=e.site;
+let fresh-error-paths = select f.checker as checker,f.subject as subject,f.id as id,i.target as error from fresh-errors as f join imports as i on f.file=i.file and f.name=i.binding;
+let fresh-refusal = select f.checker as checker,f.subject as subject,f.id as id from fresh-error-paths as f join result-errors as e on f.id=e.id and f.error=e.error;
+let fresh-proof = select s.id as id,s.file as file from fresh-success as s join fresh-refusal as r on s.checker=r.checker and s.id=r.id where s.subject!=r.subject;
+let answer-proofs = union(left=original-proofs,right=payload-proof);
+let proven = union(left=answer-proofs,right=fresh-proof);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
 let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
@@ -1831,7 +1886,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -13945,6 +14000,641 @@ use crate::read::types::Fault;
 fn check(first: impl PickServicePort, second: impl PickServicePort) {
     assert_eq!(first.decoder().read(good).map(|r| r.count), Ok(7));
     assert_eq!(second.decoder().read(bad).map(|r| r.count), Err(Fault::Invalid));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-pair"
+scenario = "Observe both outcomes of a consuming operation on independently constructed workers."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "fresh-second-pair"
+scenario = "The first parameter need not be one of the two subjects used by a given operation."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<u8, Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(extra), super::factory::new(second)); }
+fn check(other: impl ReadServicePort, left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(2));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "fresh-refused-twice"
+scenario = "Two refusals do not prove a success."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Err(Fault::Closed));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-missing-refusal"
+scenario = "A fresh second product does not prove an error without an exact comparison."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert!(right.finish(0).is_err());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-wrong-error"
+scenario = "Require the error type declared by the production method."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::other::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-repeated"
+scenario = "Do not use a consumed subject twice for the two observations."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = 1;
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(left.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-wrong-constructor"
+scenario = "A different selector cannot supply a second production instance."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), other::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-reused"
+scenario = "Require two direct constructions even for references to the same named local."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { let item = super::factory::new(first); check(item, item); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-mixed-roles"
+scenario = "Do not combine receivers of two different contracts."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl super::interface::OtherServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-shadowed"
+scenario = "Reject a local replacement of one of the products."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let right = fake(); let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-unproven"
+scenario = "Do not accept a computed error payload."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(expected()));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-circular"
+scenario = "Another worker may not supply an expectation."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(right.answer()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-tainted"
+scenario = "Fixture construction cannot exercise either subject."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = right.peek();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-interleaved"
+scenario = "An intervening call cannot substitute a subject or change it."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    overwrite(&mut right); assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-different-method"
+scenario = "Pair the same operation in both comparisons."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.refuse(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-weak-equality"
+scenario = "A refusal must be proved by equality."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_ne!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-borrowed"
+scenario = "Keep the existing single subject requirement for repeated borrowed operations."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(&self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-late"
+scenario = "Do not mistake an intervening call bound to a new name for independent setup."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    let replacement = reset(); assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-explicit-owner"
+scenario = "An explicit Self receiver also consumes the instance."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self: Self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "fresh-boxed-owner"
+scenario = "A boxed receiver cannot be called directly on an unboxed service parameter."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self: Box<Self>, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-reference"
+scenario = "An explicit reference keeps the borrowed operation proof."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self: &Self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-ignored"
+scenario = "An ignored runner exercises neither factory."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] #[ignore] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-unused"
+scenario = "A helper without a test does not exercise the contract."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-error-constructor"
+scenario = "A computed error cannot substitute for an expected error variant."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::new()));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-precondition"
+scenario = "A checker cannot prime only the second worker before comparison."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    right.close();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-state-change"
+scenario = "An assertion cannot prime the second worker before comparison."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert!(right.close());
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-reset"
+scenario = "An intervening reset may change the second answer."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    reset();
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-global"
+scenario = "An unrelated call may prime the answer."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    close_all();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-other"
+scenario = "A third worker may not prime a shared dependency."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(extra), super::factory::new(first), super::factory::new(second)); }
+fn check(other: impl ReadServicePort, left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    other.close();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-pin"
+scenario = "Pinning a mutable borrow does not consume the underlying worker."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self: Pin<&mut Self>, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]

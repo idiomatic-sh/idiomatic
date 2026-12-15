@@ -3,7 +3,7 @@ why = "Use the same set of roles for both checks. A sibling's test, an unrelated
 closed = false
 rules = [
   { rule = "idiomatic.arch/component-unit@0.1.2", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every executable role owns a unit test." },
-  { rule = "idiomatic.arch/service-contract-test@0.1.16", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every supplied service runs the same checker through its production contract." },
+  { rule = "idiomatic.arch/service-contract-test@0.1.17", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every supplied service runs the same checker through its production contract." },
   { rule = "idiomatic.arch/component-replay@0.1.1", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" } }, description = "Each executable role has an independent replay operation." },
   { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["tests/fixtures/**/case.toml"], description = "Require pinned answers and named comparisons." },
 ]
