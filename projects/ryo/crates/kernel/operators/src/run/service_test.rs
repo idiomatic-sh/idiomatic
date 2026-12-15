@@ -312,6 +312,18 @@ fn packed_reader_exposes_the_packers_rewritten_cells() {
     }]);
     let original = TestTable::from_rows(&shape, &[&[2], &[5]]);
     assert_eq!(work.worker.writes().columns(&original).rows(), 2.into());
+    assert!(matches!(
+        work.worker.writes().pack(&original, 0.into(), []),
+        Err(ryo_table::table::errors::TableError::ShapesDiffer)
+    ));
+    assert!(matches!(
+        work.worker.writes().pack(
+            &original,
+            0.into(),
+            [PackedColumn::Translated(vec![7.into()])]
+        ),
+        Err(ryo_table::table::errors::TableError::UnequalColumnLengths)
+    ));
     let packed = work
         .worker
         .writes()

@@ -891,140 +891,216 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for WorkerAnswer {
 }
 
 use crate::tables::Store;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-
+use instrumentation::MeasurementCount;
+use ryo_operators::{FileBuffers, worker_write::interface::WorkerWriteServicePort as _};
 use ryo_table::{
     answer_write::interface::AnswerWriteServicePort as AnswerWrite,
     fill_writer::interface::FillWriterServicePort as _,
     stored_read::interface::StoredReadServicePort as _,
-    table::types::{AnswerLocation, CellWord, PackedColumn},
-    table_fill::interface::TableFillServicePort as _,
+    table::{
+        errors::TableError,
+        types::{AnswerLocation, PackedColumn},
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_write::interface::TableWriteServicePort as TableWrite,
     worker_tables::interface::WorkerTablesServicePort as _,
 };
 
-/// Repeat the union on its recorded inputs, then emit one located answer per distinct row.
+/// The benchmark owns this dispatch point. It is distinct from store instrumentation.
+pub(crate) const PACK: &str = "operators.worker.loan.pack";
+
+/// One restored union output, ready for transport.
+pub(crate) struct Transfer {
+    /// Worker from the original union.
+    worker: FileBuffers<Store>,
+    /// Physical layout prepared before the clock.
+    layout: Shape,
+    /// Validated input to the measured call.
+    source: TestTable,
+    /// Selected by the benchmark root.
+    kit: ryo_replay::ComponentKit,
+    /// Actual work in the source, independent of the archived answer.
+    input: MeasurementCount,
+}
+
+/// Preserve the captured dimensions and challenge one physical cell in audit mode.
+#[derive(PartialEq, Eq)]
+pub(crate) struct PackedAnswer(fixtures::Oracle);
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PackedAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let word = self
+            .0
+            .columns
+            .iter_mut()
+            .flatten()
+            .next()
+            .ok_or_else(|| err("missing union cells"))?;
+        <u64 as ryo_replay::Counterexample<Owner>>::change(word)
+    }
+}
+
+/// Derived identity transport of each corpus's recorded union. This measures
+/// the loan with the local collaborator. Adapter costs are measured separately
+/// in the store crate's production packing benchmarks.
 pub(crate) struct WorkerWriteReplay;
 
 impl<
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::ComponentKit, Words, Tree)>
     for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.transfer");
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
-    type Expected = fixtures::Oracle;
-    type Output<'a>
-        = Result<NodeTable<TestTable>, op::OperatorFault>
-    where
-        Self::Prepared: 'a;
+    type Prepared = Transfer;
+    type Expected = PackedAnswer;
+    type Output<'a> = (&'a mut Transfer, Result<TestTable, TableError>);
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, tree): (ryo_replay::RecordingKit, Words, Tree),
+        (kit, dictionaries, tree): (ryo_replay::ComponentKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut input = fixtures::prepare(
+        let Preparation {
+            mut prepared,
+            expected,
+        } = fixtures::prepare(
             tree,
             dictionaries,
             capture,
-            kit.at_point("operators.run"),
+            Off,
             false,
-            OperationId::new("worker.transfer"),
+            OperationId::new("union"),
         )?;
-        // The location convention is one-based row and column, independent of the worker.
-        let oracle = &mut input.expected;
-        oracle
-            .names
-            .extend([String::from("line"), String::from("column")]);
-        oracle
-            .columns
-            .push((1..=u64::try_from(oracle.rows).map_err(err)?).collect());
-        oracle.columns.push(vec![1; oracle.rows]);
-        Ok(input)
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let NodeTable::Materialized(output) = builder::execute(state)? else {
-            return Err(op::OperatorFault::NotRun);
+        let NodeTable::Materialized(output) = builder::execute(&mut prepared).map_err(err)? else {
+            return Err(err("recorded union produced no table"));
         };
-        transfer(&mut state.worker, &output).map(NodeTable::Materialized)
+        let mut worker = prepared.worker;
+        ryo_operators::run::service::ended(&mut worker);
+        let shape = Shape::from(
+            output
+                .names()
+                .zip(0_u32..)
+                .map(|(name, ordinal)| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind: output.kind(ordinal.into()),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let layout = worker.writes().prepare(&shape);
+        let mut fill = worker.writes().write_filled(&layout);
+        let columns = Vec::try_from(output).map_err(|_shared| err("union still shared"))?;
+        for column in columns {
+            TableFill::column(&mut fill, column);
+        }
+        let validated = fill.filled().map_err(err)?;
+        let source = worker.as_ref().bound(&validated);
+        if worker.writes().columns(&source).width() != shape.as_ref().len().into() {
+            return Err(err("restored worker width differs from the union schema"));
+        }
+        let input = MeasurementCount {
+            name: "rows_in".into(),
+            value: u64::try_from(usize::from(source.rows()))
+                .map_err(err)?
+                .into(),
+        };
+        Ok(Preparation {
+            prepared: Transfer {
+                worker,
+                layout,
+                source,
+                kit,
+                input,
+            },
+            expected: PackedAnswer(expected),
+        })
     }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let packed =
+            state
+                .kit
+                .measure_component(PACK.into(), std::slice::from_ref(&state.input), || {
+                    state.worker.writes().pack(
+                        &state.source,
+                        0.into(),
+                        state.layout.as_ref().iter().map(|_| PackedColumn::Original),
+                    )
+                });
+        (state, packed)
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (state, packed): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
         Self::Prepared: 'a,
     {
-        fixtures::verify(expected, actual, checks);
+        let expected = &expected.0;
+        let joined = packed.and_then(|piece| {
+            let matches = usize::from(piece.width()) == expected.columns.len()
+                && usize::from(piece.rows()) == expected.rows
+                && (0_u32..).zip(&expected.columns).all(|(column, words)| {
+                    words.len() == expected.rows
+                        && (0_u32..).zip(words).all(|(row, word)| {
+                            u64::from(piece.cell(row.into(), column.into())) == *word
+                        })
+                });
+            checks.check(
+                "packed-column-words",
+                matches
+                    .then_some(())
+                    .ok_or_else(|| err("packed columns differ from the recorded union")),
+            );
+            state.worker.writes().population(&state.layout, &[&piece])
+        });
+        match joined {
+            Ok(table) => {
+                fixtures::verify(expected, Ok(NodeTable::Materialized(table.clone())), checks);
+                state.worker.writes().release(table);
+            }
+            Err(fault) => checks.check("ordered-cell-words", Err(err(fault))),
+        }
     }
 }
 
-/// Preserve all payload columns through the transport boundary, then add answer coordinates.
-fn transfer(
-    worker: &mut op::FileBuffers<Store>,
-    output: &TestTable,
-) -> Result<TestTable, op::OperatorFault> {
-    let columns = output
-        .names()
-        .zip(0_u32..)
-        .map(|(name, ordinal)| ShapeColumn {
-            name: name.to_owned().into(),
-            kind: output.kind(ordinal.into()),
-        })
-        .collect::<Vec<_>>();
-    let shape = Shape::from(columns);
-    let layout = worker.writes().prepare(&shape);
-    let rows = u32::try_from(usize::from(worker.writes().columns(output).rows()))
-        .map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
-    let packed = worker
-        .writes()
-        .pack(
-            output,
-            0.into(),
-            shape.as_ref().iter().map(|_| PackedColumn::Original),
-        )
-        .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
-    // Include an empty shard to check that population preserves its following rows.
-    let empty = ryo_table::table_write::interface::TableWriteServicePort::finish(
-        worker.writes().write(&layout, 0.into()),
+/// Synthetic answer writing has no captured source positions. Cross-check the
+/// answer writer with a separately populated plain row writer before timing.
+pub(crate) fn worker_write_answers(bencher: divan::Bencher<'_, '_>, size: u32) {
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let shape = Shape::from(
+        ["rule", "line", "column"]
+            .map(|name| ShapeColumn {
+                name: String::from(name).into(),
+                kind: CellKind::Number,
+            })
+            .to_vec(),
     );
-    let joined = worker
-        .writes()
-        .population(&layout, &[&empty, &packed])
-        .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
-    worker.writes().release(empty);
-    let line_shape = Shape::from(vec![ShapeColumn {
-        name: String::from("line").into(),
-        kind: CellKind::Number,
-    }]);
-    let line_layout = worker.writes().prepare(&line_shape);
-    let mut fill = worker.writes().write_filled(&line_layout);
-    let mut numbers = fill.take();
-    numbers.extend((1..=rows).map(|n| CellWord::from(u64::from(n))));
-    fill.column(numbers);
-    let validated = fill
-        .filled()
-        .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
-    let source = worker.as_ref().bound(&validated);
-    drop(validated);
-    let mut answer_columns = shape.as_ref().to_vec();
-    answer_columns.extend(["line", "column"].map(|name| ShapeColumn {
-        name: name.to_owned().into(),
-        kind: CellKind::Number,
-    }));
-    let prepared = worker.writes().prepare(&Shape::from(answer_columns));
-    let mut writer = worker.writes().write_answers(&prepared, joined.rows());
-    for (index, row) in (0_u32..).zip(joined.rows_as_words()) {
-        let line = u32::try_from(u64::from(source.cell(index.into(), 0.into())))
-            .map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
-        writer.answer(
-            row.into_iter().map(CellWord::from).collect(),
-            AnswerLocation {
-                line: line.into(),
-                column: 1.into(),
-            },
+    let layout = worker.writes().prepare(&shape);
+    let room = fixtures::checked(usize::try_from(size), "synthetic answer count").into();
+    let mut plain = worker.writes().write(&layout, room);
+    for ordinal in 0..size {
+        TableWrite::row(
+            &mut plain,
+            &[u64::from(ordinal).into(), 17.into(), 9.into()],
         );
     }
-    worker.writes().release(joined);
-    worker.writes().release(source);
-    Ok(AnswerWrite::finish(writer))
+    let expected = TableWrite::finish(plain);
+    let mut write = || {
+        let mut answers = worker.writes().write_answers(&layout, room);
+        for ordinal in 0..size {
+            answers.answer(
+                vec![u64::from(ordinal).into()].into_boxed_slice(),
+                AnswerLocation {
+                    line: 17.into(),
+                    column: 9.into(),
+                },
+            );
+        }
+        AnswerWrite::finish(answers)
+    };
+    assert_eq!(
+        write().rows_as_words(),
+        expected.rows_as_words(),
+        "answer words and positions must agree with independent rows"
+    );
+    bencher.bench_local(write);
 }

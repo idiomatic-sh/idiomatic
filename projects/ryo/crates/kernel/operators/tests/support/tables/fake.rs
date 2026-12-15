@@ -101,6 +101,13 @@ fn observe<const COUNTED: bool>(call: PortCall) {
         });
     }
 }
+/// Move column buffers out of an unshared fixture without copying cell words.
+impl TryFrom<TestTable> for Vec<Vec<CellWord>> {
+    type Error = TestTable;
+    fn try_from(table: TestTable) -> Result<Self, Self::Error> {
+        Ok(Arc::try_unwrap(table.0).map_err(TestTable)?.columns)
+    }
+}
 impl TestTable {
     /// Store the file's grammar vocabulary as one physical symbol column.
     pub(crate) fn vocabulary(words: impl IntoIterator<Item = CellWord>) -> Self {
