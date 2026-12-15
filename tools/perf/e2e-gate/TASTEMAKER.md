@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 88 | 6 |
+| [Asset bugs](#asset-bugs) | 88 | 7 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Method names falsely taint independent expected values** · In the store bind_words checker, renaming the local translations binding to map adds a service-contract-test report. An unrelated earlier .map call has the same spelling. Track bindings separately from method names and retain negative controls for oracle reuse.
 - [x] **Qualified table fill calls escaped cell ownership** · The no-cell-copies rule now follows qualified table fill calls, including renamed imports. Thirteen new examples cover table buffers and unrelated values. All 395 definitions validated locally.
 - [ ] **An optional worker loan looks like an owned table column** · An explicit Option::take in the file lending test removed both reports in a focused check. The rule still cannot infer every receiver of an unqualified .take() call. Keep this open until an ambiguous receiver can be classified without changing the caller.
 - [x] **A verified write invalidated the consuming result in the same checker** · [Service contract 0.1.13](../../../tastemaker/rules/service-contract-test/0.1.13/rule.toml) binds the command, observation site and checker before admitting one later independent result from the same receiver. Unrelated actions, nested writes, shadowing, circular answers, missing observations and incomplete fallible results remain invalid. The store checks now prove both reservation and terminal publication.

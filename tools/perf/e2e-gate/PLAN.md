@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Store worker contracts.** The tests check the injected pool and recorder by identity, follow an actual allocation through recycling, verify the acquisition span and distinguish two populated dictionary slots. Four deliberate wiring mutations failed. The scoped service contract reports fell from 16 to 13. The reduced tree adds unrelated orphan reports, so only the full scan can establish a workspace delta. Opus review led to checking the acquisition span separately. Remote checks are pending.
+
 **Column ownership.** The worker loan test now makes its Option operation explicit. A focused comparison went from two false reports to zero. The same rule now rejects qualified fill calls that previously escaped it. All 395 definitions and five file lending tests passed locally, along with formatting and strict engine Clippy. Opus review prompted additional import and argument cases. General method receiver resolution remains open. Await the integrated TM scan and remote checks.
 
 **[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/189388f3ea869cc1d9290243e015aec70c5090ec).** TM found **9,547 active and 30 suppressed** across 20 crates. Relative to #1051 the scan cleared 32 private reader reports, five query fixture placements, three fixture column reports and two store contract tests. No reports were added. Since the 9,627 baseline the two scans cleared 80 reports. The remaining two cell ownership findings are the optional loan case in the [asset ledger](TASTEMAKER.md#asset-bugs).
