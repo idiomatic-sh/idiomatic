@@ -30,6 +30,8 @@ engine/src/
 
 The commands add the concept module, interface, component factory, service and test. Add the public types and error below. Each crate has one public constructor, `factory::new`. Add further concepts to the same crate without adding another constructor or manifest entry.
 
+Import the service port by name in `service.rs`. Use the imported name in the trait implementation, as in `impl<I: Instruments> LedgerServicePort for LedgerService<I>`. TM compares the written path. The component and its constructor are both `pub(super)` so only the parent module and its children can use them.
+
 For a service whose only dependency is its recorder, the generic service scaffold names the first bound `Dependency`. Bind it to the required trait by import, or spell the actual bound as in the ledger example below. In Ryo the instrument type must implement `instrumentation::Instruments`. Its generic parameter can have any name. Give other collaborators separate fields and constructor inputs. A type alias or aggregate is unnecessary for a single collaborator.
 
 ```rust
