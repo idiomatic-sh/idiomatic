@@ -174,6 +174,7 @@ fn original_function_file_points() {
                 "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
                 "ryo_operators::kernels::concepts::select::service::build_selection",
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
+                "ryo_operators::kernels::concepts::selection_scan::service::scan",
                 "ryo_operators::kernels::service::kernel",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
@@ -191,6 +192,9 @@ fn original_function_file_points() {
             .collect::<Vec<_>>()
     );
     assert_eq!(points["ryo_operators::worker::service::prefix"].calls, 1);
+    let scan = &points["ryo_operators::kernels::concepts::selection_scan::service::scan"];
+    assert_eq!(scan.calls, 1);
+    assert_eq!(scan.outcomes["Succeeded"], 1);
     let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
         "../../fixtures/profile/function-file/stops.capture"
     ))

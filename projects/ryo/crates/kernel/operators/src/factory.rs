@@ -227,3 +227,30 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         )
     }
 }
+
+use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::kernels::schema::SelectScratch;
+use ryo_table::table_fill::interface::TableFillServicePort;
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + EvaluationBindingServicePort,
+> crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort for Owner
+{
+    fn selection<'scan, S, W, R>(
+        &'scan self,
+        inputs: &'scan [S],
+        resources: &'scan mut R,
+        writer: &'scan mut W,
+        scratch: SelectScratch<'scan>,
+    ) -> impl SelectionScanServicePort<'scan> + 'scan
+    where
+        S: TableRead,
+        W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
+            + TableFillServicePort,
+        R: crate::run::concepts::resources::interface::Resources,
+    {
+        crate::kernels::concepts::selection_scan::factory::new(
+            self, inputs, resources, writer, scratch,
+        )
+    }
+}

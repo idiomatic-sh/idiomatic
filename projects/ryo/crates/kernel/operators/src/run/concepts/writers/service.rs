@@ -316,3 +316,14 @@ where
         }
     }
 }
+
+impl<S: Tables> ryo_table::table_fill::interface::TableFillServicePort for LazyWriter<'_, S> {
+    #[inline]
+    fn take(&mut self) -> Vec<ryo_table::table::types::CellWord> {
+        ryo_table::table_fill::interface::TableFillServicePort::take(open_lazy(self))
+    }
+    #[inline]
+    fn column(&mut self, cells: Vec<ryo_table::table::types::CellWord>) {
+        ryo_table::table_fill::interface::TableFillServicePort::column(open_lazy(self), cells);
+    }
+}

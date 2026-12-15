@@ -134,6 +134,9 @@ fn selection_replays(
         &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
         bind_scan,
     )?;
+    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::SelectionScan>, _>(
+        &band, bind_scan,
+    )?;
     suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::Projection>, _>(
         &band, bind_scan,
     )?;

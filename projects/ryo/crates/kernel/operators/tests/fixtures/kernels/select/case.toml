@@ -51,6 +51,13 @@ counts = {}
 
 [[points]]
 operation = "select"
+point = "ryo_operators::kernels::concepts::selection_scan::service::scan"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "select"
 point = "ryo_operators::kernels::service::kernel"
 calls = 2
 counts = {}

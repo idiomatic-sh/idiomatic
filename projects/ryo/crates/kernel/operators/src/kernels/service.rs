@@ -1,16 +1,12 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::ScalarFamily;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 
-use crate::compare::types::Scalar;
-use crate::kernels::concepts::band::interface::BandServicePort as _;
-use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -18,7 +14,7 @@ use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
@@ -31,16 +27,16 @@ use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
 use crate::kernels::concepts::select_order::service as select_order;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-use crate::operator_catalog::concepts::select_execution::service::{
-    next_candidate, open_candidates_with_reach,
-};
+
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
@@ -57,8 +53,8 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::concepts::writers::schema::LazyWriter;
-use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from, open_lazy};
+
+use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from};
 use crate::run::interface::{PlanInputs, Run as _};
 use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
@@ -69,10 +65,7 @@ use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use operators::interface::{OperatorBindings, OperatorRecipeServicePort};
 use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
     stored_read::interface::StoredReadServicePort as _,
-    table::types::{RowHit, RowNumber},
-    table_read::interface::TableReadServicePort as TableRead,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 use std::cell::OnceCell;
@@ -174,86 +167,6 @@ impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
     }
 }
 
-/// Whether an empty-width distinct select has already emitted its single empty row.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EmptyEmit {
-    /// No empty row emitted yet.
-    NoneYet,
-    /// One empty row has already been emitted.
-    Emitted,
-}
-
-/// Active output column ordinals participating in two-source `Select` deduplication, avoiding heap
-/// allocation for the common `<= 4` column projections.
-enum ActiveDedupCols {
-    /// Up to four column ordinals stored inline on the stack.
-    Inline {
-        /// Inline storage of active column ordinals.
-        cols: [ryo_table::table::schema::ColumnNumber; 4],
-        /// Number of populated entries in `cols` (`0..=4`).
-        len: ryo_table::table::types::Count,
-    },
-    /// Heap fallback for projections wider than four non-elided columns.
-    Spilled(Vec<ryo_table::table::schema::ColumnNumber>),
-}
-
-impl ActiveDedupCols {
-    /// Collect output column ordinals for deduplication, eliding `CellKind::File` when `elide_file`.
-    fn collect(
-        values: &[Scalar],
-        phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> Self {
-        let elide_file =
-            phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean;
-        let mut inline = [ryo_table::table::schema::ColumnNumber::from(0_u32); 4];
-        let mut len = 0_usize;
-        let mut spilled: Option<Vec<ryo_table::table::schema::ColumnNumber>> = None;
-        for (idx, expr) in values.iter().enumerate() {
-            let Ok(col_u32) = u32::try_from(idx) else {
-                continue;
-            };
-            let is_file = matches!(
-                expr,
-                Scalar::Column(_, _, ryo_table::table::types::CellKind::File)
-            );
-            if elide_file && is_file {
-                continue;
-            }
-            let col = ryo_table::table::schema::ColumnNumber::from(col_u32);
-            if let Some(vec) = &mut spilled {
-                vec.push(col);
-            } else if let Some(slot) = inline.get_mut(len) {
-                *slot = col;
-                len += 1;
-            } else {
-                let mut vec = Vec::with_capacity(values.len());
-                vec.extend_from_slice(&inline);
-                vec.push(col);
-                spilled = Some(vec);
-            }
-        }
-        if let Some(vec) = spilled {
-            Self::Spilled(vec)
-        } else {
-            if len == 0 && !values.is_empty() {
-                len = 1;
-            }
-            Self::Inline {
-                cols: inline,
-                len: ryo_table::table::types::Count::from(len),
-            }
-        }
-    }
-
-    /// Borrow the active column ordinals as a contiguous slice.
-    fn as_slice(&self) -> &[ryo_table::table::schema::ColumnNumber] {
-        match self {
-            Self::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
-            Self::Spilled(vec) => vec.as_slice(),
-        }
-    }
-}
-
 /// Result of advancing a two-source `Select` keyed partner pushdown state machine.
 enum PairProbeOutcome<T> {
     /// Suspended awaiting upstream node execution.
@@ -262,25 +175,6 @@ enum PairProbeOutcome<T> {
     Restricted(T),
     /// Partner could not be restricted; fall back to standard pull.
     Fallback,
-}
-
-/// Tracks whether the reusable `DistinctRows` scratch has been cleared for the current `Select`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SeenState {
-    /// Scratch still holds entries from an earlier step.
-    Dirty,
-    /// Scratch has already been cleared for this step.
-    Cleared,
-}
-
-impl SeenState {
-    /// Clear `seen` at most once per `Select` evaluation.
-    fn ensure_clear(&mut self, seen: &mut crate::run::concepts::row_groups::schema::DistinctRows) {
-        if *self == Self::Dirty {
-            *self = Self::Cleared;
-            crate::run::concepts::resources::service::clear(seen);
-        }
-    }
 }
 
 /// Outcome of resolving a two-source `Select` partner reader.
@@ -344,21 +238,6 @@ struct RestrictedSelectFrame<'r> {
     other_source: SourceOrdinal,
 }
 
-/// Bundled recipe, arguments, and bucket/phase metadata for one select execution.
-#[derive(Clone, Copy)]
-struct SelectSpec<'a> {
-    /// Bound selection recipe.
-    select: &'a Selection,
-    /// Authored select arguments (probe mark, count mark).
-    args: &'a SelectArguments,
-    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
-    bucketed: [Option<ryo_table::table::schema::ColumnNumber>; 2],
-    /// Single-file vs cross-file execution phase.
-    phase: crate::kernels::concepts::band::schema::PairPhase,
-    /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
-    reaches: [ryo_table::table::types::KeyReach; 2],
-}
-
 /// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
 fn select_candidate_reaches<Store>(
     store: &Store,
@@ -387,77 +266,6 @@ where
         operators::select::types::Candidates::All => {
             [ryo_table::table::types::KeyReach::EveryPiece; 2]
         }
-    }
-}
-
-/// Prepared candidate scan choice and residual compiled checks for a non-band select.
-struct SelectScanPlan<'a, C> {
-    /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
-    candidates: &'a operators::select::types::Candidates,
-    /// Compiled residual predicate checks.
-    checks: Vec<crate::kernels::concepts::flat_eval::schema::FlatCheck<'a, C>>,
-}
-
-/// Choose effective candidates and compile residual checks, stripping constraints already
-/// guaranteed by `select_bucket` or `open_candidates`.
-fn plan_select_scan<'a, C>(
-    select: &'a Selection,
-    input_count: ryo_table::table::types::Count,
-    bucketed_first: Option<ryo_table::table::schema::ColumnNumber>,
-    columns: &'a [Vec<C>],
-) -> SelectScanPlan<'a, C>
-where
-    C: ColumnRead,
-{
-    use crate::kernels::concepts::flat_eval::service::compile_checks;
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, Fallibility, column_symbol_constraint, flatten_conjuncts, has_fallible,
-    };
-    let is_single = usize::from(input_count) == 1;
-    let skip_bucket_index = is_single
-        && bucketed_first.is_some_and(|b_col| match &select.candidates {
-            Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
-                *column == b_col
-            }
-            Candidates::All | Candidates::Pair { .. } => false,
-        });
-    let candidates = if skip_bucket_index {
-        &Candidates::All
-    } else {
-        &select.candidates
-    };
-    let pure = has_fallible(&select.condition) == Fallibility::Pure;
-    if !matches!(select.condition, Scalar::And(..)) {
-        if pure
-            && is_single
-            && let Some(b_col) = bucketed_first
-            && column_symbol_constraint(&select.condition, 0.into(), b_col)
-                == ColumnWordsMatch::Matched
-        {
-            return SelectScanPlan {
-                candidates,
-                checks: Vec::new(),
-            };
-        }
-        return SelectScanPlan {
-            candidates,
-            checks: compile_checks(&[&select.condition], columns),
-        };
-    }
-    let mut conjuncts = Vec::new();
-    flatten_conjuncts(&select.condition, &mut conjuncts);
-    if pure
-        && is_single
-        && let Some(b_col) = bucketed_first
-    {
-        conjuncts.retain(|conj| {
-            column_symbol_constraint(conj, 0.into(), b_col) != ColumnWordsMatch::Matched
-        });
-    }
-    SelectScanPlan {
-        candidates,
-        checks: compile_checks(&conjuncts, columns),
     }
 }
 
@@ -613,382 +421,6 @@ impl<
         }
     }
 
-    /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
-    #[inline(never)]
-    fn run_select_pair_distinct<S, Store>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut LazyWriter<'_, Store>,
-        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
-    where
-        S: TableRead,
-        Store: Tables,
-    {
-        use crate::kernels::concepts::band::schema::PairContext;
-        use crate::kernels::concepts::flat_eval::service::eval_proj;
-        let select = spec.select;
-        let columns = inputs
-            .iter()
-            .map(ColumnAccessServicePort::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
-        let width = select.values.len();
-        let mut projections = None;
-        let mut fields = Vec::new();
-        let mut active_dedup_cols: Option<ActiveDedupCols> = None;
-        let mut seen_cleared = false;
-        let mut empty_emit = EmptyEmit::NoneYet;
-        let seen = &mut *scratch.seen;
-        let answers = &mut *scratch.answers;
-        let mut evaluator = self.evaluation(resources);
-        let eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, answers)
-        };
-        let ctx = PairContext {
-            columns: &columns,
-            bucketed: spec.bucketed,
-            phase: spec.phase,
-            reaches: spec.reaches,
-        };
-        let pair = match inputs {
-            [left, right] => Some([left, right]),
-            _ => None,
-        };
-        let outcome = self
-            .band(pair, ctx, eval, |pair, eval_fn| {
-                if width == 0 {
-                    if empty_emit == EmptyEmit::Emitted {
-                        return Ok(());
-                    }
-                    empty_emit = EmptyEmit::Emitted;
-                    writer.row(&[]);
-                    return Ok(());
-                }
-                if !seen_cleared {
-                    seen_cleared = true;
-                    crate::run::concepts::resources::service::clear(seen);
-                }
-                let projs = projections
-                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
-                if fields.is_empty() {
-                    let out = open_lazy(writer);
-                    fields.extend(
-                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
-                    );
-                }
-                let active = active_dedup_cols
-                    .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
-                let row_index = fields.first().map_or(0_usize, Vec::len);
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                let next_row = RowNumber::from(
-                    u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-                );
-                let dup = first_output_fields(seen, &fields, active.as_slice(), next_row);
-                if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
-                    for field in &mut fields {
-                        let _discarded = field.pop();
-                    }
-                }
-                Ok(())
-            })
-            .run_pair(select, &spec.args.probe);
-        if !fields.is_empty() {
-            let out = open_lazy(writer);
-            for mut field in fields {
-                if outcome.is_err() {
-                    field.clear();
-                }
-                TableFillServicePort::column(out, field);
-            }
-        }
-        outcome
-    }
-
-    /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
-    fn run_select_pair<S, Store>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut LazyWriter<'_, Store>,
-        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
-    where
-        S: TableRead,
-        Store: Tables,
-    {
-        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
-        use crate::kernels::concepts::flat_eval::service::eval_proj;
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::operator_catalog::concepts::select_execution::service::{
-            Fallibility, has_fallible,
-        };
-        let select = spec.select;
-        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
-            return Ok(BandHandled::Fallback);
-        }
-        if select.multiplicity == Multiplicity::Distinct {
-            return self.run_select_pair_distinct(spec, inputs, resources, writer, scratch);
-        }
-        let columns = inputs
-            .iter()
-            .map(ColumnAccessServicePort::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
-        let width = select.values.len();
-        let mut projections = None;
-        let mut fields = Vec::new();
-        let answers = &mut *scratch.answers;
-        let mut evaluator = self.evaluation(resources);
-        let eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, answers)
-        };
-        let ctx = PairContext {
-            columns: &columns,
-            bucketed: spec.bucketed,
-            phase: spec.phase,
-            reaches: spec.reaches,
-        };
-        let pair = match inputs {
-            [left, right] => Some([left, right]),
-            _ => None,
-        };
-        let outcome = self
-            .band(pair, ctx, eval, |pair, eval_fn| {
-                if width == 0 {
-                    writer.row(&[]);
-                    return Ok(());
-                }
-                let projs = projections
-                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
-                if fields.is_empty() {
-                    let out = open_lazy(writer);
-                    fields.extend(
-                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
-                    );
-                }
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                Ok(())
-            })
-            .run_pair(select, &spec.args.probe);
-        if !fields.is_empty() {
-            let out = open_lazy(writer);
-            for mut field in fields {
-                if outcome.is_err() {
-                    field.clear();
-                }
-                TableFillServicePort::column(out, field);
-            }
-        }
-        outcome
-    }
-
-    /// Return single-source distinct columns when `select` does not need multi-source deduplication.
-    fn unique_columns_for_select<'a, S>(
-        select: &Selection,
-        inputs: &'a [S],
-        phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> Result<Option<Vec<S::Cursor<'a>>>, OperatorFault>
-    where
-        S: TableRead,
-    {
-        if inputs.len() > 1
-            && select.multiplicity == operators::select::types::Multiplicity::Distinct
-        {
-            return Ok(None);
-        }
-        select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(phase))
-    }
-
-    /// Map a pair execution phase to its single-file elision domain.
-    const fn pair_file_domain(
-        phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> crate::operands::types::FileDomain {
-        match phase {
-            crate::kernels::concepts::band::schema::PairPhase::SingleFileClean => {
-                crate::operands::types::FileDomain::SingleFileClean
-            }
-            crate::kernels::concepts::band::schema::PairPhase::SingleFile
-            | crate::kernels::concepts::band::schema::PairPhase::CrossFile => {
-                crate::operands::types::FileDomain::General
-            }
-        }
-    }
-
-    /// Return `Repeated` when `unique` columns already saw `current` in this step.
-    fn check_unique_repeated<Col>(
-        unique: Option<&[Col]>,
-        current: &[RowNumber],
-        seen_state: &mut SeenState,
-        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-    ) -> Result<crate::run::concepts::row_groups::schema::Occurrence, OperatorFault>
-    where
-        Col: ColumnRead,
-    {
-        if unique.is_none() {
-            return Ok(crate::run::concepts::row_groups::schema::Occurrence::First);
-        }
-        seen_state.ensure_clear(seen);
-        select_kernel::is_repeated(unique, current, seen)
-    }
-
-    /// Emit a zero-width row into `writer`, deduplicating when `mode` is `Multiplicity::Distinct`.
-    fn emit_empty_width<Store>(
-        writer: &mut LazyWriter<'_, Store>,
-        mode: operators::select::types::Multiplicity,
-        empty_emit: &mut EmptyEmit,
-    ) where
-        Store: Tables,
-    {
-        if mode == operators::select::types::Multiplicity::All || *empty_emit == EmptyEmit::NoneYet
-        {
-            *empty_emit = EmptyEmit::Emitted;
-            writer.row(&[]);
-        }
-    }
-
-    /// Visit rows in source order; a two-source semijoin stops consuming partners after the first match.
-    fn run_select<S, Store>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut LazyWriter<'_, Store>,
-        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: TableRead,
-        Store: Tables,
-    {
-        self.select_rows(inputs, || {
-            if self.run_select_pair(spec, inputs, resources, writer, scratch)?
-                == crate::kernels::concepts::band::schema::BandHandled::Handled
-            {
-                return Ok(());
-            }
-            self.run_select_general(spec, inputs, resources, writer, scratch)
-        })
-    }
-
-    /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
-    fn run_select_general<S, Store>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut LazyWriter<'_, Store>,
-        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: TableRead,
-        Store: Tables,
-    {
-        use crate::kernels::concepts::flat_eval::{
-            schema::FlatVerdict,
-            service::{eval_checks, eval_proj},
-        };
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::run::concepts::row_groups::schema::Occurrence;
-        let select = spec.select;
-        let columns = inputs
-            .iter()
-            .map(ColumnAccessServicePort::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
-        let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
-        let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
-        let width = select.values.len();
-        let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
-        let (mut seen_state, mut empty_emit, mut last_hit) =
-            (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
-        let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
-        let mut scan = open_candidates_with_reach(
-            plan.candidates,
-            &spec.args.probe,
-            inputs,
-            spec.reaches,
-            spec.phase,
-        )?;
-        let mut evaluator = self.evaluation(resources);
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, scratch.answers)
-        };
-        let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = next_candidate(&mut scan, last_hit)? {
-                if !plan.checks.is_empty()
-                    && eval_checks(&plan.checks, current, &mut eval)? == FlatVerdict::Fails
-                {
-                    last_hit = RowHit::Miss;
-                    continue;
-                }
-                last_hit = RowHit::Hit;
-                if Self::check_unique_repeated(
-                    unique.as_deref(),
-                    current,
-                    &mut seen_state,
-                    scratch.seen,
-                )? == Occurrence::Repeated
-                {
-                    continue;
-                }
-                if width == 0 {
-                    let mode = if multi_distinct {
-                        Multiplicity::Distinct
-                    } else {
-                        Multiplicity::All
-                    };
-                    Self::emit_empty_width(writer, mode, &mut empty_emit);
-                    continue;
-                }
-                let projs = projections
-                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
-                if fields.is_empty() {
-                    let out = open_lazy(writer);
-                    fields.extend(
-                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
-                    );
-                }
-                let row_index = fields.first().map_or(0_usize, Vec::len);
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field.push(eval_proj(proj, current, &mut eval)?);
-                }
-                if multi_distinct {
-                    seen_state.ensure_clear(scratch.seen);
-                    let active = active_dedup_cols.get_or_insert_with(|| {
-                        ActiveDedupCols::collect(&select.values, spec.phase)
-                    });
-                    let next = RowNumber::from(
-                        u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
-                    );
-                    if first_output_fields(scratch.seen, &fields, active.as_slice(), next)
-                        == Occurrence::Repeated
-                    {
-                        for field in &mut fields {
-                            let _discarded = field.pop();
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })();
-        if !fields.is_empty() {
-            let out = open_lazy(writer);
-            for mut field in fields {
-                if outcome.is_err() {
-                    field.clear();
-                }
-                TableFillServicePort::column(out, field);
-            }
-        }
-        outcome
-    }
-
     /// Run a restricted select for keyed antijoin probing over already-opened source readers.
     fn finish_restricted_select<D, S, P, R>(
         &self,
@@ -1054,23 +486,19 @@ impl<
                         &filtered,
                     );
                     let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
-                    let mut scratch = crate::kernels::schema::SelectScratch {
+                    let scratch = crate::kernels::schema::SelectScratch {
                         seen: &mut state.projected,
                         answers: &mut state.answers,
                     };
-                    let outcome = self.run_select(
-                        SelectSpec {
+                    let outcome = self
+                        .selection(&next_readers, run.resources, &mut out, scratch)
+                        .select_rows(SelectSpec {
                             select: selection,
                             args: selection_key.arguments,
                             bucketed: [None, None],
                             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
                             reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
-                        },
-                        &next_readers,
-                        run.resources,
-                        &mut out,
-                        &mut scratch,
-                    );
+                        });
                     finish_lazy_table(out, outcome)
                 }
                 Err(fault) => Err(fault),
@@ -1120,23 +548,19 @@ impl<
                 return Err(OperatorFault::NotRun);
             };
             let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
-            let mut scratch = crate::kernels::schema::SelectScratch {
+            let scratch = crate::kernels::schema::SelectScratch {
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let answer = self.run_select(
-                SelectSpec {
+            let answer = self
+                .selection(sources, run.resources, &mut out, scratch)
+                .select_rows(SelectSpec {
                     select,
                     args,
                     bucketed,
                     phase,
                     reaches,
-                },
-                sources,
-                run.resources,
-                &mut out,
-                &mut scratch,
-            );
+                });
             if let Some(start) = band {
                 self.operation_observer().leave(start, &[]);
             }
@@ -1382,11 +806,13 @@ impl<
         let readers =
             select_order::order_pair_readers(frame.other_source, filtered_read, other_read);
         let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
-        let mut scratch = crate::kernels::schema::SelectScratch {
+        let scratch = crate::kernels::schema::SelectScratch {
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
-        let outcome = self.run_select(spec, &readers, run.resources, &mut out, &mut scratch);
+        let outcome = self
+            .selection(&readers, run.resources, &mut out, scratch)
+            .select_rows(spec);
         finish_lazy_table(out, outcome)
     }
 
@@ -1639,17 +1065,13 @@ impl<
             };
             let filtered_read = run.buffers.store.read(filtered_source);
             let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
-            let mut scratch = crate::kernels::schema::SelectScratch {
+            let scratch = crate::kernels::schema::SelectScratch {
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
-            let outcome = self.run_select(
-                spec,
-                &[filtered_read],
-                run.resources,
-                &mut out,
-                &mut scratch,
-            );
+            let outcome = self
+                .selection(&[filtered_read], run.resources, &mut out, scratch)
+                .select_rows(spec);
             self.finish_lazy(out, outcome)
         }
     }
@@ -2737,10 +2159,6 @@ impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
         &self.dictionaries
     }
 }
-
-use ryo_table::table_fill::interface::TableFillServicePort;
-
-use crate::run::concepts::resources::service::first_output_fields;
 
 impl<C: CompareServicePort, I, Words, Ops, Fns>
     crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort

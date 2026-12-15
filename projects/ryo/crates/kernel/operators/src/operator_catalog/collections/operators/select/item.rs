@@ -16,25 +16,22 @@ fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 
 item!(SelectItem, Select, SelectArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort for Owner
+impl<
+    'scan,
+    Worker: crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort<'scan>,
+> crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort<'scan> for Worker
 {
-    /// Skip an empty product or execute the worker's bound candidate scan.
-    fn select_rows<T>(
-        &self,
-        inputs: &[T],
-        scan: impl FnOnce() -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault>
-    where
-        T: ryo_table::table_read::interface::TableReadServicePort,
-    {
+    fn select_rows(
+        self,
+        spec: crate::kernels::concepts::selection_scan::types::SelectSpec<'_>,
+    ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
+                if self.empty_input().is_some() {
                     return Ok(());
                 }
-                scan()
+                self.scan(spec)
             })
     }
 }

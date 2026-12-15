@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"kernel.scan-selection" = "src/kernels/concepts/selection_scan/service.rs"
 "kernel.compile-projections" = "src/kernels/concepts/flat_eval/service.rs"
 "compare.bind-select" = "src/compare/concepts/binding/service.rs"
 "kernel.plan-candidates" = "src/operator_catalog/concepts/select_execution/service.rs"
@@ -25,6 +26,7 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"kernel.scan-selection" = 1
 "kernel.compile-projections" = 1
 "compare.bind-select" = 1
 "kernel.plan-candidates" = 1
@@ -66,10 +68,24 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "band"
+point = "ryo_operators::kernels::concepts::selection_scan::service::scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
 operation = "item.select"
 point = "ryo_operators::operator_catalog::collections::operators::select::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "item.select"
+point = "ryo_operators::kernels::concepts::selection_scan::service::scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "band"
@@ -173,7 +189,15 @@ calls = 2
 counts = {}
 outcomes = { Declined = 2 }
 
+[[points]]
+operation = "kernel.scan-selection"
+point = "ryo_operators::kernels::concepts::selection_scan::service::scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"kernel.scan-selection" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.compile-projections" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "compare.bind-select" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.plan-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
