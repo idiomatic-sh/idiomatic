@@ -541,3 +541,30 @@ pub(crate) fn test_prepare() -> ryo_operators::PrepareService<
 > {
     ryo_operators::PrepareService::new(test_kernels(), ryo_symbols::factory::new(Off), Off)
 }
+
+#[test]
+fn scan_fixture_borrows_ordered_rows_from_a_single_posting_list() {
+    use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowNumber, ShapeColumn};
+    use ryo_table::table_read::interface::TableReadServicePort as _;
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("value".to_owned()),
+        kind: CellKind::Number,
+    }]);
+    let words = [9, 0, 9, u64::MAX, 9, 0].map(CellWord::from);
+    let table = fake_store::LocalTable::new(
+        shape,
+        words.len(),
+        Store::written_contents(vec![words.to_vec()]),
+        fake_store::NoCount,
+    );
+    let reader = fake_store::TestReader::local(&table, false);
+    let rows = |key| reader.rows_of(0.into(), CellWord::from(key)).0;
+    let nine = rows(9_u64);
+    assert_eq!(nine, [0, 2, 4].map(RowNumber::from));
+    assert_eq!(rows(0), [1, 5].map(RowNumber::from));
+    assert_eq!(rows(u64::MAX), [RowNumber::from(3)]);
+    assert_eq!(rows(8), &[]);
+    assert_eq!(reader.rows_of(1.into(), 9.into()).0, &[]);
+    assert!(std::ptr::eq(nine, rows(9)));
+}
