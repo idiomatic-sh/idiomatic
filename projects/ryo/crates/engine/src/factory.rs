@@ -49,14 +49,13 @@ struct SelectionService<T> {
 
 impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
-    fn completeness<Op, I>(self) -> impl CompletenessServicePort<Operators = Op> + Send + Sync
+    fn completeness<I>(self) -> impl CompletenessServicePort + Send + Sync
     where
-        Op: OperatorCatalog + Send + Sync,
         I: Instruments,
-        T: Into<CompletenessInputs<Op, I>>,
+        T: Into<CompletenessInputs<I>>,
     {
         let parts = self.inputs.into();
-        crate::completeness::factory::new(parts.operators, parts.instruments)
+        crate::completeness::factory::new(parts.instruments)
     }
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
@@ -92,7 +91,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     >
     where
         E: CrossFileEnv,
-        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
+        Policy: CompletenessServicePort + Send + Sync,
         Population: PopulationServicePort<
                 Sources = ProjectSourceParts<
                     E::Language,
@@ -119,7 +118,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         let language = sources.language;
         let stores = sources.stores;
         let catalog = sources.catalog;
-        let classifier = Arc::new(parts.completeness.classifier);
+        let operators = Arc::new(parts.completeness.operators);
         let symbols = sources.symbols;
         let carry = carry::factory::new(sources.instruments.clone(), sources.dictionaries.clone());
         let population = parts.population;
@@ -141,7 +140,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
                     sources.dictionaries.clone(),
                     sources.instruments.clone(),
                 ),
-                readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
+                readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
                 last_reader::factory::new(sources.instruments.clone()),
                 sources.dictionaries.clone(),
                 sources.instruments.clone(),
@@ -151,7 +150,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         let services = EvaluationServices {
             stores: Arc::clone(&stores),
             framing: frame(),
-            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
+            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
             last_reader: last_reader::factory::new(sources.instruments.clone()),
             repeats: repeats::factory::new(catalog, sources.instruments.clone()),
         };
@@ -159,7 +158,8 @@ impl<T> SelectionServicePort for SelectionService<T> {
             services,
             CompletenessParts {
                 runner: parts.completeness.runner,
-                classifier,
+                operators,
+                classifier: parts.completeness.classifier,
             },
             parts.locate,
             parts.budget,
@@ -205,7 +205,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     >
     where
         E: ScanEnv,
-        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
+        Policy: CompletenessServicePort + Send + Sync,
         Pass: ScreeningPassServicePort<E::Instruments>,
         T: Into<ScanParts<E, Pass, Policy>>,
     {

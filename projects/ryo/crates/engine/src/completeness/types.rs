@@ -23,18 +23,18 @@ pub enum IncompleteScope {
 
 /// Selected execution graph and absence rules for one evaluation worker.
 #[derive(Debug)]
-pub struct CompletenessParts<R, P> {
+pub struct CompletenessParts<R, P, Op> {
     /// Bound operator graph used across normal and restricted steps.
     pub runner: R,
+    /// Operator vocabulary for lookup in the worker and its readiness checks.
+    pub operators: Op,
     /// Selected rule for incomplete negative, grouping and ordering inputs.
     pub classifier: P,
 }
 
-/// Caller-selected operator vocabulary and recorder for classifying incomplete reads.
+/// Caller-selected recorder for classifying incomplete reads.
 #[derive(Clone, Debug)]
-pub struct CompletenessInputs<Op, I> {
-    /// Operator meanings selected for the worker.
-    pub operators: Op,
+pub struct CompletenessInputs<I> {
     /// Recorder shared with the evaluation worker.
     pub instruments: I,
 }

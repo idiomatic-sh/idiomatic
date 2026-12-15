@@ -43,6 +43,7 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
+use ryo_operators::OperatorCatalog;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{FileBuffers, NodeTable, Run};
 use ryo_plan::partition::types::RuleCut;
@@ -95,11 +96,25 @@ where
 
 /// Sub-service owning store factory, completeness runner, locator template, budget guard,
 /// sub-services, and instrumentation for interleaved cross-file shard evaluation.
-pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> {
+pub(super) struct EvaluateService<
+    F,
+    Frame,
+    Readers,
+    Validation,
+    Reuse,
+    R,
+    Policy,
+    Op,
+    L,
+    B,
+    I,
+    T,
+    D,
+> {
     /// Shared table store factory creating one worker store per shard.
     stores: Arc<F>,
     /// Completeness and operator graph evaluation sub-service.
-    completeness: CompletenessParts<R, Arc<Policy>>,
+    completeness: CompletenessParts<R, Policy, Arc<Op>>,
     /// Template locator cloned per file on each shard.
     locate: L,
     /// Per-rule memory/work budget guard.
@@ -120,8 +135,8 @@ pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, R, Polic
     trees: T,
 }
 
-impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> Debug
-    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D> Debug
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluateService))
@@ -129,8 +144,8 @@ impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> Debug
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
-    EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
+    EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
     Frame: FramingServicePort<I>,
@@ -138,6 +153,7 @@ where
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
@@ -154,7 +170,7 @@ where
             readiness,
             repeats,
         }: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
-        completeness: CompletenessParts<R, Arc<Policy>>,
+        completeness: CompletenessParts<R, Policy, Arc<Op>>,
         locate: L,
         budget: B,
         instruments: I,
@@ -478,7 +494,8 @@ where
         };
         RestrictedFrame {
             runner: &self.completeness.runner,
-            classifier: self.completeness.classifier.as_ref(),
+            classifier: &self.completeness.classifier,
+            operators: self.completeness.operators.as_ref(),
             buffers: &mut scratch.buffers,
             inputs: &mut phase_inputs,
             resources: &mut phase_resources,
@@ -538,8 +555,9 @@ where
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> EvaluateServicePort<F, L, I>
-    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
+    EvaluateServicePort<F, L, I>
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
     Frame: FramingServicePort<I>,
@@ -547,6 +565,7 @@ where
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,

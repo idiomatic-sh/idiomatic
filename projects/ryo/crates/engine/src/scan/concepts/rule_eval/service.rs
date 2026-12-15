@@ -25,10 +25,11 @@ use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
+use ryo_operators::OperatorCatalog;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{
-    BoundSource, FieldWords, FileBuffers, NodeTable, OperatorCatalog as _, OperatorFault,
-    OperatorName, PlanNodeId, PreparedProgram, Run,
+    BoundSource, FieldWords, FileBuffers, NodeTable, OperatorFault, OperatorName, PlanNodeId,
+    PreparedProgram, Run,
 };
 use ryo_relations::catalog::types::{Relation, RowScope, TreeReading};
 use ryo_relations::cells::types::FileId;
@@ -168,11 +169,11 @@ where
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
-pub(crate) struct RuleEvalService<Runner, Policy, I, D, Tab, Lookup> {
+pub(crate) struct RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup> {
     /// Word operations used for catalog and renderer data.
     pub(super) catalog_words: CatalogWords<D, Tab, Lookup>,
-    /// Completeness service owning the operator runner and operator catalog.
-    pub(super) completeness: CompletenessParts<Runner, Policy>,
+    /// Independently selected runner, operator catalog and absence classifier.
+    pub(super) completeness: CompletenessParts<Runner, Policy, Op>,
     /// Measuring adapter.
     instruments: I,
 }
@@ -180,11 +181,12 @@ pub(crate) struct RuleEvalService<Runner, Policy, I, D, Tab, Lookup> {
 impl<
     Runner,
     Policy,
+    Op,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> Debug for RuleEvalService<Runner, Policy, I, D, Tab, Lookup>
+> Debug for RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleEvalService))
@@ -195,19 +197,21 @@ impl<
 impl<
     Runner,
     Policy,
+    Op,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> RuleEvalService<Runner, Policy, I, D, Tab, Lookup>
+> RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
 where
     Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
     I: Instruments,
 {
     /// Constructs a [`RuleEvalService`] with the selected completeness policy and instruments.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
     pub(crate) fn new(
-        completeness: CompletenessParts<Runner, Policy>,
+        completeness: CompletenessParts<Runner, Policy, Op>,
         dictionaries: D,
         table: Tab,
         lookup: Lookup,
@@ -300,8 +304,7 @@ where
                     BoundSource::Other => {
                         let call = ryo_operators::prepare::service::call(plan, node_id);
                         if !partial_names.is_empty()
-                            && self.completeness.classifier.operators().name(call)
-                                == OperatorName::Base
+                            && self.completeness.operators.name(call) == OperatorName::Base
                         {
                             push_incomplete(
                                 &mut seen_out,
@@ -424,6 +427,7 @@ pub(crate) struct NodeExecutionService<
     'f,
     Runner,
     Policy,
+    Op,
     S: Tables,
     F: FactAccess,
     Loc,
@@ -433,7 +437,7 @@ pub(crate) struct NodeExecutionService<
     Lookup,
 > {
     /// Shared execution and profiling services.
-    pub(super) eval: &'a RuleEvalService<Runner, Policy, I, D, Tab, Lookup>,
+    pub(super) eval: &'a RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>,
     /// Active rule's input views.
     pub(super) ctx: &'a NodeEvalContext<'a, S>,
     /// Worker buffers and dictionary.
@@ -447,6 +451,7 @@ pub(crate) struct NodeExecutionService<
 impl<
     Runner,
     Policy,
+    Op,
     S,
     F,
     Loc,
@@ -454,11 +459,12 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> NodeExecutionService<'_, '_, Runner, Policy, S, F, Loc, I, D, Tab, Lookup>
+> NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
     Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
@@ -578,6 +584,7 @@ where
 impl<
     Runner,
     Policy,
+    Op,
     S,
     F,
     Loc,
@@ -586,11 +593,12 @@ impl<
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
 > RuleEvalServicePort<S>
-    for NodeExecutionService<'_, '_, Runner, Policy, S, F, Loc, I, D, Tab, Lookup>
+    for NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
     Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
@@ -657,6 +665,7 @@ struct NodeFrameService<
     'f,
     Runner,
     Policy,
+    Op,
     S: Tables,
     F: FactAccess,
     Loc,
@@ -667,7 +676,7 @@ struct NodeFrameService<
     Lookup,
 > {
     /// Shared operator and completeness services.
-    eval: &'a RuleEvalService<Runner, Policy, I, D, Tab, Lookup>,
+    eval: &'a RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>,
     /// File-local operator memo and table storage.
     buffers: &'a mut FileBuffers<S>,
     /// Current file's plan inputs.
@@ -683,6 +692,7 @@ struct NodeFrameService<
 impl<
     Runner,
     Policy,
+    Op,
     S,
     F,
     Loc,
@@ -691,11 +701,12 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> NodeFrameService<'_, '_, Runner, Policy, S, F, Loc, I, Finish, D, Tab, Lookup>
+> NodeFrameService<'_, '_, Runner, Policy, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
     Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
     F: FactAccess,
     I: Instruments,
 {
@@ -726,7 +737,7 @@ where
             eval.build_incomplete_reads(plan, node, catalog, file, syntax_rejected, reads)
         };
         let collect =
-            RuleEvalService::<Runner, Policy, I, D, Tab, Lookup>::collect_demanded_partials::<S>;
+            RuleEvalService::<Runner, Policy, Op, I, D, Tab, Lookup>::collect_demanded_partials::<S>;
         let completeness = &eval.completeness;
         let mut incomplete = incomplete_reads(partials);
         if incomplete.is_empty() {
@@ -749,6 +760,7 @@ where
                 let frame = RestrictedFrame {
                     runner: &completeness.runner,
                     classifier: &completeness.classifier,
+                    operators: &completeness.operators,
                     buffers: bufs,
                     inputs: &mut inputs,
                     resources: &mut resources,

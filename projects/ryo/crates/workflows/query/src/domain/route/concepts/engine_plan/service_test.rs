@@ -949,11 +949,9 @@ where
         .screening_pass(),
         completeness: CompletenessParts {
             runner: run,
-            classifier: ryo_engine::factory::new(CompletenessInputs {
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                instruments: Off,
-            })
-            .completeness(),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+            classifier: ryo_engine::factory::new(CompletenessInputs { instruments: Off })
+                .completeness(),
         },
         stores: FakeStore,
         bind: FullBind(PrepareService::new(
@@ -1018,11 +1016,9 @@ where
                     ),
                     Off,
                 ),
-                classifier: ryo_engine::factory::new(CompletenessInputs {
-                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                    instruments: Off,
-                })
-                .completeness(),
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                classifier: ryo_engine::factory::new(CompletenessInputs { instruments: Off })
+                    .completeness(),
             },
             locate: trees.locate(),
             spread: SerialSpread::new(Off),

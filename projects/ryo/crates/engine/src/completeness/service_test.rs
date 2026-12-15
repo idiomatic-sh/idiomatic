@@ -4,7 +4,6 @@ use super::service::{EmptinessProof, RestrictedFrame};
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::CompletenessParts;
 use crate::scan::service_test::fake_store::{Store, TestTable};
-use core::fmt::Debug;
 use instrumentation::Off;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
@@ -15,10 +14,10 @@ use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, BoundObservationPlace,
     CapturePath, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
     InputNumber, LogicalNode, NativeExtent, NodeTable, OpenFileBytes, OperatorCall,
-    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, ProjectArguments, RelationInput, RenderOutcome, RenderRequest, RenderRows,
-    Resources, Run, RunPhase, StepScope, TextCarriage,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanInput, PlanInputList,
+    PlanInputs, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments,
+    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope,
+    TextCarriage,
 };
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -306,13 +305,12 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     };
     let completeness = CompletenessParts {
         runner,
-        classifier: super::factory::new(
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+        classifier: super::factory::new(Off),
     };
     RestrictedFrame {
         runner: &completeness.runner,
+        operators: &completeness.operators,
         classifier: &completeness.classifier,
         buffers: &mut buffers,
         inputs: &mut file_inputs,
@@ -334,6 +332,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     };
     RestrictedFrame {
         runner: &completeness.runner,
+        operators: &completeness.operators,
         classifier: &completeness.classifier,
         buffers: &mut buffers,
         inputs: &mut cross_inputs,
@@ -410,13 +409,12 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     }];
     let completeness = CompletenessParts {
         runner,
-        classifier: super::factory::new(
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+        classifier: super::factory::new(Off),
     };
     RestrictedFrame {
         runner: &completeness.runner,
+        operators: &completeness.operators,
         classifier: &completeness.classifier,
         buffers: &mut buffers,
         inputs: &mut inputs,
@@ -440,7 +438,8 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     };
     let completeness = CompletenessParts {
         runner,
-        classifier: super::factory::new(crate::scan::service_test::test_catalog(), Off),
+        operators: crate::scan::service_test::test_catalog(),
+        classifier: super::factory::new(Off),
     };
     let (plan, _left, right, anti) = antijoin_program();
     let factory = Store::default();
@@ -462,6 +461,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     assert_eq!(
         RestrictedFrame {
             runner: &completeness.runner,
+            operators: &completeness.operators,
             classifier: &completeness.classifier,
             buffers: &mut buffers,
             inputs: &mut inputs,
@@ -484,6 +484,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     assert_eq!(
         RestrictedFrame {
             runner: &completeness.runner,
+            operators: &completeness.operators,
             classifier: &completeness.classifier,
             buffers: &mut buffers,
             inputs: &mut cross_inputs,
@@ -495,44 +496,25 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
 }
 
 #[test]
-fn partial_membership_changes_the_right_input_of_an_antijoin() {
-    check(&super::factory::new(
-        crate::scan::service_test::test_catalog(),
-        Off,
-    ));
+fn classifies_positive_negative_grouped_and_ordered_inputs() {
+    check(&super::factory::new(Off));
 }
 
-// The selected vocabulary must interpret both sides of the fixture as authored.
-#[derive(Debug)]
-struct ExpectedMeanings<'a>([(&'a OperatorCall, OperatorName); 2]);
-
-impl PartialEq<ExpectedMeanings<'_>> for OperatorCatalogService<Off> {
-    fn eq(&self, other: &ExpectedMeanings<'_>) -> bool {
-        other.0.iter().all(|(call, name)| self.name(call) == *name)
-    }
-}
-
-fn check(
-    policy: &impl CompletenessServicePort<Operators: Debug + for<'a> PartialEq<ExpectedMeanings<'a>>>,
-) {
-    let (plan, left, _, anti) = antijoin_program();
-    let direct = ryo_operators::prepare::service::call(&plan, left);
-    let negative = ryo_operators::prepare::service::call(&plan, anti);
-    let expected = ExpectedMeanings([
-        (direct, OperatorName::Project),
-        (negative, OperatorName::Antijoin),
-    ]);
-    assert_eq!(policy.operators(), &expected);
-    let reversed = ExpectedMeanings([
-        (direct, OperatorName::Antijoin),
-        (negative, OperatorName::Project),
-    ]);
-    assert_ne!(policy.operators(), &reversed);
-    assert_eq!(policy.sensitivity_of(direct), AbsenceSensitivity::Monotonic);
+fn check(policy: &impl CompletenessServicePort) {
     assert_eq!(
-        policy.sensitivity_of(negative),
+        policy.sensitivity_of(OperatorName::Project),
+        AbsenceSensitivity::Monotonic
+    );
+    assert_eq!(
+        policy.sensitivity_of(OperatorName::Antijoin),
         AbsenceSensitivity::WithholdInput(Count::from(1_usize))
     );
-    assert_eq!(policy.operators().name(direct), OperatorName::Project);
-    assert_eq!(policy.operators().name(negative), OperatorName::Antijoin);
+    assert_eq!(
+        policy.sensitivity_of(OperatorName::GroupCount),
+        AbsenceSensitivity::WithholdInput(Count::from(0_usize))
+    );
+    assert_eq!(
+        policy.sensitivity_of(OperatorName::AsOf),
+        AbsenceSensitivity::OrderedRight(Count::from(1_usize))
+    );
 }

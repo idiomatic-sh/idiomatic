@@ -9,6 +9,7 @@ use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
 use instrumentation::Instruments;
+use ryo_operators::OperatorCatalog;
 use ryo_operators::Run;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -18,9 +19,9 @@ use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>(
+pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>(
     services: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
-    completeness: CompletenessParts<R, Arc<Policy>>,
+    completeness: CompletenessParts<R, Policy, Arc<Op>>,
     locate: L,
     budget: B,
     instruments: I,
@@ -34,6 +35,7 @@ where
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,

@@ -26,10 +26,9 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FilePath, SourcePath, ToolMessage};
-use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::OperatorCatalog;
 use ryo_operators::{
-    FileBuffers, OperatorCall, OperatorCatalog as _, OperatorName, OperatorWord, PlanNodeId,
-    PreparedProgram,
+    FileBuffers, OperatorCall, OperatorName, OperatorWord, PlanNodeId, PreparedProgram,
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
 use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
@@ -345,24 +344,21 @@ struct FrontierReadiness {
 /// Sub-service owning the injected relation and operator catalogs for evaluating request readiness,
 /// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(super) struct ReadinessService<Cat, Policy> {
+pub(super) struct ReadinessService<Cat, Op> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Shared operator catalog metadata.
-    classifier: Arc<Policy>,
+    operators: Arc<Op>,
 }
 
-impl<Cat, Policy> ReadinessService<Cat, Policy>
+impl<Cat, Op> ReadinessService<Cat, Op>
 where
     Cat: Catalog,
-    Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
 {
-    /// Constructs a readiness service owning `catalog` and the shared classifier.
-    pub(super) const fn new(catalog: Arc<Cat>, classifier: Arc<Policy>) -> Self {
-        Self {
-            catalog,
-            classifier,
-        }
+    /// Constructs a readiness service owning `catalog` and the shared operator catalog.
+    pub(super) const fn new(catalog: Arc<Cat>, operators: Arc<Op>) -> Self {
+        Self { catalog, operators }
     }
 
     /// Returns the query word of an operator call when it is unverified in cross-file scope under
@@ -372,7 +368,7 @@ where
         call: &OperatorCall,
         certainty: InputCertainty,
     ) -> Option<OperatorWord<'static>> {
-        let name = self.classifier.operators().name(call);
+        let name = self.operators.name(call);
         let unverified = match name {
             OperatorName::Order | OperatorName::SubtreeClass => {
                 certainty == InputCertainty::Uncertain
@@ -411,7 +407,7 @@ where
             | OperatorName::Union
             | OperatorName::Words => false,
         };
-        unverified.then(|| self.classifier.operators().word(name))
+        unverified.then(|| self.operators.word(name))
     }
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
@@ -562,10 +558,10 @@ where
     }
 }
 
-impl<Cat, Policy> ReadinessServicePort for ReadinessService<Cat, Policy>
+impl<Cat, Op> ReadinessServicePort for ReadinessService<Cat, Op>
 where
     Cat: Catalog + Send + Sync,
-    Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
 {
     fn resolve_admitted_paths(
         &self,

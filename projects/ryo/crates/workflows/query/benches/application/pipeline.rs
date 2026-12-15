@@ -432,8 +432,8 @@ where
             CrossFileParts::<CfEnv<_, B, Trees, I, D>, _, _> {
                 completeness: CompletenessParts {
                     runner: RunService::new(kernels, stops, sources.instruments.clone()),
+                    operators,
                     classifier: ryo_engine::factory::new(CompletenessInputs {
-                        operators,
                         instruments: sources.instruments.clone(),
                     })
                     .completeness(),

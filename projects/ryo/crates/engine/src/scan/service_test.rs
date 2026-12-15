@@ -352,7 +352,8 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         pass: stub,
         completeness: CompletenessParts {
             runner: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: crate::completeness::factory::new(test_catalog(), Off),
+            operators: test_catalog(),
+            classifier: crate::completeness::factory::new(Off),
         },
         stores,
         bind: stub,

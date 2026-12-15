@@ -310,8 +310,8 @@ where
                         ),
                         AllocOff,
                     ),
+                    operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                     classifier: ryo_engine::factory::new(CompletenessInputs {
-                        operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                         instruments: AllocOff,
                     })
                     .completeness(),

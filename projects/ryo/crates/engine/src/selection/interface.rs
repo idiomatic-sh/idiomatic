@@ -20,9 +20,9 @@
 //! select `.cross_file()`. This replaces `ProjectPopulationFactory` and its
 //! implicit builder selection.
 //!
-//! Pass the operator catalog and kit in `CompletenessInputs` to `factory::new` and select `.completeness()`
+//! Pass the worker kit in `CompletenessInputs` to `factory::new` and select `.completeness()`
 //! instead of constructing `CompletenessService`. Pair that classifier or
-//! another `CompletenessServicePort` with the chosen runner in `CompletenessParts`
+//! another `CompletenessServicePort` with the chosen runner and catalog in `CompletenessParts`
 //! for both `ScanParts` and `CrossFileParts`.
 //!
 //! Pattern memoization, witness compilation and root finalization consume private
@@ -61,12 +61,11 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
-    /// Classify incomplete operator inputs using the selected catalog.
-    fn completeness<Op, I>(self) -> impl CompletenessServicePort<Operators = Op> + Send + Sync
+    /// Classify incomplete inputs for a resolved operator name.
+    fn completeness<I>(self) -> impl CompletenessServicePort + Send + Sync
     where
-        Op: OperatorCatalog + Send + Sync,
         I: Instruments,
-        Self::Inputs: Into<CompletenessInputs<Op, I>>;
+        Self::Inputs: Into<CompletenessInputs<I>>;
     /// Bind project table construction to the selected sources and shared catalog.
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
@@ -100,7 +99,7 @@ pub trait SelectionServicePort {
     >
     where
         E: CrossFileEnv,
-        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
+        Policy: CompletenessServicePort + Send + Sync,
         Population: PopulationServicePort<
                 Sources = ProjectSourceParts<
                     E::Language,
@@ -143,7 +142,7 @@ pub trait SelectionServicePort {
     >
     where
         E: ScanEnv,
-        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
+        Policy: CompletenessServicePort + Send + Sync,
         Pass: ScreeningPassServicePort<E::Instruments>,
         Self::Inputs: Into<ScanParts<E, Pass, Policy>>;
     /// Select the unbounded budget with its own recorder.

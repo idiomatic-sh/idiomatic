@@ -21,7 +21,7 @@ pub(crate) fn new<E, Pass, Policy>(
 >
 where
     E: ScanEnv,
-    Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
+    Policy: CompletenessServicePort + Send + Sync,
     Pass: ScreeningPassServicePort<E::Instruments>,
 {
     let ScanParts {

@@ -28,8 +28,8 @@ use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalog as _, OperatorCatalogService,
-    OperatorItems, OperatorName, PlanNodeId, RuleOrdinal, RunService, StopsService,
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, OperatorItems,
+    OperatorName, PlanNodeId, RuleOrdinal, RunService, StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
@@ -266,15 +266,21 @@ fn verify_join<const REQUESTS: usize>(
     Ok(())
 }
 
-/// Borrow the captured join step for the coordinator preflight and the classifier replay.
-pub(super) fn closed_emit(programs: &Programs) -> Result<&OperatorCall, ReplayError> {
+/// Identify the captured join step for the coordinator preflight and the classifier replay.
+pub(super) fn closed_emit(programs: &Programs) -> Result<OperatorName, ReplayError> {
     let rule = RuleOrdinal::from(2);
     let plan = ryo_programs::program_plan(programs, rule);
     let step = ryo_programs::program_emit(programs, rule).step;
     let index = u32::try_from(usize::from(step))
         .map_err(|error| ReplayError::new(format!("closed emit step overflow: {error}")))?;
     let call = ryo_operators::prepare::service::call(plan, PlanNodeId::from(index));
-    Ok(call)
+    if matches!(call, OperatorCall::Select(_)) {
+        Ok(OperatorName::Select)
+    } else {
+        Err(ReplayError::new(
+            "expected a two-source select in the closed rule",
+        ))
+    }
 }
 
 /// The fixture joins positive evidence. No missing input may turn it into a negative test.
@@ -282,10 +288,8 @@ fn check_completeness(
     policy: &impl CompletenessServicePort,
     programs: &Programs,
 ) -> Result<(), ReplayError> {
-    let call = closed_emit(programs)?;
-    if policy.operators().name(call) != OperatorName::Select
-        || policy.sensitivity_of(call) != AbsenceSensitivity::Monotonic
-    {
+    let name = closed_emit(programs)?;
+    if policy.sensitivity_of(name) != AbsenceSensitivity::Monotonic {
         return Err(ReplayError::new(
             "the closed join must use a monotonic two-source select",
         ));
@@ -458,7 +462,6 @@ where
         .population();
         check_population(&population, &programs, &inv, whole)?;
         let classifier = ryo_engine::factory::new(CompletenessInputs {
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: kit.clone(),
         })
         .completeness();
@@ -468,6 +471,7 @@ where
             trees: trees.clone(),
             completeness: CompletenessParts {
                 runner: screening::build_run_service(unmeasured.clone(), prefix),
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
                 classifier,
             },
             locate: trees.locate(),

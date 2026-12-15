@@ -283,11 +283,9 @@ where
                     StopsService::new(FunctionItems::all(), prefix, Off),
                     Off,
                 ),
-                classifier: ryo_engine::factory::new(CompletenessInputs {
-                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                    instruments: Off,
-                })
-                .completeness(),
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                classifier: ryo_engine::factory::new(CompletenessInputs { instruments: Off })
+                    .completeness(),
             },
             spread,
             budget,

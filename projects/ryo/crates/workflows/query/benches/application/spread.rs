@@ -451,8 +451,8 @@ where
                     StopsService::new(FunctionItems::all(), prefix, InnerOff),
                     InnerOff,
                 ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                 classifier: ryo_engine::factory::new(CompletenessInputs {
-                    operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                     instruments: InnerOff,
                 })
                 .completeness(),

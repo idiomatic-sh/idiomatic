@@ -250,10 +250,7 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     let svc = super::factory::new(
         Arc::new(CatalogService),
-        Arc::new(crate::completeness::factory::new(
-            crate::scan::service_test::test_catalog(),
-            Off,
-        )),
+        Arc::new(crate::scan::service_test::test_catalog()),
     );
     check(&svc);
 }

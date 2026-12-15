@@ -1,4 +1,4 @@
-//! Classifying incomplete inputs reuses the worker's catalog without allocating.
+//! Classifying an already resolved operator name allocates no heap storage.
 use crate::subject::selection::interface::SelectionServicePort as _;
 use dhat::HeapStats;
 use instrumentation::Off;
@@ -16,7 +16,7 @@ fn allocation_budget() {
     let _profiler = crate::profile("completeness/sensitivity_of");
     let before = HeapStats::get();
     for _ in 0_u32..1024 {
-        let answer = policy.sensitivity_of(std::hint::black_box(&negative));
+        let answer = policy.sensitivity_of(std::hint::black_box(negative));
         assert_eq!(
             std::hint::black_box(answer),
             AbsenceSensitivity::WithholdInput(Count::from(1_usize))

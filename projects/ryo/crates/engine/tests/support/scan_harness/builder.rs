@@ -370,11 +370,9 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
                 ),
                 Off,
             ),
-            classifier: crate::subject::factory::new(CompletenessInputs {
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                instruments: Off,
-            })
-            .completeness(),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+            classifier: crate::subject::factory::new(CompletenessInputs { instruments: Off })
+                .completeness(),
         },
         stores: Store::default(),
         bind: program_builder::bind_with(

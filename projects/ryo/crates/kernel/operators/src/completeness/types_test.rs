@@ -1,31 +1,19 @@
-//! A consumer can select a scoped policy without changing the operator catalog.
+//! Catalog identity is independent of a consumer's incomplete-input policy.
 use super::interface::CompletenessServicePort;
 use super::types::AbsenceSensitivity;
-use crate::operator_catalog::interface::OperatorCatalog;
+use crate::operator_catalog::interface::OperatorCatalog as _;
 use crate::operator_catalog::service::{OperatorCatalogService, OperatorItems};
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::steps::types::RelationInput;
 use instrumentation::Off;
 use ryo_table::table::types::Count;
 
-struct ScopedPolicy<C> {
-    catalog: C,
-    scope: RelationInput,
-    affected: AbsenceSensitivity,
-}
-impl<C> CompletenessServicePort for ScopedPolicy<C>
-where
-    C: OperatorCatalog,
-{
-    type Operators = C;
+struct BasePolicy(AbsenceSensitivity);
 
-    fn operators(&self) -> &C {
-        &self.catalog
-    }
-
-    fn sensitivity_of(&self, call: &OperatorCall) -> AbsenceSensitivity {
-        if *call == OperatorCall::Base(self.scope) {
-            self.affected
+impl CompletenessServicePort for BasePolicy {
+    fn sensitivity_of(&self, name: OperatorName) -> AbsenceSensitivity {
+        if name == OperatorName::Base {
+            self.0
         } else {
             AbsenceSensitivity::Monotonic
         }
@@ -33,34 +21,24 @@ where
 }
 
 #[test]
-fn selection_distinguishes_filtering_from_withholding_for_the_same_input() {
+fn policy_observes_the_same_catalog_identity_for_distinct_base_inputs() {
     let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let scope = RelationInput::from(2);
-    let call = OperatorCall::Base(scope);
-    let other = OperatorCall::Base(RelationInput::from(3));
-    let right = Count::from(1_usize);
-    let filtered = ScopedPolicy {
-        catalog: catalog.clone(),
-        scope,
-        affected: AbsenceSensitivity::OrderedRight(right),
-    };
-    let withheld = ScopedPolicy {
-        catalog,
-        scope,
-        affected: AbsenceSensitivity::WithholdInput(right),
-    };
-    assert_eq!(filtered.operators().name(&call), OperatorName::Base);
-    assert_eq!(withheld.operators().name(&call), OperatorName::Base);
-    assert_eq!(
-        filtered.sensitivity_of(&call),
-        AbsenceSensitivity::OrderedRight(right)
-    );
-    assert_eq!(
-        withheld.sensitivity_of(&call),
-        AbsenceSensitivity::WithholdInput(right)
-    );
-    assert_eq!(
-        withheld.sensitivity_of(&other),
-        AbsenceSensitivity::Monotonic
-    );
+    let left = OperatorCall::Base(RelationInput::from(2));
+    let right = OperatorCall::Base(RelationInput::from(3));
+    assert_ne!(left, right);
+    let right_input = Count::from(1_usize);
+    let filtered = BasePolicy(AbsenceSensitivity::OrderedRight(right_input));
+    let withheld = BasePolicy(AbsenceSensitivity::WithholdInput(right_input));
+    for call in [left, right] {
+        let name = catalog.name(&call);
+        assert_eq!(name, OperatorName::Base);
+        assert_eq!(
+            filtered.sensitivity_of(name),
+            AbsenceSensitivity::OrderedRight(right_input)
+        );
+        assert_eq!(
+            withheld.sensitivity_of(name),
+            AbsenceSensitivity::WithholdInput(right_input)
+        );
+    }
 }

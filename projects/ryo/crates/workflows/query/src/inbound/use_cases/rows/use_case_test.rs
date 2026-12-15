@@ -295,11 +295,11 @@ where
                         ),
                         sources.instruments.clone(),
                     ),
+                    operators: OperatorCatalogService::new(
+                        OperatorItems::all(),
+                        sources.instruments.clone(),
+                    ),
                     classifier: ryo_engine::factory::new(CompletenessInputs {
-                        operators: OperatorCatalogService::new(
-                            OperatorItems::all(),
-                            sources.instruments.clone(),
-                        ),
                         instruments: sources.instruments.clone(),
                     })
                     .completeness(),

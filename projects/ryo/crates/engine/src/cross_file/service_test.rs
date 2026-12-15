@@ -304,11 +304,9 @@ where
                     ),
                     Off,
                 ),
-                classifier: crate::factory::new(CompletenessInputs {
-                    operators: crate::scan::service_test::test_catalog(),
-                    instruments: Off,
-                })
-                .completeness(),
+                operators: crate::scan::service_test::test_catalog(),
+                classifier: crate::factory::new(CompletenessInputs { instruments: Off })
+                    .completeness(),
             },
             locate: trees.locate(),
             spread,
@@ -699,11 +697,9 @@ fn make_counting_service(
                     ),
                     Off,
                 ),
-                classifier: crate::factory::new(CompletenessInputs {
-                    operators: crate::scan::service_test::test_catalog(),
-                    instruments: Off,
-                })
-                .completeness(),
+                operators: crate::scan::service_test::test_catalog(),
+                classifier: crate::factory::new(CompletenessInputs { instruments: Off })
+                    .completeness(),
             },
             locate: trees.locate(),
             spread: SerialSpread::new(Off),

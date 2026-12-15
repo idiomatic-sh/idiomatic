@@ -144,10 +144,8 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         services(Arc::clone(&factory)),
         CompletenessParts {
             runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: Arc::new(crate::completeness::factory::new(
-                crate::scan::service_test::test_catalog(),
-                Off,
-            )),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
+            classifier: crate::completeness::factory::new(Off),
         },
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
@@ -301,10 +299,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         services(Arc::clone(&stores)),
         CompletenessParts {
             runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: Arc::new(crate::completeness::factory::new(
-                crate::scan::service_test::test_catalog(),
-                Off,
-            )),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
+            classifier: crate::completeness::factory::new(Off),
         },
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
@@ -318,10 +314,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         services(stores),
         CompletenessParts {
             runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: Arc::new(crate::completeness::factory::new(
-                crate::scan::service_test::test_catalog(),
-                Off,
-            )),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
+            classifier: crate::completeness::factory::new(Off),
         },
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
@@ -510,10 +504,8 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         services(stores),
         CompletenessParts {
             runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: Arc::new(crate::completeness::factory::new(
-                crate::scan::service_test::test_catalog(),
-                Off,
-            )),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
+            classifier: crate::completeness::factory::new(Off),
         },
         trees.locate(),
         budget,
@@ -563,14 +555,11 @@ fn services(
 > {
     let catalog = Arc::new(CatalogService);
     let dictionaries = ryo_symbols::factory::new(Off);
-    let classifier = Arc::new(crate::completeness::factory::new(
-        crate::scan::service_test::test_catalog(),
-        Off,
-    ));
+    let operators = Arc::new(crate::scan::service_test::test_catalog());
     let framing = framing::factory::new(
         Arc::clone(&catalog),
         joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
-        readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
+        readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
         last_reader::factory::new(Off),
         dictionaries,
         Off,
@@ -579,7 +568,7 @@ fn services(
         stores,
         framing,
         last_reader: last_reader::factory::new(Off),
-        readiness: readiness::factory::new(Arc::clone(&catalog), classifier),
+        readiness: readiness::factory::new(Arc::clone(&catalog), operators),
         repeats: repeats::factory::new(catalog, Off),
     }
 }

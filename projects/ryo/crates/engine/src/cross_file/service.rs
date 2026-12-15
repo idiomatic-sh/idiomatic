@@ -97,7 +97,7 @@ where
     /// Worker file tree factory.
     pub trees: E::Trees,
     /// Shared policy for operator execution and readiness.
-    pub completeness: CompletenessParts<E::Run, Policy>,
+    pub completeness: CompletenessParts<E::Run, Policy, E::Operators>,
     /// Template line/column locator cloned per file on each shard.
     pub locate: E::Locate,
     /// Shard spreading policy.

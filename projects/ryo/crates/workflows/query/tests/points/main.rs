@@ -566,11 +566,11 @@ where
                         ),
                         sources.instruments.clone(),
                     ),
+                    operators: OperatorCatalogService::new(
+                        OperatorItems::all(),
+                        sources.instruments.clone(),
+                    ),
                     classifier: ryo_engine::factory::new(CompletenessInputs {
-                        operators: OperatorCatalogService::new(
-                            OperatorItems::all(),
-                            sources.instruments.clone(),
-                        ),
                         instruments: sources.instruments.clone(),
                     })
                     .completeness(),
@@ -1188,8 +1188,8 @@ fn exercise_spread_point(kit: &TestInstruments) {
                     ),
                     kit.clone(),
                 ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
                 classifier: ryo_engine::factory::new(CompletenessInputs {
-                    operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
                     instruments: kit.clone(),
                 })
                 .completeness(),

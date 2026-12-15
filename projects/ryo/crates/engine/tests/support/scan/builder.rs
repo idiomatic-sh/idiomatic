@@ -219,11 +219,9 @@ where
         pass,
         completeness: CompletenessParts {
             runner: run,
-            classifier: crate::subject::factory::new(CompletenessInputs {
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                instruments: Off,
-            })
-            .completeness(),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+            classifier: crate::subject::factory::new(CompletenessInputs { instruments: Off })
+                .completeness(),
         },
         stores,
         bind: program_builder::bind_with(

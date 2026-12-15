@@ -548,7 +548,8 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
                 runner: EmptyRunner(
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 ),
-                classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+                operators: service_test::test_catalog(),
+                classifier: crate::completeness::factory::new(Off),
             },
             ryo_symbols::factory::new(Off),
             service_test::fake_store::table(Off),
@@ -1285,7 +1286,8 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     let executor = RuleEvalService::new(
         CompletenessParts {
             runner: EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+            operators: service_test::test_catalog(),
+            classifier: crate::completeness::factory::new(Off),
         },
         dictionaries.clone(),
         table.clone(),
@@ -1348,7 +1350,8 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
                 runner: EmptyRunner(
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 ),
-                classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+                operators: service_test::test_catalog(),
+                classifier: crate::completeness::factory::new(Off),
             },
             ryo_symbols::factory::new(Off),
             service_test::fake_store::table(Off),

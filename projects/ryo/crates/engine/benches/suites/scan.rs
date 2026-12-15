@@ -331,8 +331,8 @@ where
                 .screening_pass(),
                 completeness: CompletenessParts {
                     runner: screening::build_run_service(unmeasured.clone(), prefix),
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
                     classifier: ryo_engine::factory::new(CompletenessInputs {
-                        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
                         instruments: kit.clone(),
                     })
                     .completeness(),

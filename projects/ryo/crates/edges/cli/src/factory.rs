@@ -561,8 +561,8 @@ where
     let coordinator = CrossFileParts::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>, _, _> {
         completeness: CompletenessParts {
             runner: compiler.run,
+            operators: compiler.operators,
             classifier: ryo_engine::factory::new(CompletenessInputs {
-                operators: compiler.operators,
                 instruments: kit.clone(),
             })
             .completeness(),
@@ -791,8 +791,8 @@ where
         pass,
         completeness: CompletenessParts {
             runner: inputs.run,
+            operators: inputs.operators,
             classifier: ryo_engine::factory::new(CompletenessInputs {
-                operators: inputs.operators,
                 instruments: kit.clone(),
             })
             .completeness(),

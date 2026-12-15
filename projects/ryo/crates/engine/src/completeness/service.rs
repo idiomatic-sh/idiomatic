@@ -12,8 +12,8 @@ use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    BoundSource, FileBuffers, NodeTable, OperatorCall, OperatorCatalog, OperatorFault,
-    OperatorName, PlanInputs, PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
+    BoundSource, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
+    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::cells::types::FileId;
@@ -41,88 +41,72 @@ pub(crate) enum EmptinessProof {
 
 /// Determine when uncertain input changes a step's result.
 #[derive(Debug)]
-pub(super) struct CompletenessService<Op, I> {
-    /// The caller's operator vocabulary.
-    operators: Op,
+pub(super) struct CompletenessService<I> {
     /// Worker recorder for the classification operation.
     instruments: I,
 }
 
-impl<Op, I> CompletenessService<Op, I>
-where
-    I: Instruments,
-{
-    /// Bind one catalog for the whole worker.
-    pub(super) const fn new(operators: Op, instruments: I) -> Self {
-        Self {
-            operators,
-            instruments,
-        }
+impl<I: Instruments> CompletenessService<I> {
+    /// Bind the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<Op, I> CompletenessServicePort for CompletenessService<Op, I>
-where
-    I: Instruments,
-    Op: OperatorCatalog,
-{
-    type Operators = Op;
-    fn operators(&self) -> &Op {
-        &self.operators
-    }
-    fn sensitivity_of(&self, call: &OperatorCall) -> AbsenceSensitivity {
+impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
+    fn sensitivity_of(&self, name: OperatorName) -> AbsenceSensitivity {
         self.instruments
-            .measure(CompletenessPoint::Sensitivity.into(), || {
-                match self.operators.name(call) {
-                    OperatorName::AsOf => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
-                    OperatorName::Antijoin | OperatorName::Difference => {
-                        AbsenceSensitivity::WithholdInput(Count::from(1_usize))
-                    }
-                    OperatorName::GroupCount | OperatorName::GroupDigest => {
-                        AbsenceSensitivity::WithholdInput(Count::from(0_usize))
-                    }
-                    OperatorName::Axis
-                    | OperatorName::Base
-                    | OperatorName::Capture
-                    | OperatorName::Closure
-                    | OperatorName::Cycles
-                    | OperatorName::Extend
-                    | OperatorName::FitsRendered
-                    | OperatorName::Follow
-                    | OperatorName::GroupMax
-                    | OperatorName::GroupMin
-                    | OperatorName::GroupOrdinal
-                    | OperatorName::Intersection
-                    | OperatorName::Join
-                    | OperatorName::Order
-                    | OperatorName::OrderedDfs
-                    | OperatorName::OrderedMatch
-                    | OperatorName::Prefixes
-                    | OperatorName::Project
-                    | OperatorName::Rank
-                    | OperatorName::RenderSyntax
-                    | OperatorName::Replace
-                    | OperatorName::Rows
-                    | OperatorName::Select
-                    | OperatorName::SourceMatches
-                    | OperatorName::SpanBetween
-                    | OperatorName::SpanBounds
-                    | OperatorName::SubtreeClass
-                    | OperatorName::Union
-                    | OperatorName::Words
-                    | OperatorName::Worklist => AbsenceSensitivity::Monotonic,
+            .measure(CompletenessPoint::Sensitivity.into(), || match name {
+                OperatorName::AsOf => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
+                OperatorName::Antijoin | OperatorName::Difference => {
+                    AbsenceSensitivity::WithholdInput(Count::from(1_usize))
                 }
+                OperatorName::GroupCount | OperatorName::GroupDigest => {
+                    AbsenceSensitivity::WithholdInput(Count::from(0_usize))
+                }
+                OperatorName::Axis
+                | OperatorName::Base
+                | OperatorName::Capture
+                | OperatorName::Closure
+                | OperatorName::Cycles
+                | OperatorName::Extend
+                | OperatorName::FitsRendered
+                | OperatorName::Follow
+                | OperatorName::GroupMax
+                | OperatorName::GroupMin
+                | OperatorName::GroupOrdinal
+                | OperatorName::Intersection
+                | OperatorName::Join
+                | OperatorName::Order
+                | OperatorName::OrderedDfs
+                | OperatorName::OrderedMatch
+                | OperatorName::Prefixes
+                | OperatorName::Project
+                | OperatorName::Rank
+                | OperatorName::RenderSyntax
+                | OperatorName::Replace
+                | OperatorName::Rows
+                | OperatorName::Select
+                | OperatorName::SourceMatches
+                | OperatorName::SpanBetween
+                | OperatorName::SpanBounds
+                | OperatorName::SubtreeClass
+                | OperatorName::Union
+                | OperatorName::Words
+                | OperatorName::Worklist => AbsenceSensitivity::Monotonic,
             })
     }
 }
 
 /// Exclusive worker frame used during a single restricted evaluation.
-pub(crate) struct RestrictedFrame<'a, R, P, S, Input, Context>
+pub(crate) struct RestrictedFrame<'a, R, P, Op, S, Input, Context>
 where
     S: Tables,
 {
     /// The graph bound to this worker.
     pub(crate) runner: &'a R,
+    /// Operator lookup selected for this worker.
+    pub(crate) operators: &'a Op,
     /// The absence policy selected at construction.
     pub(crate) classifier: &'a P,
     /// Materialized node outputs and scoped memo entries.
@@ -133,11 +117,12 @@ where
     pub(crate) resources: &'a mut Context,
 }
 
-impl<R, P, S, Input, Context> RestrictedFrame<'_, R, P, S, Input, Context>
+impl<R, P, Op, S, Input, Context> RestrictedFrame<'_, R, P, Op, S, Input, Context>
 where
     S: Tables,
     R: Run<S>,
     P: CompletenessServicePort,
+    Op: OperatorCatalog,
     Input: PlanInputs<S>,
     Context: Resources,
 {
@@ -154,6 +139,7 @@ where
         let Self {
             runner,
             classifier,
+            operators,
             buffers,
             inputs,
             resources,
@@ -180,7 +166,8 @@ where
                     here.extend(src_scopes.iter().copied());
                 }
             }
-            match classifier.sensitivity_of(ryo_operators::prepare::service::call(plan, node)) {
+            let name = operators.name(ryo_operators::prepare::service::call(plan, node));
+            match classifier.sensitivity_of(name) {
                 AbsenceSensitivity::Monotonic => {}
                 AbsenceSensitivity::OrderedRight(src_idx) => {
                     let src_scopes = match ryo_operators::prepare::service::sources(plan, node)

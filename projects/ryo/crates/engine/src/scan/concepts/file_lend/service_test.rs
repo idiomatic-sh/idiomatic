@@ -286,10 +286,8 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
                 runner: StubRunner(
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 ),
-                classifier: crate::completeness::factory::new(
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    Off,
-                ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                classifier: crate::completeness::factory::new(Off),
             },
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
@@ -679,10 +677,8 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
                 runner: StubRunner(
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 ),
-                classifier: crate::completeness::factory::new(
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    Off,
-                ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                classifier: crate::completeness::factory::new(Off),
             },
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),

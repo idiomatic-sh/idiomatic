@@ -858,6 +858,7 @@ where
 
     let closed_scheduler = select_closed_scheduler(connections, &kit, closed_workers, &scheduler);
     let ScanBinding {
+        operators,
         classifier,
         run,
         scan,
@@ -877,6 +878,7 @@ where
     let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _, _> {
         completeness: CompletenessParts {
             runner: run,
+            operators,
             classifier: ryo_engine::factory::new(classifier).completeness(),
         },
         locate,
@@ -969,12 +971,7 @@ where
     let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let stores = stores(kit.clone(), table.clone());
 
-    let ScanBinding {
-        classifier,
-        run,
-        scan,
-        locate,
-    } = scan(kernels, &workers, table, &stores, &language, &kit);
+    let binding = scan(kernels, &workers, table, &stores, &language, &kit);
     let session_report = SharedSessionReport(Arc::new(
         ryo_query::outbound::session_report::factory::off(kit.clone()),
     ));
@@ -1003,10 +1000,12 @@ where
             let coordinator =
                 CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _, _> {
                     completeness: CompletenessParts {
-                        runner: run.clone(),
-                        classifier: ryo_engine::factory::new(classifier.clone()).completeness(),
+                        runner: binding.run.clone(),
+                        operators: binding.operators.clone(),
+                        classifier: ryo_engine::factory::new(binding.classifier.clone())
+                            .completeness(),
                     },
-                    locate: locate.clone(),
+                    locate: binding.locate.clone(),
                     spread: ryo_query::factory::new((closed_scheduler.clone(), kit.clone()))
                         .spread(),
                     budget: resident_budget,
@@ -1028,7 +1027,7 @@ where
 
             ryo_query::factory::new((
                 RowsPorts::<SdkRowsEnv<SdkQueryEnv<K, Words, _, _, _, _, _, _, _, _, _, _>, _, _>> {
-                    scan: scan.clone(),
+                    scan: binding.scan.clone(),
                     cross_file,
                     language: language.clone(),
                     load: ports.load.clone(),
@@ -1056,8 +1055,10 @@ where
 }
 /// Typed file scan and its matching cross-file locator.
 struct ScanBinding<S, L, K, O> {
-    /// Shared classification vocabulary and recorder.
-    classifier: CompletenessInputs<OperatorCatalogService<K>, K>,
+    /// Operator vocabulary shared by the scan and project workers.
+    operators: OperatorCatalogService<K>,
+    /// Recorder for incomplete-input classification.
+    classifier: CompletenessInputs<K>,
     /// Shared operator execution.
     run: O,
     /// The worker scanner.
@@ -1100,8 +1101,8 @@ where
     })
     .binder();
     let kernels = services.scan;
+    let operators = kernels.operators;
     let classifier = CompletenessInputs {
-        operators: kernels.operators,
         instruments: kit.clone(),
     };
     let screen = kernels.screen;
@@ -1126,6 +1127,7 @@ where
             pass,
             completeness: CompletenessParts {
                 runner: kernels.run.clone(),
+                operators: operators.clone(),
                 classifier: ryo_engine::factory::new(classifier.clone()).completeness(),
             },
             stores: stores.clone(),
@@ -1144,6 +1146,7 @@ where
         .scan(),
     ));
     ScanBinding {
+        operators,
         classifier,
         run: kernels.run,
         scan,

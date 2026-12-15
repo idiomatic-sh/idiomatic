@@ -1,17 +1,12 @@
 //! Construct the component behind its contract.
 use super::service::CompletenessService;
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 
-/// Use the injected catalog for classification and readiness.
-pub(crate) fn new<Op, I>(
-    operators: Op,
-    instruments: I,
-) -> impl CompletenessServicePort<Operators = Op>
+/// Bind the selected recorder for classification.
+pub(crate) fn new<I>(instruments: I) -> impl CompletenessServicePort
 where
     I: Instruments,
-    Op: OperatorCatalog,
 {
-    CompletenessService::new(operators, instruments)
+    CompletenessService::new(instruments)
 }
