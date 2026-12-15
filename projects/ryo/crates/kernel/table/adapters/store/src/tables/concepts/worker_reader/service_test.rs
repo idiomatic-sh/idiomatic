@@ -332,3 +332,84 @@ fn real_fact_access_borrows_the_submitted_buffer() {
 
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
+
+#[test]
+fn distinguishes_borrowed_raw_cells_from_their_worker_view() {
+    let context = crate::tables::types_test::context(
+        crate::tables::types_test::pool::new(Off),
+        std::rc::Rc::default(),
+    );
+    check(&super::factory::new(Off), &context);
+}
+
+fn check<C>(
+    service: &impl super::interface::WorkerReaderServicePort<
+        C,
+        Table = super::super::worker_table::interface::WorkerTable<C>,
+    >,
+    context: &std::rc::Rc<C>,
+) where
+    C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
+{
+    use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
+    use super::super::worker_column::types::ColumnCache;
+    use super::super::worker_table::types::FilledInner;
+    use ryo_table::table::types::MatchedRows;
+    use ryo_table::table_read::interface::TableReadServicePort as _;
+    let shape = test_shape(&[("node", CellKind::Node)]);
+    let filled = std::rc::Rc::new(FilledInner {
+        shape,
+        rows: 3.into(),
+        columns: vec![vec![test_node(2, 7), test_node(2, 9), test_node(2, 7)]],
+        word_map: std::cell::OnceCell::new(),
+        cache: ColumnCache::from(Count::from(1)),
+        indexes: context.indexes().new_kept(1.into()),
+    });
+    let table = context.wrap_filled(std::rc::Rc::clone(&filled));
+    assert_eq!(service.raw(&filled).width(), Count::from(1));
+    assert_eq!(service.raw(&filled).rows(), RowCount::from(3));
+    assert_eq!(service.raw(&filled).kind(0.into()), CellKind::Node);
+    assert_eq!(
+        service.raw(&filled).cell(0.into(), 0.into()),
+        test_node(2, 7)
+    );
+    assert_eq!(
+        service.raw(&filled).column(0.into()).at(1.into()),
+        test_node(2, 9)
+    );
+    assert_eq!(service.open(&table).width(), Count::from(1));
+    assert_eq!(service.open(&table).rows(), RowCount::from(3));
+    assert_eq!(service.open(&table).kind(0.into()), CellKind::Node);
+    assert_eq!(
+        service.open(&table).cell(0.into(), 0.into()),
+        CellWord::from(7_u64)
+    );
+    assert_eq!(
+        service.open(&table).column(0.into()).at(1.into()),
+        CellWord::from(9_u64)
+    );
+    let expected = vec![RowNumber::from(0), RowNumber::from(2)];
+    assert_eq!(
+        service
+            .open(&table)
+            .find(0.into(), 7_u64.into())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let reader = service.open(&table);
+    let mut found = vec![RowNumber::from(1)];
+    assert_ne!(found, expected);
+    reader.matching(0.into(), 7_u64.into(), &mut found);
+    assert_eq!(found, expected);
+    assert_eq!(
+        reader.rows_of(0.into(), 7_u64.into()),
+        MatchedRows(&expected)
+    );
+    assert_eq!(
+        service
+            .pieces(&table, 0.into(), 7_u64.into())
+            .map(|piece| piece.rows())
+            .collect::<Vec<_>>(),
+        vec![RowCount::from(3)]
+    );
+}

@@ -64,7 +64,7 @@ pub(crate) fn context(
 }
 pub(crate) fn stores(
     pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
-    kit: impl instrumentation::Instruments,
+    kit: impl Instruments,
 ) -> impl ryo_table::tables::interface::TablesServicePort<
     Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = crate::tables::concepts::packed_table::types::PackedTable,
@@ -92,3 +92,30 @@ use ryo_table::table::interface::TableServicePort as _;
 
 #[path = "../../tests/support/columns/fake.rs"]
 pub(crate) mod pool;
+
+use instrumentation::{Instruments, MeasurementCount, OutcomeName};
+use std::sync::{Arc, Mutex};
+
+/// A named span with its exact observation sequence.
+type RecordedSpan = (PointName, Vec<MeasurementCount>);
+
+/// The most recently closed span, shared only by copies of the injected test instruments.
+#[derive(Clone, Default)]
+pub(crate) struct SpanProbe(Arc<Mutex<Option<RecordedSpan>>>);
+
+impl SpanProbe {
+    /// Inspect exact count names, amounts, and originating point.
+    pub(crate) fn last(&self) -> Option<RecordedSpan> {
+        self.0.lock().expect("span capture").clone()
+    }
+}
+impl Instruments for SpanProbe {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        point
+    }
+    fn leave(&self, start: PointName, counts: &[MeasurementCount]) {
+        *self.0.lock().expect("span capture") = Some((start, counts.to_vec()));
+    }
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
