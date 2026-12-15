@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -1033,8 +1033,10 @@ let all-service-readings = union(left=existing-readings,right=imported-products)
 let mapper-invocations = select c.site as site,c.id as id,c.file as file,t.id as group from value-targets as c join tokens as t on c.site=t.site where t.pos=7 and t.kind="token-tree";
 let mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join nonempty as m on c.site=m.site where m.method="map";
 let stream-mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join collected-readers as m on c.site=m.site where m.method="map";
-let all-mapper-calls = union(left=mapper-calls,right=stream-mapper-calls);
-let mapper-nodes = select m.site as site,e.child as id,e.ordinal as pos from all-mapper-calls as m join "syntax-child" as e on m.group=e.parent;
+let all-mapper-calls = select c.site as site,t.id as group from nonempty as c join tokens as t on c.site=t.site where c.method="map" and t.pos=7 and t.kind="token-tree";
+let stream-map-groups = select site,group from stream-mapper-calls;
+let mapper-groups = union(left=all-mapper-calls,right=stream-map-groups);
+let mapper-nodes = select m.site as site,e.child as id,e.ordinal as pos from mapper-groups as m join "syntax-child" as e on m.group=e.parent;
 let mapper-atoms = select a.site as site,a.id as id,a.pos as pos,t.text as text,t.kind as kind from mapper-nodes as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
 let mapper-order = select a.id as id,b.id as prior from mapper-atoms as a join mapper-atoms as b on a.site=b.site where b.pos<a.pos;
 let mapper-ranks = group-count(from=mapper-order,keys=["id"],count="pos",distinct="prior");
@@ -1256,8 +1258,26 @@ let issuing-members = select i.path as path,i.file as file,i.id as id,i.producer
 let issued-roles = select i.path as path,i.file as file,i.id as checker,i.producer as producer,i.operation as operation,m.definition as definition,m.name as writer,m.bound as bound,m.target as target,m.port as port,m.member as member from issuing-members as i join direct-reader-members as m on i.path=m.path and i.service=m.service and i.port=m.port where i.spelling=concat("Self::",m.member);
 let bounded-writers = select r.path as path,r.file as file,r.checker as checker,r.producer as producer,r.operation as operation,r.definition as definition,r.writer as writer,r.bound as bound,r.target as target from issued-roles as r join assoc-targets as a on r.path=a.path and r.target=a.target and r.port=a.port and r.member=a.member;
 let issued-ports = select b.path as path,b.file as file,b.checker as checker,b.producer as producer,b.operation as operation,b.definition as definition,b.writer as writer,b.bound as bound,b.target as target from bounded-writers as b join imports as i on b.file=i.file and b.target=i.target;
+let stub-paths = select n.id as id,e.id as path from nodes as n join edges as e on n.id=e.parent where n.kind="macro-call" and e.kind="path";
+let incomplete-markers = select s.id as id from stub-paths as s join "reference" as r on s.path=r.occurrence where glob_any(r.target,"{todo,unimplemented,compile_error,std::todo,std::unimplemented,std::compile_error,core::todo,core::unimplemented,core::compile_error}");
+let unfinished-operations = axis(from=operations,relation="syntax-child",direction=descendant,domain=incomplete-markers);
+let map-results = select i.id as id,r.ty as ty from known-wrappers as i join returns as r on i.id=r.id;
+let map-paths = select r.id as id,p.id as path from map-results as r join paths as p on r.ty=p.owner;
+let map-segments = select r.id as id,e.id as segment from map-paths as r join edges as e on r.path=e.parent where e.kind="path-segment";
+let map-lists = select s.id as id,e.id as list from map-segments as s join edges as e on s.segment=e.parent where e.kind="generic-arg-list";
+let map-args = select l.id as id,e.id as arg,e.pos as pos from map-lists as l join edges as e on l.list=e.parent where e.kind="type-arg";
+let map-later = select a.arg as arg from map-args as a join map-args as b on a.id=b.id where a.pos>b.pos;
+let map-first = antijoin(left=map-args,right=map-later,left-on=["arg"],right-on=["arg"]);
 let issued-operations = select i.path as path,i.file as file,i.producer as producer,i.definition as definition,o.id as id,o.operation as method,i.target as target from issued-ports as i join operations as o on i.path=o.path and i.writer=o.service and i.bound=o.port;
-let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from issued-operations as o join edges as e on o.id=e.parent;
+let handle-roles = select i.path as path,i.file as file,i.producer as producer,i.definition as definition,p.port as port,p.service as service,p.target as target from issued-ports as i join reader-impl-ports as p on i.path=p.path and i.definition=p.definition;
+let visible-handle-roles = select p.path as path,p.file as file,p.producer as producer,p.definition as definition,p.port as port,p.service as service from handle-roles as p join imports as i on p.file=i.file and p.target=i.target;
+let possible-commands = select p.path as path,p.file as file,p.producer as producer,p.definition as definition,o.id as id,o.operation as method from visible-handle-roles as p join commands as o on p.path=o.path and p.service=o.service and p.port=o.port;
+let distinct-commands = antijoin(left=possible-commands,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
+let complete-commands = antijoin(left=distinct-commands,right=unfinished-operations,left-on=["id"],right-on=["id"]);
+let ordinary-writer-nodes = select path,id from issued-operations;
+let extra-writer-nodes = select path,id from complete-commands;
+let all-writer-nodes = union(left=ordinary-writer-nodes,right=extra-writer-nodes);
+let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from all-writer-nodes as o join edges as e on o.id=e.parent;
 let issued-params = select w.path as path,w.id as id,s.id as param from writer-signatures as w join edges as s on w.child=s.parent where w.kind="param-list" and s.kind="self-param";
 let writer-receiver-tokens = select p.path as path,p.id as id,p.param as param,e.child as child from issued-params as p join "syntax-child" as e on p.param=e.parent;
 let issued-references = select w.path as path,w.id as id,w.param as param from writer-receiver-tokens as w join tree as t on w.child=t.id where t.text="&";
@@ -1286,8 +1306,43 @@ let actual-issued-calls = select i.path as path,i.file as file,i.checker as chec
 let issued-calls = antijoin(left=actual-issued-calls,right=shadows,left-on=["checker"],right-on=["checker"]);
 let issuance = select i.path as path,i.file as file,i.checker as checker,i.producer as producer,i.call as call,m.stmt as stmt,m.name as handle,m.pattern as pattern from issued-calls as i join assigned-methods as m on i.call=m.call;
 
+let published-syntax = select site,pos from mapper-tokens where (pos=1 or pos=3) and text="|" or (pos=2 or pos=4 or pos=6 or pos=8) and kind="ident" or (pos=5 or pos=7) and kind="dot" or pos=9 and kind="r-paren";
+let published-widths = group-count(from=published-syntax,keys=["site"],count="n",distinct="pos");
+let published-payloads = select m.site as site from published-widths as m join mapper-names as n on m.site=n.site where m.n=9;
+let published-first = select m.site as site,t.text as first from published-payloads as m join mapper-tokens as t on m.site=t.site where t.pos=6;
+let published-fields = select m.site as site,m.first as first,t.text as second from published-first as m join mapper-tokens as t on m.site=t.site where t.pos=8;
+let published-pattern = select site,pos from tokens where (pos=1 or pos=3) and kind="ident" or (pos=2 or pos=5) and kind="dot" or (pos=4 or pos=7 or pos=10) and kind="token-tree" or pos=6 and text="map" or pos=8 and kind="comma" or pos=9 and glob_any(text,"{Ok,Err}") or pos=11 and kind="r-paren";
+let published-sizes = group-count(from=published-pattern,keys=["site"],count="n",distinct="pos");
+let published-sites = select p.site as site,p.first as first,p.second as second from published-fields as p join published-sizes as s on p.site=s.site where s.n=11;
+let published-calls = select p.site as site,t.id as id from published-sites as p join tokens as t on p.site=t.site where t.pos=4;
+let published-parameters = select p.site as site,e.child as id from published-calls as p join "syntax-child" as e on p.id=e.parent;
+let published-extra = select p.site as site from published-parameters as p join tree as t on p.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let published-direct = antijoin(left=published-sites,right=published-extra,left-on=["site"],right-on=["site"]);
+let published-standard = antijoin(left=published-direct,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let published-comparisons = select s.site as site,s.first as first,s.second as second,g.owner as checker from published-standard as s join groups as g on s.site=g.id;
+let published-receivers = select p.site as site,p.first as first,p.second as second,p.checker as checker,t.text as handle from published-comparisons as p join tokens as t on p.site=t.site where t.pos=1;
+let published-observers = select p.site as site,p.first as first,p.second as second,p.checker as checker,p.handle as handle,t.text as method from published-receivers as p join tokens as t on p.site=t.site where t.pos=3;
+let published-outcomes = select p.site as site,t.text as outcome from published-comparisons as p join tokens as t on p.site=t.site where t.pos=9;
+let published-answers = select p.site as site,p.outcome as outcome,t.id as argument from published-outcomes as p join tokens as t on p.site=t.site where t.pos=10;
+let published-atoms = select p.site as site,p.outcome as outcome,e.child as id,e.ordinal as pos from published-answers as p join "syntax-child" as e on p.argument=e.parent;
+let published-terms = select p.site as site,p.outcome as outcome,p.id as id,p.pos as pos,t.text as text,t.kind as kind from published-atoms as p join tree as t on p.id=t.id where not glob_any(t.kind,"{whitespace,comment,l-paren,r-paren}");
+let published-counts = group-count(from=published-terms,keys=["site"],count="n",distinct="id");
+let published-ok = select p.site as site,p.text as answer from published-terms as p join published-counts as c on p.site=c.site where p.outcome="Ok" and p.kind="ident" and c.n=1;
+let published-order = select a.id as id,b.id as prior from published-terms as a join published-terms as b on a.site=b.site where a.pos>=b.pos and a.outcome="Err";
+let published-ranks = group-count(from=published-order,keys=["id"],count="n",distinct="prior");
+let error-tokens = select t.site as site,t.kind as kind,t.text as text,r.n as pos from published-terms as t join published-ranks as r on t.id=r.id;
+let error-grammar = select site,pos from error-tokens where (pos=1 or pos=4) and kind="ident" or (pos=2 or pos=3) and kind="colon";
+let error-lengths = group-count(from=error-grammar,keys=["site"],count="n",distinct="pos");
+let error-paths = select e.site as site,t.text as name from error-lengths as e join error-tokens as t on e.site=t.site where e.n=4 and t.pos=1;
+let published-err = select e.site as site,e.name as name from error-paths as e join published-counts as c on e.site=c.site where c.n=4;
+let result-probes = select s.related as stmt from published-comparisons as p join site-statements as s on p.site=s.id;
+let result-observations = select p.site as site,p.first as first,p.second as second,p.method as method,p.handle as handle,p.checker as checker,s.related as probe from published-observers as p join site-statements as s on p.site=s.id;
+let result-readers = select p.site as site,p.first as first,p.second as second,p.method as method,p.handle as handle,p.checker as checker,p.probe as probe,i.file as file,i.producer as producer,i.path as path,i.call as call,i.stmt as stmt,i.pattern as pattern from result-observations as p join issuance as i on p.checker=i.checker and p.handle=i.handle;
+let standard-results = antijoin(left=result-readers,right=hidden-wrappers,left-on=["file"],right-on=["file"]);
+let complete-results-read = antijoin(left=standard-results,right=unfinished-operations,left-on=["producer"],right-on=["id"]);
 let measured-issuers = select i.stmt as stmt from issuance as i;
-let measured-probes = select stmt from measured-sites;
+let literal-probes = select stmt from measured-sites;
+let measured-probes = union(left=literal-probes,right=result-probes);
 let issued-methods = select m.stmt as stmt from method-names as m join issuance as i on m.receiver=i.handle and m.checker=i.checker;
 let command-statements = select c.id as stmt from checked as c join issuance as i on c.owner=i.checker where c.kind="expr-stmt";
 let selected-statements = union(left=measured-issuers,right=issued-methods);
@@ -1324,9 +1379,35 @@ let first-successors = select o.path as path,o.file as file,o.call as call,o.pro
 let isolated-publications = select f.path as path,f.file as file,f.call as call,f.producer as producer,f.terminal as terminal,f.stmt as stmt,f.target as target,f.value as value,f.handle as handle,f.next as next,f.pattern as pattern from first-successors as f join successive as b on f.next=b.prior and f.result=b.next;
 let isolated-observations = select i.path as path,i.file as file,i.call as call,i.producer as producer,i.terminal as terminal,i.stmt as stmt,i.target as target,i.value as value,i.handle as handle,i.next as action from isolated-publications as i join mut-borrows as m on i.pattern=m.id;
 let control-followers = select b.file as file,b.call as control,b.producer as producer,b.terminal as terminal,b.target as target,b.value as value,s.next as next from unmodified-observations as b join successive as s on b.probe=s.prior;
-let contrasting-observations = select o.path as path,o.file as file,o.call as call,c.control as control,o.producer as producer,o.terminal as terminal,o.handle as handle,o.action as action from isolated-observations as o join control-followers as c on o.stmt=c.next and o.producer=c.producer and o.terminal=c.terminal and o.target=c.target where c.value!=o.value;
+let ordinary-contrasts = select o.path as path,o.file as file,o.call as call,c.control as control,o.producer as producer,o.terminal as terminal,o.handle as handle,o.action as action from isolated-observations as o join control-followers as c on o.stmt=c.next and o.producer=c.producer and o.terminal=c.terminal and o.target=c.target where c.value!=o.value;
 
 
+let issued-result-methods = select t.id as id,t.producer as producer,t.file as file,t.method as method from consuming-writers as t join known-wrappers as w on t.id=w.id where glob_any(w.target,"*Result");
+let checked-result-methods = antijoin(left=issued-result-methods,right=unfinished-operations,left-on=["id"],right-on=["id"]);
+let measured-publications = select p.site as site,p.first as first,p.second as second,p.handle as handle,p.checker as checker,p.probe as probe,p.file as file,p.producer as producer,p.path as path,p.call as call,p.stmt as stmt,p.pattern as pattern,m.id as terminal from complete-results-read as p join checked-result-methods as m on p.producer=m.producer and p.method=m.method and p.file=m.file;
+let result-nonfirst = select a.id as id,a.arg as arg from map-args as a join map-later as l on a.arg=l.arg;
+let result-errors = select a.id as id,t.target as error from result-nonfirst as a join types as t on a.arg=t.owner;
+let observed-refusals = select p.checker as checker,p.terminal as terminal,p.producer as producer,p.first as first,p.second as second,p.file as file,p.site as site from measured-publications as p join ordered-lines as l on p.stmt=l.prior and p.probe=l.next;
+let refused-outputs = select p.checker as checker,p.terminal as terminal,p.producer as producer,p.first as first,p.second as second,p.file as file,e.name as name from observed-refusals as p join published-err as e on p.site=e.site;
+let observed-errors = select r.checker as checker,r.terminal as terminal,r.producer as producer,r.first as first,r.second as second,i.target as error from refused-outputs as r join imports as i on r.file=i.file and r.name=i.binding;
+let declared-refusals = select r.checker as checker,r.terminal as terminal,r.producer as producer,r.first as first,r.second as second from observed-errors as r join result-errors as e on r.terminal=e.id and r.error=e.error;
+let accepted-output-sites = select p.site as site,p.checker as checker,o.answer as answer from measured-publications as p join published-ok as o on p.site=o.site;
+let success-names = select s.site as site,s.checker as checker,s.answer as answer,a.pos as start from accepted-output-sites as s join answers-at as a on s.checker=a.checker and s.answer=a.name;
+let success-locations = select n.site as site,n.checker as checker,n.answer as answer,n.start as start,l.pos as end from success-names as n join site-lines as l on n.site=l.site where n.start<l.pos;
+let replaced-successes = select a.site as site from success-locations as a join replacements as m on a.checker=m.owner and a.answer=m.name where a.start<m.pos and m.pos<a.end;
+let stable-successes = antijoin(left=success-locations,right=replaced-successes,left-on=["site"],right-on=["site"]);
+let output-constructors = select s.site as site,c.constructor as constructor,c.id as id from stable-successes as s join single-constructors as c on s.checker=c.checker and s.answer=c.answer where ends_with(c.constructor,"::from");
+let output-literals = select c.site as site,c.constructor as constructor,l.value as value from output-constructors as c join integer-values as l on c.id=l.id;
+let contrasted-results = select p.site as site,p.first as first,p.second as second,p.handle as handle,p.checker as checker,p.probe as probe,p.file as file,p.producer as producer,p.path as path,p.call as call,p.stmt as stmt,p.pattern as pattern,p.terminal as terminal from measured-publications as p join declared-refusals as r on p.checker=r.checker and p.producer=r.producer and p.terminal=r.terminal and p.first=r.first and p.second=r.second;
+let successful-outputs = select p.first as first,p.second as second,p.handle as handle,p.probe as probe,p.file as file,p.producer as producer,p.path as path,p.call as call,p.stmt as stmt,p.pattern as pattern,p.terminal as terminal,l.constructor as constructor,l.value as value from contrasted-results as p join output-literals as l on p.site=l.site;
+let baseline-outputs = select p.file as file,p.producer as producer,p.call as control,p.stmt as stmt,p.probe as probe,p.terminal as terminal,p.first as first,p.second as second,p.constructor as constructor,p.value as value from successful-outputs as p join plain-bindings as b on p.stmt=b.stmt;
+let baseline-comparisons = select p.file as file,p.producer as producer,p.control as control,p.probe as probe,p.terminal as terminal,p.first as first,p.second as second,p.constructor as constructor,p.value as value from baseline-outputs as p join successive as b on p.stmt=b.prior and p.probe=b.next;
+let paired-baselines = select p.file as file,p.producer as producer,p.control as control,b.next as stmt,p.terminal as terminal,p.first as first,p.second as second,p.constructor as constructor,p.value as value from baseline-comparisons as p join successive as b on p.probe=b.prior;
+let treated-outputs = select p.path as path,p.file as file,p.producer as producer,p.call as call,p.stmt as stmt,p.probe as probe,p.terminal as terminal,p.first as first,p.second as second,p.constructor as constructor,p.value as value,p.handle as handle from successful-outputs as p join mut-borrows as b on p.pattern=b.id;
+let treated-comparisons = select p.path as path,p.file as file,p.producer as producer,p.call as call,p.handle as handle,p.probe as probe,p.terminal as terminal,p.stmt as stmt,b.control as control from treated-outputs as p join paired-baselines as b on p.stmt=b.stmt and p.producer=b.producer and p.terminal=b.terminal and p.first=b.first and p.second=b.second and p.constructor=b.constructor where p.value!=b.value;
+let results-following = select p.path as path,p.file as file,p.call as call,p.control as control,p.producer as producer,p.terminal as terminal,p.handle as handle,p.probe as probe,s.next as action from treated-comparisons as p join successive as s on p.stmt=s.prior;
+let result-contrasts = select p.path as path,p.file as file,p.call as call,p.control as control,p.producer as producer,p.terminal as terminal,p.handle as handle,p.action as action from results-following as p join successive as s on p.action=s.prior and p.probe=s.next;
+let contrasting-observations = union(left=ordinary-contrasts,right=result-contrasts);
 let issuer-arguments = select i.call as call,e.id as id,e.kind as kind from issuance as i join edges as e on i.call=e.parent;
 let argument-slots = select i.call as call,a.id as id,a.kind as kind,a.pos as pos from issuer-arguments as i join edges as a on i.id=a.parent where i.kind="arg-list";
 let plain-arguments = select call,id,kind,pos,id as expr from argument-slots where kind="path-expr";
@@ -1349,7 +1430,10 @@ let same-inputs = antijoin(left=matched-actions,right=unmatched-controls,left-on
 let statement-receivers = select e.parent as parent,m.call as call,m.receiver as receiver,m.method as method from method-uses as m join edges as e on m.call=e.id;
 let command-lines = select s.parent as action,s.call as call,s.receiver as receiver,s.method as method from statement-receivers as s join command-statements as c on s.parent=c.stmt;
 let matching-receivers = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,c.call as call,c.method as method from same-inputs as p join command-lines as c on p.action=c.action and p.handle=c.receiver;
-let matching-commands = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,o.id as id from matching-receivers as m join unique-issued as o on m.producer=o.producer and m.method=o.method and m.file=o.file;
+let result-actions = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,m.method as method from matching-receivers as m join issued-result-methods as r on m.terminal=r.id;
+let companion-commands = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,o.id as id from result-actions as m join complete-commands as o on m.producer=o.producer and m.method=o.method and m.file=o.file;
+let contracted-commands = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,o.id as id from matching-receivers as m join unique-issued as o on m.producer=o.producer and m.method=o.method and m.file=o.file;
+let matching-commands = union(left=contracted-commands,right=companion-commands);
 let receiver-actions = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,p.call as call,p.id as command from matching-commands as p join mutable-operations as m on p.id=m.id;
 
 let qualified-statements = select e.parent as parent,c.id as id,c.kind as kind from checked as c join edges as e on c.id=e.id;
@@ -1378,7 +1462,8 @@ let direct-macros = select c.call as call from command-inputs as c join command-
 let nested-macros = select call from indirect-inputs;
 let hidden-inputs = union(left=direct-macros,right=nested-macros);
 let rejected-actions = union(left=hidden-inputs,right=repeated-handle);
-let verified-actions = antijoin(left=writer-actions,right=rejected-actions,left-on=["call"],right-on=["call"]);
+let finished-actions = antijoin(left=writer-actions,right=unfinished-operations,left-on=["command"],right-on=["id"]);
+let verified-actions = antijoin(left=finished-actions,right=rejected-actions,left-on=["call"],right-on=["call"]);
 
 let verified-commands = select command as id,file from verified-actions;
 let verified-terminals = select terminal as id,file from verified-actions;
@@ -1411,9 +1496,6 @@ let nonconsuming = select c.param as param from receiver-children as c join tree
 let publication-receivers = antijoin(left=publication-self,right=nonconsuming,left-on=["param"],right-on=["param"]);
 let owned-terminal-methods = select id,file from publication-receivers;
 let owned-proof = union(left=individual-proof,right=owned-terminal-methods);
-let stub-paths = select n.id as id,e.id as path from nodes as n join edges as e on n.id=e.parent where n.kind="macro-call" and e.kind="path";
-let incomplete-markers = select s.id as id from stub-paths as s join "reference" as r on s.path=r.occurrence where glob_any(r.target,"{todo,unimplemented,compile_error,std::todo,std::unimplemented,std::compile_error,core::todo,core::unimplemented,core::compile_error}");
-let unfinished-operations = axis(from=operations,relation="syntax-child",direction=descendant,domain=incomplete-markers);
 let output-transitions = antijoin(left=output-changes,right=multiple-outputs,left-on=["invocation"],right-on=["invocation"]);
 let chained-output-actions = select n.checker as checker,n.source as source,n.operation as method from nested-invocations as n join output-transitions as a on n.id=a.invocation;
 let nested-issuers = select n.checker as checker,n.method as method,d.name as operation from chained-output-actions as n join nested-method-names as d on n.source=d.occurrence;
@@ -1444,13 +1526,6 @@ let map-conversions = select m.file as file,m.id as id,m.site as site,n.name as 
 let map-unshadowed = antijoin(left=map-conversions,right=conversion-shadows,left-on=["file","name"],right-on=["file","name"]);
 let map-checked = select m.file as file,m.id as id,m.site as site,m.name as name from map-unshadowed as m join map-bound-input as b on m.site=b.site;
 let map-imports = select m.file as file,m.id as id,m.site as site,i.target as target from map-checked as m join imports as i on m.file=i.file and m.name=i.binding where ends_with(i.target,concat("::",m.name));
-let map-results = select i.id as id,r.ty as ty from map-imports as i join returns as r on i.id=r.id;
-let map-paths = select r.id as id,p.id as path from map-results as r join paths as p on r.ty=p.owner;
-let map-segments = select r.id as id,e.id as segment from map-paths as r join edges as e on r.path=e.parent where e.kind="path-segment";
-let map-lists = select s.id as id,e.id as list from map-segments as s join edges as e on s.segment=e.parent where e.kind="generic-arg-list";
-let map-args = select l.id as id,e.id as arg,e.pos as pos from map-lists as l join edges as e on l.list=e.parent where e.kind="type-arg";
-let map-later = select a.arg as arg from map-args as a join map-args as b on a.id=b.id where a.pos>b.pos;
-let map-first = antijoin(left=map-args,right=map-later,left-on=["arg"],right-on=["arg"]);
 let map-payloads = select a.id as id,t.target as source,t.file as path from map-first as a join types as t on a.arg=t.owner where starts_with(t.target,"crate::");
 let map-packages = select a.id as id,a.source as source,s.crate as package from map-payloads as a join sources as s on a.path=s.path;
 let map-products = select p.id as id,p.source as source,p.package as package,i.site as site,i.file as file,i.target as target from map-packages as p join map-imports as i on p.id=i.id;
@@ -1635,7 +1710,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For Result, check Ok and Err. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -11026,3 +11101,619 @@ use domain::data::interface::DataServicePort as _;
 fn check(service: &mut impl domain::read::interface::ReadServicePort) { let exp = service.write().finish().weight(); assert_eq!(service.write().finish().weight(), exp); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-checked"
+scenario = "Contrast two independently sealed outputs with one command and verify a separate refusal."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "issued-result-unrelated"
+scenario = "The success projection must use its supplied payload."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| other.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-wrong-member"
+scenario = "Compare the identical pair of fields after publication."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.width), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-unchanged"
+scenario = "The successful projections must differ."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(0);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-no-error"
+scenario = "A successful command pair without a refusal is incomplete."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    let _ = excess.seal();
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-wrong-error"
+scenario = "Require a refusal of the exact declared error type."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Other::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-wrong-subject"
+scenario = "Only the checked issuer may produce the refused handle."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = other.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-wrong-observer"
+scenario = "A refusal on a different handle cannot prove the operation."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(other.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-unchecked"
+scenario = "The written buffer must itself be consumed and checked."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(other.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-interposed"
+scenario = "Only the isolated command can change the result."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42); edited.push(9);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-owner"
+scenario = "An identical mutable command from another contract cannot stand in for the selected one."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use other::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-different-input"
+scenario = "The control and treatment must use the same issuance parameters."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(0);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-stub"
+scenario = "An unfinished method supplies no publication evidence."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { todo!(); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(1);
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-result-alias"
+scenario = "The expected amount cannot depend on a second issuance."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Buffer: domain::seal::interface::SealServicePort; fn open(&self, limit: usize) -> Self::Buffer; }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::types::Failure;
+struct Host(Kit);
+struct Buffer(Vec<u8>, usize);
+impl super::interface::ReadServicePort for Host {
+    type Buffer = Buffer;
+    fn open(&self, limit: usize) -> Self::Buffer { Buffer(Vec::new(), limit) }
+}
+impl domain::write::interface::WriteServicePort for Buffer { fn push(&mut self, byte: u8) { self.0.push(byte); } }
+impl domain::seal::interface::SealServicePort for Buffer {
+    fn seal(self) -> Result<Report, Failure> { if self.0.len()>self.1 { Err(Failure::Full) } else { Ok(Report::from(self.0)) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::seal::interface::SealServicePort as _;
+use domain::write::interface::WriteServicePort as _;
+use domain::types::{Count, Failure};
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 1;
+    let empty = Count::from(0);
+    let one = Count::from(service.open(limit).size());
+    let initial = service.open(limit);
+    assert_eq!(initial.seal().map(|item| item.inner.size), Ok(empty));
+    let mut edited = service.open(limit);
+    edited.push(42);
+    assert_eq!(edited.seal().map(|item| item.inner.size), Ok(one));
+    let mut excess = service.open(limit);
+    excess.push(42);
+    excess.push(13);
+    assert_eq!(excess.seal().map(|item| item.inner.size), Err(Failure::Full));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
