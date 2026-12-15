@@ -244,7 +244,7 @@ impl<
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
-    type Selection = Fns;
+    type Selection = <Self as ScalarBindingsServicePort>::Selection;
 }
 
 impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort

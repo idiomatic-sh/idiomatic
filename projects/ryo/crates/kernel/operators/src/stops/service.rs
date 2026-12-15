@@ -637,7 +637,7 @@ impl<
     Fns: ScalarSelectionServicePort + Send + Sync,
 > StopsServicePort<S> for StopsService<I, Prefix, Fns>
 {
-    type Selection = Fns;
+    type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.prefix
