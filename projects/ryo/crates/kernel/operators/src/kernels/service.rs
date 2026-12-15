@@ -406,11 +406,14 @@ where
             && inputs::lent_relation(
                 self.run.program,
                 id,
-                self.run.buffers,
+                &self.run.buffers.scratch,
                 &self.run.inputs.phase(),
             )
             .is_none()
-            && matches!(inputs::stored(self.run.buffers, id), NodeTable::Absent)
+            && matches!(
+                inputs::stored(&self.run.buffers.scratch, id),
+                NodeTable::Absent
+            )
         {
             Ok(Some(id))
         } else {
@@ -2117,7 +2120,7 @@ where
         for ord in 0..count {
             if let Some(Producer::Node(id)) = node.producers.get(ord)
                 && matches!(
-                    crate::run::concepts::inputs::service::stored(self.run.buffers, *id),
+                    crate::run::concepts::inputs::service::stored(&self.run.buffers.scratch, *id),
                     NodeTable::Empty
                 )
             {

@@ -299,7 +299,7 @@ where
     }
     if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
         && let NodeTable::Materialized(table) =
-            crate::run::concepts::inputs::service::stored(buffers, *id)
+            crate::run::concepts::inputs::service::stored(&buffers.scratch, *id)
     {
         return Some(table.as_ref());
     }
