@@ -967,14 +967,16 @@ fn check_headings_spec_parity() -> RunVerdict {
     };
 
     // Conflicting named declarations across two LanguageConnections must be refused.
+    let workers = LanguageRegistrations::instrumented(InstrumentsOff).workers;
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkA,
-            ryo_symbols::factory::new(InstrumentsOff),
+            workers.dictionaries.clone(),
             || ryo_language::SymbolTableService,
             InstrumentsOff,
+            workers.trees.clone(),
         ))
         .expect("walk a"),
         MiniProjectEngine,
@@ -984,9 +986,10 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkB,
-            ryo_symbols::factory::new(InstrumentsOff),
+            workers.dictionaries,
             || ryo_language::SymbolTableService,
             InstrumentsOff,
+            workers.trees,
         ))
         .expect("walk b"),
         MiniProjectEngine,

@@ -135,11 +135,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_span_the_parser_gave_none_is_unlocated_and_json_null"),
         word: Word::Succeeds,
-        input: || {
-            Offered::Cell(Slot::Value(Cell::Span(
-                ryo_table::table::types::ByteSpan::NO_SPAN,
-            )))
-        },
+        input: || Offered::Cell(Slot::Value(Cell::Span(ByteSpan::NO_SPAN))),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -255,9 +251,7 @@ fn wanted(input: &Offered) -> &'static str {
         Offered::Cell(Slot::Value(Cell::Symbol(_))) => "a \"name\"\n\"a \\\"name\\\"\"",
         Offered::Cell(Slot::Value(Cell::Number(_))) => "-7\n-7",
         Offered::Cell(Slot::Value(Cell::Flag(_))) => "true\n\"true\"",
-        Offered::Cell(Slot::Value(Cell::Span(span)))
-            if *span == ryo_table::table::types::ByteSpan::NO_SPAN =>
-        {
+        Offered::Cell(Slot::Value(Cell::Span(span))) if *span == ByteSpan::NO_SPAN => {
             "unlocated\nnull"
         }
         Offered::Cell(Slot::Value(Cell::Span(_))) => "3..14\n{\"start\":3,\"end\":14}",
