@@ -124,6 +124,13 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         .map_err(|error| fail(&error))?;
     Ok(Artifacts {
         expected_outputs,
+        batch_clocks: decode_batches(
+            &manifest.batch_clocks,
+            &manifest.operations,
+            &manifest.points,
+            &components,
+        )
+        .map_err(|error| fail(&error))?,
         components,
         entry_clocks,
         files,
@@ -136,6 +143,36 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
             .map(|(operation, count)| (RecordedOperation(operation), Calls(count)))
             .collect(),
     })
+}
+
+/// A batch must have exactly one point, once for each operation.
+fn decode_batches(
+    declarations: &BTreeMap<String, String>,
+    operations: &BTreeMap<String, u64>,
+    points: &[schemas::Expectation],
+    components: &BTreeMap<RecordedOperation, std::path::PathBuf>,
+) -> Result<BTreeMap<RecordedOperation, RecordedName>, ReplayError> {
+    let mut result = BTreeMap::new();
+    for (operation, name) in declarations {
+        let count = operations.get(operation).copied().unwrap_or_default();
+        let mut declared = points.iter().filter(|point| point.operation == *operation);
+        if count < 2
+            || !components.contains_key(operation.as_str())
+            || !declared
+                .next()
+                .is_some_and(|point| point.point == *name && point.calls == count)
+            || declared.next().is_some()
+        {
+            return Err(ReplayError::new(format!(
+                "batch clock {name} requires exactly one matching production point with {count} calls for {operation}"
+            )));
+        }
+        let _previous = result.insert(
+            RecordedOperation(operation.clone()),
+            RecordedName(name.clone().into()),
+        );
+    }
+    Ok(result)
 }
 
 /// Resolve each opted-in clock against this capture's component and point inventories.

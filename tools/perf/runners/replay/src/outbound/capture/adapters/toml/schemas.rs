@@ -33,6 +33,9 @@ pub(super) struct Manifest {
     /// A single production span enclosing the other points of this component call.
     #[serde(default)]
     pub entry_clocks: BTreeMap<String, String>,
+    /// One sequential production call per logical operation.
+    #[serde(default)]
+    pub batch_clocks: BTreeMap<String, String>,
 }
 
 /// Wire format declared by the capture producer.

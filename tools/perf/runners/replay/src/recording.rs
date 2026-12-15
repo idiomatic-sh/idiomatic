@@ -65,6 +65,8 @@ struct Lent {
 struct Batch {
     /// Selected point, fixed by the composition root.
     point: Option<PointName>,
+    /// Two different configured points cannot define one component batch.
+    conflicting_selection: bool,
     /// Number of dispatches through the selected kit.
     calls: u64,
     /// Only one call may be active at a time.
@@ -470,6 +472,24 @@ impl Observations {
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
+        let batch = capture
+            .reference()
+            .batch_clocks
+            .get(<&str>::from(operation));
+        if batch.is_some() || self.batch_calls.is_some() {
+            let selected = self.batch_calls.is_some()
+                && batch.is_some_and(|name| self.points.contains_key(name));
+            checks.check(
+                "component-batch-clock",
+                if selected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(
+                        "batch selection does not match the captured component clock",
+                    ))
+                },
+            );
+        }
         // A single dispatch can never price a batch, even when its point counts match.
         if self.measured_component(capture, operation).is_some() {
             let calls = self.batch_calls.unwrap_or(1);
@@ -548,7 +568,7 @@ impl RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let batch = state.batch.get_or_insert_with(Batch::default);
-        batch.invalid |= batch.point.is_some_and(|old| old != point);
+        batch.conflicting_selection |= batch.point.is_some_and(|old| old != point);
         batch.point = Some(point);
         ComponentKit(self.clone(), Selection::Batch(point))
     }
@@ -582,6 +602,7 @@ impl RecordingKit {
         let boundary = state.boundary.as_ref().map(|_| Lent::default());
         let batch = state.batch.as_ref().map(|old| Batch {
             point: old.point,
+            conflicting_selection: old.conflicting_selection,
             ..Batch::default()
         });
         *state = SampleRecording {
@@ -656,7 +677,8 @@ impl RecordingKit {
                     "batch replay did not complete the selected point",
                 ));
             };
-            if batch.active
+            if batch.conflicting_selection
+                || batch.active
                 || batch.invalid
                 || batch.calls == 0
                 || recording.boundary.is_some()

@@ -551,7 +551,7 @@ fn selected_batch_uses_only_the_disjoint_production_clocks_and_checks_dispatches
         component.measure_leaf("component.read".into(), || ());
         component.measure_component("component.read".into(), &[], || ());
     });
-    let id = OperationId::new("reader-batch");
+    let id = OperationId::new("selected-batch");
     kit.verify_points(&capture, id)
         .expect("two independent reads");
     let observed = kit.observations().expect("valid selection");
@@ -591,4 +591,36 @@ fn batches_reject_recursive_calls_mixed_points_and_single_dispatch_kits() {
     one.measure(point, || ());
     one.measure(point, || ());
     assert!(original.observations().is_err());
+}
+
+#[test]
+fn batch_selection_survives_sample_reset_and_rejects_overlap_across_threads() {
+    let kit = RecordingKit::default();
+    let point = PointName::from("component.read");
+    let selected = kit.at_batch_point("component.read");
+    let start = selected.enter(point);
+    std::thread::scope(|scope| {
+        let child = scope.spawn(|| selected.measure(point, || ()));
+        child.join().expect("second thread finished");
+    });
+    selected.leave(start, &[]);
+    assert!(kit.observations().is_err());
+    let other = kit.at_batch_point("component.other");
+    kit.begin_sample();
+    other.measure("component.other".into(), || ());
+    assert!(kit.observations().is_err());
+}
+
+#[test]
+fn unselected_outer_work_cannot_supply_a_required_batch_clock() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("captured reader");
+    let kit = RecordingKit::default();
+    for _ in 0..2 {
+        kit.measure("component.read".into(), || ());
+    }
+    let error = kit
+        .verify_points(&capture, OperationId::new("selected-batch"))
+        .expect_err("a workflow clock cannot replace a batch clock");
+    assert!(error.to_string().contains("component-batch-clock"));
 }
