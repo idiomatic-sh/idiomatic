@@ -295,14 +295,12 @@ counts = { rows_in = 1, rows_out = 0 }
 
 [[points]]
 operation = "worker.transfer"
-point = "store.tables.pack"
+point = "operators.worker.loan.pack"
 calls = 1
-rows_in = 116
-rows_out = 116
-outcomes = { ok = 1 }
+counts = { rows_in = 116 }
 
 [expected_outputs]
-"worker.transfer" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"worker.transfer" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
