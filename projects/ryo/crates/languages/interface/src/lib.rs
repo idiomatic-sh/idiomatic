@@ -5,6 +5,8 @@ pub mod author;
 pub mod connection;
 pub mod factory;
 pub mod project;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod walk;
 
 pub use author::concepts::builders::interface::Builders;
