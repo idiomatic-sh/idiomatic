@@ -17,11 +17,11 @@ use super::{
     },
 };
 use crate::DiagnosticRows as _;
+use crate::FileTrees as _;
 use crate::author::{
     concepts::diagnostics::types::SyntaxCompleteness,
     types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage},
 };
-use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
@@ -45,12 +45,20 @@ use ryo_symbols::{
     },
 };
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, Position,
-    RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns as _, Tables as _,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position, RowNumber, ShapeColumn,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 use ryo_tree::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact, TreeWrite as _,
-    tree_write,
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact},
 };
 use std::sync::{
     Arc,
@@ -176,16 +184,16 @@ compact_methods! {
     }
     fn verify_syntax_error_rows() {
         let dictionaries=ryo_symbols::factory::new(Off);
-        let mut tree = FileTreeFactory::new(Off).empty();
-        let mut writer = tree_write::service::writer(&mut tree, Count::from(2_usize));
-        writer.enter_node(KindBits::from(1_u16), ryo_tree::NO_FIELD, Offset::from(0_u32));
+        let mut tree = crate::testing::trees::factory::new(Off).empty();
+        let writer = tree.writer(Count::from(2_usize));
+        writer.enter_node(KindBits::from(1_u16), crate::FieldCode::NO_FIELD, Offset::from(0_u32));
         let meta = DiagnosticMetadata { phase: DiagnosticPhase::Validation, impact: TreeImpact::Preserved, code: DiagnosticCode::from("E001") };
         let (start, end) = (Offset::from(2_u32), Offset::from(5_u32));
         writer.diagnose_with_metadata(start, end, NameText::from("bad token"), meta);
         writer.leave_node(end);
-        let finished = tree_write::service::finished(&mut writer);
+        let finished = writer.finished().as_ref();
         let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::default()), KeptDiagnostics::default());
-        crate::DiagnosticRowsService::new(Off,dictionaries.clone()).syntax_error_rows(finished, FileId::from(3_u32), &mut words, &mut kept);
+        crate::DiagnosticRowsService::new(Off,dictionaries.clone()).syntax_error_rows(crate::FileDiagnostics::from(finished), FileId::from(3_u32), &mut words, &mut kept);
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
             assert_eq!(row.file, FileId::from(3_u32), "preserves file id");
@@ -218,7 +226,7 @@ compact_methods! {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(Relation::TokenLink, demand, &mut words, &mut sink);
             assert_eq!((answer, probe.counts()), (FactAnswer::Answered(FillExtent::Asked), (5_usize, 5_usize)), "asked + 5 cols");
-            let Ok(slot) = store.filled(sink) else { panic!("filled failed"); };
+            let Ok(slot) = sink.filled() else { panic!("filled failed"); };
             let reader = store.raw(&slot);
             assert_eq!(usize::from(reader.rows()), 3_usize, "writes every row");
             for row_idx in 0_u32..3_u32 {
@@ -242,7 +250,7 @@ compact_methods! {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(rel, demand, &mut words, &mut sink);
             let rows = if matches!(answer, FactAnswer::Answered(_) | FactAnswer::Partial(_)) {
-                let Ok(slot) = store.filled(sink) else { panic!("filled failed"); };
+                let Ok(slot) = sink.filled() else { panic!("filled failed"); };
                 usize::from(store.raw(&slot).rows())
             } else { 0_usize };
             assert_eq!((answer, rows), want, "fill result for {rel:?}");
@@ -428,9 +436,9 @@ impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes() -> crate::FileNotes<Self> {
             crate::FileNotes::FromSource(|file, tree, bytes, out| {
-                use ryo_tree::TreeRead as _;
+
                 assert_eq!(file.file, FileId::from(7_u32));
-                assert_eq!(tree.element_count(), Count::from(1_usize));
+                assert_eq!(crate::FileSummary::from(tree).elements, Count::from(1_usize));
                 let mut buffer = Vec::from(core::mem::take(out));
                 buffer.extend_from_slice(<&[u8]>::from(bytes));
                 *out = Bytes::from(buffer);
@@ -551,15 +559,15 @@ fn a_named_relation_writes_its_declared_columns_in_order() {
 
 #[test]
 fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(1_usize));
+    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let writer = tree.writer(Count::from(1_usize));
     writer.enter_node(
         KindBits::from(1_u16),
-        ryo_tree::NO_FIELD,
+        crate::FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     writer.leave_node(Offset::from(5_u32));
-    let finished = tree_write::service::finished(&mut writer);
+    let finished = writer.finished().as_ref();
     let bytes = ByteSlice::from(&b"hello"[..]);
     let mut output = Bytes::from(b"kept:".to_vec());
     let mut empty = ();
@@ -573,3 +581,7 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+
+use crate::TreeRead as _;

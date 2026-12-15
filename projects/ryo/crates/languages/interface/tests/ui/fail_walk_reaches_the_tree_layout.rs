@@ -1,9 +1,9 @@
 //! walk_reaches_the_tree_layout: the compiler rejects this.
 
-use ryo_language::FileTreeWriter;
+use ryo_language::FileColumns;
 
-fn inspect(writer: &mut FileTreeWriter<'_, instrumentation::Off>) {
-    let _ = &writer.tree;
+fn inspect(columns: &FileColumns) {
+    let _ = &columns.kind;
 }
 
 fn main() {

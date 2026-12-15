@@ -167,7 +167,7 @@ where
     Ok(report)
 }
 
-/// Runs one shrink-contract file visit with fresh `FileTree` and `Symbols` that drop on return.
+/// Runs one shrink-contract visit with reusable file storage and fresh symbols.
 fn run_shrink_visit<R>(
     reader: &mut R,
     path: SourcePath<'_>,

@@ -26,7 +26,7 @@ pub trait ParseMemory {
     /// retained reader scratch heap bytes (`live_heap_bytes`) shrink back below `sample.max_retained_bytes`.
     ///
     /// An initial warm-up walk of `sample.tiny_source` establishes the baseline so one-time lazy parser
-    /// initialization is excluded. Per-visit `FileTree` and `Symbols` are dropped before sampling so the
+    /// initialization is excluded. Each visit clears file storage and drops its symbols so the
     /// delta isolates retained reader/adapter scratch.
     ///
     /// # Errors

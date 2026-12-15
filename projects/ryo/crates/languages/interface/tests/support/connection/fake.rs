@@ -7,15 +7,14 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
-    FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
+    FileRelation, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
     ParsedVisitServicePort, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
     Recognition, Relation, RenderOutcome, RenderReason, Resolved, SourcePath, SourceWords, Support,
     TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest, absent,
 };
 use ryo_language::{Expansions, Symbol};
-use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextBytes};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Declared columns for the benchmark named file-scope relation.
 static NAMED_COLUMNS: &[FileColumn] = &[
@@ -142,16 +141,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries> WalkProviderServicePort
     for ConnWalk<I, D>
 {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
 
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
+    const KIND_COUNT: Count = Count(4_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -191,10 +186,11 @@ impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries> WalkProvide
 }
 
 impl<
+    Tree: ryo_language::TreeRead,
     I: instrumentation::Instruments,
     D: ryo_language::Dictionaries,
     V: ParsedVisitServicePort<ConnWalk<I, D>>,
-> WalkUseCase for WalkUseCaseImpl<(&ConnWalk<I, D>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+> WalkUseCase for WalkUseCaseImpl<(&ConnWalk<I, D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
@@ -378,11 +374,11 @@ pub(crate) const STATIC_FIXED_NAMES: [&str; 32] = [
 
 use crate::language_capture::FixtureEvent;
 use ryo_language::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, Missing, NO_FIELD,
-    NameText, ReportText, Rows, SyntaxErrorRow, TreeImpact, TreeWrite as _,
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, Missing, NameText, ReportText,
+    Rows, SyntaxErrorRow, TreeImpact, TreeWrite as _,
 };
-use ryo_table::{Shape, ShapeColumn};
-use ryo_tree::tree_write;
+use ryo_table::table::{schema::Shape, types::ShapeColumn};
+
 /// Sink counting `SyntaxErrorRow` emissions from `ConnectionService::syntax_error_rows`.
 #[derive(Default)]
 pub(crate) struct SyntaxErrorCounter {
@@ -432,18 +428,22 @@ pub(crate) fn named_shape() -> Shape {
 }
 
 /// Builds a `FileTree` holding all diagnostics recorded in `events`.
-pub(crate) fn build_diagnostic_tree<I>(
-    kit: &I,
+pub(crate) fn build_diagnostic_tree<T>(
+    trees: &T,
     events: &[FixtureEvent],
     vocab_kinds: u16,
-) -> FileTree<I>
+) -> T::File
 where
-    I: instrumentation::Instruments,
+    T: ryo_language::FileTrees,
 {
-    let mut tree = FileTreeFactory::new(kit.clone()).empty();
+    let mut tree = trees.empty();
     let kind_count = usize::from(vocab_kinds).max(2_usize);
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(kind_count));
-    writer.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+    let writer = tree.writer(Count::from(kind_count));
+    writer.enter_node(
+        KindBits::from(0_u16),
+        ryo_language::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     for event in events {
         if let FixtureEvent::Diagnose {
             start,
@@ -464,7 +464,7 @@ where
         }
     }
     writer.leave_node(Offset::from(1_u32));
-    let _finished = tree_write::service::finished(&mut writer);
+    let _finished = writer.finished().as_ref();
     tree
 }
 
@@ -517,10 +517,13 @@ impl DiagnosticBatch {
 }
 
 /// Decode the captured diagnostic input and the separately pinned decoded rows.
-pub(crate) fn diagnostic_input(
-    kit: &ComponentKit,
+pub(crate) fn diagnostic_input<T>(
+    trees: &T,
     capture: &Capture,
-) -> Result<(FileTree<ComponentKit>, FileId, Vec<String>), ReplayError> {
+) -> Result<(T::File, FileId, Vec<String>), ReplayError>
+where
+    T: ryo_language::FileTrees,
+{
     use crate::language_capture::decode_capture;
     let fixture = decode_capture(capture)?;
     let (index, file) = fixture
@@ -529,7 +532,7 @@ pub(crate) fn diagnostic_input(
         .enumerate()
         .next_back()
         .ok_or_else(|| ReplayError::new("missing diagnostic file"))?;
-    let tree = build_diagnostic_tree(kit, &file.events, fixture.vocab_kinds);
+    let tree = build_diagnostic_tree(trees, &file.events, fixture.vocab_kinds);
     let id =
         FileId::from(u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?);
     let expected = str::from_utf8(capture.file("diagnostics.capture")?)
@@ -577,7 +580,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
         project: ConnProject,
         dictionaries: dictionaries.clone(),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
     let mut languages = vec![numbered];
@@ -588,7 +591,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
             project: ConnProject,
             dictionaries: dictionaries.clone(),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         languages.push(connection);
@@ -624,20 +627,29 @@ pub(crate) fn grammar_lines(
 }
 
 /// Checked inputs consumed once by the ordinary registration boundary.
-pub(crate) type Registration<D> = (
+pub(crate) type Registration<D, T> = (
+    T,
     LanguageName,
     LanguageBuild,
-    NumberedWalk<ConnFactory<ComponentKit, D>, ComponentKit, D, ryo_language::SymbolTableService>,
+    NumberedWalk<
+        ConnFactory<ComponentKit, D>,
+        ComponentKit,
+        D,
+        ryo_language::SymbolTableService,
+        T,
+    >,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
 /// Prepare the checked engines before timing their shared registration.
-pub(crate) fn registration<D>(
+pub(crate) fn registration<D, T>(
+    trees: T,
     capture: &Capture,
     kit: ComponentKit,
     dictionaries: D,
-) -> Result<Preparation<Option<Registration<D>>, String>, ReplayError>
+) -> Result<Preparation<Option<Registration<D, T>>, String>, ReplayError>
 where
+    T: ryo_language::FileTrees,
     D: ryo_language::Dictionaries<Instruments = ComponentKit>,
 {
     let request = str::from_utf8(capture.file("request.txt")?)
@@ -652,6 +664,7 @@ where
         dictionaries,
         || ryo_language::SymbolTableService,
         kit.clone(),
+        trees.clone(),
     ))
     .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);
@@ -660,6 +673,7 @@ where
         .to_owned();
     Ok(Preparation {
         prepared: Some((
+            trees,
             LanguageName::from(name.to_owned()),
             LanguageBuild::from(build.to_owned()),
             walk,
@@ -672,7 +686,7 @@ where
 /// Read both erased engines through a clone and compare their exact registration.
 pub(crate) fn verify_registration(
     expected: &str,
-    actual: Option<LanguageConnection<ComponentKit>>,
+    actual: Option<LanguageConnection>,
 ) -> Result<(), ReplayError> {
     let original = actual.ok_or_else(|| ReplayError::new("missing language registration"))?;
     let linked = original.clone();
@@ -703,3 +717,5 @@ pub(crate) fn verify_registration(
         .then_some(())
         .ok_or_else(|| ReplayError::new(format!("registration differs: {lines:?}")))
 }
+
+use ryo_language::TreeRead as _;

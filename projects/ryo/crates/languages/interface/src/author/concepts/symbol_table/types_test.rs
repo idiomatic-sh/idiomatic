@@ -10,7 +10,7 @@ use ryo_relations::{
     CROSS_FILE, CROSS_PLACE, NO_SYMBOL,
     cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber},
 };
-use ryo_table::{Count, NameText, Offset};
+use ryo_table::table::types::{Count, NameText, Offset};
 
 #[test]
 fn interleaved_source_and_derived_names_keep_text_and_retention() {
@@ -252,7 +252,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
 #[test]
 fn note_word_round_trips_u64_and_cell_word() {
     let from_raw = NoteWord::from(99_u64);
-    let from_cell = NoteWord::from(ryo_table::CellWord::from(99_u64));
+    let from_cell = NoteWord::from(ryo_table::table::types::CellWord::from(99_u64));
     assert_eq!(
         from_raw, from_cell,
         "NoteWord matches across u64 and CellWord"

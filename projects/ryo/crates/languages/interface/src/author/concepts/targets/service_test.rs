@@ -4,7 +4,7 @@ use super::interface::Targets as _;
 use super::service::TargetsService;
 use super::types::{TargetReach, WrittenTarget};
 use crate::author::types::SourcePath;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Resolves `written` against `located` and compares with `expected`.
 fn assert_resolved(located: &str, written: &str, expected: &str) {

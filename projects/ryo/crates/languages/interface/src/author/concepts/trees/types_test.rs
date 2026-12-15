@@ -8,8 +8,8 @@ use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_table::{NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn lossless_tracks_end_offset_and_forwards_builder_writes() {

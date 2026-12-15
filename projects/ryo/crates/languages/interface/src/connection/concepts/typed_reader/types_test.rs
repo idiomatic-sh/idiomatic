@@ -2,6 +2,7 @@
 
 use super::types::NumberedFile;
 use crate::Dictionaries as _;
+use crate::FileTrees as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::vocabulary::types::FieldNames;
@@ -10,17 +11,14 @@ use crate::connection::interface::FactSource;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
-use crate::{FileTreeFactory, FileTrees as _};
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::{catalog::types::Relation, terms::types::AbsenceCause};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::TableFill;
-use ryo_tree::FileTree;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 
 struct DummyFacts;
 
 impl FactSource for DummyFacts {
-    type Instruments = instrumentation::Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -46,7 +44,7 @@ impl FactSource for DummyFacts {
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _: &FileTree<instrumentation::Off>, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes(&mut self, _: &crate::FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn render(
         &mut self,
         _: RenderRequest<'_>,
@@ -58,7 +56,7 @@ impl FactSource for DummyFacts {
 
 #[test]
 fn numbered_file_formats_debug() {
-    let tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let tree = crate::testing::trees::factory::new(instrumentation::Off).empty();
     let mut fact_words =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut named_words =
@@ -67,7 +65,7 @@ fn numbered_file_formats_debug() {
     let notes = Bytes::default();
     let mut facts = DummyFacts;
     let file = NumberedFile {
-        tree: &tree,
+        tree: tree.as_ref(),
         words: &[],
         fact_words: &mut fact_words,
         named_words: &mut named_words,

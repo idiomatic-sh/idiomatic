@@ -6,10 +6,9 @@ use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKind
 
 use ryo_language::{
     AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, FileCompleteness, FileId, FileTreeWriter, Fill,
-    FillCompleteness, FillItem, Fillers, FixedNames, KindBits, NO_FIELD, NameText, Offset,
-    Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow,
-    TreeImpact, TreeWrite as _, WalkVocabulary,
+    DiagnosticMetadata, DiagnosticPhase, FileCompleteness, FileId, Fill, FillCompleteness,
+    FillItem, Fillers, FixedNames, KindBits, NameText, Offset, Position, Relation, Rows, Symbol,
+    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, WalkVocabulary,
 };
 use ryo_symbols::intern::types::Dictionary;
 
@@ -21,8 +20,8 @@ use ryo_language::{
     Expansions, FileRelation, OptionalCapability, ParsedFile, ParsedVisitServicePort, ProjectUse,
     Recognition, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
-use ryo_table::Count;
-use ryo_tree::tree_write;
+use ryo_table::table::types::Count;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -207,19 +206,20 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(
-    writer: &mut FileTreeWriter<'_, impl Instruments>,
-    events: &[FixtureEvent],
-) {
+pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: &[FixtureEvent]) {
     for event in events {
         match event {
             FixtureEvent::EnterNode { kind, start } => {
-                writer.enter_node(KindBits::from(*kind), NO_FIELD, Offset::from(*start));
+                writer.enter_node(
+                    KindBits::from(*kind),
+                    ryo_language::FieldCode::NO_FIELD,
+                    Offset::from(*start),
+                );
             }
             FixtureEvent::Token { kind, start, end } => {
                 writer.token(
                     KindBits::from(*kind),
-                    NO_FIELD,
+                    ryo_language::FieldCode::NO_FIELD,
                     Offset::from(*start),
                     Offset::from(*end),
                 );
@@ -232,7 +232,7 @@ pub(crate) fn write_file_tree(
             } => {
                 writer.decoded_token(
                     KindBits::from(*kind),
-                    NO_FIELD,
+                    ryo_language::FieldCode::NO_FIELD,
                     Offset::from(*start),
                     Offset::from(*end),
                     NameText::from(decoded.as_str()),
@@ -290,13 +290,12 @@ impl<D: ryo_language::Dictionaries> LayerObservation<D> {
     }
 }
 impl<D: ryo_language::Dictionaries> ryo_language::NumberedConsumer for LayerObservation<D> {
-    type Instruments = ryo_replay::ComponentKit;
     fn consume<'file, F>(
         &mut self,
-        file: ryo_language::NumberedFile<'file, ryo_replay::ComponentKit, F>,
+        file: ryo_language::NumberedFile<'file, F>,
         _symbols: &mut ryo_language::Symbols,
     ) where
-        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit> + ?Sized + 'file,
+        F: ryo_language::FactSource + ?Sized + 'file,
     {
         use ryo_symbols::lookup::types::{TextBytes, TextLookup};
         self.fact = self.ordinary_slots(file.fact_words);
@@ -347,17 +346,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = BatchScratch;
 
-    const KIND_COUNT: Count =
-        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
+    const KIND_COUNT: Count = Count(512_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -396,13 +390,8 @@ impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
     }
 }
 
-impl<I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &BatchWalk<I>,
-        &mut FileTreeWriter<'_, I>,
-        &mut BatchScratch,
-        &mut V,
-    )>
+impl<Tree: ryo_language::TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>>
+    WalkUseCase for WalkUseCaseImpl<(&BatchWalk<I>, &mut Tree, &mut BatchScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, scratch, visit) = &mut self.0;
@@ -410,8 +399,8 @@ impl<I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkUseCase
         let Some(record) = provider.files.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
-        write_file_tree(tree, &record.events);
-        let finished = tree_write::service::finished(tree);
+        write_file_tree(*tree, &record.events);
+        let finished = tree.finished().as_ref();
         let mut state = WalkFileState {
             file: request.file,
             links: &record.links,

@@ -1,5 +1,5 @@
-error[E0616]: field `tree` of struct `FileTreeWriter` is private
- --> tests/ui/fail_walk_reaches_the_tree_layout.rs:6:21
+error[E0616]: field `kind` of struct `FileColumns` is private
+ --> tests/ui/fail_walk_reaches_the_tree_layout.rs:6:22
   |
-6 |     let _ = &writer.tree;
-  |                     ^^^^ private field
+6 |     let _ = &columns.kind;
+  |                      ^^^^ private field

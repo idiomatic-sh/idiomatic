@@ -23,12 +23,13 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
         ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
+        crate::testing::trees::factory::new(Off),
     ))
     .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(
         walk.vocabulary.fixed.0,
-        [ryo_table::NameText::from("alpha")]
+        [ryo_table::table::types::NameText::from("alpha")]
     );
 }
 
@@ -43,6 +44,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
             crate::SymbolTableService
         },
         Off,
+        crate::testing::trees::factory::new(Off),
     ));
     assert!(!selected, "invalid grammar must not select a table");
     assert_eq!(
@@ -62,6 +64,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
         ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
+        crate::testing::trees::factory::new(Off),
     ));
     assert_eq!(
         result.err().map(|error| error.to_string()),
@@ -81,6 +84,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
             crate::SymbolTableService
         },
         Off,
+        crate::testing::trees::factory::new(Off),
     ));
     assert!(!selected, "invalid grammar must not select a table");
     assert_eq!(

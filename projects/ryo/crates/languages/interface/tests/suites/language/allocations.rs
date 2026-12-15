@@ -4,21 +4,24 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
-    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm,
+    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary,
     EmbeddedMapping, EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest,
-    FileCompleteness, FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD,
-    NameText, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
-    ProjectUse, Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _,
-    TreeText as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
-    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
+    FileCompleteness, FileId, FileRelation, Fill, FillCompleteness, FillExtent, Fillers,
+    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NameText, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position, ProjectUse,
+    Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TypedReader as _,
+    UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_table::{StoredRead as _, TableColumns as _, Tables};
+use ryo_language::FileTrees as _;
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Number of paired warm-up iterations before measuring.
 const WARMUPS: usize = 3;
@@ -45,7 +48,7 @@ struct AllocatingLanguage {
 /// Per-file state lent to `Function` filling during one walk.
 struct AllocatingFile<'f> {
     /// Finished file tree lent for this file.
-    tree: &'f FileTree<Off>,
+    tree: &'f ryo_language::FileColumns,
     /// File identifier being walked.
     file: FileId,
     /// Whether to allocate per element while filling `function`.
@@ -59,15 +62,15 @@ struct FunctionFiller<I> {
 
 ryo_language::fills! {
     FunctionFiller<I> => Function, file<'f>(<AllocatingLanguage as Fillers>::File<'f>) |file, _words, rows| {
-        for index in 0..usize::from(file.tree.element_count()) {
+        for index in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
             if file.greedy { drop(std::hint::black_box(Box::new(0_u8))); }
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token && file.tree.kind_of(at) == KindBits::from(KIND_TOKEN) {
+            if ryo_language::Element::from((file.tree,at)).kind == KindBits::from(KIND_TOKEN) {
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: Symbol::from(1_u32),
                     file: file.file,
-                    span: file.tree.span_of(at),
+                    span: ryo_language::Element::from((file.tree,at)).span,
                 });
             }
         }
@@ -141,25 +144,32 @@ impl Fillers for AllocatingLanguage {
 }
 
 /// Writes one unfielded token of `kind` spanning `start..end`.
-fn write_token(tree: &mut FileTreeWriter<'_, Off>, kind: u16, start: u32, end: u32) {
+fn write_token(tree: &mut impl ryo_language::TreeRead, kind: u16, start: u32, end: u32) {
     tree.token(
         KindBits::from(kind),
-        NO_FIELD,
+        ryo_language::FieldCode::NO_FIELD,
         Offset::from(start),
         Offset::from(end),
     );
 }
 
 /// Runs the library parse traversal over `bytes` into `tree`, allocating one library scratch buffer per file.
-fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_, Off>) {
+fn library_parse(bytes: ByteSlice<'_>, tree: &mut impl ryo_language::TreeRead) {
     let raw = <&[u8]>::from(bytes);
     let scratch = Vec::<u8>::with_capacity(raw.len() + 64_usize);
     drop(std::hint::black_box(scratch));
 
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let zero = Offset::from(0_u32);
-    tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, zero);
-    tree.enter_implied_node(KindBits::from(KIND_IMPLIED), NO_FIELD);
+    tree.enter_node(
+        KindBits::from(KIND_ROOT),
+        ryo_language::FieldCode::NO_FIELD,
+        zero,
+    );
+    tree.enter_implied_node(
+        KindBits::from(KIND_IMPLIED),
+        ryo_language::FieldCode::NO_FIELD,
+    );
     write_token(tree, KIND_TOKEN, 3_u32, 6_u32);
     write_token(tree, KIND_TOKEN, 15_u32, 18_u32);
     tree.leave_node(end);
@@ -179,7 +189,11 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_, Off>) {
     };
     let root = tree.embed(Position::from(0_u32), embedded);
     assert_eq!(u32::from(root.0), 4_u32, "embedded segment follows");
-    tree.enter_node(KindBits::from(KIND_EMBEDDED), NO_FIELD, zero);
+    tree.enter_node(
+        KindBits::from(KIND_EMBEDDED),
+        ryo_language::FieldCode::NO_FIELD,
+        zero,
+    );
     write_token(tree, KIND_EMBEDDED, 0_u32, 3_u32);
     tree.leave_node(Offset::from(3_u32));
 }
@@ -197,15 +211,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for AllocatingLanguage {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(5_usize.to_le_bytes());
+    const KIND_COUNT: Count = Count(5_usize);
 
     compact_methods! {
         fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
@@ -220,18 +230,13 @@ impl WalkProviderServicePort for AllocatingLanguage {
     }
 }
 
-impl<V: ParsedVisitServicePort<AllocatingLanguage>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &AllocatingLanguage,
-        &mut FileTreeWriter<'_, Off>,
-        &mut (),
-        &mut V,
-    )>
+impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<AllocatingLanguage>> WalkUseCase
+    for WalkUseCaseImpl<(&AllocatingLanguage, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
-        library_parse(request.source, tree);
-        let finished = ryo_tree::finished(tree);
+        library_parse(request.source, *tree);
+        let finished = tree.finished().as_ref();
         let mut state = AllocatingFile {
             tree: finished,
             file: request.file,
@@ -267,13 +272,13 @@ impl<T> NumberedConsumer for PooledFunctionConsumer<'_, T>
 where
     T: Tables,
 {
-    type Instruments = Off;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Off, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
-        self.last_accepted = file.tree.acceptance_of() == SyntaxAcceptance::Accepted;
-        self.last_diagnostics = usize::from(file.tree.syntax_error_count());
+        self.last_accepted =
+            ryo_language::FileSummary::from(file.tree).acceptance == SyntaxAcceptance::Accepted;
+        self.last_diagnostics = usize::from(ryo_language::FileSummary::from(file.tree).errors);
         let mut writer = self.store.write_filled(self.shape);
         let ans = file.facts.fill(
             Relation::Function,
@@ -286,7 +291,7 @@ where
             FactAnswer::Answered(FillExtent::Asked),
             "function fills"
         );
-        let slot = self.store.filled(writer).expect("validated fill");
+        let slot = writer.filled().expect("validated fill");
         let table = self.store.bound(&slot);
         let reader = self.store.read(&table);
         let rows = usize::from(reader.rows());
@@ -312,10 +317,10 @@ fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
 }
 
 /// Runs the parser-only baseline over `source` into `tree`.
-fn run_baseline(tree: &mut FileTree<Off>, source: ByteSlice<'_>) -> bool {
-    let mut writer = ryo_tree::writer(tree, AllocatingLanguage::KIND_COUNT);
-    library_parse(source, &mut writer);
-    let finished = ryo_tree::finished(&mut writer);
+fn run_baseline(tree: &mut impl ryo_language::TreeRead, source: ByteSlice<'_>) -> bool {
+    let writer = tree.writer(AllocatingLanguage::KIND_COUNT);
+    library_parse(source, writer);
+    let finished = writer.finished();
     let accepted = finished.acceptance_of();
     assert_eq!(accepted, SyntaxAcceptance::Accepted, "baseline acceptance");
     true
@@ -329,17 +334,15 @@ fn held(language: AllocatingLanguage) -> bool {
         ryo_symbols::factory::new(Off),
         || ryo_language::SymbolTableService,
         Off,
+        crate::fixture_trees::new(Off),
     )) else {
         return false;
     };
     let mut reader = numbered.open_typed();
     let mut store = open_worker(Off);
     let prepared = store.prepare(&catalog_shape(Relation::Function));
-    let (mut read_tree, mut baseline_tree, mut symbols) = (
-        FileTreeFactory::new(Off).empty(),
-        FileTreeFactory::new(Off).empty(),
-        Symbols::default(),
-    );
+    let (mut baseline_tree, mut symbols) =
+        (crate::fixture_trees::new(Off).empty(), Symbols::default());
     let request = WalkRequest {
         path: SourcePath::from("sample.double"),
         file: FileId::from(1_u32),
@@ -361,9 +364,7 @@ fn held(language: AllocatingLanguage) -> bool {
         words: WordRequest::Unwanted,
     };
     let warmed = measure_blocks(WARMUPS, || {
-        let ok = reader
-            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
-            .is_ok();
+        let ok = reader.visit(visit, &mut symbols, &mut consumer).is_ok();
         ok && run_baseline(&mut baseline_tree, request.source)
     });
     if warmed.is_none() {
@@ -375,9 +376,7 @@ fn held(language: AllocatingLanguage) -> bool {
 
     let live_before = live_bytes();
     let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
-        reader
-            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
-            .is_ok()
+        reader.visit(visit, &mut symbols, &mut consumer).is_ok()
     }) else {
         return false;
     };
@@ -415,3 +414,5 @@ fn reading_allocates_as_the_parser_library_does() {
         "a reader that allocates in every element is not the library's, and the row does not hold"
     );
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

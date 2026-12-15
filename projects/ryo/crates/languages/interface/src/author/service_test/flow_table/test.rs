@@ -11,7 +11,7 @@ use crate::author::concepts::flow::types::{
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::cells::types::Flag;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 /// Builds a `FlowBlockFact` from its three flags.
 const fn block(reachable: Flag, live: Flag, implicit_return: Flag) -> FlowBlockFact {

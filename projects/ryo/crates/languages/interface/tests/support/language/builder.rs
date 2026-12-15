@@ -544,8 +544,8 @@ pub(crate) fn growth_source(count: u32) -> (Vec<u8>, Vec<(u32, u32)>) {
 
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
-    ElementReads as _, Elements, KeyStep, KeyWordPush, Keys, NO_FIELD, Position, PreparedShapes,
-    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot, TOKEN,
+    ElementReads as _, Elements, KeyStep, KeyWordPush, Keys, Position, PreparedShapes,
+    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot,
 };
 
 /// Describe each non-token occurrence by its kind and ordered child representatives.
@@ -557,7 +557,9 @@ pub(crate) fn describe_key(
     assigned: &[StructuralKeySlot],
 ) -> KeyStep {
     let reads = AuthorService::element_reads();
-    if u16::from(reads.flags_at(elements, at)) & u16::from(TOKEN) != 0 {
+    if u16::from(reads.flags_at(elements, at)) & u16::from(ryo_tree::tree_read::types::Flags::TOKEN)
+        != 0
+    {
         return KeyStep::Skipped;
     }
     if keys.push_key_word(index, ShapeWord::Kind(reads.kind_at(elements, at)))
@@ -573,7 +575,7 @@ pub(crate) fn describe_key(
             && keys.push_key_word(
                 index,
                 ShapeWord::Child {
-                    field: NO_FIELD,
+                    field: ryo_language::FieldCode::NO_FIELD,
                     child: *rep,
                 },
             ) == KeyWordPush::IndexPartial

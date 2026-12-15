@@ -18,8 +18,8 @@ use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures::intern_decoded;
 use crate::author::types::ByteSlice;
 use ryo_relations::row_writer::types::ReportText;
-use ryo_table::{Count, NO_SPAN, NameText, Offset, Position};
-use ryo_tree::{
+use ryo_table::table::types::{Count, NameText, Offset, Position};
+use ryo_tree::tree_read::types::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementOrigin, KindBits, PropertyId,
     TreeImpact,
 };
@@ -116,13 +116,13 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
 
     assert_eq!(
         ElementReadsService.start_at(&elements, Position::from(1_u32)),
-        NO_SPAN.start,
-        "implied node keeps NO_SPAN start"
+        ryo_table::table::types::ByteSpan::NO_SPAN.start,
+        "implied node keeps ryo_table::table::types::ByteSpan::NO_SPAN start"
     );
     assert_eq!(
         ElementReadsService.end_at(&elements, Position::from(1_u32)),
-        NO_SPAN.end,
-        "implied node keeps NO_SPAN end"
+        ryo_table::table::types::ByteSpan::NO_SPAN.end,
+        "implied node keeps ryo_table::table::types::ByteSpan::NO_SPAN end"
     );
     assert_eq!(
         origin_at(&elements, Position::from(1_u32)),
@@ -132,7 +132,7 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
     assert_eq!(
         source_order(&elements),
         SourceOrder::Reordered,
-        "implied NO_SPAN marks source order reordered"
+        "implied ryo_table::table::types::ByteSpan::NO_SPAN marks source order reordered"
     );
     assert_eq!(
         DecodedService.property_at(&elements, Position::from(1_u32), PropertyId::from(2_u16)),
