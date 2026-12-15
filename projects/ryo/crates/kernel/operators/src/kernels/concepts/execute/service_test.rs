@@ -1,7 +1,7 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
 use super::service::check_step_ready;
 use crate::compare::service::CompareService;
-use crate::kernels::concepts::binding::interface::KernelPrepare as _;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;

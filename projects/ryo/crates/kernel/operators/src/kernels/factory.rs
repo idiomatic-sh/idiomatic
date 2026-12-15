@@ -1,6 +1,6 @@
 //! Construct a kernel execution with the selected worker and its recorder.
 use super::service::KernelExecutionService;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -8,7 +8,7 @@ use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, Run};
+use crate::run::interface::{PlanInputs, RunServicePort};
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -20,12 +20,12 @@ pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
-        + KernelPrepare
+        + KernelPrepareServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    D: Run<Store>,
+    D: RunServicePort<Store>,
     P: PlanInputs<Store>,
     R: Resources,
 {

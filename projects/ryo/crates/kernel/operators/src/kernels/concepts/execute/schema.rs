@@ -45,7 +45,7 @@ pub(crate) enum KernelDispatch<'a> {
 pub(crate) enum KernelProgress {
     /// The operator finished and published its output.
     Done,
-    /// Upstream `PlanNodeId` must be evaluated by `Run::run` before resuming.
+    /// Upstream `PlanNodeId` must be evaluated by `RunServicePort::run` before resuming.
     NeedNode(PlanNodeId),
 }
 
@@ -89,7 +89,7 @@ where
     pub stack: Vec<PendingPairFrame<'a, S>>,
 }
 
-/// Resumable state held across `NeedNode` suspensions of one `Kernels::kernel` call.
+/// Resumable state held across `NeedNode` suspensions of one `KernelsServicePort::kernel` call.
 pub(crate) struct KernelState<'a, S, Span>
 where
     S: Tables,

@@ -9,7 +9,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 /// Binds a logical operation into the record its worker will execute.
-pub trait KernelPrepare: Clone + Send + Sync + OperatorShape<OperatorCall> {
+pub trait KernelPrepareServicePort: Clone + Send + Sync + OperatorShape<OperatorCall> {
     /// Bind a node’s input ordinals and literals for repeated execution.
     ///
     /// # Errors

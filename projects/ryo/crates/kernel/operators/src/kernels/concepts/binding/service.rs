@@ -7,11 +7,11 @@ use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServic
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText};
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::kernels::concepts::select::interface::SelectServicePort as _;
 use crate::kernels::concepts::select::service as select_kernel;
-use crate::kernels::interface::Kernels;
+use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::{KernelRun, Swapped};
 use crate::operator_catalog::collections::operators::interface::{
@@ -24,11 +24,9 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
-use crate::run::service::RunService;
+use crate::run::interface::{PlanInputs, RunServicePort};
 use crate::run::types::OperatorsPoint;
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -192,7 +190,9 @@ fn store_cached_globs(
     }
 }
 
-impl<K: KernelPrepare, X: KernelPrepare> OperatorShape<Call> for Swapped<K, X> {
+impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
+    for Swapped<K, X>
+{
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if operator_catalog::identity(call) == self.as_ref().name {
             self.as_ref().replacement.shape_of(call, inputs)
@@ -204,7 +204,9 @@ impl<K: KernelPrepare, X: KernelPrepare> OperatorShape<Call> for Swapped<K, X> {
 impl<K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily for Swapped<K, X> {
     type Selection = K::Selection;
 }
-impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
+impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> KernelPrepareServicePort
+    for Swapped<K, X>
+{
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -225,16 +227,16 @@ impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
     }
 }
 
-impl<Store: Tables, K: Kernels<Store>, X: Kernels<Store>> Kernels<Store> for Swapped<K, X> {
-    fn kernel<N, T, I, P, R>(
+impl<Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
+    KernelsServicePort<Store> for Swapped<K, X>
+{
+    fn kernel<D, P, R>(
         &self,
         step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, I>, Store, P, R>,
+        run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<Store>,
-        T: Stops<Store>,
-        I: Instruments,
+        D: RunServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {
@@ -265,7 +267,7 @@ impl<
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
     Words: InternServicePort,
-> KernelPrepare for KernelsService<C, I, Words, Ops, Fns>
+> KernelPrepareServicePort for KernelsService<C, I, Words, Ops, Fns>
 {
     fn prepare(
         &self,

@@ -4,7 +4,7 @@ use crate::kernels::{
 };
 use crate::run::{
     concepts::resources::interface::Resources,
-    interface::{PlanInputs, Run},
+    interface::{PlanInputs, RunServicePort},
 };
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -17,7 +17,7 @@ pub(crate) trait ExecutionBindingServicePort {
     ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
     where
         Store: Tables + 'r,
-        D: Run<Store>,
+        D: RunServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources;
 }

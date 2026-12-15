@@ -1,7 +1,7 @@
 //! Verify operator identity mapping, non-select binding, and regex compilation diagnostics.
-use super::interface::KernelPrepare as _;
 use super::service;
 use crate::compare::types::LiteralText;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as catalog;

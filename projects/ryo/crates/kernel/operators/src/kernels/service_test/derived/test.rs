@@ -1,13 +1,14 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
+use crate::kernels::interface::KernelsServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::prepare::service;
 use crate::test_tables::TestTable;
 use crate::{
-    KernelRun, Kernels as _, LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall,
-    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    OrderArguments, PlanInput, PlanInputList, Prepare as _, PrepareService, StepScope, cases,
-    test_dispatch, test_streams, test_worker,
+    KernelRun, LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall, OperatorCatalog as _,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, OrderArguments, PlanInput,
+    PlanInputList, Prepare as _, PrepareService, StepScope, cases, test_dispatch, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

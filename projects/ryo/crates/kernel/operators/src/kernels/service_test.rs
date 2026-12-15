@@ -1,22 +1,24 @@
 //! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::Evaluation;
 use crate::prepare::service as prepare;
 use crate::run::concepts::writers::service as writers;
+use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, KernelPrepare, KernelRun, Kernels, LogicalNode, NodeTable, OperatorCall,
-    OperatorFault, OperatorName, OperatorShape, PlanInput, PlanInputList, PlanInputs, PlanNodeId,
-    Prepare as _, PrepareService, PreparedProgram, PreparedStep, ProjectArguments, Resources,
-    Run as _, RunService, ScalarFamily, StepScope, Stops, StopsService, UnionArguments,
-    test_worker,
+    FunctionItems, KernelRun, LogicalNode, NodeTable, OperatorCall, OperatorFault, OperatorName,
+    OperatorShape, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PrepareService,
+    PreparedProgram, PreparedStep, ProjectArguments, Resources, RunService, ScalarFamily,
+    StepScope, StopsService, UnionArguments, test_worker,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
@@ -101,7 +103,7 @@ impl OperatorShape<OperatorCall> for RefusingProject {
 impl ScalarFamily for RefusingProject {
     type Selection = FunctionItems;
 }
-impl KernelPrepare for RefusingProject {
+impl KernelPrepareServicePort for RefusingProject {
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -114,16 +116,14 @@ impl KernelPrepare for RefusingProject {
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl Kernels<Store> for RefusingProject {
-    fn kernel<N, T, M, P, R>(
+impl KernelsServicePort<Store> for RefusingProject {
+    fn kernel<D, P, R>(
         &self,
         step: &PreparedStep,
-        _run: &mut KernelRun<'_, RunService<N, T, M>, Store, P, R>,
+        _run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<Store>,
-        T: Stops<Store>,
-        M: Instruments,
+        D: RunServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {

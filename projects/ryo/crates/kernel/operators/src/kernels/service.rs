@@ -7,7 +7,7 @@ use super::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use super::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use super::concepts::partner_descent::interface::PartnerDescentServicePort;
 use super::concepts::partner_probe::interface::PartnerProbeServicePort;
-use super::interface::Kernels;
+use super::interface::KernelsServicePort;
 use super::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
@@ -20,9 +20,9 @@ use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServic
 use crate::compare::interface::CompareServicePort;
 use crate::compare::service::FunctionItems;
 use crate::compare::types::{BoundComparison, Function};
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
@@ -73,13 +73,11 @@ use crate::run::concepts::native_keyed::service::NativePartner;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
-use crate::run::interface::{PlanInputs, Run};
+use crate::run::interface::{PlanInputs, RunServicePort};
 use crate::run::schema::ResolvedInput;
 use crate::run::service as run;
-use crate::run::service::RunService;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use operators::base::types::BaseTable;
 use operators::interface::{OperatorBindings, OperatorRecipeServicePort};
@@ -205,7 +203,7 @@ impl<C, I, Words, Ops, Fns> KernelsService<C, I, Words, Ops, Fns> {
     /// Replace precisely one operator's preparation and execution.
     pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
     where
-        X: KernelPrepare,
+        X: KernelPrepareServicePort,
     {
         Swapped::from(Replacements {
             primary: self,
@@ -222,17 +220,15 @@ impl<
     Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> Kernels<Store> for KernelsService<C, I, Words, Ops, Fns>
+> KernelsServicePort<Store> for KernelsService<C, I, Words, Ops, Fns>
 {
-    fn kernel<N, T, M, P, R>(
+    fn kernel<D, P, R>(
         &self,
         step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, M>, Store, P, R>,
+        run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<Store>,
-        T: Stops<Store>,
-        M: Instruments,
+        D: RunServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {
@@ -247,7 +243,7 @@ pub fn with<K, X, Y>(
     replacement: Y,
 ) -> Swapped<Swapped<K, X>, Y>
 where
-    Y: KernelPrepare,
+    Y: KernelPrepareServicePort,
 {
     Swapped::from(Replacements {
         primary,
@@ -457,7 +453,7 @@ impl<'r, I, O, D, Store, P, R> KernelProjectionServicePort<Store>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
 where
     I: Instruments,
-    O: ObservationServicePort<Kit = I> + KernelPrepare + SelectionBindingServicePort,
+    O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
     R: Resources,
@@ -609,7 +605,7 @@ impl<'r, I, O, D, Store, P, R> PartnerDescentServicePort<'r, Store>
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
-        + KernelPrepare
+        + KernelPrepareServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -1025,7 +1021,7 @@ impl<'r, I, O, D, Store, P, R> PartnerProbeServicePort<'r, Store, I>
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
-        + KernelPrepare
+        + KernelPrepareServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -1467,11 +1463,11 @@ impl<'r, I, O, D, Store, P, R> KernelDispatchServicePort<'r, Store, I>
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
-        + KernelPrepare
+        + KernelPrepareServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
-    D: Run<Store>,
+    D: RunServicePort<Store>,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
     R: Resources,
@@ -2036,12 +2032,12 @@ impl<'scope, 'r, I, O, D, Store, P, R> KernelExecutionServicePort<'scope, 'r>
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
-        + KernelPrepare
+        + KernelPrepareServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    D: Run<Store>,
+    D: RunServicePort<Store>,
     P: PlanInputs<Store>,
     R: Resources,
 {
