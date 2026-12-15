@@ -82,7 +82,7 @@ where
     let shape = operator_catalog::prefix_shape(TreeForm::Elements);
     let mut steps = operator_catalog::prefix_steps(&input.query, source, edges);
     if extend {
-        super::prefix_stages::extend_edge(&mut steps);
+        super::prefix_query::extend_edge(&mut steps);
     }
     let builder = &file_tree.1.builder;
     let mut logical = LogicalProgram::default();

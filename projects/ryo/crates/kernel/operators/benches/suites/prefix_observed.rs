@@ -1,5 +1,6 @@
 //! Observe successful production lowerings for the structural edge replay only.
 use crate::{builder, fixtures};
+use instrumentation::Off;
 use ryo_operators::operator_catalog::types::ExtendArguments;
 use ryo_operators::operator_catalog::types::{AntijoinArguments, AxisArguments};
 use ryo_operators::prepare::concepts::prefix::schema::NodeBindings;
@@ -204,9 +205,11 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
     ) -> Lowering<StepResult> {
         // The marker is the graph's only unary extension. Confirm its physical representation
         // separately before forwarding the original compiler state.
-        if let Lowering::Compiled(values) =
-            self.compile_extend_values(&super::marker(), symbols, &mut PrefixCompiler::default())
-            && let [PrefixOutCol::Const(CellKind::Number, word)] = values.as_slice()
+        if let Lowering::Compiled(values) = self.compile_extend_values(
+            &super::prefix_query::marker(),
+            symbols,
+            &mut PrefixCompiler::default(),
+        ) && let [PrefixOutCol::Const(CellKind::Number, word)] = values.as_slice()
             && u64::from(*word) == 7
         {
             let _previous = self.counts.literal.fetch_add(1, Ordering::Relaxed);
@@ -424,7 +427,7 @@ pub(super) fn compiler(
     let joins = PairTrial {
         counts,
         joins: prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone()),
-        isolated: builder::prefix_compiler(words.clone(), instrumentation::Off),
+        isolated: builder::prefix_compiler(words.clone(), Off),
     };
     let expand = Observed {
         inner: prefix_expand::factory::new(
