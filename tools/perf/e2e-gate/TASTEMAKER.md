@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 101 | 11 |
+| [Asset bugs](#asset-bugs) | 102 | 12 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **The CLI registry proof misses the production rows use case** · The current proof requires register and walk as direct calls. The CLI exclusion test exercises registry.connect and rows through the command graph. The rule still reports the existing test. Prove the actual data flow with positive and disconnected negative cases. Do not accept an unrelated walk or a name alone.
+- [x] **CLI scaffold supplied two sources of provider settings** · CLI crate 0.4.35 uses the same registry, generator, four factory arguments and worker selection as the checked CLI. Only the provider policy slot differs. Native TM rejected the unfilled build and test slots. Filling that slot reproduced the build script and all nine registered providers byte for byte.
 - [x] **Provider settings must follow the selected worker** · Language 0.5.65 and language-crate 0.4.69 validate together. The old extra argument and substituted worker fail. All nine actual provider registrations passed the settings and worker rules in isolation. Changing only the Python worker settings type produced a settings-input finding.
 - [x] **Verify the parent of a versioned spec** · The worker changes passed child validation while the parent still pinned the old definition. Language-crate 0.4.68 now selects language 0.5.64. Verify both definitions and resolve a real provider with tm explain.
 - [x] **Worker factories with more than one outbound role** · Language 0.5.64 requires one syntax parser and one slot per outbound port. A group must contain distinct adapters of that port. The 44 binding scenarios reject split roles, duplicate members, foreign factories, extra parsers and misplaced tuples.

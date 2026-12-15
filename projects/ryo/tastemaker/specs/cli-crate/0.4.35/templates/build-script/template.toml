@@ -318,9 +318,15 @@ fn generate() -> io::Result<()> {
             continue;
         }
         let manifest_path = entry.path().join("Cargo.toml");
-        if !manifest_path.try_exists()? && !entry.path().join("src").try_exists()? {
-            continue;
-        }
+        let metadata = match manifest_path.metadata() {
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && !entry.path().join("src").is_dir() =>
+            {
+                continue;
+            }
+            result => result?,
+        };
         let name = entry.file_name().into_string().map_err(|name| {
             io::Error::other(format!("invalid provider directory: {}", name.display()))
         })?;
@@ -333,7 +339,7 @@ fn generate() -> io::Result<()> {
                 "invalid provider identifier: {name}"
             )));
         }
-        if !manifest_path.is_file() {
+        if !metadata.is_file() {
             return Err(io::Error::other(format!(
                 "missing {ADAPTERS}/{name}/Cargo.toml"
             )));
