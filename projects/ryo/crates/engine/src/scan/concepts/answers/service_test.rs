@@ -22,7 +22,10 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
@@ -54,11 +57,8 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     prepare.prepare(&logical, &[], &mut dict).expect("prepare")
 }
 
@@ -206,13 +206,11 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
         },
     ]);
     let plan = prepared_for_shape(shape.clone());
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let zebra = dict.intern(TextBytes::from(&b"zebra"[..]));
-    let apple = dict.intern(TextBytes::from(&b"apple"[..]));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let zebra = dict_service.intern(&mut dict, TextBytes::from(&b"zebra"[..]));
+    let apple = dict_service.intern(&mut dict, TextBytes::from(&b"apple"[..]));
 
     let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut writer =
@@ -320,10 +318,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let words = AnswerWords::new();
     let published = AnswerTable::<TestStore>::publish(
         PublishAnswers {

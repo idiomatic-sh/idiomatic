@@ -9,6 +9,13 @@ use crate::screen::concepts::exact::types::{
 };
 use ryo_operators::{BoundSource, OperatorName, PlanNodeId, PreparedProgram};
 use ryo_relations::catalog::types::{FactForm, RowScope, TreeCoverage, TreeReading};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::TextLookup;
 
 use crate::screen::concepts::exact::interface::{
     BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
@@ -77,8 +84,6 @@ use ryo_relations::{
     cells::interface::Cells as _,
     cells::types::Value,
 };
-use ryo_symbols::{DictionaryFactory, intern::interface::InternServicePort as _};
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{types::{FrozenDictionary, TextBytes, TextId, TextLookup}, interface::LookupServicePort as _}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
@@ -126,8 +131,11 @@ impl Instruments for RecordingKit {
     }
 }
 
-struct TestEnv;
-impl ScreenEnv for TestEnv {
+struct TestEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = RecordingKit>> ScreenEnv
+    for TestEnv<D>
+{
+    type Dictionaries = D;
     type Price = PriceService<RecordingKit>;
     type Clauses = ClausesService<RecordingKit>;
     type WitnessRun = WitnessRunService<RecordingKit>;
@@ -235,8 +243,13 @@ impl ScreenFile for BlankFile {
     }
 }
 
-fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
-    ScreenService::<TestEnv>::new(ScreenParts {
+fn make_service(
+    kit: &RecordingKit,
+) -> ScreenService<
+    TestEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = RecordingKit>>,
+> {
+    ScreenService::<TestEnv<_>>::new(ScreenParts {
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         price: PriceService::new(kit.clone()),
         clauses: ClausesService::new(kit.clone()),
         witness_run: WitnessRunService::new(kit.clone()),
@@ -258,9 +271,10 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
 fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
-    let frozen = ryo_symbols::intern::service::freeze(load_dict);
+    let load_dict_service = ryo_symbols::factory::new(Off);
+    let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
+    let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
+    let frozen = load_dict_service.freeze(load_dict);
     let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
@@ -456,8 +470,9 @@ fn assert_compilation_phases(kit: &RecordingKit) {
 fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
+    let load_dict_service = ryo_symbols::factory::new(Off);
+    let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
+    let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
     let mut logical = ryo_operators::prepare::service::logical_program();
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
@@ -481,7 +496,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let prepared = prepare
         .prepare(&logical, &[], &mut load_dict)
         .expect("prepare minimal base node");
-    let frozen = ryo_symbols::intern::service::freeze(load_dict);
+    let frozen = load_dict_service.freeze(load_dict);
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
         prepared,
@@ -741,12 +756,13 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
 }
 
 fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
+    let dictionaries = ryo_symbols::factory::new(Off);
     Cow::Owned(
         kind_names
             .iter()
             .map(|name| {
                 CellWord::from(u64::from(u32::from(
-                    dict.intern(TextBytes::from(name.as_bytes())),
+                    dictionaries.intern(dict, TextBytes::from(name.as_bytes())),
                 )))
             })
             .collect(),
@@ -754,8 +770,13 @@ fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static,
 }
 
 type CatalogExact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
-struct ParityEnv<A = CatalogExact>(std::marker::PhantomData<A>);
-impl<A: ExactAnalysis + Send + Sync> ScreenEnv for ParityEnv<A> {
+struct ParityEnv<D, A = CatalogExact>(std::marker::PhantomData<(D, A)>);
+impl<
+    A: ExactAnalysis + Send + Sync,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> ScreenEnv for ParityEnv<D, A>
+{
+    type Dictionaries = D;
     type Price = PriceService<Off>;
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
@@ -798,15 +819,22 @@ fn catalog_exact() -> CatalogExact {
     )
 }
 
-fn new_screen_service() -> ScreenService<ParityEnv> {
+fn new_screen_service() -> ScreenService<
+    ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+> {
     with_analysis(catalog_exact())
 }
 
-fn with_analysis<A>(exact: A) -> ScreenService<ParityEnv<A>>
+fn with_analysis<A>(
+    exact: A,
+) -> ScreenService<
+    ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, A>,
+>
 where
     A: ExactAnalysis + Send + Sync,
 {
-    ScreenService::<ParityEnv<A>>::new(ScreenParts {
+    ScreenService::<ParityEnv<_, A>>::new(ScreenParts {
+        dictionaries: ryo_symbols::factory::new(Off),
         price: PriceService::new(Off),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
@@ -948,8 +976,9 @@ fn build_and_bind(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
     for (idx, rule) in plan.rules.iter().enumerate() {
@@ -981,7 +1010,7 @@ fn build_and_bind(
         });
         worker_rules.push(wr);
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let (merged, step_nodes) = lower.logical(&plan, &worker_rules, |logical, nodes| {
@@ -1040,7 +1069,16 @@ fn prepare_claimed_screens(
     )
 }
 
-struct ParityFile {
+fn parity_file(
+    programs: &Programs,
+    source: &[u8],
+    tokens: &[(u16, u32, u32)],
+) -> ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+    ParityFile::new(ryo_symbols::factory::new(Off), programs, source, tokens)
+}
+
+struct ParityFile<D> {
+    dictionaries: D,
     tree: FileTree<Off>,
     source: Vec<u8>,
     words: Vec<TextId>,
@@ -1052,9 +1090,14 @@ struct ParityFile {
     comment_partial: Presence,
 }
 
-impl ParityFile {
-    fn new(programs: &Programs, source: &[u8], tokens: &[(u16, u32, u32)]) -> Self {
-        let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ParityFile<D> {
+    fn new(
+        dict_service: D,
+        programs: &Programs,
+        source: &[u8],
+        tokens: &[(u16, u32, u32)],
+    ) -> Self {
+        let mut dict = dict_service.layer(ryo_programs::symbols(programs));
         let mut tree = FileTreeFactory::new(Off).empty();
         {
             let mut w =
@@ -1071,18 +1114,19 @@ impl ParityFile {
             w.leave_node(Offset::from(u32::try_from(source.len()).unwrap_or(0_u32)));
             let _finished = ryo_tree::tree_write::service::finished(&mut w);
         }
-        let mut words = vec![dict.intern(TextBytes::from(b"".as_slice()))];
+        let mut words = vec![dict_service.intern(&mut dict, TextBytes::from(b"".as_slice()))];
         for &(_, start, end) in tokens {
             let slice = source
                 .get(usize::try_from(start).unwrap_or(0)..usize::try_from(end).unwrap_or(0))
                 .unwrap_or_default();
-            words.push(dict.intern(TextBytes::from(slice)));
+            words.push(dict_service.intern(&mut dict, TextBytes::from(slice)));
         }
         Self {
             tree,
             source: source.to_vec(),
             words,
             dict,
+            dictionaries: dict_service,
             complete: Completeness {
                 kinds: ProjectionCoverage::Complete,
                 fields: ProjectionCoverage::Complete,
@@ -1096,7 +1140,9 @@ impl ParityFile {
     }
 }
 
-impl ScreenFile for ParityFile {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreenFile
+    for ParityFile<D>
+{
     type Tree = FileTree<Off>;
     type Reader<'r> = GuardReader;
     fn tree(&self) -> &Self::Tree {
@@ -1147,7 +1193,10 @@ impl ScreenFile for ParityFile {
                 return Facts::Unknown;
             }
             if let Some(spelling) = self.comment_text {
-                let id = match self.dict.find(TextBytes::from(spelling)) {
+                let id = match self
+                    .dictionaries
+                    .find(&self.dict, TextBytes::from(spelling))
+                {
                     TextLookup::Found(found) => found,
                     TextLookup::Missing => TextId::from(0_u32),
                 };
@@ -1173,13 +1222,13 @@ impl ScreenFile for ParityFile {
         word: TextId,
         test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
     ) -> WordMatch {
-        test(self.dict.text(word))
+        test(self.dictionaries.text(&self.dict, word))
     }
     fn field_words(&self) -> &[CellWord] {
         &[]
     }
     fn find(&self, spelling: TextBytes<'_>) -> TextLookup {
-        self.dict.find(spelling)
+        self.dictionaries.find(&self.dict, spelling)
     }
     fn projection_domain(&self, _: BindingNumber, _: FrontierPlace) -> DomainDemand {
         DomainDemand::Unneeded
@@ -1249,12 +1298,15 @@ impl RenderRows for NoRender {
     }
 }
 
-struct EvalResources<'a> {
+struct EvalResources<'a, D> {
+    dictionaries: D,
     source: &'a [u8],
     absent: TextId,
     dict: Dictionary,
 }
-impl Resources for EvalResources<'_> {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Resources
+    for EvalResources<'_, D>
+{
     type Instruments = Off;
     type Render<'a>
         = NoRender
@@ -1275,6 +1327,15 @@ impl Resources for EvalResources<'_> {
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(self.source)
     }
+    fn words(&self) -> &Dictionary {
+        &self.dict
+    }
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
+        self.dictionaries.find(&self.dict, text)
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
+        self.dictionaries.intern(&mut self.dict, text)
+    }
     fn symbols(&mut self) -> &mut Dictionary {
         &mut self.dict
     }
@@ -1284,7 +1345,7 @@ fn eval_spans_screen_off(
     programs: &Programs,
     bound: &BoundPrograms,
     binding: BindingNumber,
-    file: &ParityFile,
+    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     kind_words: &[CellWord],
 ) -> BTreeSet<(u32, u32)> {
     let plan = ryo_programs::bound_plan(bound);
@@ -1302,6 +1363,7 @@ fn eval_spans_screen_off(
         text_kinds: vec![TextCarriage::Carries; KINDS.len()],
     };
     let mut resources = EvalResources {
+        dictionaries: file.dictionaries.clone(),
         source: &file.source,
         absent: ryo_programs::absent_word(programs),
         dict: ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs)),
@@ -1330,7 +1392,7 @@ fn eval_spans_screen_on(
     programs: &Programs,
     bound: &BoundPrograms,
     binding: BindingNumber,
-    file: &ParityFile,
+    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     kind_words: &[CellWord],
 ) -> (Verdict, BTreeSet<(u32, u32)>) {
     let mut scratch = ScreenScratch::default();
@@ -1405,7 +1467,9 @@ fn derived_lower_rule() -> PlannedRule {
 }
 
 fn build_parity_suite() -> (
-    ScreenService<ParityEnv>,
+    ScreenService<
+        ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
     Programs,
     BoundPrograms,
     Screens,
@@ -1493,20 +1557,18 @@ fn build_parity_suite() -> (
 #[test]
 fn the_screen_never_changes_a_finding() {
     let (service, programs, bound, screens, kind_words) = build_parity_suite();
-    let file_normal = ParityFile::new(
+    let file_normal = parity_file(
         &programs,
         b"getUser FOO target_fn",
         &[(2_u16, 0, 7), (2_u16, 8, 11), (3_u16, 12, 21)],
     );
-    let mut file_partial =
-        ParityFile::new(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
+    let mut file_partial = parity_file(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
     file_partial.complete.words = ProjectionCoverage::Partial;
     file_partial.complete.kinds = ProjectionCoverage::Partial;
-    let mut file_unknown =
-        ParityFile::new(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
+    let mut file_unknown = parity_file(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
     file_unknown.unknown_facts = true;
     let mut file_recovered =
-        ParityFile::new(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
+        parity_file(&programs, b"getUser FOO", &[(2_u16, 0, 7), (2_u16, 8, 11)]);
     file_recovered.parse = ParseRecovery::Recovered;
 
     for file in [&file_normal, &file_partial, &file_unknown, &file_recovered] {
@@ -1546,7 +1608,7 @@ fn the_screen_never_changes_a_finding() {
         spans3.is_empty(),
         "call node with target_fn text must produce 0 findings"
     );
-    let file_matching_kind = ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]);
+    let file_matching_kind = parity_file(&programs, b"target_fn", &[(2_u16, 0, 9)]);
     let (v3_match, spans3_match) = eval_spans_screen_on(
         &service,
         &screens,
@@ -1568,11 +1630,11 @@ fn the_screen_never_changes_a_finding() {
 fn answered_rows_equal_evaluated_rows() {
     let (service, programs, bound, screens, kind_words) = build_parity_suite();
     let files = [
-        ParityFile::new(&programs, b"keep_fn", &[(2_u16, 0, 7)]),
-        ParityFile::new(&programs, b"getUser", &[(2_u16, 0, 7)]),
-        ParityFile::new(&programs, b"FOO", &[(2_u16, 0, 3)]),
-        ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]),
-        ParityFile::new(&programs, b"target_fn", &[(3_u16, 0, 9)]),
+        parity_file(&programs, b"keep_fn", &[(2_u16, 0, 7)]),
+        parity_file(&programs, b"getUser", &[(2_u16, 0, 7)]),
+        parity_file(&programs, b"FOO", &[(2_u16, 0, 3)]),
+        parity_file(&programs, b"target_fn", &[(2_u16, 0, 9)]),
+        parity_file(&programs, b"target_fn", &[(3_u16, 0, 9)]),
     ];
     for file in &files {
         for idx in 0_usize..4_usize {
@@ -1601,7 +1663,7 @@ fn text_literal_witness_activates_literal_positions_index() {
     use crate::screen::concepts::patterns::types::PatternText;
 
     let (service, programs, _bound, screens, _kind_words) = build_parity_suite();
-    let file = ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]);
+    let file = parity_file(&programs, b"target_fn", &[(2_u16, 0, 9)]);
     let binding = BindingNumber(Count::from(3_usize));
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
@@ -1685,11 +1747,13 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
     }
 }
 
-struct C3aBindEnv;
-impl ryo_programs::BindEnv for C3aBindEnv {
-    type Dictionaries = DictionaryFactory<Off>;
+struct C3aBindEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ryo_programs::BindEnv
+    for C3aBindEnv<D>
+{
+    type Dictionaries = D;
     type Lower = LowerService<ParityLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Instruments = Off;
 }
@@ -1755,8 +1819,9 @@ fn build_and_bind_c3a(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
     for (idx, rule) in plan.rules.iter().enumerate() {
@@ -1788,13 +1853,17 @@ fn build_and_bind_c3a(
         });
         worker_rules.push(wr);
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
-    let binder = ryo_programs::BindService::<C3aBindEnv>::new(
+    let binder = ryo_programs::BindService::<C3aBindEnv<_>>::new(
         lower_service(Off),
-        crate::scan::service_test::test_prepare(),
+        PrepareService::new(
+            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -2096,7 +2165,7 @@ fn screen_single_binding(
     service: &impl crate::Screen,
     screens: &Screens,
     binding: BindingNumber,
-    file: &ParityFile,
+    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     scratch: &mut ScreenScratch,
 ) -> Verdict {
     let mut verdicts = [Verdict::Run];
@@ -2145,10 +2214,9 @@ fn c3a_guarded_antijoin_certifies_when_guard_empty_and_falls_back_when_occupied_
     assert_eq!(screens.asked_first(), []);
     let binding = BindingNumber(Count::from(0_usize));
 
-    let mut file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
-    let _: TextId = file
-        .dict
-        .intern(TextBytes::from(b"ignore_marker".as_slice()));
+    let mut file = parity_file(&programs, b"fn_body", &[(2_u16, 0, 7)]);
+    let _: TextId = ryo_symbols::factory::new(Off)
+        .intern(&mut file.dict, TextBytes::from(b"ignore_marker".as_slice()));
     let mut scratch = ScreenScratch::default();
     assert_eq!(
         screen_single_binding(&service, &screens, binding, &file, &mut scratch),
@@ -2573,7 +2641,7 @@ fn c3a_parent_edge_join_projecting_parent_never_fabricates_edge_columns() {
         &[RuleOrdinal::from(0_u32)],
         &mut owner_dict,
     );
-    let file = ParityFile::new(&programs, b"child", &[(2_u16, 0, 5)]);
+    let file = parity_file(&programs, b"child", &[(2_u16, 0, 5)]);
     let mut scratch = ScreenScratch::default();
     let verdict = screen_single_binding(
         &service,
@@ -2861,7 +2929,7 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
         &mut owner,
     );
     assert_eq!(certified.certified_roots(), Count::from(1_usize));
-    let file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
+    let file = parity_file(&programs, b"fn_body", &[(2_u16, 0, 7)]);
     let binding = BindingNumber(Count::from(0_usize));
     assert_eq!(
         screen_single_binding(

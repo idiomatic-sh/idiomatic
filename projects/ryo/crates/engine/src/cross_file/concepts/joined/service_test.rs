@@ -12,8 +12,9 @@ use ryo_operators::{
 };
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
@@ -41,12 +42,14 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
 
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict =
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let paths = [
         FilePath::from(String::new()),
         FilePath::from("a.txt".to_owned()),
     ];
     let mut resources = PhaseResources {
+        dictionaries: &ryo_symbols::factory::new(instrumentation::Off),
         symbols: &mut dict,
         base_paths: &paths,
         extra_paths: &[],

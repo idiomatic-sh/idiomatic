@@ -18,8 +18,9 @@ use ryo_plan::{
     partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice},
 };
 use ryo_programs::Programs;
-use ryo_symbols::{intern::interface::InternServicePort as _};
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape};
 
 /// Builds a `Project` operator call over `step` keeping `columns`.
@@ -462,8 +463,9 @@ pub(crate) fn build_mixed_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let plan = Plan {
         indices: rules
@@ -513,7 +515,7 @@ pub(crate) fn build_mixed_programs(
             emit_scope,
         ));
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     ryo_programs::load::service::programs(frozen, absent, vec![plan], entries)
 }
 

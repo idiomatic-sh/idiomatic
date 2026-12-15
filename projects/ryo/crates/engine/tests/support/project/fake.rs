@@ -30,7 +30,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 type ProjectStore = Store;
 type ProjectStores = Store;
-type ProjectRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type ProjectRun<O> =
+    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
 
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
 #[derive(Clone)]
@@ -193,9 +194,15 @@ impl MissingContribution for DemoMissing {
 }
 
 /// Concrete `CrossFileEnv` generic over spread, budget, and instruments.
-pub(crate) struct DemoCrossFileEnv<Sp, B, I>(PhantomData<(Sp, B, I)>);
+pub(crate) struct DemoCrossFileEnv<Sp, B, I, D, O>(PhantomData<(Sp, B, I, D, O)>);
 
-impl<Sp, B, I> CrossFileEnv for DemoCrossFileEnv<Sp, B, I>
+impl<
+    Sp,
+    B,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> CrossFileEnv for DemoCrossFileEnv<Sp, B, I, D, O>
 where
     Sp: CrossFileSpread<ProjectStore>,
     B: RuleBudget,
@@ -225,13 +232,13 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = ProjectRun;
+    type Run = ProjectRun<O>;
     type Locate = LocateService<Off>;
     type Spread = Sp;
     type Budget = B;
     type Missing = DemoMissing;
     type Instruments = I;
-    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Dictionaries = D;
     type Trees = ryo_tree::FileTreeFactory<I>;
 }
 
@@ -241,7 +248,15 @@ pub(crate) fn cross_file_service<Sp, B, I>(
     spread: Sp,
     budget: B,
     instruments: I,
-) -> CrossFileService<DemoCrossFileEnv<Sp, B, I>>
+) -> CrossFileService<
+    DemoCrossFileEnv<
+        Sp,
+        B,
+        I,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
+>
 where
     Sp: CrossFileSpread<ProjectStore>,
     B: RuleBudget,
@@ -261,6 +276,7 @@ where
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),

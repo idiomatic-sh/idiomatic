@@ -7,8 +7,8 @@ use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
     FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    IdentifierTest as _, Intern as _, KindBits, LanguageBuild, LanguageConnection, ManifestName,
-    Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
+    IdentifierTest as _, KindBits, LanguageBuild, LanguageConnection, ManifestName, Missing,
+    NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
     OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
     ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
     Recognition, Relation, ReportText, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
@@ -19,6 +19,7 @@ use ryo_relations::{
     DescriptionService, catalog::types::Provenance, cells::types::FileId,
     description::interface::Description as _, description::types::LanguageName,
 };
+use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_table::{ByteSpan, Count};
 use ryo_tree::FieldCode;
 use std::path::Path;
@@ -34,16 +35,16 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I>(I);
+pub(crate) struct DemoWalk<I, D>(I, D);
 
 /// Creates a demo walk for each scan worker with the shared instrument type.
-pub(crate) struct DemoWalkFactory<I>(pub(crate) I);
+pub(crate) struct DemoWalkFactory<I, D>(pub(crate) I, pub(crate) D);
 
-impl<I: Instruments> ryo_language::WalkFactoryServicePort for DemoWalkFactory<I> {
-    type Worker = DemoWalk<I>;
+impl<I: Instruments, D: Words> ryo_language::WalkFactoryServicePort for DemoWalkFactory<I, D> {
+    type Worker = DemoWalk<I, D>;
 
     fn worker(&self) -> Self::Worker {
-        DemoWalk(self.0.clone())
+        DemoWalk(self.0.clone(), self.1.clone())
     }
 }
 
@@ -56,14 +57,15 @@ pub(crate) struct DemoFileState<'f, I> {
 }
 
 /// Filler writing `FunctionRow`s from `KIND_FUNC` tokens, plus scenario overrides by path.
-struct DemoFunctionItem<'a, I> {
+struct DemoFunctionItem<'a, I, D> {
+    dictionaries: &'a D,
     instruments: &'a I,
 }
 
 ryo_language::fills! {
-    DemoFunctionItem<'_, I> => Function, file<'f>(<DemoWalk<I> as Fillers>::File<'f>) |file, words, rows| {
+    DemoFunctionItem<'_, I,D:Words> => Function, file<'f>(<DemoWalk<I,D> as Fillers>::File<'f>) |file, words, rows, _kit, owner| {
         if file.path == "src/fault_span.ext" {
-            let sym = Symbol::from(u32::from(words.intern(TextBytes::from(&b"bad_span"[..]))));
+            let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(&b"bad_span"[..]))));
             rows.write(FunctionRow {
                 id: CellsService.node_id(file.file, Position::from(1_u32)),
                 name: sym,
@@ -73,7 +75,7 @@ ryo_language::fills! {
             return;
         }
         if file.path == "src/fault_file.ext" {
-            let sym = Symbol::from(u32::from(words.intern(TextBytes::from(&b"bad_file"[..]))));
+            let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(&b"bad_file"[..]))));
             rows.write(FunctionRow {
                 id: CellsService.node_id(file.file, Position::from(1_u32)),
                 name: sym,
@@ -86,7 +88,7 @@ ryo_language::fills! {
             let pos = Position::from(1_u32);
             let (id, span) = (CellsService.node_id(file.file, pos), file.tree.span_of(pos));
             for label in [&b"first_fn"[..], &b"second_fn"[..]] {
-                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(label))));
+                let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(label))));
                 rows.write(FunctionRow { id, name: sym, file: file.file, span });
             }
             return;
@@ -100,7 +102,7 @@ ryo_language::fills! {
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(text))));
+                let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(text))));
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: sym,
@@ -127,7 +129,7 @@ macro_rules! all_but_demo {
     };
 }
 
-impl<I: Instruments> Fillers for DemoWalk<I> {
+impl<I: Instruments, D: Words> Fillers for DemoWalk<I, D> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.0
@@ -145,6 +147,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
     ) -> Fill {
         ryo_language::FillDispatch::filled(
             &DemoFunctionItem {
+                dictionaries: &self.1,
                 instruments: &self.0,
             },
             file,
@@ -231,7 +234,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments> WalkProviderServicePort for DemoWalk<I> {
+impl<I: Instruments, D: Words> WalkProviderServicePort for DemoWalk<I, D> {
     type Scratch = ();
     type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
@@ -274,8 +277,8 @@ impl<I: Instruments> WalkProviderServicePort for DemoWalk<I> {
     }
 }
 
-impl<I: Instruments, V: ryo_language::ParsedVisitServicePort<DemoWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(&DemoWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+impl<I: Instruments, D: Words, V: ryo_language::ParsedVisitServicePort<DemoWalk<I, D>>> WalkUseCase
+    for WalkUseCaseImpl<(&DemoWalk<I, D>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
@@ -379,7 +382,7 @@ where
 {
     let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
     let walk = NumberedWalk::try_from((
-        DemoWalkFactory(kit.clone()),
+        DemoWalkFactory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
         || ryo_language::LanguageRegistration::<I>::symbol_table(&registrar),
         kit,

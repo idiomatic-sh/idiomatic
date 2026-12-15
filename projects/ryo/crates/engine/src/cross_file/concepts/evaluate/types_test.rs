@@ -14,8 +14,8 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_symbols::intern::interface::InternServicePort as _;
-
 use ryo_symbols::lookup::types::FrozenDictionary;
+
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 
 type TestStore = Store;
@@ -54,7 +54,7 @@ fn publish_request_holds_bound_emit_and_scope() {
     let answer_words = crate::scan::concepts::answers::types::AnswerWords::new();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
-    let req = PublishRequest::<TestStore, Off> {
+    let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
         rows: RowKeeping::EveryRow,

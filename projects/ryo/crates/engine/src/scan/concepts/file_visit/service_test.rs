@@ -22,10 +22,13 @@ use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::{types::{FrozenDictionary, TextBytes}, interface::LookupServicePort as _}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableFill, Tables as _, WorkerShare,
+    StoredRead as _, Tables as _, WorkerShare,
 };
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
@@ -37,17 +40,14 @@ impl HostTables for NoopHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        _fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: Instruments,
-    {
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -57,7 +57,7 @@ impl Bind for RefusingBind {
         &self,
         _programs: &Programs,
         request: BindRequest<'_>,
-        _words: &mut impl Intern,
+        _words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> BoundPrograms {
         let entries = request
             .bindings
@@ -86,7 +86,7 @@ impl Screen for EmptyScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut impl Intern,
+        _words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -231,13 +231,11 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
 
 #[test]
 fn prepare_open_common_vs_individual_demand_and_close_point() {
-    let mut seed_dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = seed_dict.reserve(TextBytes::from(&b""[..]));
+    let seed_dict_service = ryo_symbols::factory::new(Off);
+    let mut seed_dict = seed_dict_service.layer(&FrozenDictionary::default());
+    let absent = seed_dict_service.reserve(&mut seed_dict, TextBytes::from(&b""[..]));
     let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(seed_dict),
+        seed_dict_service.freeze(seed_dict),
         absent,
         Vec::new(),
         Vec::new(),
@@ -331,31 +329,23 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 )]
 #[test]
 fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
-    let mut dict_a = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent_a = dict_a.reserve(TextBytes::from(&b""[..]));
-    let word_a = dict_a.intern(TextBytes::from(&b"alpha"[..]));
+    let dict_a_service = ryo_symbols::factory::new(Off);
+    let mut dict_a = dict_a_service.layer(&FrozenDictionary::default());
+    let absent_a = dict_a_service.reserve(&mut dict_a, TextBytes::from(&b""[..]));
+    let word_a = dict_a_service.intern(&mut dict_a, TextBytes::from(&b"alpha"[..]));
     let prog_a = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict_a),
+        dict_a_service.freeze(dict_a),
         absent_a,
         Vec::new(),
         Vec::new(),
     );
 
-    let mut dict_b = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent_b = dict_b.reserve(TextBytes::from(&b""[..]));
-    let word_b = dict_b.intern(TextBytes::from(&b"beta"[..]));
-    let prog_b = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict_b),
-        absent_b,
-        Vec::new(),
-        Vec::new(),
-    );
+    let beta_words = ryo_symbols::factory::new(Off);
+    let mut dict_b = beta_words.layer(&FrozenDictionary::default());
+    let absent_b = beta_words.reserve(&mut dict_b, TextBytes::from(&b""[..]));
+    let word_b = beta_words.intern(&mut dict_b, TextBytes::from(&b"beta"[..]));
+    let prog_b =
+        ryo_programs::programs(beta_words.freeze(dict_b), absent_b, Vec::new(), Vec::new());
     assert_eq!(word_a, word_b, "both loads must share the same TextId");
 
     let req_a = ScreenRequirements::for_programs(&prog_a);
@@ -437,8 +427,8 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     let group_a = core.groups.get(&key_a).expect("group A");
     let group_b = core.groups.get(&key_b).expect("group B");
 
-    let bytes_a = group_a.dictionary.text(word_a);
-    let bytes_b = group_b.dictionary.text(word_b);
+    let bytes_a = dict_a_service.text(&group_a.dictionary, word_a);
+    let bytes_b = beta_words.text(&group_b.dictionary, word_b);
     let id_a = group_a
         .answer_words
         .with_write(|inner| inner.intern_symbol_bytes(bytes_a))
@@ -479,37 +469,25 @@ impl HostTables for CountingHost {
         &self.shapes
     }
 
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        words: &mut Dictionary,
-        fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: Instruments,
-    {
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
         let _prev = self.fills.fetch_add(1_usize, Ordering::SeqCst);
-        let word = words.intern(TextBytes::from(&b"shared_host_token"[..]));
-        let mut col = fill.take();
-        col.push(CellWord::from(u64::from(u32::from(word))));
-        fill.column(col);
-        Ok(())
+        Ok(std::iter::once(std::iter::once(crate::HostValue::Text(
+            TextBytes::from(&b"shared_host_token"[..]),
+        ))))
     }
 }
 
 fn empty_test_programs() -> Programs {
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    )
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    ryo_programs::programs(dict_service.freeze(dict), absent, Vec::new(), Vec::new())
 }
 
 fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) -> ScanBinding {
@@ -523,19 +501,20 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-type TestVisitService = FileVisitService<
+type TestVisitService<D> = FileVisitService<
     Store,
     RefusingBind,
     EmptyScreen,
     LocateService<Off>,
     CatalogService,
     TermsService,
-    ryo_symbols::DictionaryFactory<Off>,
+    D,
     ryo_tree::FileTreeFactory<Off>,
     Off,
 >;
 
-fn counting_host_visit_service() -> TestVisitService {
+fn counting_host_visit_service()
+-> TestVisitService<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
     FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
@@ -629,11 +608,12 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             let reader = core.reader_store.read(table);
             assert_eq!(usize::from(reader.rows()), 1_usize);
             let cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32));
-            let text_id =
-                ryo_symbols::lookup::types::TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
+            let text_id = ryo_symbols::lookup::types::TextId::from(
+                u32::try_from(u64::from(cell)).expect("u32 text id"),
+            );
             let wg = core.groups.get(&key).expect("worker group");
             assert_eq!(
-                wg.dictionary.text(text_id),
+                ryo_symbols::factory::new(Off).text(&wg.dictionary, text_id),
                 TextBytes::from(&b"shared_host_token"[..]),
             );
         }

@@ -174,7 +174,7 @@ impl<D: Intern> ClauseBinder<D> {
         self.dictionaries.intern(words, text)
     }
     /// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
-    fn intern_word_clause(
+    pub(super) fn intern_word_clause(
         &self,
         raw: &RawClause,
         origin: WordClauseOrigin,
