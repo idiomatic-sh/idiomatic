@@ -279,9 +279,10 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     });
     assert!(!refused_load.refused.is_empty());
     let kit = instrumentation::recording::Recorder::default();
+    let plan_kit = instrumentation::recording::Recorder::default();
     assert_eq!(
         ProgramSnapshotService::new(
-            plan_snapshots(kit.clone()),
+            plan_snapshots(plan_kit.clone()),
             ryo_symbols::factory::new(kit.clone()),
             kit.clone()
         )
@@ -297,6 +298,14 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         1
     );
     assert_eq!(points.len(), 1);
+    // Refusal happens after construction but before the codec can process a plan.
+    let plan_recording = plan_kit.snapshot().unwrap();
+    let plan_points = &plan_recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        plan_points["ryo_operators::worker::service::snapshots"].calls,
+        1
+    );
+    assert_eq!(plan_points.len(), 1);
 
     // Valid baseline load to mutate into invalid snapshots.
     let ok_id = rule_id("ok_rule");

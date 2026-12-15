@@ -3,8 +3,8 @@
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 
+use super::interface::PrefixServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode,
