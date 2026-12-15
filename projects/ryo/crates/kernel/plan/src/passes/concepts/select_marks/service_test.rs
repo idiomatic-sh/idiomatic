@@ -41,7 +41,7 @@ fn check(owner: &impl SelectMarksServicePort, log: &TestEventLog) {
     assert_eq!(log.events(), Vec::<LogEvent>::new());
     assert_eq!(owner.flatten_unions(&mut expanded.steps), MarkCount(0));
     let expected = semijoin_events(1);
-    assert!(log.events().is_empty());
+    assert_eq!(log.events(), Vec::<LogEvent>::new());
     assert_ne!(log.events(), expected);
     owner.mark_semijoins(&mut expanded.steps);
     assert_eq!(log.events(), expected);
