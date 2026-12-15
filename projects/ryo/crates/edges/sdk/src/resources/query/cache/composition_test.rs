@@ -124,7 +124,7 @@ type PolicyValue = CompositionOutcome;
 /// Storage policy error.
 type PolicyFailure = &'static str;
 
-/// Rows proving all `store_skip` normalization/symlink cases and REQ-SDK-9 unidentified-build behavior.
+/// Store timing, path skips, pack caching and REQ-SDK-9 behavior for unidentified builds.
 const POLICY_CASES: &[Case<PolicyInput, PolicyValue, PolicyFailure>] = &[
     Case {
         name: CaseName("only the memory store records memory construction"),
