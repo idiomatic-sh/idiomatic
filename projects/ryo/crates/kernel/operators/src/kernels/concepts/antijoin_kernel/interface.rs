@@ -1,6 +1,7 @@
 //! Run ordinary and restricted antijoin probes.
-use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-use crate::operator_catalog::collections::operators::antijoin::types::ProbePolicy;
+use crate::operator_catalog::collections::operators::antijoin::types::{
+    AntijoinContext, AntijoinShapes, ProbePolicy,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::ColumnNumber;
 
@@ -13,9 +14,7 @@ pub(crate) trait AntijoinKernelServicePort {
     fn antijoin(
         &mut self,
         arguments: &Self::Arguments,
-        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
-            '_,
-        >,
+        shapes: AntijoinShapes<'_>,
         ctx: AntijoinContext<'_>,
     ) -> Result<(), OperatorFault>;
     /// Probe one key through a tiny scan, reversed hash lookup or the right-hand index.

@@ -1,39 +1,5 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
-use crate::compare::collections::functions::interface::ScalarFamily;
-
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::compare::interface::CompareServicePort;
-
-use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
-use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
-};
-use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
-
-use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
-use crate::kernels::concepts::keyed::schema::{
-    Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
-    SelectProbe,
-};
-use crate::kernels::concepts::keyed::service as keyed;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
-use crate::kernels::concepts::select::service as select_kernel;
-use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
-use crate::kernels::concepts::select_order::service as select_order;
-
-use crate::kernels::concepts::selection_scan::types::SelectSpec;
-
-use super::schema::{
-    PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
-};
-
 use super::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use super::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -42,59 +8,93 @@ use super::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use super::concepts::partner_descent::interface::PartnerDescentServicePort;
 use super::concepts::partner_probe::interface::PartnerProbeServicePort;
 use super::interface::Kernels;
-use crate::kernels::concepts::{
-    paired_binding::interface::PairedBindingServicePort,
-    selection_binding::interface::SelectionBindingServicePort,
-    unary_binding::interface::UnaryBindingServicePort,
+use super::schema::{
+    PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
+use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::interface::CompareServicePort;
+use crate::compare::service::FunctionItems;
+use crate::compare::types::{BoundComparison, Function};
+use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
+use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
+use crate::kernels::concepts::execute::schema::{
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
+};
+use crate::kernels::concepts::execute::service as execute;
+use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
+use crate::kernels::concepts::keyed::schema::{
+    Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget,
+    RestrictedTarget, SelectProbe, SelectedKey,
+};
+use crate::kernels::concepts::keyed::service as keyed;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
+use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
+use crate::kernels::concepts::select_order::service as select_order;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
+use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
+use crate::kernels::concepts::subgraph::service as subgraph;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::schema::SelectScratch;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
-use crate::operands::types::ProbeMark;
+use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::OperatorCall;
-use crate::operator_catalog::types::OperatorName;
-use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::types::BoundNode;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
-use crate::run::concepts::inputs::interface::InputsServicePort as _;
-use crate::run::concepts::inputs::service::{
-    count_input, fill_and_read_fact, open_node_input, read_filled_fact,
+use crate::operator_catalog::collections::operators::interface::{
+    OperatorSelection, OperatorShape,
 };
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
+use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::service::OperatorItems;
+use crate::operator_catalog::types::{
+    AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
+};
+use crate::prepare::types::{BoundNode, Producer, StepScope};
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::evaluate::service as evaluate;
+use crate::run::concepts::inputs::interface::InputsServicePort as _;
+use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
+use crate::run::concepts::native_keyed::service::NativePartner;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-
-use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from};
+use crate::run::concepts::writers::service as writers;
 use crate::run::interface::{PlanInputs, Run};
 use crate::run::schema::ResolvedInput;
-use crate::run::service::{RunService, publish_optional};
-use crate::run::types::NodeTable;
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
+use crate::run::service as run;
+use crate::run::service::RunService;
+use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
+use operators::base::types::BaseTable;
 use operators::interface::{OperatorBindings, OperatorRecipeServicePort};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{KeyReach, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub struct KernelsService<
-    C,
-    I,
-    Words,
-    Ops = crate::operator_catalog::service::OperatorItems,
-    Fns = crate::compare::service::FunctionItems,
-> {
+pub struct KernelsService<C, I, Words, Ops = OperatorItems, Fns = FunctionItems> {
     /// Scalar evaluation supplied by the composition root.
     compare: C,
     /// Resolve literals for this worker.
@@ -106,48 +106,34 @@ pub struct KernelsService<
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
 }
-impl<
-    C,
-    I,
-    Words: ryo_symbols::intern::interface::InternServicePort,
-    Ops: OperatorBindings<OperatorCall>,
-    Fns,
-> operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
+impl<C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
+    OperatorShape<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
 {
-    fn shape_of(
-        &self,
-        call: &OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-    ) -> Result<ryo_table::table::schema::Shape, OperatorFault> {
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)
     }
 }
 
-impl<
-    C,
-    I,
-    Words: ryo_symbols::intern::interface::InternServicePort,
-    Ops: OperatorBindings<OperatorCall>,
-    Fns,
-> OperatorRecipeServicePort<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
+impl<C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
+    OperatorRecipeServicePort<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
 {
     fn bind_item(
         &self,
         call: &OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        inputs: &[&Shape],
+        symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         self.bind_selected(self.operators.bind_item(call, inputs)?, symbols)
     }
 
     fn bind_selected(
         &self,
-        selection: crate::operator_catalog::types::SelectedRecipe,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        selection: SelectedRecipe,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         match selection {
-            crate::operator_catalog::types::SelectedRecipe::Ready(step) => Ok(step),
-            crate::operator_catalog::types::SelectedRecipe::Rows(shared) => {
+            SelectedRecipe::Ready(step) => Ok(step),
+            SelectedRecipe::Rows(shared) => {
                 let arguments = crate::operator_catalog::service::arguments(&shared);
                 let mut rows = Vec::with_capacity(arguments.rows.len());
                 for row in &arguments.rows {
@@ -189,14 +175,14 @@ impl<C, I, Words, Ops, Fns> ScalarFamily for KernelsService<C, I, Words, Ops, Fn
 impl<
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsService<C, I, Words, Ops, Fns>
 {
     /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
     pub fn new(
-        catalog: &impl operators::interface::OperatorSelection<Items = Ops>,
+        catalog: &impl OperatorSelection<Items = Ops>,
         compare: C,
         dictionaries: Words,
         instruments: I,
@@ -221,7 +207,7 @@ impl<C, I, Words, Ops, Fns> KernelsService<C, I, Words, Ops, Fns> {
     where
         X: KernelPrepare,
     {
-        ::core::convert::From::from(Replacements {
+        Swapped::from(Replacements {
             primary: self,
             name,
             replacement,
@@ -233,7 +219,7 @@ impl<
     Store: Tables,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > Kernels<Store> for KernelsService<C, I, Words, Ops, Fns>
@@ -263,15 +249,14 @@ pub fn with<K, X, Y>(
 where
     Y: KernelPrepare,
 {
-    ::core::convert::From::from(Replacements {
+    Swapped::from(Replacements {
         primary,
         name,
         replacement,
     })
 }
 
-impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
+impl<C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Words = Words;
@@ -280,8 +265,7 @@ impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
     }
 }
 
-impl<C: CompareServicePort, I, Words, Ops, Fns>
-    crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort
+impl<C: CompareServicePort, I, Words, Ops, Fns> KernelBindingServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Comparison = C;
@@ -296,15 +280,14 @@ impl<C, I, Words, Ops, Fns> ScalarBindingsServicePort for KernelsService<C, I, W
     }
 }
 
-use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     fn bind_expression(
         &self,
-        function: crate::compare::types::Function,
-        right: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Result<crate::compare::types::BoundComparison, OperatorFault> {
+        function: Function,
+        right: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind(function, right)
     }
 }
@@ -326,28 +309,25 @@ where
     /// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
     fn select_candidate_reaches(
         &self,
-        candidates: &operators::select::types::Candidates,
+        candidates: &Candidates,
         tables: &[Option<&Store::Table>; 2],
-    ) -> [ryo_table::table::types::KeyReach; 2] {
+    ) -> [KeyReach; 2] {
         match candidates {
-            operators::select::types::Candidates::Literal { column, .. }
-            | operators::select::types::Candidates::Member { column, .. } => [
-                tables[0].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
+            Candidates::Literal { column, .. } | Candidates::Member { column, .. } => [
+                tables[0].map_or(KeyReach::EveryPiece, |tbl| {
                     self.run.buffers.store.reach(tbl, *column)
                 }),
-                ryo_table::table::types::KeyReach::EveryPiece,
+                KeyReach::EveryPiece,
             ],
-            operators::select::types::Candidates::Pair { left, right } => [
-                tables[0].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
+            Candidates::Pair { left, right } => [
+                tables[0].map_or(KeyReach::EveryPiece, |tbl| {
                     self.run.buffers.store.reach(tbl, *left)
                 }),
-                tables[1].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
+                tables[1].map_or(KeyReach::EveryPiece, |tbl| {
                     self.run.buffers.store.reach(tbl, *right)
                 }),
             ],
-            operators::select::types::Candidates::All => {
-                [ryo_table::table::types::KeyReach::EveryPiece; 2]
-            }
+            Candidates::All => [KeyReach::EveryPiece; 2],
         }
     }
 
@@ -383,10 +363,10 @@ where
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
                 let reader = if self.run.buffers.scratch.fills.contains(&fact.relation) {
-                    read_filled_fact(self.run.buffers, self.run.inputs, fact, slot)?
+                    inputs::read_filled_fact(self.run.buffers, self.run.inputs, fact, slot)?
                 } else {
                     let start = self.kit.enter(crate::run::constants::FILL.into());
-                    let filled = fill_and_read_fact(
+                    let filled = inputs::fill_and_read_fact(
                         self.run.buffers,
                         self.run.inputs,
                         self.run.resources,
@@ -396,11 +376,11 @@ where
                     self.kit.leave(start, &execute::fill_rows_count(&filled));
                     filled?
                 };
-                count_input(&mut self.run.rows_in, reader.rows());
+                inputs::count_input(&mut self.run.rows_in, reader.rows());
                 Ok(reader)
             }
             ResolvedInput::Node(producer) => {
-                open_node_input(self.run, owner, ordinal, producer, slot)
+                inputs::open_node_input(self.run, owner, ordinal, producer, slot)
             }
         }
     }
@@ -430,7 +410,7 @@ where
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
         if let Some(reader) = self.run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
-                count_input(&mut self.run.rows_in, reader.rows());
+                inputs::count_input(&mut self.run.rows_in, reader.rows());
                 state.primary_counted = PrimaryCount::Counted;
             }
             return Ok(None);
@@ -501,8 +481,8 @@ where
         else {
             return Ok(None);
         };
-        let bound = bound_node(self.run.program, id)?;
-        let step = if let Some(found) = cached_recipe(self.run.buffers, id, bound) {
+        let bound = evaluate::bound_node(self.run.program, id)?;
+        let step = if let Some(found) = evaluate::cached_recipe(self.run.buffers, id, bound) {
             found
         } else {
             let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -513,7 +493,7 @@ where
                 self.run.inputs.kind_words(),
                 self.run.resources.symbols(),
             )?;
-            store_recipe(self.run.buffers, id, bound, built)?
+            evaluate::store_recipe(self.run.buffers, id, bound, built)?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             self.run.buffers.store.release(filtered);
@@ -540,8 +520,9 @@ where
                         term.source,
                         &filtered,
                     );
-                    let mut out = lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
-                    let scratch = crate::kernels::schema::SelectScratch {
+                    let mut out =
+                        writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+                    let scratch = SelectScratch {
                         seen: &mut state.projected,
                         answers: &mut state.answers,
                     };
@@ -552,10 +533,10 @@ where
                             select: selection,
                             args: selection_key.arguments,
                             bucketed: [None, None],
-                            phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
-                            reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
+                            phase: PairPhase::SingleFile,
+                            reaches: [KeyReach::EveryPiece; 2],
                         });
-                    finish_lazy_table(out, outcome)
+                    writers::finish_lazy_table(out, outcome)
                 }
                 Err(fault) => Err(fault),
             }
@@ -570,22 +551,20 @@ where
         select: &Selection,
         args: &SelectArguments,
         sources: &[Store::Reader<'_>],
-        bucketed: [Option<ryo_table::table::schema::ColumnNumber>; 2],
-        reaches: [ryo_table::table::types::KeyReach; 2],
+        bucketed: [Option<ColumnNumber>; 2],
+        reaches: [KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault> {
         let phase = match self.run.inputs.phase() {
-            crate::run::types::RunPhase::File(_) => {
-                if bound_node(self.run.program, self.run.node).is_ok_and(|bound| {
-                    bound.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
-                }) {
-                    crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
+            RunPhase::File(_) => {
+                if evaluate::bound_node(self.run.program, self.run.node)
+                    .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
+                {
+                    PairPhase::SingleFileClean
                 } else {
-                    crate::kernels::concepts::band::schema::PairPhase::SingleFile
+                    PairPhase::SingleFile
                 }
             }
-            crate::run::types::RunPhase::AfterLastFile(_) => {
-                crate::kernels::concepts::band::schema::PairPhase::CrossFile
-            }
+            RunPhase::AfterLastFile(_) => PairPhase::CrossFile,
         };
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
             self.kit
@@ -600,8 +579,9 @@ where
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let mut out = lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
-            let scratch = crate::kernels::schema::SelectScratch {
+            let mut out =
+                writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+            let scratch = SelectScratch {
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
@@ -620,7 +600,7 @@ where
             }
             self.owner.finish_lazy(out, answer)?
         };
-        publish_optional(self.run, result);
+        run::publish_optional(self.run, result);
         Ok(KernelProgress::Done)
     }
 }
@@ -643,8 +623,6 @@ where
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
-        use crate::prepare::types::Producer;
-        use crate::run::concepts::writers::service::gather_keys_ordered;
         let PairDescent {
             target_id,
             target_node,
@@ -671,7 +649,7 @@ where
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_left = gather_keys_ordered(
+        let filtered_left = writers::gather_keys_ordered(
             self.run.buffers,
             left_shape,
             &left_reader,
@@ -712,7 +690,7 @@ where
                 *right_id,
                 right_on,
                 filtered_rows,
-            )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible)
+            )? == ProbeEligibility::Eligible)
                 .then(|| {
                     let next_keys = self.run.buffers.store.each_key(&filtered_left, left_on);
                     (*right_id, right_on, next_keys)
@@ -743,10 +721,8 @@ where
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
-        sel_key: crate::kernels::concepts::keyed::schema::SelectedKey<'r>,
+        sel_key: SelectedKey<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
-        use crate::prepare::types::Producer;
-        use crate::run::concepts::writers::service::gather_keys_ordered;
         let PairDescent {
             target_id,
             target_node,
@@ -775,7 +751,7 @@ where
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_source = gather_keys_ordered(
+        let filtered_source = writers::gather_keys_ordered(
             self.run.buffers,
             keyed_shape,
             &keyed_reader,
@@ -806,7 +782,7 @@ where
                 *other_id,
                 eq_cols.partner,
                 filtered_rows,
-            )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible
+            )? == ProbeEligibility::Eligible
         {
             let next_keys = self
                 .run
@@ -851,7 +827,7 @@ where
         let slot = crate::run::concepts::writers::service::ensure_output_slot(
             &mut self.run.buffers.store,
             st,
-            crate::run::types::WriterSlot::Output(frame.id),
+            WriterSlot::Output(frame.id),
             &frame.node.shape,
         );
         let Some(prepared) = st.prepared_shapes.get(slot.0) else {
@@ -860,8 +836,8 @@ where
         let filtered_read = self.run.buffers.store.read(filtered_source);
         let readers =
             select_order::order_pair_readers(frame.other_source, filtered_read, other_read);
-        let mut out = lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
-        let scratch = crate::kernels::schema::SelectScratch {
+        let mut out = writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+        let scratch = SelectScratch {
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
@@ -869,7 +845,7 @@ where
             .owner
             .selection(&readers, self.run.resources, &mut out, scratch)
             .select_rows(spec);
-        finish_lazy_table(out, outcome)
+        writers::finish_lazy_table(out, outcome)
     }
 
     /// Unwind one `PendingPairFrame::Anti` frame, releasing its owned restricted tables.
@@ -922,27 +898,27 @@ where
         filtered_source: Store::Table,
         current: Option<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
-        let step_result = if let Some(found) = cached_recipe(self.run.buffers, frame.id, frame.node)
-        {
-            Ok(found)
+        let step_result =
+            if let Some(found) = evaluate::cached_recipe(self.run.buffers, frame.id, frame.node) {
+                Ok(found)
+            } else {
+                let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
+                self.owner
+                    .prepare(
+                        self.run.program,
+                        frame.id,
+                        &shapes,
+                        self.run.inputs.kind_words(),
+                        self.run.resources.symbols(),
+                    )
+                    .and_then(|built| {
+                        evaluate::store_recipe(self.run.buffers, frame.id, frame.node, built)
+                    })
+            };
+        let phase = if frame.node.profile.file_domain == FileDomain::SingleFileClean {
+            PairPhase::SingleFileClean
         } else {
-            let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
-            self.owner
-                .prepare(
-                    self.run.program,
-                    frame.id,
-                    &shapes,
-                    self.run.inputs.kind_words(),
-                    self.run.resources.symbols(),
-                )
-                .and_then(|built| store_recipe(self.run.buffers, frame.id, frame.node, built))
-        };
-        let phase = if frame.node.profile.file_domain
-            == crate::operands::types::FileDomain::SingleFileClean
-        {
-            crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
-        } else {
-            crate::kernels::concepts::band::schema::PairPhase::SingleFile
+            PairPhase::SingleFile
         };
         let result = step_result.and_then(|step| {
             let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
@@ -953,7 +929,7 @@ where
                 args: frame.args,
                 bucketed: [None, None],
                 phase,
-                reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
+                reaches: [KeyReach::EveryPiece; 2],
             };
             if let Some(other_owned) = current.as_ref() {
                 let other_read = self.run.buffers.store.read(other_owned);
@@ -1059,11 +1035,11 @@ where
     /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
     fn run_partition_entry_select(
         &mut self,
-        entry: &crate::kernels::concepts::subgraph::schema::PartitionEntry<'_>,
+        entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault> {
         let step = if let Some(found) =
-            cached_recipe(self.run.buffers, entry.entry_id, entry.entry_node)
+            evaluate::cached_recipe(self.run.buffers, entry.entry_id, entry.entry_node)
         {
             found
         } else {
@@ -1075,7 +1051,7 @@ where
                 self.run.inputs.kind_words(),
                 self.run.resources.symbols(),
             )?;
-            store_recipe(self.run.buffers, entry.entry_id, entry.entry_node, built)?
+            evaluate::store_recipe(self.run.buffers, entry.entry_id, entry.entry_node, built)?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             return Err(OperatorFault::WrongOperation);
@@ -1084,8 +1060,8 @@ where
             select: selection,
             args: entry.entry_args,
             bucketed: [None, None],
-            phase: crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
-            reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
+            phase: PairPhase::SingleFileClean,
+            reaches: [KeyReach::EveryPiece; 2],
         };
         if entry.entry_node.producers.len() == 2 {
             let other_source = select_order::kept_ordinal(entry.keyed_source);
@@ -1104,15 +1080,16 @@ where
             let slot = crate::run::concepts::writers::service::ensure_output_slot(
                 &mut self.run.buffers.store,
                 st,
-                crate::run::types::WriterSlot::Output(entry.entry_id),
+                WriterSlot::Output(entry.entry_id),
                 &entry.entry_node.shape,
             );
             let Some(prepared) = st.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
             let filtered_read = self.run.buffers.store.read(filtered_source);
-            let mut out = lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
-            let scratch = crate::kernels::schema::SelectScratch {
+            let mut out =
+                writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
+            let scratch = SelectScratch {
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
@@ -1129,13 +1106,8 @@ where
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
-        entry: crate::kernels::concepts::subgraph::schema::PartitionEntry<'r>,
+        entry: PartitionEntry<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
-        use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
-        use crate::kernels::concepts::subgraph::schema::SlotAvailability;
-        use crate::kernels::concepts::subgraph::service::subgraph_slots_availability;
-        use crate::prepare::types::StepScope;
-        use crate::run::types::{NodeRows, TableHandle};
         let SubgraphDescent {
             target_id,
             target_col,
@@ -1156,7 +1128,7 @@ where
                 return Ok(Some(*ext_id));
             }
         }
-        if subgraph_slots_availability(self.run.buffers, entry.subgraph_nodes)
+        if subgraph::subgraph_slots_availability(self.run.buffers, entry.subgraph_nodes)
             != SlotAvailability::Vacant
         {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
@@ -1237,7 +1209,7 @@ where
                         probe.phase = Some(PairProbePhase::Unwind { current: None });
                         continue;
                     }
-                    let key_rows = ryo_table::table::types::RowCount::from(keys.len());
+                    let key_rows = RowCount::from(keys.len());
                     let Some(target) = keyed::pair_probe_target(
                         self.run.program,
                         self.run.buffers,
@@ -1303,7 +1275,7 @@ where
                     let owned = match crate::run::service::table(self.run.buffers, target_id) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
-                            let target_node = bound_node(self.run.program, target_id)?;
+                            let target_node = evaluate::bound_node(self.run.program, target_id)?;
                             Some(keyed::empty_table_of(
                                 self.run.buffers,
                                 target_id,
@@ -1343,14 +1315,12 @@ where
             }
             return Ok(outcome);
         }
-        let Some(crate::prepare::types::Producer::Node(partner_id)) =
-            node.producers.get(usize::from(partner))
-        else {
+        let Some(Producer::Node(partner_id)) = node.producers.get(usize::from(partner)) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         if !matches!(
             crate::run::service::rows(self.run.buffers, *partner_id),
-            crate::run::types::NodeRows::Absent
+            NodeRows::Absent
         ) {
             return Ok(PairProbeOutcome::Fallback);
         }
@@ -1371,7 +1341,7 @@ where
             *partner_id,
             eq_cols.partner,
             kept_rows,
-        )? != crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible
+        )? != ProbeEligibility::Eligible
         {
             return Ok(PairProbeOutcome::Fallback);
         }
@@ -1401,7 +1371,6 @@ where
         kept: &Store::Reader<'r>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
-        use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
         let owner = self.run.node;
         let condition =
@@ -1453,7 +1422,7 @@ where
         let probe_candidate = state.pair_probe.is_some()
             || matches!(
                 node.producers.get(usize::from(partner)),
-                Some(crate::prepare::types::Producer::Node(partner_id))
+                Some(Producer::Node(partner_id))
                     if self.run
                         .program
                         .as_ref()
@@ -1565,10 +1534,7 @@ where
         let sources = select_order::order_pair_readers(partner, kept, matched);
         let bucketed =
             select_order::order_pair_readers(partner, state.primary_bucket, partner_bucket);
-        let reaches = if matches!(
-            self.run.inputs.phase(),
-            crate::run::types::RunPhase::AfterLastFile(_)
-        ) {
+        let reaches = if matches!(self.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
             let source_tables = select_order::order_pair_readers(
                 partner,
                 self.run.frame_slots[0].get(),
@@ -1576,7 +1542,7 @@ where
             );
             self.select_candidate_reaches(&select.candidates, &source_tables)
         } else {
-            [ryo_table::table::types::KeyReach::EveryPiece; 2]
+            [KeyReach::EveryPiece; 2]
         };
         self.finish_select_readers(select, args, &sources, bucketed, reaches)
     }
@@ -1642,13 +1608,10 @@ where
                 self.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            let reaches = if matches!(
-                self.run.inputs.phase(),
-                crate::run::types::RunPhase::AfterLastFile(_)
-            ) {
+            let reaches = if matches!(self.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
                 self.select_candidate_reaches(&select.candidates, &[slot.get(), None])
             } else {
-                [ryo_table::table::types::KeyReach::EveryPiece; 2]
+                [KeyReach::EveryPiece; 2]
             };
             return self.finish_select_readers(
                 select,
@@ -1673,7 +1636,7 @@ where
             args,
             &sources,
             [None, None],
-            [ryo_table::table::types::KeyReach::EveryPiece; 2],
+            [KeyReach::EveryPiece; 2],
         )
     }
 
@@ -1874,13 +1837,13 @@ where
             let right = self.pull_ready(owner, 1.into(), &self.run.frame_slots[1])?;
             let mut non_empty = Vec::with_capacity(2);
             if usize::from(left.rows()) > 0 {
-                non_empty.push(operators::union::types::UnionSource {
+                non_empty.push(UnionSource {
                     input: 0.into(),
                     reader: left,
                 });
             }
             if usize::from(right.rows()) > 0 {
-                non_empty.push(operators::union::types::UnionSource {
+                non_empty.push(UnionSource {
                     input: 1.into(),
                     reader: right,
                 });
@@ -1901,7 +1864,7 @@ where
         state.union_next = count;
         let mut active_ords = Vec::new();
         for ord in 0..count {
-            if let Some(crate::prepare::types::Producer::Node(id)) = node.producers.get(ord)
+            if let Some(Producer::Node(id)) = node.producers.get(ord)
                 && matches!(
                     crate::run::concepts::inputs::service::stored(self.run.buffers, *id),
                     NodeTable::Empty
@@ -1922,7 +1885,7 @@ where
         for (&ord, slot) in active_ords.iter().zip(&handles) {
             let reader = self.pull_ready(owner, ord.into(), slot)?;
             if usize::from(reader.rows()) > 0 {
-                non_empty.push(operators::union::types::UnionSource {
+                non_empty.push(UnionSource {
                     input: ord.into(),
                     reader,
                 });
@@ -1954,21 +1917,16 @@ where
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
                 let temporaries = self.run.buffers.scratch.temporaries.len().into();
                 self.owner
-                    .finish_base(slot, rows, mark, temporaries, |table| {
-                        use operators::base::types::BaseTable;
-                        match table {
-                            BaseTable::Promote(result) => {
-                                drop(self.run.buffers.scratch.temporaries.pop());
-                                crate::run::service::publish(self.run, result);
-                            }
-                            BaseTable::Lend(result) => {
-                                self.run.output = NodeTable::Materialized(
-                                    crate::run::types::TableHandle::Lent(result),
-                                );
-                            }
-                            BaseTable::Empty => {
-                                self.run.output = NodeTable::Empty;
-                            }
+                    .finish_base(slot, rows, mark, temporaries, |table| match table {
+                        BaseTable::Promote(result) => {
+                            drop(self.run.buffers.scratch.temporaries.pop());
+                            crate::run::service::publish(self.run, result);
+                        }
+                        BaseTable::Lend(result) => {
+                            self.run.output = NodeTable::Materialized(TableHandle::Lent(result));
+                        }
+                        BaseTable::Empty => {
+                            self.run.output = NodeTable::Empty;
                         }
                     })?;
                 Ok(KernelProgress::Done)
@@ -2101,8 +2059,12 @@ where
     fn execute(mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit
             .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
-                let node =
-                    check_step_ready(self.run.program, self.run.buffers, self.run.node, step)?;
+                let node = execute::check_step_ready(
+                    self.run.program,
+                    self.run.buffers,
+                    self.run.node,
+                    step,
+                )?;
                 let mut state = KernelState {
                     primary_counted: PrimaryCount::Pending,
                     primary_bucket: None,

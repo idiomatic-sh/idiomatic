@@ -5,16 +5,16 @@ use crate::kernels::concepts::binding::interface::KernelPrepare as _;
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::test_operations::workload;
 use crate::test_tables::Store;
+use crate::{FileBuffers, FunctionItems, OperatorCatalogService, OperatorItems, test_operations};
 use instrumentation::Off;
 
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
-    let mut work = workload(OperatorName::Rows, 1, Off).expect("rows workload");
+    let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
     let kernels = KernelsService::new(
-        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
-        CompareService::new(crate::FunctionItems::all(), Off),
+        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
     );
@@ -27,7 +27,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
             &mut work.context.dictionary,
         )
         .expect("prepare kernel step");
-    let buffers = crate::FileBuffers::from(Store::<false>::default());
+    let buffers = FileBuffers::from(Store::<false>::default());
     assert_eq!(
         check_step_ready(&work.plan, &buffers, work.node, &prepared_step).err(),
         Some(OperatorFault::NotRun)

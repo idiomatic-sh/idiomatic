@@ -1,7 +1,12 @@
 //! Verify graph traversal kernels execute on worker buffers.
-use crate::test_operations::workload;
-use crate::test_worker::execute;
-use crate::{NodeTable, OperatorName};
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
+use crate::kernels::schema::Endpoints;
+use crate::test_tables::{TestTable, TestWriter};
+use crate::{NodeTable, OperatorName, test_operations, test_worker};
+use instrumentation::recording::Recorder;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
 fn runs_traversal_kernels_end_to_end() {
@@ -11,9 +16,11 @@ fn runs_traversal_kernels_end_to_end() {
         (OperatorName::OrderedDfs, vec![0, 1, 0, 1]),
         (OperatorName::Worklist, vec![0, 0, 0, 0]),
     ] {
-        let kit = instrumentation::recording::Recorder::default();
-        let mut work = workload(name, 4, kit.clone()).expect("traversal workload builds");
-        let NodeTable::Materialized(output) = execute(&mut work).expect("traversal executes")
+        let kit = Recorder::default();
+        let mut work =
+            test_operations::workload(name, 4, kit.clone()).expect("traversal workload builds");
+        let NodeTable::Materialized(output) =
+            test_worker::execute(&mut work).expect("traversal executes")
         else {
             panic!("missing {name:?} traversal rows");
         };
@@ -47,12 +54,6 @@ fn malformed_graph_reports_a_shape_mismatch() {
 
 #[test]
 fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
-    use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-    use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-    use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
-    use crate::kernels::schema::Endpoints;
-    use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let shape = crate::test_dispatch::numeric_shape(2);
     let table = TestTable::from_rows(&shape, &[&[7, 3], &[3, 7], &[7, 9], &[1, 1]]);
     let reader = table.reader();

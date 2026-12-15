@@ -1,14 +1,11 @@
 //! Resolve a partner while retaining suspended probes.
-use crate::kernels::concepts::execute::schema::KernelState;
-use crate::kernels::concepts::execute::schema::PairProbeState;
-use crate::kernels::schema::PairPartner;
-use crate::kernels::schema::PairProbeOutcome;
-use crate::kernels::schema::SubgraphDescent;
+use crate::kernels::concepts::execute::schema::{KernelState, PairProbeState};
+use crate::kernels::concepts::subgraph::schema::PartitionEntry;
+use crate::kernels::schema::{PairPartner, PairProbeOutcome, SubgraphDescent};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -17,7 +14,7 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
     /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
     fn run_partition_entry_select(
         &mut self,
-        entry: &crate::kernels::concepts::subgraph::schema::PartitionEntry<'_>,
+        entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault>;
     /// Restrict and install the boundary `Select` entry of a closed partition-keyed subgraph.
@@ -25,7 +22,7 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
-        entry: crate::kernels::concepts::subgraph::schema::PartitionEntry<'r>,
+        entry: PartitionEntry<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>;
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
     fn advance_pair_probe(

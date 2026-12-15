@@ -2,11 +2,13 @@
 pub use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::{FileBuffers, NodeTable};
+use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
-use ryo_table::{
-    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use instrumentation::CountAmount;
+use ryo_table::table::types::CellWord;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::cell::OnceCell;
+
 /// One recursive pull through the same worker and its injected kernel driver.
 pub struct KernelRun<'r, D, S: Tables, P, R>(Evaluation<'r, D, S, P, R>);
 
@@ -27,13 +29,13 @@ pub(crate) struct Evaluation<'r, D, S: Tables, P, R> {
     /// Explicitly scoped cells omitted by restricted as-of execution.
     pub excluded: Option<&'r [CellWord]>,
     /// Stable handles for a gated source and the partner of a paired read.
-    pub frame_slots: &'r [std::cell::OnceCell<S::Table>; 2],
+    pub frame_slots: &'r [OnceCell<S::Table>; 2],
     /// Reader retained when the frame already opened that input to decide emptiness.
     pub primary_reader: Option<S::Reader<'r>>,
     /// Input rows observed by the kernel.
-    pub rows_in: instrumentation::CountAmount,
+    pub rows_in: CountAmount,
     /// Result awaiting publication in the worker frame.
-    pub output: NodeTable<crate::run::types::TableHandle<S::Table>>,
+    pub output: NodeTable<TableHandle<S::Table>>,
 }
 
 impl<'r, D, S: Tables, P, R> From<Evaluation<'r, D, S, P, R>> for KernelRun<'r, D, S, P, R> {
@@ -75,7 +77,7 @@ pub(super) struct Replacements<K, X> {
     pub replacement: X,
 }
 
-impl<K, X> ::core::convert::From<Replacements<K, X>> for Swapped<K, X> {
+impl<K, X> From<Replacements<K, X>> for Swapped<K, X> {
     fn from(value: Replacements<K, X>) -> Self {
         Self(value)
     }

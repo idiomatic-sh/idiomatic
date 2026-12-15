@@ -13,18 +13,17 @@ use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
-use crate::kernels::concepts::unary::types::UnaryContext;
-use crate::kernels::concepts::unary::types::UnaryScratch;
+use crate::kernels::concepts::unary::service::UnaryWriterMode;
+use crate::kernels::concepts::unary::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as catalog;
-use crate::operator_catalog::types::AxisArguments;
-use crate::operator_catalog::types::OperatorCall as Call;
-use crate::operator_catalog::types::RenderSyntaxArguments;
-use crate::operator_catalog::types::WorklistArguments;
+use crate::operator_catalog::types::{
+    AxisArguments, OperatorCall as Call, RenderSyntaxArguments, WorklistArguments,
+};
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service as inputs;
@@ -33,14 +32,12 @@ use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs;
 use crate::run::service as execution;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::{Instruments as _, MeasurementCount};
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort, table::types::RowHit,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
 pub(crate) fn check_step_ready<'a, S>(
@@ -309,16 +306,14 @@ where
 }
 
 /// Build the single `ROWS_OUT` instrumentation count payload for a relation fill result.
-pub(crate) fn fill_rows_count<R>(
-    filled: &Result<R, OperatorFault>,
-) -> [instrumentation::MeasurementCount; 1]
+pub(crate) fn fill_rows_count<R>(filled: &Result<R, OperatorFault>) -> [MeasurementCount; 1]
 where
     R: StoredReadServicePort,
 {
     let rows = filled
         .as_ref()
         .map_or(0, |reader| usize::from(reader.rows()));
-    [instrumentation::MeasurementCount {
+    [MeasurementCount {
         name: crate::run::constants::ROWS_OUT.into(),
         value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
     }]
@@ -544,7 +539,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 };
                 let file_domain = unary::effective_file_domain(run);
                 let phase = run.inputs.phase();
-                if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
+                if unary::writer_mode(&node.call) == UnaryWriterMode::EagerColumnar {
                     let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
                     worker
                         .unary(source, run.resources, &mut out)

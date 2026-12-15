@@ -4,27 +4,34 @@ use super::schema::{
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
+use crate::kernels::concepts::execute::schema::AntiPhase;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
-use crate::operands::types::CountMark;
-use crate::operator_catalog::collections::operators::select;
+use crate::operands::types::{CountMark, FileDomain, ProbeMark};
+use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, ProjectedColumn, Selection,
+};
+use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::AntijoinArguments;
-use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{
-    ensure_output_slot, finish, gather_keys, temporary_writer,
+use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
+use crate::prepare::types::{
+    BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
-use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::schema::ColumnNumber,
-    table_read::interface::TableReadServicePort as TableRead,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use crate::run::concepts::writers::service as writers;
+use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, WriterSlot};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, RowCount};
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::cell::OnceCell;
 
 /// Resolve a key column through supported producer shapes.
 fn form<'a>(
@@ -32,8 +39,6 @@ fn form<'a>(
     node: &'a BoundNode,
     column: ColumnNumber,
 ) -> Option<Form<'a>> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
-    use crate::operands::types::ProbeMark;
     match (&node.call, &node.binding.as_deref()?.as_ref().data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
             if arguments.count != CountMark::Counted
@@ -102,7 +107,7 @@ where
     else {
         return Err(OperatorFault::MissingInput);
     };
-    if producer.consumers != crate::prepare::types::Consumers::Single
+    if producer.consumers != Consumers::Single
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
         || buffers.scratch.protected.contains(id)
@@ -148,7 +153,7 @@ where
     let [left_shape, _] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let left = gather_keys(buffers, left_shape, whole, column, keys)?;
+    let left = writers::gather_keys(buffers, left_shape, whole, column, keys)?;
     Ok(Some(left))
 }
 
@@ -157,7 +162,7 @@ pub(crate) fn gather_select_input<S>(
     buffers: &mut FileBuffers<S>,
     _id: PlanNodeId,
     node: &BoundNode,
-    term: select::types::ProjectedColumn,
+    term: ProjectedColumn,
     keys: S::DistinctKeys,
     readers: &[S::Reader<'_>],
 ) -> Result<Option<S::Table>, OperatorFault>
@@ -181,7 +186,7 @@ where
     let Some(shape) = node.source_shapes.get(source) else {
         return Err(OperatorFault::MissingInput);
     };
-    gather_keys(buffers, shape, selected, term.column, keys).map(Some)
+    writers::gather_keys(buffers, shape, selected, term.column, keys).map(Some)
 }
 
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.
@@ -234,11 +239,10 @@ pub(crate) fn apply_anti_probe<'r, S>(
     inner_args: &'r AntijoinArguments,
     whole: &S::Reader<'_>,
     stack: &mut Vec<PendingAnti<'r, S>>,
-) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
+) -> Result<AntiPhase<'r, S>, OperatorFault>
 where
     S: Tables,
 {
-    use crate::kernels::concepts::execute::schema::AntiPhase;
     let id = target.id;
     Ok(
         match push_anti_frame(buffers, target, inner_args, whole, stack)? {
@@ -257,7 +261,7 @@ where
 /// Open readers for every select input handle, substituting `filtered` at `source`.
 pub(crate) fn open_restricted_readers<'a, S>(
     store: &S,
-    handles: &'a [std::cell::OnceCell<S::Table>],
+    handles: &'a [OnceCell<S::Table>],
     source: SourceOrdinal,
     filtered: &'a S::Table,
 ) -> Vec<S::Reader<'a>>
@@ -283,7 +287,7 @@ pub(crate) fn primary_table<'a, S>(
     buffers: &'a FileBuffers<S>,
     node: &BoundNode,
     kept_ord: SourceOrdinal,
-    slot: &'a std::cell::OnceCell<S::Table>,
+    slot: &'a OnceCell<S::Table>,
 ) -> Option<&'a S::Table>
 where
     S: Tables,
@@ -292,7 +296,7 @@ where
         return Some(table);
     }
     if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
-        && let crate::run::types::NodeTable::Materialized(table) =
+        && let NodeTable::Materialized(table) =
             crate::run::concepts::inputs::service::stored(buffers, *id)
     {
         return Some(table.as_ref());
@@ -302,11 +306,11 @@ where
 
 /// Extract oriented non-`File` equijoin columns `(kept, partner)` for a two-source `Select`.
 pub(crate) fn pair_equijoin_columns(
-    selection: &select::types::Selection,
+    selection: &Selection,
     partner: SourceOrdinal,
-    source_shapes: &[ryo_table::table::schema::Shape],
+    source_shapes: &[Shape],
 ) -> Option<PairEquijoinColumns> {
-    let select::types::Candidates::Pair { left, right } = selection.candidates else {
+    let Candidates::Pair { left, right } = selection.candidates else {
         return None;
     };
     let (kept_ord, kept_col, partner_col) = if usize::from(partner) == 0 {
@@ -330,7 +334,7 @@ pub(crate) fn pair_equijoin_columns(
                 .get(usize::try_from(u32::from(partner_col)).unwrap_or(usize::MAX))
         })
         .map(|col| col.kind)?;
-    if kept_kind != partner_kind || kept_kind == ryo_table::table::types::CellKind::File {
+    if kept_kind != partner_kind || kept_kind == CellKind::File {
         return None;
     }
     Some(PairEquijoinColumns {
@@ -346,7 +350,7 @@ pub(crate) fn pair_probe_target<'a, S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::table::types::RowCount,
+    driver_rows: RowCount,
 ) -> Result<Option<PairTarget<'a>>, OperatorFault>
 where
     S: Tables,
@@ -361,8 +365,8 @@ where
     else {
         return Err(OperatorFault::MissingInput);
     };
-    let consumer_ok = producer.consumers == crate::prepare::types::Consumers::Single
-        || (producer.consumers == crate::prepare::types::Consumers::Shared
+    let consumer_ok = producer.consumers == Consumers::Single
+        || (producer.consumers == Consumers::Shared
             && usize::from(producer.consumer_count)
                 <= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_CONSUMERS
             && producer.profile.subgraph_weight.0
@@ -372,7 +376,7 @@ where
     if !consumer_ok
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
-        || producer.profile.subgraph_may_fault != crate::prepare::types::FaultRisk::Clean
+        || producer.profile.subgraph_may_fault != FaultRisk::Clean
         || buffers.scratch.protected.contains(&target_id)
         || !matches!(
             crate::run::service::rows(buffers, target_id),
@@ -409,7 +413,7 @@ fn probe_decision<S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::table::types::RowCount,
+    driver_rows: RowCount,
 ) -> Result<ProbeEligibility, OperatorFault>
 where
     S: Tables,
@@ -427,7 +431,7 @@ where
     else {
         return Err(OperatorFault::MissingInput);
     };
-    if node.profile.probe_reachable != crate::prepare::types::ProbeReachability::HeavyPartition
+    if node.profile.probe_reachable != ProbeReachability::HeavyPartition
         || node.profile.subgraph_weight.0 < PAIR_PROBE_MIN_WEIGHT
     {
         return Ok(ProbeEligibility::Skip);
@@ -459,13 +463,12 @@ where
 pub(crate) fn empty_table_of<S>(
     buffers: &mut FileBuffers<S>,
     id: PlanNodeId,
-    shape: &ryo_table::table::schema::Shape,
+    shape: &Shape,
 ) -> Result<S::Table, OperatorFault>
 where
     S: Tables,
 {
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    Ok(temporary_writer(buffers, WriterSlot::Output(id), shape, 0.into())?.finish())
+    Ok(writers::temporary_writer(buffers, WriterSlot::Output(id), shape, 0.into())?.finish())
 }
 
 /// Release all owned restricted tables held in `stack` during abort cleanup.
@@ -495,12 +498,11 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         phase: &RunPhase<'_>,
         target_id: PlanNodeId,
         target_col: ColumnNumber,
-        driver_rows: ryo_table::table::types::RowCount,
+        driver_rows: RowCount,
     ) -> Result<ProbeEligibility, OperatorFault>
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::pair_probe_eligibility)).into();
         let start = kit.enter(point);
@@ -545,11 +547,11 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
-        let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
+        let left = writers::gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
+        let result = match writers::gather_keys(buffers, right_shape, rhs, right_column, keys) {
             Ok(right) => {
                 let state = &mut buffers.scratch;
-                let slot = ensure_output_slot(
+                let slot = writers::ensure_output_slot(
                     &mut buffers.store,
                     state,
                     WriterSlot::Output(id),
@@ -560,9 +562,6 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
                     .get(slot.0)
                     .ok_or(OperatorFault::NotRun)
                     .and_then(|prepared| {
-                        use crate::operator_catalog::collections::operators::union::types::{
-                            UnionColumns, UnionSource,
-                        };
                         let sources = [
                             UnionSource {
                                 input: 0.into(),
@@ -606,7 +605,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             return Err(OperatorFault::MissingInput);
         };
         let left_read = buffers.store.read(left);
-        let mut writer = temporary_writer(
+        let mut writer = writers::temporary_writer(
             buffers,
             WriterSlot::Output(id),
             &node.shape,
@@ -614,13 +613,13 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         )?;
         let outcome = self.paired(&left_read, right, [], &mut writer).antijoin(
             args,
-            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
+            AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
             },
-            crate::operands::types::FileDomain::General.into(),
+            FileDomain::General.into(),
         );
-        finish(&mut buffers.store, writer, outcome)
+        writers::finish(&mut buffers.store, writer, outcome)
     }
     /// Complete a nested restricted antijoin against an owned right table, releasing that right table.
     fn finish_restricted_anti_owned<S>(
@@ -686,7 +685,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         mapping: &[ColumnNumber],
         lhs: &S::Reader<'_>,
         rhs: &S::Reader<'_>,
-    ) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
+    ) -> Result<AntiPhase<'r, S>, OperatorFault>
     where
         S: Tables,
     {
@@ -695,7 +694,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         if ans.is_some() {
             crate::run::service::counted(buffers, id);
         }
-        Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
+        Ok(AntiPhase::Unwind { current: ans })
     }
     /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
     fn finish_restricted_anti_elided<S>(
@@ -714,7 +713,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             return Err(OperatorFault::MissingInput);
         };
         let left_read = buffers.store.read(left);
-        let mut writer = temporary_writer(
+        let mut writer = writers::temporary_writer(
             buffers,
             WriterSlot::Output(id),
             &node.shape,
@@ -722,12 +721,12 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         )?;
         let outcome = self.paired(&left_read, right, [], &mut writer).antijoin(
             args,
-            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
+            AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
             },
             node.profile.file_domain.into(),
         );
-        finish(&mut buffers.store, writer, outcome)
+        writers::finish(&mut buffers.store, writer, outcome)
     }
 }

@@ -1,39 +1,45 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
-use crate::operands::types::{Direction, ExistsMark};
+use super::interface::AxisServicePort;
+use super::schema::{
+    INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter, TreeDomainCoverage,
+    VisitEpoch, VisitedCount, VisitedIndex, VisitedMask, VisitedNodes, VisitedSlot,
+};
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
+use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
-use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram, TreeForm};
+use crate::prepare::types::{
+    BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
+};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
+use crate::steps::types::{RelationInput, SourceOrdinal};
+use instrumentation::Instruments;
+use rustc_hash::FxHasher;
+use ryo_relations::catalog::types::NameRef;
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    table_read::interface::TableReadServicePort as TableRead,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::{Element, FileSummary};
+use std::collections::VecDeque;
+use std::hash::Hasher as _;
+use std::ops::ControlFlow;
 
-use std::{collections::VecDeque, hash::Hasher as _, ops::ControlFlow};
-
-use super::schema::{
-    INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter, VisitEpoch, VisitedCount,
-    VisitedIndex, VisitedMask, VisitedNodes, VisitedSlot,
-};
-
-use super::schema::TreeDomainCoverage;
 /// Hash a `NodeId` into a power-of-two slot index without lossy casts.
 #[inline]
 fn visited_index(node: NodeId, mask: VisitedMask) -> VisitedIndex {
-    let mut hasher = rustc_hash::FxHasher::default();
+    let mut hasher = FxHasher::default();
     hasher.write_u64(u64::from(node));
     let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
     VisitedIndex(usize::try_from(hasher.finish() & mask_u64).unwrap_or(0))
@@ -139,7 +145,7 @@ pub(crate) enum Links<'a, P, R> {
 fn edge_relation_input(
     program: &PreparedProgram,
     node: &BoundNode,
-) -> Result<Option<crate::steps::types::RelationInput>, OperatorFault> {
+) -> Result<Option<RelationInput>, OperatorFault> {
     let producer = match node.sources.get(1) {
         Some(BoundSource::Tree {
             form: TreeForm::Edges,
@@ -167,7 +173,7 @@ fn edge_relation_input(
         _ => None,
     };
     Ok(match producer {
-        Some(crate::prepare::types::Producer::Relation(id)) => Some(*id),
+        Some(Producer::Relation(id)) => Some(*id),
         _ => None,
     })
 }
@@ -175,7 +181,7 @@ fn edge_relation_input(
 /// Direct native tree source resolved at an input ordinal of a bound node.
 struct DirectTreeInput<'p> {
     /// Relation input identity backing the native tree.
-    relation: crate::steps::types::RelationInput,
+    relation: RelationInput,
     /// Native tree table form (`Elements` or `Edges`).
     form: TreeForm,
     /// Physical column mapping for this tree projection.
@@ -186,9 +192,8 @@ struct DirectTreeInput<'p> {
 fn direct_tree_input<'p>(
     program: &'p PreparedProgram,
     node: &'p BoundNode,
-    ordinal: crate::steps::types::SourceOrdinal,
+    ordinal: SourceOrdinal,
 ) -> Option<DirectTreeInput<'p>> {
-    use crate::prepare::types::{Producer, StepScope};
     let idx = usize::from(ordinal);
     match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { form, columns, .. }), Some(Producer::Relation(rel))) => {
@@ -237,10 +242,6 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    use crate::compare::types::Scalar;
-    use crate::kernels::concepts::recipe::types::BoundOperation;
-    use crate::operands::types::{ProbeMark, RowCondition};
-    use crate::prepare::types::{Producer, StepScope};
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole)
         || !matches!(inputs.phase(), RunPhase::File(_))
     {
@@ -252,7 +253,7 @@ where
     let Some(dom_shape) = node.source_shapes.get(2) else {
         return TreeDomainCoverage::Filtered;
     };
-    if borrowed_ordinal(dom_shape, AXIS_ID).is_err() {
+    if columns::borrowed_ordinal(dom_shape, AXIS_ID).is_err() {
         return TreeDomainCoverage::Filtered;
     }
     let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
@@ -284,7 +285,7 @@ where
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return TreeDomainCoverage::Filtered;
     };
-    let Ok(id_pos) = borrowed_ordinal(&dom_node.shape, AXIS_ID) else {
+    let Ok(id_pos) = columns::borrowed_ordinal(&dom_node.shape, AXIS_ID) else {
         return TreeDomainCoverage::Filtered;
     };
     let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
@@ -356,13 +357,10 @@ where
 {
     let tree = inputs.tree();
     let limit = match extent {
-        NativeExtent::Own => u64::from(u32::from(
-            ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
-        )),
-        NativeExtent::Whole => u64::try_from(usize::from(
-            ryo_tree::tree_read::types::FileSummary::from(tree).elements,
-        ))
-        .unwrap_or(u64::MAX),
+        NativeExtent::Own => u64::from(u32::from(FileSummary::from(tree).own_end)),
+        NativeExtent::Whole => {
+            u64::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u64::MAX)
+        }
         NativeExtent::Filled => 0,
     };
     Links::Tree(inputs, NodeId::from(limit))
@@ -372,11 +370,8 @@ where
 fn row_links<'t, P, R>(source: R, shape: &Shape) -> Result<Links<'t, P, R>, OperatorFault> {
     Ok(Links::Rows {
         source,
-        parent: borrowed_ordinal(
-            shape,
-            <&str>::from(ryo_relations::catalog::types::NameRef::PARENT).into(),
-        )?,
-        child: borrowed_ordinal(shape, AXIS_CHILD)?,
+        parent: columns::borrowed_ordinal(shape, <&str>::from(NameRef::PARENT).into())?,
+        child: columns::borrowed_ordinal(shape, AXIS_CHILD)?,
     })
 }
 
@@ -418,9 +413,7 @@ where
             };
             if u64::from(position) < u64::from(*limit) {
                 if matches!(direction, Direction::Parent | Direction::Ancestor) {
-                    let parent = u32::from(
-                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
-                    );
+                    let parent = u32::from(Element::from((tree, position.into())).parent);
                     if position != 0 && parent != position {
                         visit(NodeId::from(u64::from(parent)))?;
                     }
@@ -508,11 +501,11 @@ where
     if id == 0 || u64::from(id) >= u64::from(*limit) {
         return Ok(None);
     }
-    let parent = ryo_tree::tree_read::types::Element::from((tree, id.into())).parent;
+    let parent = Element::from((tree, id.into())).parent;
     if u32::from(parent) == id {
         return Ok(None);
     }
-    let children = ryo_tree::tree_read::types::Element::from((tree, parent)).children;
+    let children = Element::from((tree, parent)).children;
     let offset = if direction == Direction::NextSibling {
         1
     } else {
@@ -549,7 +542,7 @@ where
 }
 impl<'scan, 'src, 'extra, I, S, P, W> AxisService<'scan, 'src, 'extra, I, S, P, W>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     'src: 'scan,
     'extra: 'scan,
     S: Tables + 'src + 'extra,
@@ -586,23 +579,23 @@ where
         R: TableRead,
     {
         let domain = self.domain.ok_or(OperatorFault::MissingInput)?;
-        let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
+        let domain_id = columns::borrowed_ordinal(domain_shape, AXIS_ID)?;
         let domain_rows = usize::from(domain.rows());
         if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
             let cursor = domain.column(domain_id);
             return match cursor.direct_slice() {
-                ryo_table::table::types::DirectSlice::Contiguous(slice) => {
+                DirectSlice::Contiguous(slice) => {
                     let ids = slice.get(..domain_rows).unwrap_or(slice);
                     self.axis_run_filtered(args, shape, links, |node| {
                         ids.contains(&CellWord::from(u64::from(node)))
                             .then_some(node)
                     })
                 }
-                ryo_table::table::types::DirectSlice::Translated => {
+                DirectSlice::Translated => {
                     let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
                     for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
                         if let Ok(row_u32) = u32::try_from(idx) {
-                            *slot = cursor.at(ryo_table::table::types::RowNumber::from(row_u32));
+                            *slot = cursor.at(RowNumber::from(row_u32));
                         }
                     }
                     let slice = ids.get(..domain_rows).unwrap_or(&ids);
@@ -636,12 +629,12 @@ where
     {
         let input = self.input;
         let writer = self.writer;
-        let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
+        let src = input.column(columns::borrowed_ordinal(shape, AXIS_ID)?);
         let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();
         let mut stack = Vec::new();
         let mut queue = VecDeque::new();
-        for row_number in row_numbers(input.rows())? {
+        for row_number in columns::row_numbers(input.rows())? {
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
@@ -675,10 +668,7 @@ where
                     while let Some(candidate) = stack.pop() {
                         let position = u32::try_from(u64::from(candidate))
                             .map_err(|_overflow| OperatorFault::WrongBinding)?;
-                        if u32::from(
-                            ryo_tree::tree_read::types::Element::from((tree, position.into()))
-                                .parent,
-                        ) != origin
+                        if u32::from(Element::from((tree, position.into())).parent) != origin
                             && allowed(candidate).is_some()
                         {
                             emit(candidate);
@@ -722,10 +712,10 @@ where
         Ok(())
     }
 }
-impl<'scan, 'src, 'extra, I, S, P, W> super::interface::AxisServicePort<'scan>
+impl<'scan, 'src, 'extra, I, S, P, W> AxisServicePort<'scan>
     for AxisService<'scan, 'src, 'extra, I, S, P, W>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     'src: 'scan,
     'extra: 'scan,
     S: Tables + 'src + 'extra,
@@ -785,4 +775,3 @@ where
         )
     }
 }
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

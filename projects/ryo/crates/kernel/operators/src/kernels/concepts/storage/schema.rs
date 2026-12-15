@@ -1,8 +1,7 @@
 //! Data contracts for checked graph slots and strongly-connected component numbering.
-use ryo_table::table::{
-    errors::TableError,
-    types::{CellWord, RowNumber},
-};
+use rustc_hash::FxHashMap;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{CellWord, RowNumber};
 
 /// A fault resolving input against the supplied table or addressing an inconsistent graph.
 #[derive(Debug)]
@@ -60,7 +59,7 @@ pub(crate) struct Visit {
 #[derive(Debug, Default)]
 pub(crate) struct Components {
     /// Number assigned on the first occurrence of each word.
-    pub slots: rustc_hash::FxHashMap<Vertex, NodeSlot>,
+    pub slots: FxHashMap<Vertex, NodeSlot>,
     /// Distinct original words in first-occurrence order.
     pub nodes: Vec<Vertex>,
     /// Outgoing numbered endpoints in input order.

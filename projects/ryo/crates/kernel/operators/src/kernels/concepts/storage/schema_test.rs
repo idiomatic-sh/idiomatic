@@ -1,20 +1,22 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
-use super::schema::{Components, DirectedEdge, Vertex};
-use crate::cases::check;
+use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::partitions::schema::Partitions;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, RowNumber, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
+use crate::{NoColumnNamedFault, OperatorFault, cases};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, DirectSlice, RowNumber, ShapeColumn,
 };
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::cell::Cell;
+
 const ORIGINAL: &str = "crates/ryo/crates/derived/src/domain/cycle_adjacency/service_test.rs";
 
 #[derive(Clone, Copy)]
@@ -31,8 +33,8 @@ impl ColumnRead for Counted<'_> {
             .to_owned()
             .into()
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 fn endpoints() -> Shape {
@@ -97,7 +99,7 @@ fn domain_cycle_adjacency_service_test_succeeds() {
             .flatten()
             .map(|slot| slot.0)
             .collect::<Vec<_>>();
-        check(
+        cases::check(
             ORIGINAL,
             label,
             &(wanted_edges, from.len(), to.len(), wanted_rows),
@@ -120,28 +122,21 @@ fn domain_cycle_adjacency_service_test_refuses() {
     let result = edges
         .reader()
         .component_edges(
-            crate::kernels::schema::Endpoints {
+            Endpoints {
                 start: &source_name,
                 end: &dest_name,
             },
             &shape,
         )
-        .and_then(|edges| {
-            writer.emit_components(
-                &mut crate::kernels::schema::GraphScratch::default().components,
-                edges,
-            )
-        })
+        .and_then(|edges| writer.emit_components(&mut GraphScratch::default().components, edges))
         .map_err(crate::kernels::concepts::traversal::service::graph_fault);
-    check(
+    cases::check(
         ORIGINAL,
         "a_destination_column_the_rows_lack_is_refused",
-        &Err(crate::OperatorFault::NoColumnNamed(Box::new(
-            crate::NoColumnNamedFault {
-                name: "missing".to_owned().into(),
-                shape,
-            },
-        ))),
+        &Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "missing".to_owned().into(),
+            shape,
+        }))),
         &result,
     );
     assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
@@ -159,7 +154,7 @@ fn indexed(edges: &[&[u64]]) -> (Components, Vec<Vec<u64>>) {
             &mut graph,
             reader
                 .component_edges(
-                    crate::kernels::schema::Endpoints {
+                    Endpoints {
                         start: &"from".to_owned().into(),
                         end: &"to".to_owned().into(),
                     },
@@ -187,13 +182,13 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
             .get(&Vertex(CellWord::from(word)))
             .map(|slot| slot.0)
     };
-    check(
+    cases::check(
         ORIGIN,
         "a_value_has_the_vertex_of_its_first_sighting",
         &Some(1),
         &slot(2_u64),
     );
-    check(
+    cases::check(
         ORIGIN,
         "a_value_never_seen_has_no_vertex",
         &None,
@@ -205,12 +200,12 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let mut opened = OpenedColumns::default();
     let keys = reader.bind_columns(&mut opened, &[]);
     let partition = crate::operator_catalog::concepts::columns::service::lookup_partition(
-        &crate::kernels::concepts::partitions::schema::Partitions::default(),
+        &Partitions::default(),
         keys.as_ref(),
         &[],
     )
     .map(u32::from);
-    check(
+    cases::check(
         ORIGIN,
         "the_empty_key_is_the_first_partition",
         &Some(0),
@@ -228,7 +223,7 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
         total += edges.len();
         boundaries.push(total);
     }
-    check(
+    cases::check(
         ORIGIN,
         "offsets_cover_every_vertex_and_one_more",
         &[0, 1, 2, 2].as_slice(),
@@ -260,8 +255,8 @@ fn domain_adjacency_types_forest_parents_value_test_succeeds() {
             .map(|parent| u64::from(graph.nodes.get(parent.0).expect("known parent").0))
             .collect::<Vec<_>>()
     };
-    check(ORIGIN, "a_child_has_its_parent", &vec![1], &parents(0_u64));
-    check(ORIGIN, "a_root_has_no_parent", &vec![], &parents(1_u64));
+    cases::check(ORIGIN, "a_child_has_its_parent", &vec![1], &parents(0_u64));
+    cases::check(ORIGIN, "a_root_has_no_parent", &vec![], &parents(1_u64));
 }
 
 const ADJACENCY: &str = "crates/ryo/crates/derived/src/domain/adjacency/service_test.rs";
@@ -274,7 +269,7 @@ fn domain_adjacency_service_test_succeeds() {
         .iter()
         .map(|node| u64::from(node.0))
         .collect::<Vec<_>>();
-    check(
+    cases::check(
         ADJACENCY,
         "a_chain_of_two_edges_has_three_vertices",
         &vec![1, 2, 3],
@@ -288,14 +283,14 @@ fn domain_adjacency_service_test_succeeds() {
         .take(chain.nodes.len())
         .map(Vec::len)
         .collect::<Vec<_>>();
-    check(
+    cases::check(
         ADJACENCY,
         "a_chain_has_a_validated_forest",
         &(vec![0, 1, 1], Vec::<Vec<u64>>::new()),
         &(parent_counts, cycles),
     );
     let (_, cyclic_rows) = indexed(&[&[1, 2], &[2, 1]]);
-    check(
+    cases::check(
         ADJACENCY,
         "a_loop_has_no_forest",
         &vec![vec![1, 1], vec![2, 2]],
@@ -307,26 +302,24 @@ fn domain_adjacency_service_test_succeeds() {
 fn domain_adjacency_service_test_refuses() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2]]);
-    let start = ryo_table::table::types::ColumnName::from("from".to_owned());
-    let missing = ryo_table::table::types::ColumnName::from("missing-endpoint".to_owned());
+    let start = ColumnName::from("from".to_owned());
+    let missing = ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
     let fault = reader.index_graph(
-        &mut crate::kernels::schema::GraphScratch::default(),
-        crate::kernels::schema::Endpoints {
+        &mut GraphScratch::default(),
+        Endpoints {
             start: &start,
             end: &missing,
         },
         &[],
         &shape,
-        crate::kernels::schema::Destinations::Reachable,
+        Destinations::Reachable,
     );
     let actual = match fault {
-        Err(super::schema::GraphFault::Table(
-            ryo_table::table::errors::TableError::NoSuchColumn { name, .. },
-        )) => Some(name),
+        Err(GraphFault::Table(TableError::NoSuchColumn { name, .. })) => Some(name),
         _ => None,
     };
-    check(
+    cases::check(
         ADJACENCY,
         "an_endpoint_column_the_rows_lack_is_refused",
         &Some(missing),

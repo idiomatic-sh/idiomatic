@@ -1,14 +1,18 @@
 //! Choose evaluation order for two-source `Select`, `AsOf`, and `OrderedMatch` steps so selective
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
-
-use crate::operands::types::ProbeMark;
+use super::interface::SelectOrderServicePort;
+use crate::compare::types::Scalar;
+use crate::operands::types::{FileDomain, ProbeMark};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
-    Producer, ScanSelectivity, SubgraphWeight, TraversalCost,
+    ProbeReachability, Producer, RelationDeps, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
 use crate::run::types::FileBuffers;
 use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether a join producer reads directly from a raw unfiltered native syntax tree.
@@ -70,7 +74,6 @@ fn producer_profile(
     node: &BoundNode,
     ordinal: SourceOrdinal,
 ) -> NodeProfile {
-    use crate::operands::types::FileDomain;
     match node.producers.get(usize::from(ordinal)) {
         Some(Producer::Node(id)) => program
             .as_ref()
@@ -84,8 +87,8 @@ fn producer_profile(
                     subgraph_may_fault: FaultRisk::MayFault,
                     file_domain: FileDomain::General,
                     multiplicity_blind: MultiplicityBlindness::Observing,
-                    relation_deps: crate::prepare::types::RelationDeps::default(),
-                    probe_reachable: crate::prepare::types::ProbeReachability::None,
+                    relation_deps: RelationDeps::default(),
+                    probe_reachable: ProbeReachability::None,
                 },
                 |up| up.profile,
             ),
@@ -96,8 +99,8 @@ fn producer_profile(
             subgraph_may_fault: FaultRisk::Clean,
             file_domain: FileDomain::General,
             multiplicity_blind: MultiplicityBlindness::Observing,
-            relation_deps: crate::prepare::types::RelationDeps::default(),
-            probe_reachable: crate::prepare::types::ProbeReachability::None,
+            relation_deps: RelationDeps::default(),
+            probe_reachable: ProbeReachability::None,
         },
         Some(Producer::Hosted(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
@@ -106,8 +109,8 @@ fn producer_profile(
             subgraph_may_fault: FaultRisk::MayFault,
             file_domain: FileDomain::General,
             multiplicity_blind: MultiplicityBlindness::Observing,
-            relation_deps: crate::prepare::types::RelationDeps::default(),
-            probe_reachable: crate::prepare::types::ProbeReachability::None,
+            relation_deps: RelationDeps::default(),
+            probe_reachable: ProbeReachability::None,
         },
         _ => NodeProfile::default(),
     }
@@ -142,18 +145,12 @@ fn is_tree_producer(
 }
 
 /// Check whether `condition` contains a single-source indexable literal/member constraint on `ordinal`.
-fn has_bucket_filter(
-    condition: &crate::compare::types::Scalar,
-    ordinal: SourceOrdinal,
-) -> BucketFilter {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        flatten_conjuncts, single_source_candidate,
-    };
+fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter {
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    select_execution::flatten_conjuncts(condition, &mut conjuncts);
     if conjuncts
         .into_iter()
-        .any(|conj| single_source_candidate(conj, ordinal).is_some())
+        .any(|conj| select_execution::single_source_candidate(conj, ordinal).is_some())
     {
         BucketFilter::Present
     } else {
@@ -210,7 +207,7 @@ pub(crate) fn choose_pair_partner<S>(
     program: &PreparedProgram,
     node: &BoundNode,
     buffers: &FileBuffers<S>,
-    condition: &crate::compare::types::Scalar,
+    condition: &Scalar,
     probe: &ProbeMark,
 ) -> SourceOrdinal
 where
@@ -233,8 +230,7 @@ where
         && (p_second.unfiltered_scan == ScanSelectivity::Selective
             || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
                 && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
-    let first_much_heavier = p_first.probe_reachable
-        == crate::prepare::types::ProbeReachability::HeavyPartition
+    let first_much_heavier = p_first.probe_reachable == ProbeReachability::HeavyPartition
         && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
     if (p_first.heavy_traversal == TraversalCost::Heavy
         || first_raw_tree
@@ -248,9 +244,7 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SelectOrderServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SelectOrderServicePort for Owner {
     fn choose_paired_first<S>(
         &self,
         program: &PreparedProgram,
@@ -260,7 +254,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::choose_paired_first)).into();
         let start = kit.enter(point);

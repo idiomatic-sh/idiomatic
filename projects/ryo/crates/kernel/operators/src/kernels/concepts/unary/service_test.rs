@@ -1,8 +1,25 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
-use crate::test_operations::workload;
-use crate::test_worker::execute;
-use crate::{NodeTable, OperatorName};
+use super::interface::UnaryServicePort;
+use super::types::{UnaryContext, UnaryScratch};
+use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
+use crate::kernels::schema::GraphScratch;
+use crate::operands::types::FileDomain;
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::test_tables::{TestTable, TestWriter};
+use crate::test_worker::Context;
+use crate::{
+    NodeTable, OperatorCall, OperatorFault, OperatorName, ProjectArguments, RunPhase,
+    test_operations, test_worker,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::collections::BTreeMap;
 
 #[test]
 fn runs_unary_kernels_end_to_end() {
@@ -14,8 +31,8 @@ fn runs_unary_kernels_end_to_end() {
         OperatorName::Cycles,
         OperatorName::Words,
     ] {
-        let mut work = workload(name, 4, Off).expect("unary workload builds");
-        let output = execute(&mut work).expect("unary executes");
+        let mut work = test_operations::workload(name, 4, Off).expect("unary workload builds");
+        let output = test_worker::execute(&mut work).expect("unary executes");
         assert!(matches!(
             output,
             NodeTable::Materialized(_) | NodeTable::Empty
@@ -25,20 +42,19 @@ fn runs_unary_kernels_end_to_end() {
 
 #[test]
 fn execute_unary_preserves_rows_or_fault_across_service_spans() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
     for outcome in ["Succeeded", "Failed"] {
-        let kit = instrumentation::recording::Recorder::default();
-        let mut work = workload(OperatorName::Words, 1, kit.clone()).unwrap();
+        let kit = Recorder::default();
+        let mut work = test_operations::workload(OperatorName::Words, 1, kit.clone()).unwrap();
         if outcome == "Failed" {
-            work.context.dictionary = ryo_symbols::factory::new(Off)
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+            work.context.dictionary =
+                ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
             let id = work
                 .context
                 .dictionaries
                 .intern(&mut work.context.dictionary, [0xff].as_slice().into());
             assert_eq!(u32::from(id), 0);
             assert!(matches!(
-                execute(&mut work),
+                test_worker::execute(&mut work),
                 Err(OperatorFault::SourceNotText)
             ));
             assert!(matches!(
@@ -46,7 +62,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
                 NodeTable::Absent
             ));
         } else {
-            let NodeTable::Materialized(output) = execute(&mut work).unwrap() else {
+            let NodeTable::Materialized(output) = test_worker::execute(&mut work).unwrap() else {
                 panic!("one input spelling produces three words");
             };
             assert_eq!(
@@ -76,20 +92,8 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
     }
 }
 
-use super::interface::UnaryServicePort;
-use super::types::{UnaryContext, UnaryScratch};
-use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
-use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorCall, OperatorFault, ProjectArguments};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
-use ryo_table::table_write::interface::TableWriteServicePort as _;
-
 #[test]
 fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
     let shape: Shape = vec![ShapeColumn {
         name: "key".to_owned().into(),
         kind: CellKind::Number,
@@ -97,14 +101,14 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     .into();
     let table = TestTable::from_rows(&shape, &[&[7], &[7], &[4]]);
     let dictionaries = ryo_symbols::factory::new(Off);
-    let mut file = crate::test_worker::Context {
-        dictionary: dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+    let mut file = Context {
+        dictionary: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries: dictionaries.clone(),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(dictionaries, kit.clone());
+    let kit = Recorder::default();
+    let owner = test_worker::kernels(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
     check(
         &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),
@@ -125,17 +129,16 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
 }
 
 fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>, shape: &Shape) {
-    use ryo_table::stored_read::interface::StoredReadServicePort as _;
     let source = service.active_io().source;
     assert_eq!(usize::from(source.rows()), 3);
     let ctx = UnaryContext {
         shape,
-        phase: crate::RunPhase::File(1_u64.into()),
-        file_domain: crate::operands::types::FileDomain::General,
+        phase: RunPhase::File(1_u64.into()),
+        file_domain: FileDomain::General,
     };
     let mut scratch = UnaryScratch {
-        graph: &mut crate::kernels::schema::GraphScratch::default(),
-        projected: &mut crate::run::concepts::row_groups::schema::DistinctRows::default(),
+        graph: &mut GraphScratch::default(),
+        projected: &mut DistinctRows::default(),
         numbers: &mut Vec::new(),
     };
     let project = OperatorCall::Project(ProjectArguments {

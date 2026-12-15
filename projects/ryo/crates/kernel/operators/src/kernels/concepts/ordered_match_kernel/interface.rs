@@ -1,5 +1,6 @@
 //! Consume later rows once per key in order.
 use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 
 /// Consume later rows once per key in order.
@@ -12,6 +13,6 @@ pub(crate) trait OrderedMatchKernelServicePort {
         arguments: &Self::Arguments,
         left_shape: &Shape,
         right_shape: &Shape,
-        dictionary: &ryo_symbols::intern::types::Dictionary,
+        dictionary: &Dictionary,
     ) -> Result<(), OperatorFault>;
 }

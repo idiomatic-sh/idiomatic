@@ -3,16 +3,14 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
-use crate::test_tables::{Store, TestTable};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::test_tables::{Store, TestTable, TestWriter};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 #[test]
 fn opens_columns_once_and_projects_selected_row() {
@@ -57,8 +55,6 @@ fn opens_columns_once_and_projects_selected_row() {
 
 #[test]
 fn projected_empty_prefix_preserves_each_row_and_appends_only_requested_fields() {
-    use crate::test_tables::TestWriter;
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let empty = Shape::from(Vec::new());
     let source = TestTable::from_rows(&empty, &[&[], &[]]);
     let reader = source.reader();
@@ -76,7 +72,6 @@ fn projected_empty_prefix_preserves_each_row_and_appends_only_requested_fields()
 
 #[test]
 fn checked_span_operands_reject_bad_addresses_before_rejecting_incompatible_kinds() {
-    use crate::operator_catalog::errors::OperatorFault;
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "path".to_owned().into(),

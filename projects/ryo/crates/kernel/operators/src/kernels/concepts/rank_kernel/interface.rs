@@ -1,4 +1,5 @@
 //! Execute the bound rank operation.
+use crate::operator_catalog::collections::operators::rank::types::RankLayers;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
 
@@ -10,10 +11,7 @@ pub(crate) trait RankKernelServicePort {
     fn rank(
         &mut self,
         arguments: &Self::Arguments,
-        ranks: &Result<
-            crate::operator_catalog::collections::operators::rank::types::RankLayers,
-            OperatorFault,
-        >,
+        ranks: &Result<RankLayers, OperatorFault>,
         shape: &Shape,
     ) -> Result<(), OperatorFault>;
 }

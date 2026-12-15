@@ -1,26 +1,50 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
+use super::interface::KeyedServicePort as _;
+use super::schema::ProbeEligibility;
 use super::service::probe_target;
+use crate::operands::types::{
+    CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+    SharedItems,
+};
+use crate::prepare::interface::Prepare as _;
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::run::service::RunService;
 use crate::run::types::RunPhase;
-use crate::test_operations::workload;
-use crate::test_worker::execute;
-use crate::{NodeTable, OperatorName};
+use crate::stops::service::StopsService;
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker::{Context, Inputs, Work};
+use crate::{
+    AntijoinArguments, Comparator, ExpressionColumn, FileBuffers, FunctionItems, NativeExtent,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanExpression, PlanNodeId,
+    PreparedProgram, RowComparison, SelectArguments, SourceAlias, test_operations, test_worker,
+};
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use instrumentation::recording::Recorder;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[test]
 fn evaluates_antijoin_and_as_of_keyed_paths() {
-    let anti = workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
+    let anti =
+        test_operations::workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
     let bound = crate::prepare::service::bound_node(&anti.plan, anti.node);
-    if let crate::OperatorCall::Antijoin(_args) = &bound.call {
-        assert_ne!(
-            std::any::type_name_of_val(&probe_target::<crate::test_tables::Store>),
-            ""
-        );
+    if let OperatorCall::Antijoin(_args) = &bound.call {
+        assert_ne!(std::any::type_name_of_val(&probe_target::<Store>), "");
         assert!(matches!(RunPhase::File(0.into()), RunPhase::File(_)));
     }
     for name in [OperatorName::Antijoin, OperatorName::AsOf] {
-        let mut work = workload(name, 3, Off).expect("keyed workload");
-        let output = execute(&mut work).expect("keyed path executes");
+        let mut work = test_operations::workload(name, 3, Off).expect("keyed workload");
+        let output = test_worker::execute(&mut work).expect("keyed path executes");
         assert!(matches!(
             output,
             NodeTable::Materialized(_) | NodeTable::Empty
@@ -28,25 +52,15 @@ fn evaluates_antijoin_and_as_of_keyed_paths() {
     }
 }
 
-fn probed_col(alias: &str, name: &str) -> crate::PlanExpression {
-    crate::PlanExpression::Column(crate::ExpressionColumn {
-        alias: crate::SourceAlias::Written(alias.to_owned().into()),
+fn probed_col(alias: &str, name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Written(alias.to_owned().into()),
         column: name.to_owned().into(),
     })
 }
 
-fn build_probed_antijoin_calls(
-    probe: crate::operands::types::ProbeMark,
-) -> (crate::OperatorCall, crate::OperatorCall) {
-    use crate::operands::types::{
-        CountMark, ItemStorage, RowCondition, SelectItem, SelectSource, SelectedColumns,
-        SharedItems,
-    };
-    use crate::{
-        AntijoinArguments, Comparator, OperatorCall, PlanExpression, RowComparison,
-        SelectArguments, SourceAlias,
-    };
-    let inner_items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![
+fn build_probed_antijoin_calls(probe: ProbeMark) -> (OperatorCall, OperatorCall) {
+    let inner_items: Arc<[SelectItem]> = Arc::from(vec![
         SelectItem {
             name: "x".to_owned().into(),
             value: probed_col("b", "x"),
@@ -89,36 +103,25 @@ fn build_probed_antijoin_calls(
 }
 
 fn prepare_probed_antijoin_plan(
-    probe: crate::operands::types::ProbeMark,
-    shape_a: &ryo_table::table::schema::Shape,
-    shape_b: &ryo_table::table::schema::Shape,
-    shape_driver: &ryo_table::table::schema::Shape,
-) -> Result<
-    (
-        crate::PreparedProgram,
-        crate::PlanNodeId,
-        crate::PlanNodeId,
-        ryo_symbols::intern::types::Dictionary,
-    ),
-    crate::OperatorFault,
-> {
-    use crate::prepare::interface::Prepare as _;
-    use crate::prepare::service::{self as preparing, PrepareService};
-    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+    probe: ProbeMark,
+    shape_a: &Shape,
+    shape_b: &Shape,
+    shape_driver: &Shape,
+) -> Result<(PreparedProgram, PlanNodeId, PlanNodeId, Dictionary), OperatorFault> {
     let (inner_select, outer_anti) = build_probed_antijoin_calls(probe);
     let input_a = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     let input_b = PlanInput::Catalog {
         input: 1.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 1.into(),
     };
     let input_d = PlanInput::Catalog {
         input: 2.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 2.into(),
     };
     let mut logical = preparing::logical_program();
@@ -144,10 +147,9 @@ fn prepare_probed_antijoin_plan(
         },
     );
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
     )
@@ -156,45 +158,40 @@ fn prepare_probed_antijoin_plan(
 }
 
 fn open_probed_work(
-    plan: crate::PreparedProgram,
-    node: crate::PlanNodeId,
-    tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> crate::test_worker::Work<
-    Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-> {
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    plan: PreparedProgram,
+    node: PlanNodeId,
+    tables: Vec<TestTable>,
+    dictionary: Dictionary,
+) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
-    crate::test_worker::Work {
-        driver: crate::run::service::RunService::new(
+    Work {
+        driver: RunService::new(
             kernels,
-            crate::stops::service::StopsService::new(
-                crate::FunctionItems::all(),
+            StopsService::new(
+                FunctionItems::all(),
                 crate::builder::prefix(Off, &tree),
                 Off,
             ),
             Off,
         ),
         plan,
-        worker: crate::FileBuffers::from(crate::test_tables::Store::<false>::default()),
-        input: crate::test_worker::Inputs {
+        worker: FileBuffers::from(Store::<false>::default()),
+        input: Inputs {
             tables,
             hosted: Vec::new(),
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
             tree,
-            grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
-            grammar_fields: crate::test_tables::TestTable::vocabulary([]),
+            grammar_kinds: TestTable::vocabulary([]),
+            grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
-            extent: crate::NativeExtent::Filled,
+            extent: NativeExtent::Filled,
         },
-        context: crate::test_worker::Context {
+        context: Context {
             dictionaries: ryo_symbols::factory::new(Off),
-            rendered: std::collections::BTreeMap::new(),
+            rendered: BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
         },
@@ -203,13 +200,7 @@ fn open_probed_work(
 }
 
 #[test]
-fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crate::OperatorFault> {
-    use crate::operands::types::ProbeMark;
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-
+fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), OperatorFault> {
     let shape_a = Shape::from(vec![
         ShapeColumn {
             name: "x".to_owned().into(),
@@ -255,12 +246,12 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
         .is_none(),
         "Probed(0) select must not allow partition pushdown on non-equijoined column of source 0"
     );
-    let table_a = crate::test_tables::TestTable::from_rows(
+    let table_a = TestTable::from_rows(
         &shape_a,
         &[&[10_u64, 1_u64], &[10_u64, 2_u64], &[20_u64, 3_u64]],
     );
-    let table_b = crate::test_tables::TestTable::from_rows(&shape_b, &[&[10_u64], &[20_u64]]);
-    let table_d = crate::test_tables::TestTable::from_rows(&shape_driver, &[&[2_u64]]);
+    let table_b = TestTable::from_rows(&shape_b, &[&[10_u64], &[20_u64]]);
+    let table_d = TestTable::from_rows(&shape_driver, &[&[2_u64]]);
     let mut work = open_probed_work(plan, outer_id, vec![table_a, table_b, table_d], dictionary);
     assert_eq!(
         crate::test_streams::output(&mut work, u32::from(outer_id))?,
@@ -272,12 +263,10 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
 
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
-    use super::interface::KeyedServicePort as _;
-    use super::schema::ProbeEligibility;
-    let kit = instrumentation::recording::Recorder::default();
-    let service = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let plan = crate::PreparedProgram::default();
-    let buffers = crate::FileBuffers::from(crate::test_tables::Store::<false>::default());
+    let kit = Recorder::default();
+    let service = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let plan = PreparedProgram::default();
+    let buffers = FileBuffers::from(Store::<false>::default());
     let decide = |rows: usize| {
         service.pair_probe_eligibility(
             &plan,
@@ -288,10 +277,7 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
             rows.into(),
         )
     };
-    assert!(matches!(
-        decide(128),
-        Err(crate::OperatorFault::MissingInput)
-    ));
+    assert!(matches!(decide(128), Err(OperatorFault::MissingInput)));
     assert!(matches!(decide(129), Ok(ProbeEligibility::Skip)));
     let snapshot = kit.snapshot().expect("both eligibility checks complete");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"];

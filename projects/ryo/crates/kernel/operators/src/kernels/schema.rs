@@ -1,11 +1,18 @@
 //! Data contracts for file-local graph storage reused by closure, follow, and cycles.
+use crate::compare::types::AnswerBank;
+use crate::kernels::concepts::execute::schema::KernelProgress;
+use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::BoundNode;
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{ColumnName, RowCount, RowNumber},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::ops::Range;
 
 /// Source and destination spellings within the same input shape.
 #[derive(Clone, Copy)]
@@ -31,11 +38,11 @@ pub(crate) struct GraphScratch {
     /// Edge rows grouped by their source and ordered partition.
     pub edges: Adjacency,
     /// Physical partition kinds reused when writing a complete graph.
-    pub partition_kinds: Vec<ryo_table::table::types::CellKind>,
+    pub partition_kinds: Vec<CellKind>,
     /// Reusable membership and DFS stack for one origin.
     pub walk: Search,
     /// Reachable destination row positions for roots requested from the current index.
-    pub runs: FxHashMap<NodeSlot, std::ops::Range<RowCount>>,
+    pub runs: FxHashMap<NodeSlot, Range<RowCount>>,
     /// Consecutive discovery-ordered row positions for the cached runs.
     pub reached_rows: Vec<RowNumber>,
     /// Scratch arrays for full-table component numbering.
@@ -75,16 +82,11 @@ pub(crate) struct Search {
 /// Borrowed worker scratch passed into `select` and sorted-band evaluation.
 pub(crate) struct SelectScratch<'a> {
     /// Deduplication table for single-source distinct projections.
-    pub seen: &'a mut crate::run::concepts::row_groups::schema::DistinctRows,
+    pub seen: &'a mut DistinctRows,
     /// Lock-free 2-bit answer pages owned by the worker.
-    pub answers: &'a mut crate::compare::types::AnswerBank,
+    pub answers: &'a mut AnswerBank,
 }
 
-use crate::kernels::concepts::{execute::schema::KernelProgress, keyed::schema::NullKeyPolicy};
-use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::types::BoundNode;
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Result of advancing a two-source `Select` keyed partner pushdown state machine.
 pub(super) enum PairProbeOutcome<T> {
     /// Suspended awaiting upstream node execution.

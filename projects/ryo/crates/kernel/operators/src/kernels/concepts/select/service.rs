@@ -1,21 +1,43 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
+use super::interface::SelectServicePort;
+use crate::compare::types::Scalar;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-use crate::operands::types::EdgeKeys;
-use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
+use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::recipe::types::{
+    BoundOperation, PreparedStep, RecipeScope, StepRecipe,
+};
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort as _;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::types::Evaluation;
+use crate::operands::types::{EdgeKeys, FileDomain};
+use crate::operator_catalog::collections::operators::select::types::{
+    Multiplicity, ProjectedColumn, Selection,
+};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{
-    SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
+    SeedProjection, projected_column,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::EdgeArguments;
-use crate::operator_catalog::types::OperatorCall as Call;
-use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::operator_catalog::types::{
+    EdgeArguments, OperatorCall as Call, OperatorName, SelectArguments,
+};
+use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
+use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _, table::schema::Shape,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use instrumentation::Instruments as _;
+use rustc_hash::FxHashSet;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Eligible single-consumer closure paired with its seed projection.
 pub(crate) struct SeededTarget<'a> {
@@ -40,15 +62,15 @@ pub(crate) fn seeded_target<'a, S>(
 where
     S: Tables,
 {
-    let projection = seed_projection(select, arguments)?;
-    let [_, crate::prepare::types::Producer::Node(closure_id)] = node.producers.as_slice() else {
+    let projection = select_execution::seed_projection(select, arguments)?;
+    let [_, Producer::Node(closure_id)] = node.producers.as_slice() else {
         return None;
     };
     let closure_node = program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
-    if closure_node.consumers != crate::prepare::types::Consumers::Single
+    if closure_node.consumers != Consumers::Single
         || buffers.scratch.protected.contains(closure_id)
         || !matches!(
             crate::run::service::rows(buffers, *closure_id),
@@ -92,7 +114,7 @@ enum ProjectedValue<C> {
 /// Open the one driver cursor, or identify an endpoint provided directly by traversal.
 fn bind_column<D>(driver: &D, term: ProjectedColumn) -> ProjectedValue<D::Cursor<'_>>
 where
-    D: ryo_table::table_columns::interface::TableColumnsServicePort,
+    D: TableColumnsServicePort,
 {
     if usize::from(term.source) == 0 {
         ProjectedValue::Driver(driver.column(term.column))
@@ -106,28 +128,22 @@ where
 /// Project each discovered destination immediately while the driving row and edge reader are lent.
 pub(crate) fn seeded_closure<S>(
     projection: &SeedProjection<'_>,
-    driver: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-    columns: &crate::kernels::concepts::partitions::schema::GraphColumns<
-        impl ryo_table::column_read::interface::ColumnReadServicePort,
-    >,
-    scratch: &mut crate::kernels::schema::GraphScratch,
+    driver: &impl TableColumnsServicePort,
+    columns: &GraphColumns<impl ColumnReadServicePort>,
+    scratch: &mut GraphScratch,
     store: &mut S,
     mut writer: S::Writer,
 ) -> Result<S::Table, OperatorFault>
 where
     S: Tables,
 {
-    use ryo_table::{
-        table_fill::interface::TableFillServicePort as _,
-        table_write::interface::TableWriteServicePort as _,
-    };
-    let mut fields = seed_terms(projection)
+    let mut fields = select_execution::seed_terms(projection)
         .iter()
         .filter_map(projected_column)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
-    let keys = driver.column(seed_key(projection));
-    let residuals = seed_residual(projection).map(|column| driver.column(column));
+    let keys = driver.column(select_execution::seed_key(projection));
+    let residuals = select_execution::seed_residual(projection).map(|column| driver.column(column));
     let walked = (|| {
         for number in
             crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
@@ -164,7 +180,7 @@ where
         Ok(())
     })();
     for (field, _) in fields {
-        ryo_table::table_fill::interface::TableFillServicePort::column(&mut writer, field);
+        TableFillServicePort::column(&mut writer, field);
     }
     let table = writer.finish();
     match walked {
@@ -180,94 +196,82 @@ where
 pub(crate) fn distinct_columns<'a, S>(
     select: &Selection,
     inputs: &'a [S],
-    file_domain: crate::operands::types::FileDomain,
-) -> Result<
-    Option<Vec<<S as ryo_table::table_columns::interface::TableColumnsServicePort>::Cursor<'a>>>,
-    OperatorFault,
->
+    file_domain: FileDomain,
+) -> Result<Option<Vec<<S as TableColumnsServicePort>::Cursor<'a>>>, OperatorFault>
 where
-    S: ryo_table::table_read::interface::TableReadServicePort,
+    S: TableReadServicePort,
 {
     match select.multiplicity {
-        crate::operator_catalog::collections::operators::select::types::Multiplicity::Distinct => {
+        Multiplicity::Distinct => {
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let has_non_file = file_domain == crate::operands::types::FileDomain::SingleFileClean
+            let has_non_file = file_domain == FileDomain::SingleFileClean
                 && select.values.iter().any(|expr| {
                     matches!(
                         expr,
-                        crate::compare::types::Scalar::Column(_, _, kind)
-                            if *kind != ryo_table::table::types::CellKind::File
+                        Scalar::Column(_, _, kind)
+                            if *kind != CellKind::File
                     )
                 });
             let mut cursors = Vec::with_capacity(select.values.len());
             for expr in &select.values {
                 match expr {
-                    crate::compare::types::Scalar::Column(_, column, kind) => {
-                        if has_non_file && *kind == ryo_table::table::types::CellKind::File {
+                    Scalar::Column(_, column, kind) => {
+                        if has_non_file && *kind == CellKind::File {
                             continue;
                         }
                         cursors.push(source.column(*column));
                     }
-                    crate::compare::types::Scalar::Value(..)
-                    | crate::compare::types::Scalar::Compare(..)
-                    | crate::compare::types::Scalar::And(..)
-                    | crate::compare::types::Scalar::Or(..)
-                    | crate::compare::types::Scalar::Not(_)
-                    | crate::compare::types::Scalar::Member(..)
-                    | crate::compare::types::Scalar::MemberSet(..)
-                    | crate::compare::types::Scalar::Test(..)
-                    | crate::compare::types::Scalar::RejectedPattern(..)
-                    | crate::compare::types::Scalar::Call(..) => {
+                    Scalar::Value(..)
+                    | Scalar::Compare(..)
+                    | Scalar::And(..)
+                    | Scalar::Or(..)
+                    | Scalar::Not(_)
+                    | Scalar::Member(..)
+                    | Scalar::MemberSet(..)
+                    | Scalar::Test(..)
+                    | Scalar::RejectedPattern(..)
+                    | Scalar::Call(..) => {
                         return Err(OperatorFault::ShapeMismatch);
                     }
                 }
             }
             Ok(Some(cursors))
         }
-        crate::operator_catalog::collections::operators::select::types::Multiplicity::All => {
-            Ok(None)
-        }
+        Multiplicity::All => Ok(None),
     }
 }
 
 /// Index closure edges for a seeded traversal target.
 pub(crate) fn index_seeded<'a, S>(
-    graph: &mut crate::kernels::schema::GraphScratch,
+    graph: &mut GraphScratch,
     target: &SeededTarget<'_>,
     edges: &'a S::Reader<'a>,
-) -> Result<
-    crate::kernels::concepts::partitions::schema::GraphColumns<
-        <S::Reader<'a> as ryo_table::table_columns::interface::TableColumnsServicePort>::Cursor<'a>,
-    >,
-    OperatorFault,
->
+) -> Result<GraphColumns<<S::Reader<'a> as TableColumnsServicePort>::Cursor<'a>>, OperatorFault>
 where
     S: Tables,
 {
     edges
         .index_graph(
             graph,
-            crate::kernels::schema::Endpoints {
+            Endpoints {
                 start: &target.closure.source,
                 end: &target.closure.destination,
             },
             &[],
             target.edge_shape,
-            crate::kernels::schema::Destinations::Reachable,
+            Destinations::Reachable,
         )
         .map_err(crate::kernels::concepts::traversal::service::graph_fault)
 }
 
 /// Complete a seeded closure projection once adjacency indexing has succeeded.
 pub(crate) fn finish_seeded_table<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &mut Evaluation<'_, D, S, P, R>,
     target: &SeededTarget<'_>,
     driving: &S::Reader<'_>,
-    destination: &crate::kernels::concepts::partitions::schema::GraphColumns<
-        impl ryo_table::column_read::interface::ColumnReadServicePort,
-    >,
+    destination: &GraphColumns<impl ColumnReadServicePort>,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -275,7 +279,7 @@ where
     let out = crate::run::concepts::writers::service::writer(
         run.buffers,
         run.node,
-        ryo_table::stored_read::interface::StoredReadServicePort::rows(driving),
+        StoredReadServicePort::rows(driving),
     )?;
     let state = &mut run.buffers.scratch;
     let table = seeded_closure(
@@ -293,14 +297,14 @@ where
 /// Check whether the current single-source candidate row has already been emitted.
 pub(crate) fn is_repeated<C>(
     unique: Option<&[C]>,
-    current: &[ryo_table::table::types::RowNumber],
-    seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-) -> Result<crate::run::concepts::row_groups::schema::Occurrence, OperatorFault>
+    current: &[RowNumber],
+    seen: &mut DistinctRows,
+) -> Result<Occurrence, OperatorFault>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     let Some(keys) = unique else {
-        return Ok(crate::run::concepts::row_groups::schema::Occurrence::First);
+        return Ok(Occurrence::First);
     };
     let [one] = current else {
         return Err(OperatorFault::ShapeMismatch);
@@ -311,45 +315,34 @@ where
 }
 
 /// Collect all distinct column references across `shapes` for `SelectedColumns::All`.
-pub(crate) fn all_selected_columns(
-    shapes: &[&Shape],
-) -> Result<Vec<crate::compare::types::Scalar>, OperatorFault> {
-    let mut names = rustc_hash::FxHashSet::default();
+pub(crate) fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault> {
+    let mut names = FxHashSet::default();
     let mut fields = Vec::new();
     for (source, shape) in shapes.iter().enumerate() {
         for (idx, col) in shape.as_ref().iter().enumerate() {
             if names.insert(&col.name) {
                 let ordinal = u32::try_from(idx).map_err(|_err| OperatorFault::ShapeMismatch)?;
-                fields.push(crate::compare::types::Scalar::Column(
-                    source.into(),
-                    ordinal.into(),
-                    col.kind,
-                ));
+                fields.push(Scalar::Column(source.into(), ordinal.into(), col.kind));
             }
         }
     }
     Ok(fields)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SelectServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SelectServicePort for Owner {
     fn build_selection(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         shapes: &[&Shape],
-        condition: crate::compare::types::Scalar,
-        values: Vec<crate::compare::types::Scalar>,
+        condition: Scalar,
+        values: Vec<Scalar>,
         admission: Option<Box<OperatorFault>>,
     ) -> Selection {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::build_selection)).into();
         let start = kit.enter(point);
         let answer = {
-            use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort as _;
-            use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
             let multiplicity = self.select_multiplicity(program, node, shapes, &condition, &values);
             Selection {
                 admission,
@@ -374,8 +367,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
 pub(crate) fn fork_worker_binding(
     program: &PreparedProgram,
     node: PlanNodeId,
-) -> Result<Option<crate::kernels::concepts::recipe::types::BoundOperation>, OperatorFault> {
-    use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
+) -> Result<Option<BoundOperation>, OperatorFault> {
     let Some(bound) = program
         .as_ref()
         .nodes
@@ -404,13 +396,7 @@ pub(crate) fn fork_worker_binding(
 }
 
 /// Package a bound operation into a `PreparedStep` with graph or worker scope.
-pub(crate) fn wrap_step(
-    name: crate::operator_catalog::types::OperatorName,
-    data: crate::kernels::concepts::recipe::types::BoundOperation,
-) -> crate::kernels::concepts::recipe::types::PreparedStep {
-    use crate::kernels::concepts::recipe::types::{
-        BoundOperation, PreparedStep, RecipeScope, StepRecipe,
-    };
+pub(crate) fn wrap_step(name: OperatorName, data: BoundOperation) -> PreparedStep {
     let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
         || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
     PreparedStep::from(StepRecipe {

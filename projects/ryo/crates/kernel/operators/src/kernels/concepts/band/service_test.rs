@@ -1,38 +1,35 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
 use super::interface::BandServicePort;
-use super::schema::{BandHandled, PairContext, PairPhase};
+use super::schema::{BandHandled, BandSide, PairContext, PairPhase};
 use super::service;
-use crate::OperatorFault;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::Scalar;
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
-};
-use ryo_table::{
-    table::types::{KeyReach, RowNumber},
-    table_columns::interface::TableColumnsServicePort as _,
-};
-
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
-    SourceAlias, WholeNumber,
+    Scalar, SourceAlias, WholeNumber,
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
-use crate::operator_catalog::types::OperatorCall;
-use crate::operator_catalog::types::SelectArguments;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
+use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
-use crate::test_worker;
+use crate::{OperatorFault, test_worker};
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
+use instrumentation::recording::Recorder;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, KeyReach, MatchedRows, RowCount, RowNumber, ShapeColumn,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
 
 fn col(alias: &str, name: &str) -> PlanExpression {
     PlanExpression::Column(ExpressionColumn {
@@ -284,8 +281,7 @@ fn classify_band_extracts_equality_keys_and_inequality_bounds() {
             )),
         )),
     );
-    let shape =
-        service::classify_band(&cond, super::schema::BandSide::Right).expect("band recognized");
+    let shape = service::classify_band(&cond, BandSide::Right).expect("band recognized");
     assert_eq!(shape.eqs.len(), 1);
     assert_eq!(shape.band_col, 1.into());
     assert_eq!(shape.bounds.len(), 2);
@@ -451,14 +447,12 @@ fn single_file_equijoin_skips_file_postings_index() {
 #[derive(Clone, Copy)]
 struct TranslatedSliceCol<'a>(&'a [u64]);
 
-impl ryo_table::column_read::interface::ColumnReadServicePort for TranslatedSliceCol<'_> {
-    fn at(&self, row: RowNumber) -> ryo_table::table::types::CellWord {
-        ryo_table::table::types::CellWord::from(
-            self.0[usize::try_from(u32::from(row)).expect("row fits usize")],
-        )
+impl ColumnReadServicePort for TranslatedSliceCol<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
+        CellWord::from(self.0[usize::try_from(u32::from(row)).expect("row fits usize")])
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
@@ -470,45 +464,36 @@ struct NoRowsOfTable<'a> {
     allow_matching: bool,
 }
 
-impl ryo_table::stored_read::interface::StoredReadServicePort for NoRowsOfTable<'_> {
-    fn width(&self) -> ryo_table::table::types::Count {
+impl StoredReadServicePort for NoRowsOfTable<'_> {
+    fn width(&self) -> Count {
         self.cols.len().into()
     }
-    fn rows(&self) -> ryo_table::table::types::RowCount {
+    fn rows(&self) -> RowCount {
         self.rows.into()
     }
-    fn kind(&self, column: ryo_table::table::schema::ColumnNumber) -> CellKind {
+    fn kind(&self, column: ColumnNumber) -> CellKind {
         self.kinds[usize::try_from(u32::from(column)).expect("col fits usize")]
     }
-    fn cell(
-        &self,
-        row: RowNumber,
-        column: ryo_table::table::schema::ColumnNumber,
-    ) -> ryo_table::table::types::CellWord {
-        ryo_table::table::types::CellWord::from(
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        CellWord::from(
             self.cols[usize::try_from(u32::from(column)).expect("col fits usize")]
                 [usize::try_from(u32::from(row)).expect("row fits usize")],
         )
     }
 }
 
-impl ryo_table::table_columns::interface::TableColumnsServicePort for NoRowsOfTable<'_> {
+impl TableColumnsServicePort for NoRowsOfTable<'_> {
     type Cursor<'a>
         = TranslatedSliceCol<'a>
     where
         Self: 'a;
-    fn column(&self, column: ryo_table::table::schema::ColumnNumber) -> Self::Cursor<'_> {
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
         TranslatedSliceCol(self.cols[usize::try_from(u32::from(column)).expect("col fits usize")])
     }
 }
 
-impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_> {
-    fn matching(
-        &self,
-        column: ryo_table::table::schema::ColumnNumber,
-        key: ryo_table::table::types::CellWord,
-        into: &mut Vec<RowNumber>,
-    ) {
+impl TableReadServicePort for NoRowsOfTable<'_> {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         assert!(
             self.allow_matching,
             "asymmetric EveryPiece ScanPartner must not invoke matching()"
@@ -522,18 +507,10 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
             }
         }
     }
-    fn rows_of(
-        &self,
-        _column: ryo_table::table::schema::ColumnNumber,
-        _key: ryo_table::table::types::CellWord,
-    ) -> ryo_table::table::types::MatchedRows<'_> {
+    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
         panic!("cross-file FilePieces / asymmetric EveryPiece partner must never call rows_of");
     }
-    fn find(
-        &self,
-        column: ryo_table::table::schema::ColumnNumber,
-        key: ryo_table::table::types::CellWord,
-    ) -> impl Iterator<Item = RowNumber> + '_ {
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
         assert!(
             self.allow_matching,
             "asymmetric EveryPiece ScanPartner must not invoke find()"
@@ -681,7 +658,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
@@ -764,7 +741,7 @@ fn check(worker: &mut impl BandServicePort) {
 
 #[test]
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[8]]);

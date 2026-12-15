@@ -1,36 +1,42 @@
 //! Verify closed partition-keyed subgraph detection and frame-slot vacancy checks.
-use super::schema::SlotAvailability;
+use super::interface::SubgraphServicePort as _;
+use super::schema::{PartitionEntry, SlotAvailability};
 use super::service::subgraph_slots_availability;
 use crate::compare::types::ExpressionPair;
+use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
-use crate::prepare::concepts::subgraph::service::compute_static_partition_entry;
+use crate::prepare::concepts::subgraph::service as subgraph;
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{self as preparing, PrepareService};
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::steps::types::PlanNodeId;
-use crate::test_operations::workload;
-use crate::test_worker::{self, execute};
+use crate::test_tables::TestTable;
 use crate::{
     Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, OperatorName, PlanExpression,
     PlanNumber, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectSource,
-    SelectedColumns, SourceAlias,
+    SelectedColumns, SourceAlias, test_operations, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::sync::Arc;
 
 #[test]
 fn slot_availability_and_partition_entry_respect_memo_state() {
-    let mut work = workload(OperatorName::Select, 3, Off).expect("select workload");
+    let mut work =
+        test_operations::workload(OperatorName::Select, 3, Off).expect("select workload");
     assert_eq!(
         subgraph_slots_availability(&work.worker, &[work.node]),
         SlotAvailability::Vacant
     );
-    let _entry = compute_static_partition_entry(&work.plan, work.node, 0.into());
-    let output = execute(&mut work).expect("select executes");
+    let _entry = subgraph::compute_static_partition_entry(&work.plan, work.node, 0.into());
+    let output = test_worker::execute(&mut work).expect("select executes");
     assert!(matches!(
         output,
         NodeTable::Materialized(_) | NodeTable::Empty
@@ -49,7 +55,7 @@ fn aliased_col(alias: &str, column: &str) -> PlanExpression {
 }
 
 fn self_join_operator() -> OperatorCall {
-    let items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![SelectItem {
+    let items: Arc<[SelectItem]> = Arc::from(vec![SelectItem {
         name: "param".to_owned().into(),
         value: aliased_col("r", "param"),
     }]);
@@ -124,7 +130,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     let self_join_call = self_join_operator();
     let catalog_input = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     let filter_inputs = [catalog_input];
@@ -151,8 +157,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         },
     );
     preparing::emit(&mut logical, 0.into(), join_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -160,7 +165,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     )
     .prepare(&logical, &[], &mut dictionary)
     .expect("prepare self-join graph");
-    let entry = compute_static_partition_entry(&plan, join_id, 0.into())
+    let entry = subgraph::compute_static_partition_entry(&plan, join_id, 0.into())
         .expect("self-join root forms a single-entry partition subgraph");
     assert_eq!(entry.entry_id, join_id);
     assert_eq!(usize::from(entry.keyed_source), 1);
@@ -174,14 +179,10 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
 
 #[test]
 fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
-    use super::interface::SubgraphServicePort as _;
-    use super::schema::PartitionEntry;
-    use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
-    use crate::test_tables::TestTable;
-    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let owner = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let mut work = workload(OperatorName::Select, 128, Off).expect("select workload");
+    let mut work =
+        test_operations::workload(OperatorName::Select, 128, Off).expect("select workload");
     let node = preparing::bound_node(&work.plan, work.node);
     let OperatorCall::Select(arguments) = &node.call else {
         panic!("expected a select")
@@ -221,7 +222,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
         restrict(&entry, &[&[u64::MAX]], data),
         Ok(NodeTable::Empty)
     ));
-    let tiny = workload(OperatorName::Select, 127, Off).expect("small input");
+    let tiny = test_operations::workload(OperatorName::Select, 127, Off).expect("small input");
     assert!(matches!(
         restrict(&entry, &keys, &tiny.input.tables[0]),
         Ok(NodeTable::Absent)

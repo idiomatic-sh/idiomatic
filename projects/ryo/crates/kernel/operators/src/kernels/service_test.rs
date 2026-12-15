@@ -1,5 +1,4 @@
 //! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
-use crate::OperatorShape as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
@@ -8,19 +7,19 @@ use crate::kernels::types::Evaluation;
 use crate::prepare::service as prepare;
 use crate::run::concepts::writers::service as writers;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::test_tables::{Store, TestTable};
 use crate::{
-    KernelPrepare, KernelRun, Kernels, NodeTable, OperatorCall, OperatorFault, OperatorName,
-    PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, PreparedStep, Resources, Run as _,
-    RunService, Stops,
-    test_tables::{Store, TestTable},
+    FunctionItems, KernelPrepare, KernelRun, Kernels, LogicalNode, NodeTable, OperatorCall,
+    OperatorFault, OperatorName, OperatorShape, PlanInput, PlanInputList, PlanInputs, PlanNodeId,
+    Prepare as _, PrepareService, PreparedProgram, PreparedStep, ProjectArguments, Resources,
+    Run as _, RunService, ScalarFamily, StepScope, Stops, StopsService, UnionArguments,
     test_worker,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, CellWord, ShapeColumn},
-};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::OnceCell;
 
 fn unary() -> (Shape, OperatorCall, OperatorCall) {
@@ -28,11 +27,11 @@ fn unary() -> (Shape, OperatorCall, OperatorCall) {
         name: "item".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let project = OperatorCall::Project(crate::ProjectArguments {
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["item".to_owned().into()],
     });
-    let antijoin = OperatorCall::Union(crate::UnionArguments {
+    let antijoin = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 0.into(),
         extra: Vec::new(),
@@ -43,7 +42,7 @@ fn unary() -> (Shape, OperatorCall, OperatorCall) {
 #[test]
 fn kernel_refuses_a_step_it_did_not_prepare() {
     let (shape, project, union) = unary();
-    let sources = [crate::PlanInput::Relation(0.into())];
+    let sources = [PlanInput::Relation(0.into())];
     let both = [sources[0], sources[0]];
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore_graph(
@@ -91,7 +90,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
 
 #[derive(Clone)]
 struct RefusingProject;
-impl crate::OperatorShape<OperatorCall> for RefusingProject {
+impl OperatorShape<OperatorCall> for RefusingProject {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
@@ -99,8 +98,8 @@ impl crate::OperatorShape<OperatorCall> for RefusingProject {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
     }
 }
-impl crate::ScalarFamily for RefusingProject {
-    type Selection = crate::FunctionItems;
+impl ScalarFamily for RefusingProject {
+    type Selection = FunctionItems;
 }
 impl KernelPrepare for RefusingProject {
     fn prepare(
@@ -109,7 +108,7 @@ impl KernelPrepare for RefusingProject {
         node: PlanNodeId,
         inputs: &[&Shape],
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off)
             .prepare(program, node, inputs, kind_words, symbols)
@@ -154,7 +153,7 @@ fn swapped_shape_routes_only_the_selected_operator() {
 #[test]
 fn swapped_kernel_answers_its_operator() {
     let (shape, project, union) = unary();
-    let external = crate::PlanInput::Relation(0.into());
+    let external = PlanInput::Relation(0.into());
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
@@ -173,10 +172,10 @@ fn swapped_kernel_answers_its_operator() {
     let independent = [(&project, &one[..]), (&union, &two[..])].map(|(call, sources)| {
         prepare::node(
             &mut logical,
-            crate::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: crate::PlanInputList(sources),
-                scope: crate::StepScope::PerFile,
+                inputs: PlanInputList(sources),
+                scope: StepScope::PerFile,
             },
         )
     });
@@ -187,13 +186,13 @@ fn swapped_kernel_answers_its_operator() {
         OperatorName::Rows,
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
     );
-    let plan = crate::PrepareService::new(swapped.clone(), ryo_symbols::factory::new(Off), Off)
+    let plan = PrepareService::new(swapped.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], work.context.symbols())
         .unwrap();
     let driver = RunService::new(
         swapped,
-        crate::StopsService::new(
-            crate::FunctionItems::all(),
+        StopsService::new(
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
@@ -319,7 +318,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project,
-        [crate::PlanInput::Relation(0.into())],
+        [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
         vec![input],
         Off,

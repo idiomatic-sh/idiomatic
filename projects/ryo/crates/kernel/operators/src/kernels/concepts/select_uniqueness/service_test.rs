@@ -1,16 +1,40 @@
 //! Verify witness-dropping vs key-preserving multiplicity decisions for `Select`.
 use super::interface::SelectUniquenessServicePort as _;
-use crate::OperatorName;
 use crate::compare::types::{Comparator, Scalar};
-use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::test_operations::workload;
-use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ShapeColumn},
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{
+    CaptureSeparator, CountMark, CountedRows, ItemStorage, ProbeMark, RowCondition, SelectItem,
+    SelectSource, SelectedColumns, SharedItems,
 };
+use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::prepare::interface::Prepare as _;
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::{
+    LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
+};
+use crate::run::service::RunService;
+use crate::stops::service::StopsService;
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker::{Context, Inputs, Work};
+use crate::{
+    AntijoinArguments, CaptureArguments, ExpressionColumn, FileBuffers, FunctionItems,
+    GroupCountArguments, GroupOrderArguments, LiteralText, NativeExtent, OperatorCall,
+    OperatorFault, OperatorName, PlanExpression, PlanNodeId, PreparedProgram, RowComparison,
+    SelectArguments, SourceAlias, test_operations,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
     Shape::from(
@@ -25,8 +49,9 @@ fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
 
 #[test]
 fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_when_blind() {
-    let mut work = workload(OperatorName::Select, 3, Off).expect("select workload");
-    let kit = instrumentation::recording::Recorder::default();
+    let mut work =
+        test_operations::workload(OperatorName::Select, 3, Off).expect("select workload");
+    let kit = Recorder::default();
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let enrich_left = shape_of(&[("node", CellKind::Node), ("kind", CellKind::Symbol)]);
     let syntax_right = shape_of(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
@@ -57,7 +82,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         Scalar::Column(1.into(), ColumnNumber::from(1_u32), CellKind::Symbol),
     ];
     if let Some(bound) = work.plan.as_mut().nodes.get_mut(0) {
-        bound.profile.multiplicity_blind = crate::prepare::types::MultiplicityBlindness::Blind;
+        bound.profile.multiplicity_blind = MultiplicityBlindness::Blind;
         bound.producers = vec![
             crate::prepare::types::Producer::Node(0.into()),
             crate::prepare::types::Producer::Relation(0.into()),
@@ -104,45 +129,40 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
 }
 
 fn work_from_prepared(
-    plan: crate::PreparedProgram,
-    node: crate::PlanNodeId,
-    tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> crate::test_worker::Work<
-    Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-> {
+    plan: PreparedProgram,
+    node: PlanNodeId,
+    tables: Vec<TestTable>,
+    dictionary: Dictionary,
+) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
-    crate::test_worker::Work {
-        driver: crate::run::service::RunService::new(
+    Work {
+        driver: RunService::new(
             kernels,
-            crate::stops::service::StopsService::new(
-                crate::FunctionItems::all(),
+            StopsService::new(
+                FunctionItems::all(),
                 crate::builder::prefix(Off, &tree),
                 Off,
             ),
             Off,
         ),
         plan,
-        worker: crate::FileBuffers::from(crate::test_tables::Store::<false>::default()),
-        input: crate::test_worker::Inputs {
+        worker: FileBuffers::from(Store::<false>::default()),
+        input: Inputs {
             tables,
             hosted: Vec::new(),
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
             tree,
-            grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
-            grammar_fields: crate::test_tables::TestTable::vocabulary([]),
+            grammar_kinds: TestTable::vocabulary([]),
+            grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
-            extent: crate::NativeExtent::Filled,
+            extent: NativeExtent::Filled,
         },
-        context: crate::test_worker::Context {
+        context: Context {
             dictionaries: ryo_symbols::factory::new(Off),
-            rendered: std::collections::BTreeMap::new(),
+            rendered: BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
         },
@@ -151,23 +171,8 @@ fn work_from_prepared(
 }
 
 #[test]
-fn capture_projection_deduplicates_and_group_count_every_counts_once()
--> Result<(), crate::OperatorFault> {
-    use crate::operands::types::{
-        CaptureSeparator, CountMark, CountedRows, ItemStorage, ProbeMark, RowCondition, SelectItem,
-        SelectSource, SelectedColumns, SharedItems,
-    };
-    use crate::prepare::interface::Prepare as _;
-    use crate::prepare::service::{self as preparing, PrepareService};
-    use crate::prepare::types::{
-        LogicalNode, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
-    };
-    use crate::{
-        CaptureArguments, ExpressionColumn, GroupCountArguments, LiteralText, OperatorCall,
-        PlanExpression, SelectArguments, SourceAlias,
-    };
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
+fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result<(), OperatorFault>
+{
     let symbols = ryo_symbols::factory::new(Off);
     let mut dictionary = symbols.layer(&FrozenDictionary::default());
     let path_word = u64::from(u32::from(
@@ -177,7 +182,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     let cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &cols,
@@ -189,7 +194,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
         captures: vec!["a".to_owned().into(), "b".to_owned().into()],
         separator: CaptureSeparator::Unwritten,
     });
-    let select_items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![SelectItem {
+    let select_items: Arc<[SelectItem]> = Arc::from(vec![SelectItem {
         name: "id".to_owned().into(),
         value: PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Unwritten,
@@ -247,8 +252,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
-    let input_table =
-        crate::test_tables::TestTable::from_rows(&tree_shape, &[&[10_u64, path_word]]);
+    let input_table = TestTable::from_rows(&tree_shape, &[&[10_u64, path_word]]);
     let mut work = work_from_prepared(plan, cnt_id, vec![input_table], dictionary);
     assert_eq!(
         crate::test_streams::output(&mut work, u32::from(cnt_id))?,
@@ -258,22 +262,14 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     Ok(())
 }
 
-fn group_min_pair_calls() -> [crate::OperatorCall; 4] {
-    use crate::operands::types::{
-        CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
-        SharedItems,
-    };
-    use crate::{
-        AntijoinArguments, ExpressionColumn, GroupOrderArguments, OperatorCall, PlanExpression,
-        RowComparison, SelectArguments, SourceAlias,
-    };
+fn group_min_pair_calls() -> [OperatorCall; 4] {
     let col = |alias: &str, name: &str| {
         PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Written(alias.to_owned().into()),
             column: name.to_owned().into(),
         })
     };
-    let select_items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![
+    let select_items: Arc<[SelectItem]> = Arc::from(vec![
         SelectItem {
             name: "k".to_owned().into(),
             value: col("l", "k"),
@@ -334,25 +330,13 @@ fn group_min_pair_calls() -> [crate::OperatorCall; 4] {
 fn build_group_min_pair_plan(
     dup_shape: &Shape,
     right_shape: &Shape,
-) -> Result<
-    (
-        crate::PreparedProgram,
-        crate::PlanNodeId,
-        ryo_symbols::intern::types::Dictionary,
-    ),
-    crate::OperatorFault,
-> {
-    use crate::prepare::interface::Prepare as _;
-    use crate::prepare::service::{self as preparing, PrepareService};
-    use crate::prepare::types::{
-        LogicalNode, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
-    };
+) -> Result<(PreparedProgram, PlanNodeId, Dictionary), OperatorFault> {
     let [gmin_call, right_wrap_call, join_call, anti_call] = group_min_pair_calls();
     let dup_input = PlanInput::Relation(0.into());
     let right_cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let right_tree = PlanInput::Tree(TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 1.into(),
         form: TreeForm::Elements,
         columns: &right_cols,
@@ -405,7 +389,7 @@ fn build_group_min_pair_plan(
 }
 
 #[test]
-fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), crate::OperatorFault> {
+fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), OperatorFault> {
     let dup_shape = shape_of(&[
         ("k", CellKind::Node),
         ("ord", CellKind::Number),
@@ -418,8 +402,7 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), crate::O
     let Some(step) = bound_join.binding.as_deref() else {
         panic!("join must be bound");
     };
-    let crate::kernels::concepts::recipe::types::BoundOperation::Select(sel) = &step.as_ref().data
-    else {
+    let BoundOperation::Select(sel) = &step.as_ref().data else {
         panic!("join must bind as Select");
     };
     assert_eq!(
@@ -448,11 +431,11 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), crate::O
         "GroupMin over non-distinct input retains duplicate ties and must NOT bypass Multiplicity::Distinct"
     );
 
-    let dup_table = crate::test_tables::TestTable::from_rows(
+    let dup_table = TestTable::from_rows(
         &dup_shape,
         &[&[1_u64, 5_u64, 100_u64], &[1_u64, 5_u64, 100_u64]],
     );
-    let right_table = crate::test_tables::TestTable::from_rows(&right_shape, &[&[1_u64, 99_u64]]);
+    let right_table = TestTable::from_rows(&right_shape, &[&[1_u64, 99_u64]]);
     let mut work = work_from_prepared(plan, join_id, vec![dup_table, right_table], dictionary);
     assert_eq!(
         crate::test_streams::output(&mut work, u32::from(join_id))?,

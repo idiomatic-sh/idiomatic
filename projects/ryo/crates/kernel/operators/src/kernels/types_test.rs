@@ -1,6 +1,7 @@
 //! A kernel invocation publishes through the result slot of the same borrowed worker.
 use super::types::{Evaluation, KernelRun};
 use crate::{NodeTable, test_probes, test_streams};
+use std::cell::OnceCell;
 
 #[test]
 fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
@@ -8,7 +9,7 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
         &vec![(test_streams::all_selected(), vec![test_streams::relation()])],
         2,
     );
-    let frame_slots = [const { std::cell::OnceCell::new() }; 2];
+    let frame_slots = [const { OnceCell::new() }; 2];
     let mut run = KernelRun::from(Evaluation {
         driver: &work.driver,
         program: &work.plan,

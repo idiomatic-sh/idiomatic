@@ -1,11 +1,17 @@
 //! Verify single-row table and cursor trait adapters.
-use super::schema::{OpenedColumns, Row};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::types::{CellKind, CellWord},
-    table_columns::interface::TableColumnsServicePort as _,
-};
+use super::interface::ColumnsServicePort as _;
+use super::schema::{OpenedColumns, Pick, Row};
+use crate::OperatorFault;
+use crate::operands::types::{OutputColumn, Side};
+use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+use crate::test_tables::TestTable;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 #[test]
 fn exposes_single_row_cells_and_column_cursors() {
@@ -30,17 +36,8 @@ fn exposes_single_row_cells_and_column_cursors() {
 
 #[test]
 fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
-    use super::{interface::ColumnsServicePort as _, schema::Pick};
-    use crate::operands::types::{OutputColumn, Side};
-    use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::{OperatorFault, test_tables::TestTable};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{ColumnName, ShapeColumn},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let name: ColumnName = "value".to_owned().into();
     let shape = Shape::from(vec![ShapeColumn {
         name: name.clone(),

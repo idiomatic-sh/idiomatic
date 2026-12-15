@@ -3,33 +3,37 @@ use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingSe
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
+use crate::kernels::concepts::band::schema::{BandHandled, PairContext, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
+use crate::kernels::concepts::flat_eval::service as flat_eval;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::schema::SelectScratch;
+use crate::operands::types::FileDomain;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::service::{
-    next_candidate, open_candidates_with_reach,
-};
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::service::{ColumnWordsMatch, Fallibility};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::service::first_output_fields;
-
-use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use crate::run::concepts::resources::service as resources;
+use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
-use crate::kernels::concepts::select::service as select_kernel;
-use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::select::types::Selection;
-
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{RowHit, RowNumber},
-};
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EmptyEmit {
@@ -45,25 +49,21 @@ enum ActiveDedupCols {
     /// Up to four column ordinals stored inline on the stack.
     Inline {
         /// Inline storage of active column ordinals.
-        cols: [ryo_table::table::schema::ColumnNumber; 4],
+        cols: [ColumnNumber; 4],
         /// Number of populated entries in `cols` (`0..=4`).
-        len: ryo_table::table::types::Count,
+        len: Count,
     },
     /// Heap fallback for projections wider than four non-elided columns.
-    Spilled(Vec<ryo_table::table::schema::ColumnNumber>),
+    Spilled(Vec<ColumnNumber>),
 }
 
 impl ActiveDedupCols {
     /// Collect output column ordinals for deduplication, eliding `CellKind::File` when `elide_file`.
-    fn collect(
-        values: &[Scalar],
-        phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> Self {
-        let elide_file =
-            phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean;
-        let mut inline = [ryo_table::table::schema::ColumnNumber::from(0_u32); 4];
+    fn collect(values: &[Scalar], phase: PairPhase) -> Self {
+        let elide_file = phase == PairPhase::SingleFileClean;
+        let mut inline = [ColumnNumber::from(0_u32); 4];
         let mut len = 0_usize;
-        let mut spilled: Option<Vec<ryo_table::table::schema::ColumnNumber>> = None;
+        let mut spilled: Option<Vec<ColumnNumber>> = None;
         for (idx, expr) in values.iter().enumerate() {
             let Ok(col_u32) = u32::try_from(idx) else {
                 continue;
@@ -75,7 +75,7 @@ impl ActiveDedupCols {
             if elide_file && is_file {
                 continue;
             }
-            let col = ryo_table::table::schema::ColumnNumber::from(col_u32);
+            let col = ColumnNumber::from(col_u32);
             if let Some(vec) = &mut spilled {
                 vec.push(col);
             } else if let Some(slot) = inline.get_mut(len) {
@@ -96,13 +96,13 @@ impl ActiveDedupCols {
             }
             Self::Inline {
                 cols: inline,
-                len: ryo_table::table::types::Count::from(len),
+                len: Count::from(len),
             }
         }
     }
 
     /// Borrow the active column ordinals as a contiguous slice.
-    fn as_slice(&self) -> &[ryo_table::table::schema::ColumnNumber] {
+    fn as_slice(&self) -> &[ColumnNumber] {
         match self {
             Self::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
             Self::Spilled(vec) => vec.as_slice(),
@@ -121,7 +121,7 @@ enum SeenState {
 
 impl SeenState {
     /// Clear `seen` at most once per `Select` evaluation.
-    fn ensure_clear(&mut self, seen: &mut crate::run::concepts::row_groups::schema::DistinctRows) {
+    fn ensure_clear(&mut self, seen: &mut DistinctRows) {
         if *self == Self::Dirty {
             *self = Self::Cleared;
             crate::run::concepts::resources::service::clear(seen);
@@ -132,27 +132,22 @@ impl SeenState {
 /// Prepared candidate scan choice and residual compiled checks for a non-band select.
 struct SelectScanPlan<'a, C> {
     /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
-    candidates: &'a operators::select::types::Candidates,
+    candidates: &'a Candidates,
     /// Compiled residual predicate checks.
-    checks: Vec<crate::kernels::concepts::flat_eval::schema::FlatCheck<'a, C>>,
+    checks: Vec<FlatCheck<'a, C>>,
 }
 
 /// Choose effective candidates and compile residual checks, stripping constraints already
 /// guaranteed by `select_bucket` or `open_candidates`.
 fn plan_select_scan<'a, C>(
     select: &'a Selection,
-    input_count: ryo_table::table::types::Count,
-    bucketed_first: Option<ryo_table::table::schema::ColumnNumber>,
+    input_count: Count,
+    bucketed_first: Option<ColumnNumber>,
     columns: &'a [Vec<C>],
 ) -> SelectScanPlan<'a, C>
 where
     C: ColumnRead,
 {
-    use crate::kernels::concepts::flat_eval::service::compile_checks;
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, Fallibility, column_symbol_constraint, flatten_conjuncts, has_fallible,
-    };
     let is_single = usize::from(input_count) == 1;
     let skip_bucket_index = is_single
         && bucketed_first.is_some_and(|b_col| match &select.candidates {
@@ -166,12 +161,12 @@ where
     } else {
         &select.candidates
     };
-    let pure = has_fallible(&select.condition) == Fallibility::Pure;
+    let pure = select_execution::has_fallible(&select.condition) == Fallibility::Pure;
     if !matches!(select.condition, Scalar::And(..)) {
         if pure
             && is_single
             && let Some(b_col) = bucketed_first
-            && column_symbol_constraint(&select.condition, 0.into(), b_col)
+            && select_execution::column_symbol_constraint(&select.condition, 0.into(), b_col)
                 == ColumnWordsMatch::Matched
         {
             return SelectScanPlan {
@@ -181,29 +176,30 @@ where
         }
         return SelectScanPlan {
             candidates,
-            checks: compile_checks(&[&select.condition], columns),
+            checks: flat_eval::compile_checks(&[&select.condition], columns),
         };
     }
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(&select.condition, &mut conjuncts);
+    select_execution::flatten_conjuncts(&select.condition, &mut conjuncts);
     if pure
         && is_single
         && let Some(b_col) = bucketed_first
     {
         conjuncts.retain(|conj| {
-            column_symbol_constraint(conj, 0.into(), b_col) != ColumnWordsMatch::Matched
+            select_execution::column_symbol_constraint(conj, 0.into(), b_col)
+                != ColumnWordsMatch::Matched
         });
     }
     SelectScanPlan {
         candidates,
-        checks: compile_checks(&conjuncts, columns),
+        checks: flat_eval::compile_checks(&conjuncts, columns),
     }
 }
 
 /// A single scan borrows all tables and the file's reusable projection buffers.
 pub(super) struct SelectionScanService<'scan, I, O, S, W, R>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     O: ObservationServicePort<Kit = I>,
     W: ProjectionWriterServicePort,
 {
@@ -222,7 +218,7 @@ where
 }
 impl<'scan, I, O, S, W, R> SelectionScanService<'scan, I, O, S, W, R>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -250,29 +246,20 @@ where
     fn unique_columns_for_select(
         &self,
         select: &Selection,
-        phase: crate::kernels::concepts::band::schema::PairPhase,
+        phase: PairPhase,
     ) -> Result<Option<Vec<S::Cursor<'scan>>>, OperatorFault> {
         let inputs = self.inputs;
-        if inputs.len() > 1
-            && select.multiplicity == operators::select::types::Multiplicity::Distinct
-        {
+        if inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct {
             return Ok(None);
         }
         select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(phase))
     }
 
     /// Map a pair execution phase to its single-file elision domain.
-    const fn pair_file_domain(
-        phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> crate::operands::types::FileDomain {
+    const fn pair_file_domain(phase: PairPhase) -> FileDomain {
         match phase {
-            crate::kernels::concepts::band::schema::PairPhase::SingleFileClean => {
-                crate::operands::types::FileDomain::SingleFileClean
-            }
-            crate::kernels::concepts::band::schema::PairPhase::SingleFile
-            | crate::kernels::concepts::band::schema::PairPhase::CrossFile => {
-                crate::operands::types::FileDomain::General
-            }
+            PairPhase::SingleFileClean => FileDomain::SingleFileClean,
+            PairPhase::SingleFile | PairPhase::CrossFile => FileDomain::General,
         }
     }
 
@@ -281,13 +268,13 @@ where
         unique: Option<&[Col]>,
         current: &[RowNumber],
         seen_state: &mut SeenState,
-        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-    ) -> Result<crate::run::concepts::row_groups::schema::Occurrence, OperatorFault>
+        seen: &mut DistinctRows,
+    ) -> Result<Occurrence, OperatorFault>
     where
         Col: ColumnRead,
     {
         if unique.is_none() {
-            return Ok(crate::run::concepts::row_groups::schema::Occurrence::First);
+            return Ok(Occurrence::First);
         }
         seen_state.ensure_clear(seen);
         select_kernel::is_repeated(unique, current, seen)
@@ -295,7 +282,7 @@ where
 }
 impl<I, O, S, W, R> SelectionPathsServicePort for SelectionScanService<'_, I, O, S, W, R>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -306,9 +293,7 @@ where
     fn run_select_pair_distinct(
         &mut self,
         spec: SelectSpec<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault> {
-        use crate::kernels::concepts::band::schema::PairContext;
-        use crate::kernels::concepts::flat_eval::service::eval_proj;
+    ) -> Result<BandHandled, OperatorFault> {
         let select = spec.select;
         let inputs = self.inputs;
         let (resources, writer, scratch) =
@@ -367,14 +352,15 @@ where
                     .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
                 let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
+                    let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
                     field.push(word);
                 }
                 let next_row = RowNumber::from(
                     u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
                 );
-                let dup = first_output_fields(seen, &fields, active.as_slice(), next_row);
-                if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
+                let dup =
+                    resources::first_output_fields(seen, &fields, active.as_slice(), next_row);
+                if dup == Occurrence::Repeated {
                     for field in &mut fields {
                         let _discarded = field.pop();
                     }
@@ -395,19 +381,12 @@ where
     }
 
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
-    fn run_select_pair(
-        &mut self,
-        spec: SelectSpec<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault> {
-        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
-        use crate::kernels::concepts::flat_eval::service::eval_proj;
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::operator_catalog::concepts::select_execution::service::{
-            Fallibility, has_fallible,
-        };
+    fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
         let select = spec.select;
         let inputs = self.inputs;
-        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
+        if inputs.len() != 2
+            || select_execution::has_fallible(&select.condition) == Fallibility::Fallible
+        {
             return Ok(BandHandled::Fallback);
         }
         if select.multiplicity == Multiplicity::Distinct {
@@ -454,7 +433,7 @@ where
                     );
                 }
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
+                    let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
                     field.push(word);
                 }
                 Ok(())
@@ -474,12 +453,6 @@ where
 
     /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
     fn run_select_general(&mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
-        use crate::kernels::concepts::flat_eval::{
-            schema::FlatVerdict,
-            service::{eval_checks, eval_proj},
-        };
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::run::concepts::row_groups::schema::Occurrence;
         let select = spec.select;
         let inputs = self.inputs;
 
@@ -497,7 +470,7 @@ where
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
         let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
-        let mut scan = open_candidates_with_reach(
+        let mut scan = select_execution::open_candidates_with_reach(
             plan.candidates,
             &spec.args.probe,
             inputs,
@@ -509,9 +482,10 @@ where
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };
         let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = next_candidate(&mut scan, last_hit)? {
+            while let Some(current) = select_execution::next_candidate(&mut scan, last_hit)? {
                 if !plan.checks.is_empty()
-                    && eval_checks(&plan.checks, current, &mut eval)? == FlatVerdict::Fails
+                    && flat_eval::eval_checks(&plan.checks, current, &mut eval)?
+                        == FlatVerdict::Fails
                 {
                     last_hit = RowHit::Miss;
                     continue;
@@ -544,7 +518,7 @@ where
                 }
                 let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field.push(eval_proj(proj, current, &mut eval)?);
+                    field.push(flat_eval::eval_proj(proj, current, &mut eval)?);
                 }
                 if multi_distinct {
                     seen_state.ensure_clear(scratch.seen);
@@ -554,8 +528,12 @@ where
                     let next = RowNumber::from(
                         u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                     );
-                    if first_output_fields(scratch.seen, &fields, active.as_slice(), next)
-                        == Occurrence::Repeated
+                    if resources::first_output_fields(
+                        scratch.seen,
+                        &fields,
+                        active.as_slice(),
+                        next,
+                    ) == Occurrence::Repeated
                     {
                         for field in &mut fields {
                             let _discarded = field.pop();
@@ -580,7 +558,7 @@ where
 impl<'scan, I, O, S, W, R> SelectionScanServicePort<'scan>
     for SelectionScanService<'scan, I, O, S, W, R>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -590,7 +568,7 @@ where
     fn observer(&self) -> &'scan Self::Kit {
         self.kit
     }
-    fn empty_input(&self) -> Option<crate::steps::types::SourceOrdinal> {
+    fn empty_input(&self) -> Option<SourceOrdinal> {
         self.inputs
             .iter()
             .position(|reader| usize::from(reader.rows()) == 0)
@@ -599,9 +577,7 @@ where
     fn scan(mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
         self.kit
             .measure_result(concat!(module_path!(), stringify!(::scan)).into(), || {
-                if self.run_select_pair(spec)?
-                    == crate::kernels::concepts::band::schema::BandHandled::Handled
-                {
+                if self.run_select_pair(spec)? == BandHandled::Handled {
                     return Ok(());
                 }
                 self.run_select_general(spec)

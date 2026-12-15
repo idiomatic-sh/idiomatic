@@ -1,32 +1,35 @@
 // ignore: idiomatic.arch/file-length - sorted-band join and two-source pushdown equijoin share band classification, filtered-row collection, and pair driving as one cohesive module
 //! Sorted-band join/semi-join and two-source filter pushdown execution without collaborator params.
+use super::interface::BandServicePort;
 use super::schema::{
     BandBound, BandDomain, BandEq, BandHandled, BandShape, BandSide, PairContext, PairPhase,
     SplitPair,
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::verdict;
+use crate::compare::service as compare;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
-use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
+use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::columns::service::row_numbers;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{
-    Fallibility, PairDirection, SourceMask, flatten_conjuncts, has_fallible,
-    single_source_candidate, source_mask,
+    ColumnWordsMatch, Fallibility, KeyPriority, PairDirection, SourceMask,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use rustc_hash::FxHashMap;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, KeyReach, RowNumber},
-    },
-    table_read::interface::TableReadServicePort as TableRead,
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments;
+use rustc_hash::{FxHashMap, FxHasher};
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowNumber,
 };
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_tree::tree_read::types::Presence;
+use std::borrow::Cow;
 use std::hash::Hasher as _;
 
 /// Hashed equality partition key for one sorted-band row.
@@ -167,7 +170,7 @@ const fn side_opposite(side: BandSide) -> BandSide {
 }
 
 /// Source ordinal corresponding to `side`.
-fn side_ordinal(side: BandSide) -> crate::steps::types::SourceOrdinal {
+fn side_ordinal(side: BandSide) -> SourceOrdinal {
     match side {
         BandSide::Left => 0.into(),
         BandSide::Right => 1.into(),
@@ -235,7 +238,7 @@ fn values_use_source(values: &[Scalar], side: BandSide) -> ProbedAccess {
     let bit = side_mask(side).0;
     let reads = values
         .iter()
-        .any(|expr| source_mask(expr).is_none_or(|mask| (mask.0 & bit) != 0));
+        .any(|expr| select_execution::source_mask(expr).is_none_or(|mask| (mask.0 & bit) != 0));
     if reads {
         ProbedAccess::ReadsProbed
     } else {
@@ -256,15 +259,15 @@ const SMALL_FILTER_SCAN_LIMIT: usize = 16;
 const ASYMMETRIC_SCAN_MIN_PARTNER: usize = 4_096;
 
 /// Zero-allocation recursive check for any top-level inequality conjunct eligible for sorted-band.
-fn has_band_inequality(expr: &Scalar) -> ryo_tree::tree_read::types::Presence {
+fn has_band_inequality(expr: &Scalar) -> Presence {
     match expr {
         Scalar::And(left, right) => {
-            if has_band_inequality(left) == ryo_tree::tree_read::types::Presence::Present
-                || has_band_inequality(right) == ryo_tree::tree_read::types::Presence::Present
+            if has_band_inequality(left) == Presence::Present
+                || has_band_inequality(right) == Presence::Present
             {
-                ryo_tree::tree_read::types::Presence::Present
+                Presence::Present
             } else {
-                ryo_tree::tree_read::types::Presence::Absent
+                Presence::Absent
             }
         }
         Scalar::Compare(
@@ -273,7 +276,7 @@ fn has_band_inequality(expr: &Scalar) -> ryo_tree::tree_read::types::Presence {
             | Comparator::Greater
             | Comparator::GreaterOrEqual,
             ..,
-        ) => ryo_tree::tree_read::types::Presence::Present,
+        ) => Presence::Present,
         Scalar::Column(..)
         | Scalar::Value(..)
         | Scalar::Compare(Comparator::Equal | Comparator::NotEqual, ..)
@@ -283,7 +286,7 @@ fn has_band_inequality(expr: &Scalar) -> ryo_tree::tree_read::types::Presence {
         | Scalar::MemberSet(..)
         | Scalar::Test(..)
         | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => ryo_tree::tree_read::types::Presence::Absent,
+        | Scalar::Call(..) => Presence::Absent,
     }
 }
 
@@ -296,7 +299,7 @@ fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
         cross: Vec::new(),
     };
     if !matches!(condition, Scalar::And(..)) {
-        match source_mask(condition)?.0 {
+        match select_execution::source_mask(condition)?.0 {
             0 => split.constants.push(condition),
             1 => split.left.push(condition),
             2 => split.right.push(condition),
@@ -305,9 +308,9 @@ fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
         return Some(split);
     }
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    select_execution::flatten_conjuncts(condition, &mut conjuncts);
     for conjunct in conjuncts {
-        match source_mask(conjunct)?.0 {
+        match select_execution::source_mask(conjunct)?.0 {
             0 => split.constants.push(conjunct),
             1 => split.left.push(conjunct),
             2 => split.right.push(conjunct),
@@ -336,7 +339,9 @@ fn place_band_compare<'a>(
         let Scalar::Column(si, col, col_kind) = *probe_expr else {
             continue;
         };
-        if si != side_ordinal(probed_side) || source_mask(kept_expr) != Some(kept_mask) {
+        if si != side_ordinal(probed_side)
+            || select_execution::source_mask(kept_expr) != Some(kept_mask)
+        {
             continue;
         }
         if norm_op == Comparator::Equal && scalar_kind(kept_expr) == Some(col_kind) {
@@ -402,7 +407,7 @@ fn classify_band_for_phase(
     probed_side: BandSide,
     phase: PairPhase,
 ) -> Option<BandShape<'_>> {
-    if has_fallible(condition) == Fallibility::Fallible {
+    if select_execution::has_fallible(condition) == Fallibility::Fallible {
         return None;
     }
     let elide_file_eq = phase == PairPhase::SingleFileClean;
@@ -410,7 +415,7 @@ fn classify_band_for_phase(
     let kept_mask = side_mask(kept_side);
     let probed_mask = side_mask(probed_side);
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    select_execution::flatten_conjuncts(condition, &mut conjuncts);
     let mut constants = Vec::new();
     let mut kept_filters = Vec::new();
     let mut probed_filters = Vec::new();
@@ -419,7 +424,7 @@ fn classify_band_for_phase(
     let mut rest = Vec::new();
 
     for conjunct in conjuncts {
-        let mask = source_mask(conjunct)?;
+        let mask = select_execution::source_mask(conjunct)?;
         if mask == SourceMask(0) {
             constants.push(conjunct);
         } else if mask == kept_mask {
@@ -488,7 +493,7 @@ struct CandidateScore {
     /// Prefer single-key `Literal` over multi-key `Member`.
     kind: CandidateKind,
     /// Cell-domain priority from `key_priority`.
-    priority: crate::operator_catalog::concepts::select_execution::service::KeyPriority,
+    priority: KeyPriority,
     /// Inverse key count so smaller member sets rank higher.
     inv_len: Count,
 }
@@ -509,7 +514,7 @@ fn best_single_candidate(preds: &[&Scalar], side: BandSide) -> Option<IndexedCan
     let source_ordinal = side_ordinal(side);
     let mut best: Option<BestCandidate> = None;
     for (idx, pred) in preds.iter().enumerate() {
-        let Some(scored) = single_source_candidate(pred, source_ordinal) else {
+        let Some(scored) = select_execution::single_source_candidate(pred, source_ordinal) else {
             continue;
         };
         let tier = if scored.priority.0 > 0 {
@@ -549,20 +554,18 @@ fn strip_bucketed<'b, 'a>(
     preds: &'b [&'a Scalar],
     side: BandSide,
     bucket_col: Option<ColumnNumber>,
-) -> std::borrow::Cow<'b, [&'a Scalar]> {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, column_symbol_constraint,
-    };
+) -> Cow<'b, [&'a Scalar]> {
     let Some(column) = bucket_col else {
-        return std::borrow::Cow::Borrowed(preds);
+        return Cow::Borrowed(preds);
     };
     let source_ordinal = side_ordinal(side);
-    std::borrow::Cow::Owned(
+    Cow::Owned(
         preds
             .iter()
             .copied()
             .filter(|pred| {
-                column_symbol_constraint(pred, source_ordinal, column) != ColumnWordsMatch::Matched
+                select_execution::column_symbol_constraint(pred, source_ordinal, column)
+                    != ColumnWordsMatch::Matched
             })
             .collect(),
     )
@@ -588,7 +591,7 @@ where
             (word != u64::MAX).then_some(BandKey(word))
         }
         many => {
-            let mut hasher = rustc_hash::FxHasher::default();
+            let mut hasher = FxHasher::default();
             for eq in many {
                 let word = u64::from(probed_source.column(eq.probed_col).at(row));
                 if word == u64::MAX {
@@ -762,7 +765,7 @@ struct LocalHashIndex {
 #[inline]
 fn hash_columns<C>(cols: &[&C], row: RowNumber) -> Option<BandKey>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     match cols {
         [] => None,
@@ -771,7 +774,7 @@ where
             (word != u64::MAX).then_some(BandKey(word))
         }
         many => {
-            let mut hasher = rustc_hash::FxHasher::default();
+            let mut hasher = FxHasher::default();
             for col in many {
                 let word = u64::from(col.at(row));
                 if word == u64::MAX {
@@ -787,7 +790,7 @@ where
 /// Build a [`LocalHashIndex`] over `partner_rows` keyed by `partner_cols`.
 fn build_local_index<C>(partner_cols: &[&C], partner_rows: &[RowNumber]) -> LocalHashIndex
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     let mut entries = Vec::with_capacity(partner_rows.len());
     for &row in partner_rows {
@@ -866,7 +869,7 @@ enum PartnerProbe<'a, C> {
         /// Partner join column cursor.
         partner_key: C,
         /// Total row count in `partner` (when `filtered` is `None`).
-        partner_len: ryo_table::table::types::RowCount,
+        partner_len: RowCount,
         /// Optional pre-filtered partner row ordinals.
         filtered: Option<Vec<RowNumber>>,
     },
@@ -1016,7 +1019,7 @@ enum BucketSkew {
 fn partner_bucket_skew<S>(
     partner: &S,
     partner_col: ColumnNumber,
-    partner_total: ryo_table::table::types::RowCount,
+    partner_total: RowCount,
 ) -> BucketSkew
 where
     S: TableRead,
@@ -1071,10 +1074,7 @@ where
     let p_cols = side_cursors(columns, partner_side, &[partner_col])?;
     let &partner_key = p_cols.first()?;
     (phase == PairPhase::CrossFile
-        || matches!(
-            partner_key.direct_slice(),
-            ryo_table::table::types::DirectSlice::Contiguous(_)
-        ))
+        || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_)))
     .then_some(*partner_key)
 }
 
@@ -1138,7 +1138,7 @@ fn choose_prefiltered_partner<'a, 'c, S>(
     input: &PartnerChoiceInput<'a, '_>,
     columns: &'a [Vec<S::Cursor<'c>>],
     p_rows: Vec<RowNumber>,
-    partner_rows: ryo_table::table::types::RowCount,
+    partner_rows: RowCount,
 ) -> ChosenPartner<'a, S::Cursor<'c>>
 where
     S: TableRead + 'c,
@@ -1216,9 +1216,9 @@ where
 /// Pre-filtered side estimates and predicates prior to choosing join direction.
 struct PreparedSides<'b, 'a> {
     /// Left predicates after stripping any bucketed column.
-    left_preds: std::borrow::Cow<'b, [&'a Scalar]>,
+    left_preds: Cow<'b, [&'a Scalar]>,
     /// Right predicates after stripping any bucketed column.
-    right_preds: std::borrow::Cow<'b, [&'a Scalar]>,
+    right_preds: Cow<'b, [&'a Scalar]>,
     /// Pre-filtered left rows when an indexed single-source predicate existed.
     left_indexed: Option<Vec<RowNumber>>,
     /// Pre-filtered right rows when an indexed single-source predicate existed.
@@ -1280,13 +1280,13 @@ enum PartnerStep {
 /// Scan a tiny contiguous partner column linearly against `key`, invoking `try_partner` on hits.
 fn scan_linear_partner<C>(
     partner_key: C,
-    partner_len: ryo_table::table::types::RowCount,
+    partner_len: RowCount,
     filtered: Option<&[RowNumber]>,
     key: CellWord,
     mut try_partner: impl FnMut(RowNumber) -> Result<PartnerStep, OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     if let Some(p_slice) = filtered {
         for &p_row in p_slice {
@@ -1294,9 +1294,7 @@ where
                 break;
             }
         }
-    } else if let ryo_table::table::types::DirectSlice::Contiguous(slice) =
-        partner_key.direct_slice()
-    {
+    } else if let DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
         let limit = usize::from(partner_len);
         for (idx, &word) in slice.iter().take(limit).enumerate() {
             if word == key {
@@ -1309,7 +1307,7 @@ where
             }
         }
     } else {
-        for p_row in row_numbers(partner_len)? {
+        for p_row in columns::row_numbers(partner_len)? {
             if partner_key.at(p_row) == key && try_partner(p_row)? == PartnerStep::Stop {
                 break;
             }
@@ -1376,7 +1374,7 @@ where
 }
 impl<'scan, 'cols: 'scan, I, S, E, F> BandService<'scan, 'cols, I, S, E, F>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: TableRead + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
@@ -1412,7 +1410,7 @@ where
         rows: &[RowNumber],
     ) -> Result<ConjunctVerdict, OperatorFault> {
         for pred in preds {
-            if verdict((self.eval)(pred, rows)?) != PredicateOutcome::Holds {
+            if compare::verdict((self.eval)(pred, rows)?) != PredicateOutcome::Holds {
                 return Ok(ConjunctVerdict::Fails);
             }
         }
@@ -1429,7 +1427,7 @@ where
         let phase = self.ctx.phase;
         let mut cur = [RowNumber::from(0); 2];
         if preds.is_empty() {
-            return Ok(row_numbers(source.rows())?.collect());
+            return Ok(columns::row_numbers(source.rows())?.collect());
         }
         if let Some(IndexedCandidate {
             index: cand_idx,
@@ -1448,10 +1446,7 @@ where
                                     )
                                 })
                                 .is_some_and(|cursor| {
-                                    matches!(
-                                        cursor.direct_slice(),
-                                        ryo_table::table::types::DirectSlice::Contiguous(_)
-                                    )
+                                    matches!(cursor.direct_slice(), DirectSlice::Contiguous(_))
                                 })
                         }
                         Candidates::All | Candidates::Pair { .. } => false,
@@ -1476,28 +1471,29 @@ where
                     .enumerate()
                     .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
                     .collect::<Vec<_>>();
-                let checks = compile_checks(&residual, columns);
+                let checks = flat_eval::compile_checks(&residual, columns);
                 if checks.is_empty() {
                     return Ok(initial);
                 }
                 let mut kept = Vec::with_capacity(initial.len());
                 for row in initial {
                     set_side(&mut cur, side, row);
-                    if eval_checks(&checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
+                    if flat_eval::eval_checks(&checks, &cur, &mut self.eval)? == FlatVerdict::Holds
+                    {
                         kept.push(row);
                     }
                 }
                 return Ok(kept);
             }
         }
-        let checks = compile_checks(preds, columns);
+        let checks = flat_eval::compile_checks(preds, columns);
         if checks.is_empty() {
-            return Ok(row_numbers(source.rows())?.collect());
+            return Ok(columns::row_numbers(source.rows())?.collect());
         }
         let mut kept = Vec::new();
-        for row in row_numbers(source.rows())? {
+        for row in columns::row_numbers(source.rows())? {
             set_side(&mut cur, side, row);
-            if eval_checks(&checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
+            if flat_eval::eval_checks(&checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
                 kept.push(row);
             }
         }
@@ -1510,8 +1506,8 @@ where
         args_probe: &ProbeMark,
         phase: PairPhase,
     ) -> Option<BandPlan<'a>> {
-        if has_band_inequality(&select.condition) == ryo_tree::tree_read::types::Presence::Absent
-            || has_fallible(&select.condition) == Fallibility::Fallible
+        if has_band_inequality(&select.condition) == Presence::Absent
+            || select_execution::has_fallible(&select.condition) == Fallibility::Fallible
         {
             return None;
         }
@@ -1536,7 +1532,7 @@ where
                 let has_strong_eq = match &select.candidates {
                     Candidates::Pair { left, .. } => {
                         let mut conjuncts = Vec::new();
-                        flatten_conjuncts(&select.condition, &mut conjuncts);
+                        select_execution::flatten_conjuncts(&select.condition, &mut conjuncts);
                         conjuncts.iter().any(|conj| {
                         matches!(
                             conj,
@@ -1596,7 +1592,7 @@ where
                 Ok((word != u64::MAX).then_some(BandKey(word)))
             }
             many => {
-                let mut hasher = rustc_hash::FxHasher::default();
+                let mut hasher = FxHasher::default();
                 for eq in many {
                     let word = u64::from((self.eval)(eq.kept_expr, &cur)?.1);
                     if word == u64::MAX {
@@ -1664,23 +1660,26 @@ where
         cur_pair: [RowNumber; 2],
     ) -> Result<ConjunctVerdict, OperatorFault>
     where
-        C: ryo_table::column_read::interface::ColumnReadServicePort,
+        C: ColumnReadServicePort,
     {
         if shape.eqs.len() > 1 {
             for eq in &shape.eqs {
-                if verdict((self.eval)(eq.original, &cur_pair)?) != PredicateOutcome::Holds {
+                if compare::verdict((self.eval)(eq.original, &cur_pair)?) != PredicateOutcome::Holds
+                {
                     return Ok(ConjunctVerdict::Fails);
                 }
             }
         }
         if kind_match == BoundKindMatch::Mixed {
             for bound in &shape.bounds {
-                if verdict((self.eval)(bound.original, &cur_pair)?) != PredicateOutcome::Holds {
+                if compare::verdict((self.eval)(bound.original, &cur_pair)?)
+                    != PredicateOutcome::Holds
+                {
                     return Ok(ConjunctVerdict::Fails);
                 }
             }
         }
-        if eval_checks(rest_checks, &cur_pair, &mut self.eval)? == FlatVerdict::Holds {
+        if flat_eval::eval_checks(rest_checks, &cur_pair, &mut self.eval)? == FlatVerdict::Holds {
             Ok(ConjunctVerdict::Holds)
         } else {
             Ok(ConjunctVerdict::Fails)
@@ -1697,7 +1696,7 @@ where
         cur: &mut [RowNumber; 2],
     ) -> Result<Option<RowNumber>, OperatorFault>
     where
-        C: ryo_table::column_read::interface::ColumnReadServicePort,
+        C: ColumnReadServicePort,
     {
         if probed_access == ProbedAccess::KeptOnly
             && shape.eqs.len() <= 1
@@ -1740,7 +1739,7 @@ where
         kept_rows: &[RowNumber],
     ) -> Result<(), OperatorFault>
     where
-        C: ryo_table::column_read::interface::ColumnReadServicePort,
+        C: ColumnReadServicePort,
     {
         let shape = &plan.shape;
         let probed_access = values_use_source(&select.values, shape.probed_side);
@@ -1882,7 +1881,7 @@ where
         if index.layout.is_empty() {
             return Ok(BandHandled::Handled);
         }
-        let rest_checks = compile_checks(&plan.shape.rest, self.ctx.columns);
+        let rest_checks = flat_eval::compile_checks(&plan.shape.rest, self.ctx.columns);
         self.probe_band_rows(select, &plan, &rest_checks, &index, &kept_rows)?;
         Ok(BandHandled::Handled)
     }
@@ -1928,7 +1927,7 @@ where
                     partner_len: partner_rows,
                     filtered: None,
                 },
-                checks: compile_checks(input.partner_preds, columns),
+                checks: flat_eval::compile_checks(input.partner_preds, columns),
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
@@ -1937,7 +1936,7 @@ where
             columns,
             Count::from(partner_total),
             None,
-            compile_checks(input.partner_preds, columns),
+            flat_eval::compile_checks(input.partner_preds, columns),
         ) {
             return Ok(Some(scan));
         }
@@ -1981,7 +1980,7 @@ where
                 bitmap: None,
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: compile_checks(input.partner_preds, columns),
+            checks: flat_eval::compile_checks(input.partner_preds, columns),
             key_match: KeyMatchKind::ExactSingle,
         }))
     }
@@ -2100,7 +2099,7 @@ where
         let driver_checks = if driver_prefiltered.is_some() {
             Vec::new()
         } else {
-            compile_checks(&driver_preds, self.ctx.columns)
+            flat_eval::compile_checks(&driver_preds, self.ctx.columns)
         };
         let partner_reach = match partner_side {
             BandSide::Left => self.ctx.reaches[0],
@@ -2133,7 +2132,7 @@ where
             driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: compile_checks(&residual_cross, self.ctx.columns),
+            cross_checks: flat_eval::compile_checks(&residual_cross, self.ctx.columns),
             driver_prefiltered,
             probe: chosen.probe,
             stop: sides.stop,
@@ -2151,9 +2150,11 @@ where
     ) -> Result<PartnerStep, OperatorFault> {
         set_side(cur, plan.partner_side, p_row);
         if (!plan.partner_checks.is_empty()
-            && eval_checks(&plan.partner_checks, cur, &mut self.eval)? != FlatVerdict::Holds)
+            && flat_eval::eval_checks(&plan.partner_checks, cur, &mut self.eval)?
+                != FlatVerdict::Holds)
             || (!plan.cross_checks.is_empty()
-                && eval_checks(&plan.cross_checks, cur, &mut self.eval)? != FlatVerdict::Holds)
+                && flat_eval::eval_checks(&plan.cross_checks, cur, &mut self.eval)?
+                    != FlatVerdict::Holds)
         {
             return Ok(PartnerStep::Continue);
         }
@@ -2182,13 +2183,13 @@ where
             return Ok(filtered);
         }
         if driver_checks.is_empty() {
-            return Ok(row_numbers(driver.rows())?.collect());
+            return Ok(columns::row_numbers(driver.rows())?.collect());
         }
         let mut cur = [RowNumber::from(0); 2];
         let mut kept = Vec::new();
-        for d_row in row_numbers(driver.rows())? {
+        for d_row in columns::row_numbers(driver.rows())? {
             set_side(&mut cur, driver_side, d_row);
-            if eval_checks(driver_checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
+            if flat_eval::eval_checks(driver_checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
                 kept.push(d_row);
             }
         }
@@ -2211,7 +2212,8 @@ where
         };
         set_side(&mut state.cur, plan.partner_side, p_row);
         if !plan.partner_checks.is_empty()
-            && eval_checks(&plan.partner_checks, &state.cur, &mut self.eval)? != FlatVerdict::Holds
+            && flat_eval::eval_checks(&plan.partner_checks, &state.cur, &mut self.eval)?
+                != FlatVerdict::Holds
         {
             return Ok(ScanStep::Continue);
         }
@@ -2228,7 +2230,7 @@ where
             };
             set_side(&mut state.cur, plan.driver_side, d_row);
             if !plan.cross_checks.is_empty()
-                && eval_checks(&plan.cross_checks, &state.cur, &mut self.eval)?
+                && flat_eval::eval_checks(&plan.cross_checks, &state.cur, &mut self.eval)?
                     != FlatVerdict::Holds
             {
                 continue;
@@ -2306,7 +2308,7 @@ where
                 }
             }
         } else {
-            for p_row in row_numbers(self.source(plan.partner_side)?.rows())? {
+            for p_row in columns::row_numbers(self.source(plan.partner_side)?.rows())? {
                 if self.probe_streamed_partner_row(
                     &plan,
                     &driver_index,
@@ -2388,7 +2390,9 @@ where
         let d_row = step.row;
         if step.filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
             set_side(&mut state.cur, plan.driver_side, d_row);
-            if eval_checks(&plan.driver_checks, &state.cur, &mut self.eval)? != FlatVerdict::Holds {
+            if flat_eval::eval_checks(&plan.driver_checks, &state.cur, &mut self.eval)?
+                != FlatVerdict::Holds
+            {
                 return Ok(());
             }
         }
@@ -2514,7 +2518,7 @@ where
                 )?;
             }
         } else {
-            for d_row in row_numbers(driver.rows())? {
+            for d_row in columns::row_numbers(driver.rows())? {
                 self.visit_equijoin_driver(
                     &plan,
                     driving_key,
@@ -2557,13 +2561,14 @@ where
         } else {
             split.cross.as_slice()
         };
-        let cross_checks = compile_checks(cross_slice, self.ctx.columns);
+        let cross_checks = flat_eval::compile_checks(cross_slice, self.ctx.columns);
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || eval_checks(&cross_checks, &pair, &mut self.eval)? == FlatVerdict::Holds
+                        || flat_eval::eval_checks(&cross_checks, &pair, &mut self.eval)?
+                            == FlatVerdict::Holds
                     {
                         (self.emit)(pair, &mut self.eval)?;
                         break;
@@ -2575,7 +2580,8 @@ where
                 for &r_row in &right_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || eval_checks(&cross_checks, &pair, &mut self.eval)? == FlatVerdict::Holds
+                        || flat_eval::eval_checks(&cross_checks, &pair, &mut self.eval)?
+                            == FlatVerdict::Holds
                     {
                         (self.emit)(pair, &mut self.eval)?;
                         if stop_on_first.is_some() {
@@ -2634,10 +2640,9 @@ where
         }
     }
 }
-impl<'scan, 'cols: 'scan, I, S, E, F> super::interface::BandServicePort
-    for BandService<'scan, 'cols, I, S, E, F>
+impl<'scan, 'cols: 'scan, I, S, E, F> BandServicePort for BandService<'scan, 'cols, I, S, E, F>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: TableRead + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,

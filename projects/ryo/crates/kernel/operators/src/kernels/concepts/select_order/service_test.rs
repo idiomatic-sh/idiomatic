@@ -4,17 +4,21 @@ use super::service::{choose_pair_partner, kept_ordinal, order_pair_readers, part
 use crate::compare::types::Scalar;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::FaultRisk;
 use crate::test_tables::TestTable;
-use crate::test_worker::restore_graph;
+use crate::test_worker::Work;
 use crate::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanInput,
-    RowComparison, SourceAlias, TreeForm, TreeInput,
+    RowComparison, SourceAlias, TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use instrumentation::recording::Recorder;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 fn eq_col_text(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
@@ -70,12 +74,8 @@ fn partner_kept_and_reader_order_preserve_schema_positions() {
     );
 }
 
-fn unfilled_join() -> crate::test_worker::Work<
-    Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-> {
+fn unfilled_join()
+-> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -118,7 +118,7 @@ fn unfilled_join() -> crate::test_worker::Work<
         probe: ProbeMark::Unmarked,
     });
     let tree_cols = [0.into(), 1.into()];
-    restore_graph(
+    test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
@@ -126,7 +126,7 @@ fn unfilled_join() -> crate::test_worker::Work<
             (
                 &syntax_filter,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+                    catalog: Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 1.into(),
                     slot: 1.into(),
@@ -150,8 +150,8 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
     let mut work = unfilled_join();
 
     let join_bound = crate::prepare::service::bound_node(&work.plan, 2.into());
-    let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kit = Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     assert_eq!(
         usize::from(choose_pair_partner(
@@ -198,11 +198,10 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
 fn choose_paired_first_preserves_fault_order_on_either_side() {
     for side in [0, 1] {
         let mut work = unfilled_join();
-        work.plan.as_mut().nodes[side].profile.subgraph_may_fault =
-            crate::prepare::types::FaultRisk::MayFault;
+        work.plan.as_mut().nodes[side].profile.subgraph_may_fault = FaultRisk::MayFault;
         let node = crate::prepare::service::bound_node(&work.plan, 2.into());
-        let kit = instrumentation::recording::Recorder::default();
-        let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone())
+        let kit = Recorder::default();
+        let first = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone())
             .choose_paired_first(&work.plan, node, &work.worker);
         assert_eq!(usize::from(first), 0);
         let snapshot = kit.snapshot().expect("fault-sensitive choice closed");

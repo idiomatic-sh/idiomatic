@@ -23,16 +23,24 @@ use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelS
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
+use crate::kernels::types::Evaluation;
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::writer;
+use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs;
-use crate::run::types::RunPhase;
+use crate::run::types::{FileBuffers, RunPhase};
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
+use regex::bytes::Regex;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellWord, RowCount};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Writer allocation mode for a single-input unary operator.
@@ -85,10 +93,7 @@ pub(crate) const fn writer_mode(operation: &Call) -> UnaryWriterMode {
 }
 
 /// Initial row capacity hint for a lazily opened unary writer.
-pub(crate) fn lazy_room(
-    operation: &Call,
-    source_rows: ryo_table::table::types::RowCount,
-) -> ryo_table::table::types::RowCount {
+pub(crate) fn lazy_room(operation: &Call, source_rows: RowCount) -> RowCount {
     if matches!(
         operation,
         Call::GroupCount(_)
@@ -109,10 +114,10 @@ pub(crate) fn lazy_room(
 
 /// Reserve only the columns actually filled through the row writer.
 pub(crate) fn open<S>(
-    buffers: &mut crate::run::types::FileBuffers<S>,
-    node: crate::steps::types::PlanNodeId,
+    buffers: &mut FileBuffers<S>,
+    node: PlanNodeId,
     operation: &Call,
-    source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+    source: &impl TableColumnsServicePort,
 ) -> Result<S::Writer, OperatorFault>
 where
     S: Tables,
@@ -148,32 +153,27 @@ where
     } else {
         source.rows()
     };
-    writer(buffers, node, room)
+    writers::writer(buffers, node, room)
 }
 
 /// Report the effective file-domain guarantee for `run` in its active phase.
-pub(crate) fn effective_file_domain<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
-) -> crate::operands::types::FileDomain
+pub(crate) fn effective_file_domain<D, S, P, R>(run: &Evaluation<'_, D, S, P, R>) -> FileDomain
 where
     S: Tables,
     P: PlanInputs<S>,
 {
     if matches!(run.inputs.phase(), RunPhase::File(_))
-        && crate::run::concepts::evaluate::service::bound_node(run.program, run.node).is_ok_and(
-            |bound| {
-                bound.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
-            },
-        )
+        && crate::run::concepts::evaluate::service::bound_node(run.program, run.node)
+            .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
     {
-        crate::operands::types::FileDomain::SingleFileClean
+        FileDomain::SingleFileClean
     } else {
-        crate::operands::types::FileDomain::General
+        FileDomain::General
     }
 }
 
 /// A cross-file digest uses the original all-ones file identity.
-fn digest_file(phase: &RunPhase<'_>) -> ryo_table::table::types::CellWord {
+fn digest_file(phase: &RunPhase<'_>) -> CellWord {
     match phase {
         RunPhase::File(file) => *file,
         RunPhase::AfterLastFile(_) => u64::MAX.into(),
@@ -181,9 +181,7 @@ fn digest_file(phase: &RunPhase<'_>) -> ryo_table::table::types::CellWord {
 }
 
 /// The pattern compiled once by this worker's prepared step.
-fn pattern(
-    data: &BoundOperation,
-) -> Result<&Result<regex::bytes::Regex, OperatorFault>, OperatorFault> {
+fn pattern(data: &BoundOperation) -> Result<&Result<Regex, OperatorFault>, OperatorFault> {
     let BoundOperation::Pattern(pattern) = data else {
         return Err(OperatorFault::Unbound);
     };
@@ -251,10 +249,10 @@ where
         &mut self,
         operation: &Call,
         step: &StepRecipe,
-        shape: &ryo_table::table::schema::Shape,
+        shape: &Shape,
     ) -> Result<(), OperatorFault>
     where
-        Writer: ryo_table::table_write::interface::TableWriteServicePort,
+        Writer: TableWriteServicePort,
     {
         match operation {
             Call::Extend(arguments) => self.extend(arguments),
