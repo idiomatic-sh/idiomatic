@@ -4,6 +4,7 @@ use ryo_relations::description::types::{KindWord, LanguageName};
 
 /// An observing rule's pack refusal containing one line per refused rule in recording order.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct UnplannedPack {
     /// Refusal lines in recording order.
     pub lines: Vec<UnplannedLine>,
@@ -11,6 +12,7 @@ pub struct UnplannedPack {
 
 /// One refusal line inside an [`UnplannedPack`].
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct UnplannedLine {
     /// Pack alias (`query` or `producer {i}`).
     pub alias: PackAlias,

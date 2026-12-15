@@ -257,15 +257,29 @@ fn typing_service_accepts_a_query_with_select_and_call() {
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );
-    check(&service, &checked);
+    check_projection(&service, &checked);
 }
 
-fn check(service: &impl super::interface::TypingServicePort, checked: &CheckedQuery) {
-    let typed = service.check(checked).expect("typed projection");
-    assert_eq!(u64::from(typed.steps), 2);
+fn check_projection(service: &impl super::interface::TypingServicePort, checked: &CheckedQuery) {
+    use crate::typing::types::TypedQuery;
+    use ryo_operators::StepCount;
     assert_eq!(
-        typed.headings.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
-        ["span", "file"]
+        service.check(checked),
+        Ok(TypedQuery {
+            steps: StepCount::from(2_u64),
+            headings: ["span", "file"]
+                .map(|name| ColumnName::from(name.to_owned()))
+                .to_vec(),
+        })
+    );
+    assert_eq!(
+        service.check(&check_query(crate::cases::ALPHA_ROOT_QUERY)),
+        Ok(TypedQuery {
+            steps: StepCount::from(1_u64),
+            headings: ["id", "file", "span"]
+                .map(|name| ColumnName::from(name.to_owned()))
+                .to_vec(),
+        })
     );
 }
 
@@ -340,14 +354,14 @@ pub(super) fn missing_input(state: &TypingState<'_>) -> crate::typing::errors::T
 #[test]
 fn statement_typing_contract() {
     use instrumentation::Off;
-    check_statements(&super::factory::new(
+    check(&super::factory::new(
         crate::factory::select(&Off),
         crate::factory::calls(&Off),
         super::concepts::checks::factory::new(&Off),
     ));
 }
 
-fn check_statements(service: &impl crate::typing_sessions::interface::StatementTypingServicePort) {
+fn check(service: &impl crate::typing_sessions::interface::StatementTypingServicePort) {
     use crate::typing::types::{PreparedTyping, TypingRefusal};
     use crate::{
         lower::types::WrittenText,

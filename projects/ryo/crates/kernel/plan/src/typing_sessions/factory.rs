@@ -1,15 +1,16 @@
 //! Construct a session owner without copying its recorder.
-use super::interface::StatementBuilderServicePort;
+use super::service::TypingSessionsEnv;
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
 
 /// Retain the selected statement constructor and the original recorder.
-pub(crate) fn new<I>(
+pub(crate) fn new<I, F>(
     instruments: I,
-    statements: impl for<'i> StatementBuilderServicePort<'i, I> + Send + Sync,
+    statements: F,
 ) -> impl TypingSessionsServicePort<Instruments = I>
 where
     I: Instruments,
+    F: for<'i> TypingSessionsEnv<'i, I>,
 {
     super::service::TypingSessionsService::new(instruments, statements)
 }

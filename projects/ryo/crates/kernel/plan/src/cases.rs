@@ -194,8 +194,32 @@ where
     P: crate::passes::interface::Passes,
     R: crate::partition::interface::Partition,
 {
+    crate::factory::new(lower_parts(kit, normalization, passes, partition)).lower()
+}
+
+/// Select the same graph for the local contract and the public composition boundary.
+pub(crate) fn lower_parts<I, N, P, R>(
+    kit: I,
+    normalization: N,
+    passes: P,
+    partition: R,
+) -> LowerParts<
+    impl crate::lower::interface::MergeSessionsServicePort,
+    FixtureExpansion<I>,
+    impl crate::kind_check::interface::KindCheck,
+    impl crate::typing::interface::TypingServicePort,
+    P,
+    R,
+    I,
+>
+where
+    I: Instruments,
+    N: CanonicalServicePort + Clone + Send + Sync,
+    P: crate::passes::interface::Passes,
+    R: crate::partition::interface::Partition,
+{
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    crate::factory::new(LowerParts {
+    LowerParts {
         sessions: PlannerFixture {
             catalog: CatalogService,
             operators: operators.clone(),
@@ -218,8 +242,7 @@ where
         passes,
         partition,
         instruments: kit,
-    })
-    .lower()
+    }
 }
 
 /// Build a lowerer with real lower-layer services and `Off` instrumentation.

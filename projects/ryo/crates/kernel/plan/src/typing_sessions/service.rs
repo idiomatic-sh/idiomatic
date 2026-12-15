@@ -1,6 +1,5 @@
 //! Keep a recorder and its chosen statement builder for repeated query checks.
 
-use super::interface::StatementBuilderServicePort;
 use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::Instruments;
 
@@ -25,7 +24,7 @@ impl<I: Instruments, F> TypingSessionsService<I, F> {
 impl<I, F> TypingSessionsServicePort for TypingSessionsService<I, F>
 where
     I: Instruments,
-    F: for<'i> StatementBuilderServicePort<'i, I> + Send + Sync,
+    F: for<'i> TypingSessionsEnv<'i, I>,
 {
     type Instruments = I;
 
@@ -40,10 +39,18 @@ where
     }
 }
 
-impl<'i, I, F, S> StatementBuilderServicePort<'i, I> for F
+/// Determine the chosen session's checker type for each possible recorder borrow.
+pub(crate) trait TypingSessionsEnv<'i, I: Instruments>:
+    Send + Sync + Fn(&'i I) -> Self::Checker
+{
+    /// Checker borrowing the recorder for this query.
+    type Checker: StatementTypingServicePort;
+}
+
+impl<'i, I, F, S> TypingSessionsEnv<'i, I> for F
 where
     I: Instruments,
-    F: Fn(&'i I) -> S,
+    F: Fn(&'i I) -> S + Send + Sync,
     S: StatementTypingServicePort,
 {
     type Checker = S;

@@ -21,6 +21,7 @@ pub enum RuleIdSchemaError {
 
 /// Why a rule or query cannot be planned.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub enum PlanError {
     /// Schema lookup failed at admission, preserving the operator diagnostic.
     Admission {

@@ -25,7 +25,13 @@ use std::collections::BTreeMap;
 
 #[test]
 fn lower_judge_and_merge_a_single_syntax_selection() {
-    check(&lower_service());
+    use instrumentation::Off;
+    check(&super::factory::new(crate::cases::lower_parts(
+        Off,
+        crate::factory::new(&Off).canonical(),
+        crate::passes::service::PassesService::new(Off),
+        crate::partition::service::PartitionService::new(Off),
+    )));
 }
 
 fn check(service: &impl LowerServicePort) {
@@ -37,12 +43,32 @@ fn check(service: &impl LowerServicePort) {
         declared: &[],
         kinds: &kinds,
     };
+    assert_eq!(
+        service
+            .lower(LowerRequest {
+                packs: &[],
+                hosted: &[],
+                declared: &[],
+                kinds: &kinds
+            })
+            .indices,
+        std::collections::HashMap::new()
+    );
     let plan = service.lower(request);
     assert_eq!(
         plan.indices,
         std::collections::HashMap::from([(RuleOrdinal::from(0_u32), Count::from(0_usize))])
     );
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    assert_eq!(
+        service.logical(&plan, &[], |_, nodes| super::service::step_nodes_map(
+            &nodes
+        )
+        .keys()
+        .copied()
+        .collect::<Vec<_>>()),
+        Vec::<BindingNumber>::new()
+    );
     let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
     assert_eq!(
         service.logical(&plan, &rules, |_, nodes| super::service::step_nodes_map(
@@ -55,14 +81,26 @@ fn check(service: &impl LowerServicePort) {
     );
     let query = check_query(ALPHA_ROOT_QUERY);
     assert_eq!(
-        service.judge(&query, &kinds).expect("judged select"),
-        crate::lower::types::JudgedQuery {
+        service.judge(&query, &kinds),
+        Ok(crate::lower::types::JudgedQuery {
             // The runnable plan reads the syntax tree and then projects the selected fields.
             steps: ryo_operators::StepCount::from(2_u64),
             headings: ["id", "file", "span"]
                 .map(|name| ColumnName::from(name.to_owned()))
                 .to_vec()
-        }
+        })
+    );
+    let reversed = check_query(
+        r#"let a = select span, file from "syntax-tree" where kind = "alpha-root"; emit a subject file key(span);"#,
+    );
+    assert_eq!(
+        service.judge(&reversed, &kinds),
+        Ok(crate::lower::types::JudgedQuery {
+            steps: ryo_operators::StepCount::from(2_u64),
+            headings: ["span", "file"]
+                .map(|name| ColumnName::from(name.to_owned()))
+                .to_vec()
+        })
     );
 }
 

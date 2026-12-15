@@ -24,11 +24,3 @@ pub trait StatementTypingServicePort {
     /// Return the first fault and the number of steps typed before the refusal.
     fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal>;
 }
-
-/// A statement constructor whose output lifetime follows the recorder borrow.
-pub(crate) trait StatementBuilderServicePort<'i, I: Instruments>:
-    Fn(&'i I) -> Self::Checker
-{
-    /// Checker borrowing the recorder for this query.
-    type Checker: StatementTypingServicePort;
-}

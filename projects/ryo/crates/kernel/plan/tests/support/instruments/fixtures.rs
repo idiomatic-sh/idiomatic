@@ -132,13 +132,7 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
-        typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            ryo_plan::factory::new(log.clone()).sessions(),
-        ))
-        .typing(),
+        typing: typing_checker(ryo_plan::factory::new(log.clone()).sessions()),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),
         instruments: log,
@@ -315,4 +309,11 @@ where
     let arguments = ryo_plan::ArgumentsService::new(kit.clone());
     let calls = operator_calls(arguments.clone(), kit.clone());
     ryo_plan::ExpansionService::new(catalog, operators, arguments, calls, kit)
+}
+
+/// Attach the selected session owner to the standard query catalog.
+pub(crate) fn typing_checker(
+    sessions: impl ryo_plan::typing_sessions::interface::TypingSessionsServicePort,
+) -> impl ryo_plan::typing::interface::TypingServicePort {
+    ryo_plan::factory::new((CatalogService, DescriptionService, TermsService, sessions)).typing()
 }
