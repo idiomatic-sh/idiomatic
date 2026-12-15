@@ -735,7 +735,7 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
     pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
         Self {
             dictionaries,
-            functions: crate::compare::service::ScalarFunctions::new(
+            functions: crate::compare::service::CompareService::new(
                 crate::FunctionItems::all(),
                 instruments,
             ),
@@ -750,6 +750,7 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
+        use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
         use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
         use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, Function};
         let bound = if expression.function == Function::GlobAny

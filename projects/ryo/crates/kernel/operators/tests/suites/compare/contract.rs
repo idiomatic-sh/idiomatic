@@ -36,6 +36,11 @@ fn check(service: &impl CompareServicePort, first: PredicateOutcome, last: Predi
     ));
     assert_eq!(holds(&predicate, b"abc".as_slice().into()), first);
     assert_eq!(holds(&predicate, b"cab".as_slice().into()), last);
+    let rebound = service
+        .bind(Function::StartsWith, b"cd".as_slice().into())
+        .expect("rebind the selected affix after the refused pattern");
+    assert_eq!(holds(&rebound, b"cde".as_slice().into()), first);
+    assert_eq!(holds(&rebound, b"ecd".as_slice().into()), last);
     let globs = service
         .bind_globs(&["src/*.rs".to_owned().into(), "case[1-3]".to_owned().into()])
         .expect("valid alternatives");

@@ -298,7 +298,7 @@ use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput,
 };
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
-use crate::compare::service::{ScalarFunctions, holds};
+use crate::compare::service::{CompareService, holds};
 use crate::compare::types::MadeText;
 use crate::{Function, PredicateOutcome};
 
@@ -359,7 +359,7 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
     );
     assert_eq!(PredicateMode::from(name), mode);
     let kit = instrumentation::recording::Recorder::default();
-    let binder = crate::CompareService::new(crate::FunctionItems::all(), kit.clone());
+    let binder = CompareService::new(crate::FunctionItems::all(), kit.clone());
     match case {
         ScalarCase::Predicate {
             right,
@@ -419,7 +419,7 @@ pub(crate) fn check_function<T>(
 ) where
     T: FunctionsItem,
 {
-    let functions = ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());
+    let functions = CompareService::new(crate::FunctionItems::all(), kit.clone());
     let registered = functions.scalar_function(name).expect("valid registration");
     assert_eq!(registered, name);
     let (module, _) = std::any::type_name::<T>()

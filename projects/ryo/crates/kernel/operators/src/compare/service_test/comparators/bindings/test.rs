@@ -168,7 +168,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        crate::compare::service::ScalarFunctions::new(
+        crate::compare::service::CompareService::new(
             crate::FunctionItems::all(),
             instrumentation::Off
         )

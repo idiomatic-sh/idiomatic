@@ -258,7 +258,16 @@ fn compiled_glob_contract() {
 }
 
 fn check(service: &impl GlobMatchingServicePort) {
+    use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
     let patterns = [GlobText("*.rs"), GlobText("a?c")];
+    let retained: std::sync::Arc<[OwnedGlobText]> = [OwnedGlobText {
+        pattern: AuthoredGlob("a?c".into()),
+        required: GlobIndex(0)..GlobIndex(1),
+    }]
+    .into();
+    let none: std::sync::Arc<[OwnedGlobText]> = [].into();
+    assert_eq!(service.compile_globs(patterns).interpreted, retained);
+    assert_eq!(service.compile_globs([GlobText("*.rs")]).interpreted, none);
     assert_eq!(service.compile_globs(patterns).interpreted.len(), 1);
     assert_eq!(service.compile_globs(patterns).compiled.len(), 1);
     let expected = PredicateOutcome::Holds;

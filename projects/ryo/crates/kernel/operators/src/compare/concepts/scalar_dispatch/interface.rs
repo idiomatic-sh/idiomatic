@@ -22,7 +22,7 @@ pub(crate) trait ScalarDispatchServicePort {
         bytes: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault>;
     /// Compile an operand for the selected predicate.
-    fn prepare(
+    fn prepare_predicate(
         &self,
         selected: Function,
         input: PredicateInput<'_>,
@@ -32,6 +32,12 @@ pub(crate) trait ScalarDispatchServicePort {
         &self,
         selected: Function,
         values: &[TextBytes<'_>],
-        scratch: &mut crate::compare::types::MadeText,
-    ) -> Result<(), OperatorFault>;
+    ) -> Result<crate::compare::types::MadeText, OperatorFault>;
+    /// Make a spelling and retain it in the active worker dictionary.
+    fn make_text(
+        &self,
+        selected: Function,
+        values: &[crate::compare::schema::ScalarCell],
+        res: &mut impl crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort,
+    ) -> Result<crate::compare::schema::ScalarCell, OperatorFault>;
 }

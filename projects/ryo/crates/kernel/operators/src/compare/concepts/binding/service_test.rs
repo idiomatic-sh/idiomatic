@@ -315,10 +315,10 @@ fn check(service: &impl super::interface::BindingServicePort) {
     assert_eq!((kind, word), (CellKind::Flag, 1_u64.into()));
 }
 
-use crate::compare::service::ScalarFunctions;
+use crate::compare::service::CompareService;
 /// Test-owned pure binding with explicitly chosen scalar instruments.
 #[cfg(test)]
 pub(crate) struct PureBinder<I, Words> {
     pub(super) dictionaries: Words,
-    pub(super) functions: ScalarFunctions<I>,
+    pub(super) functions: CompareService<I, crate::FunctionItems>,
 }

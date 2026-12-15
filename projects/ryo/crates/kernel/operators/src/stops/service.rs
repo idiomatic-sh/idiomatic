@@ -1,5 +1,6 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
 use crate::compare::types::Comparator;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::stop_meta::service::{frame_gate_producer, has_stop_flag};
@@ -22,9 +23,17 @@ use crate::stops::concepts::sets::service::{
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 
+use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::compare::service::ScalarFunctions;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::schema::ScalarCell;
+use crate::compare::service::{spelling_id, verdict};
+use crate::compare::types::{PredicateOutcome, Scalar};
+use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
+use ryo_table::table::{schema::ColumnNumber, types::CellKind};
 use ryo_table::{
     table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
 };
@@ -40,7 +49,7 @@ struct FactProbe<'a> {
     /// Source ordinal on `bound`.
     source: SourceOrdinal,
     /// Column within the probed source.
-    column: ryo_table::table::schema::ColumnNumber,
+    column: ColumnNumber,
     /// Literal symbol word that must appear in the column.
     word: CellWord,
 }
@@ -49,7 +58,9 @@ struct FactProbe<'a> {
 #[derive(Clone, Debug)]
 pub struct StopsService<I, Prefix, Fns = crate::compare::service::FunctionItems> {
     /// Observer supplied by the composition root.
-    functions: ScalarFunctions<I, Fns>,
+    instruments: I,
+    /// Scalar selection supplied by the caller for this worker.
+    items: Fns,
     /// Shared matcher for this worker.
     prefix: Prefix,
 }
@@ -59,7 +70,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        self.functions.instruments()
+        &self.instruments
     }
 }
 impl<I, Prefix, Fns> crate::compare::collections::functions::interface::ScalarFamily
@@ -70,10 +81,126 @@ impl<I, Prefix, Fns> crate::compare::collections::functions::interface::ScalarFa
 impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     StopsService<I, Prefix, Fns>
 {
+    /// Evaluate one file-constant expression using `file` for every column and pure literal binding.
+    fn evaluate_file(
+        &self,
+        term: &Scalar,
+        file: CellWord,
+        res: &mut impl ScalarWordsServicePort,
+    ) -> Result<ScalarCell, OperatorFault> {
+        Ok(match term {
+            Scalar::Column(_, _, kind) => ScalarCell(*kind, file),
+            Scalar::Value(kind, w) => ScalarCell(*kind, *w),
+            Scalar::And(left, right) => ScalarCell::from(
+                (verdict(self.evaluate_file(left, file, res)?) == PredicateOutcome::Holds)
+                    && (verdict(self.evaluate_file(right, file, res)?) == PredicateOutcome::Holds),
+            ),
+            Scalar::Or(left, right) => ScalarCell::from(
+                (verdict(self.evaluate_file(left, file, res)?) == PredicateOutcome::Holds)
+                    || (verdict(self.evaluate_file(right, file, res)?) == PredicateOutcome::Holds),
+            ),
+            Scalar::Not(value) => ScalarCell::from(
+                verdict(self.evaluate_file(value, file, res)?) == PredicateOutcome::Fails,
+            ),
+            Scalar::Compare(op, left, right) => {
+                let left_value = self.evaluate_file(left, file, res)?;
+                let right_value = self.evaluate_file(right, file, res)?;
+                res.compare_cells(*op, left, right, left_value, right_value)
+            }
+            Scalar::Member(left, items, neg) => {
+                let subject = self.evaluate_file(left, file, res)?;
+                let mut hit = false;
+                for entry in items {
+                    let alternative = self.evaluate_file(entry, file, res)?;
+                    if res.compare(subject, alternative) == Some(std::cmp::Ordering::Equal) {
+                        hit = true;
+                        break;
+                    }
+                }
+                ScalarCell::from(hit == (*neg == crate::compare::types::Membership::Inside))
+            }
+            Scalar::MemberSet(left, kind, set, neg) => {
+                let subject = self.evaluate_file(left, file, res)?;
+                res.evaluate_member_set(subject, *kind, set, *neg)
+            }
+            Scalar::Test(test, left, scope) => {
+                let value = self.evaluate_file(left, file, res)?;
+                res.test_scalar(test, value, *scope, None)
+            }
+            Scalar::RejectedPattern(pattern, reason, arguments) => {
+                for argument in arguments {
+                    let _value = self.evaluate_file(argument, file, res)?;
+                }
+                return Err(OperatorFault::InvalidPattern(Box::new(
+                    crate::operator_catalog::errors::InvalidPatternFault {
+                        pattern: pattern.clone(),
+                        reason: reason.as_ref().clone(),
+                    },
+                )));
+            }
+            Scalar::Call(function, arguments) => {
+                let mut values = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    values.push(self.evaluate_file(argument, file, res)?);
+                }
+                let item = self.scalar_function(*function)?;
+                match FunctionKind::from(item) {
+                    FunctionKind::MakeText => self.make_text(item, &values, res)?,
+                    FunctionKind::Predicate => {
+                        let [left, right] = values[..] else {
+                            return Err(OperatorFault::WrongBinding);
+                        };
+                        if PredicateMode::from(item) == PredicateMode::TextOnly
+                            && spelling_id(right).is_none()
+                        {
+                            return Ok(ScalarCell::from(false));
+                        }
+                        let test =
+                            self.bind_literal(*function, res.spelling(right).0.as_ref().into())?;
+                        ScalarCell::from(res.matched(left, &test))
+                    }
+                }
+            }
+        })
+    }
+    /// File-constant conjuncts use the file's path word in every file column position when the
+    /// step's `file_domain` guarantees every `CellKind::File` cell equals `file` (`SingleFileClean`).
+    /// Under `General`, only column-free constant conjuncts may reject without reading rows.
+    fn file_rejection<'a>(
+        &self,
+        predicate: &'a Scalar,
+        file: CellWord,
+        file_domain: crate::operands::types::FileDomain,
+        words: &mut impl ScalarWordsServicePort,
+    ) -> Option<&'a Scalar> {
+        match predicate {
+            Scalar::And(left, right) => self
+                .file_rejection(left, file, file_domain, words)
+                .or_else(|| self.file_rejection(right, file, file_domain, words)),
+            Scalar::Value(..) => None,
+            term if row_column(term, file_domain).is_none() => {
+                let value = self.evaluate_file(term, file, words);
+                match value {
+                    Ok(value) if verdict(value) == PredicateOutcome::Fails => Some(term),
+                    _ => None,
+                }
+            }
+            Scalar::Column(..)
+            | Scalar::Compare(..)
+            | Scalar::Or(..)
+            | Scalar::Not(..)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => None,
+        }
+    }
     /// Observe each stop decision through the same worker recorder.
     pub fn new(items: Fns, prefix: Prefix, instruments: I) -> Self {
         Self {
-            functions: ScalarFunctions::new(items, instruments),
+            instruments,
+            items,
             prefix,
         }
     }
@@ -167,8 +294,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
             }))
             || (has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
-                    self.functions
-                        .file_rejection(test, file, bound.profile.file_domain, resources)
+                    self.file_rejection(test, file, bound.profile.file_domain, resources)
                         .is_some()
                 }))
             || self.needs_known(program, bound, file, buffers, inputs, resources)
@@ -275,7 +401,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         inputs: &impl PlanInputs<S>,
         source: crate::run::schema::FactSource<'_>,
         slot: &'t std::cell::OnceCell<S::Table>,
-    ) -> Result<Option<S::Reader<'t>>, crate::operator_catalog::errors::OperatorFault>
+    ) -> Result<Option<S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
     {
@@ -405,7 +531,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     /// Check whether every literal symbol item in `items` is absent from `(source, column)` in one pass.
     fn all_fact_items_missing<S>(
         probe: FactProbe<'_>,
-        items: &[crate::compare::types::Scalar],
+        items: &[Scalar],
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         empty_word: Option<CellWord>,
@@ -413,7 +539,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use crate::compare::types::Scalar;
         use ryo_table::table::types::CellKind::Symbol;
         use ryo_table::table_read::interface::TableReadServicePort as _;
         if items.is_empty() {
@@ -479,7 +604,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
 
     /// Evaluate predicate leaves against provider facts without capturing `self` in a closure.
     fn excludes_from_facts<S>(
-        test: &crate::compare::types::Scalar,
+        test: &Scalar,
         program: &PreparedProgram,
         bound: &crate::prepare::types::BoundNode,
         buffers: &FileBuffers<S>,
@@ -489,7 +614,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     where
         S: Tables,
     {
-        use crate::compare::types::Scalar;
         use ryo_table::table::types::CellKind::Symbol;
         match test {
             Scalar::And(left, right) => {
@@ -578,7 +702,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn empty_from_facts<S>(
         program: &PreparedProgram,
         bound: &crate::prepare::types::BoundNode,
-        select: Option<&crate::compare::types::Scalar>,
+        select: Option<&Scalar>,
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
@@ -652,8 +776,7 @@ impl<
         R: Resources,
     {
         let start = self
-            .functions
-            .instruments()
+            .operation_observer()
             .enter(crate::stops::constants::STOP.into());
         let decision = match inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
@@ -690,14 +813,14 @@ impl<
                 }
             }
         };
-        self.functions.instruments().outcome(
+        self.operation_observer().outcome(
             crate::stops::constants::STOP.into(),
             match decision {
                 StopAnswer::Empty => crate::stops::constants::EMPTY.into(),
                 StopAnswer::Proceed => crate::stops::constants::PROCEED.into(),
             },
         );
-        self.functions.instruments().leave(start, &[]);
+        self.operation_observer().leave(start, &[]);
         decision
     }
 }
@@ -744,7 +867,7 @@ where
 }
 
 /// Inspect only a Select's prepared predicate when proving a node empty.
-fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&crate::compare::types::Scalar> {
+fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
         crate::kernels::concepts::recipe::types::BoundOperation::Select(select) => {
@@ -755,5 +878,37 @@ fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&crate::compare
         | crate::kernels::concepts::recipe::types::BoundOperation::Ranks(_)
         | crate::kernels::concepts::recipe::types::BoundOperation::Columns(_)
         | crate::kernels::concepts::recipe::types::BoundOperation::Rows(_) => None,
+    }
+}
+
+impl<I, Prefix, Fns> crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort
+    for StopsService<I, Prefix, Fns>
+{
+    fn selected_functions(&self) -> &Fns {
+        &self.items
+    }
+}
+/// Return the first column that needs an actual row instead of the open file's path.
+fn row_column(
+    term: &Scalar,
+    file_domain: crate::operands::types::FileDomain,
+) -> Option<ColumnNumber> {
+    use crate::operands::types::FileDomain;
+    match term {
+        Scalar::Column(_, column, kind) => (file_domain != FileDomain::SingleFileClean
+            || *kind != CellKind::File)
+            .then_some(*column),
+        Scalar::Value(..) => None,
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
+            row_column(left, file_domain).or_else(|| row_column(right, file_domain))
+        }
+        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+            row_column(inner, file_domain)
+        }
+        Scalar::Member(inner, items, _) => row_column(inner, file_domain)
+            .or_else(|| items.iter().find_map(|item| row_column(item, file_domain))),
+        Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
+            items.iter().find_map(|item| row_column(item, file_domain))
+        }
     }
 }

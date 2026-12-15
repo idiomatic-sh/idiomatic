@@ -10,7 +10,7 @@ use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServic
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::ScalarFunctions;
+
 use crate::compare::service::{read_row_cell, verdict};
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::interface::BandServicePort as _;
@@ -98,7 +98,9 @@ pub struct KernelsService<
     /// Operator recipes selected with the worker.
     operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
-    functions: ScalarFunctions<I, Fns>,
+    instruments: I,
+    /// Scalar selection supplied by the caller for this worker.
+    items: Fns,
 }
 impl<
     C,
@@ -173,7 +175,7 @@ impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        self.functions.instruments()
+        &self.instruments
     }
 }
 
@@ -491,7 +493,8 @@ impl<
             compare,
             dictionaries,
             operators: catalog.selected_operators().clone(),
-            functions: ScalarFunctions::new(items, instruments),
+            items,
+            instruments,
         }
     }
 
@@ -515,13 +518,11 @@ impl<
                     read_filled_fact(run.buffers, run.inputs, fact, slot)?
                 } else {
                     let start = self
-                        .functions
-                        .instruments()
+                        .operation_observer()
                         .enter(crate::run::constants::FILL.into());
                     let filled =
                         fill_and_read_fact(run.buffers, run.inputs, run.resources, fact, slot);
-                    self.functions
-                        .instruments()
+                    self.operation_observer()
                         .leave(start, &execute::fill_rows_count(&filled));
                     filled?
                 };
@@ -613,7 +614,7 @@ impl<
         Store: Tables,
     {
         if let Some(span) = state.probe_span.take() {
-            self.functions.instruments().leave(span, &[]);
+            self.operation_observer().leave(span, &[]);
         }
     }
 
@@ -687,14 +688,14 @@ impl<
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let item = self.functions.scalar_function(*function)?;
+                let item = self.scalar_function(*function)?;
                 match FunctionKind::from(item) {
                     FunctionKind::MakeText => {
                         let mut values = Vec::with_capacity(arguments.len());
                         for argument in arguments {
                             values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
                         }
-                        self.functions.make_text(item, &values, res)?
+                        self.make_text(item, &values, res)?
                     }
                     FunctionKind::Predicate => {
                         let [left_arg, right_arg] = arguments.as_slice() else {
@@ -704,7 +705,7 @@ impl<
                         let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
                         let mode = PredicateMode::from(item);
                         if mode == PredicateMode::TextOnly
-                            && ryo_symbols::lookup::types::TextId::try_from(right).is_err()
+                            && crate::compare::service::spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -1252,8 +1253,7 @@ impl<
             }
         };
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
-            self.functions
-                .instruments()
+            self.operation_observer()
                 .enter(crate::kernels::constants::SELECT_BAND.into())
         });
         let result = {
@@ -1281,7 +1281,7 @@ impl<
                 &mut scratch,
             );
             if let Some(start) = band {
-                self.functions.instruments().leave(start, &[]);
+                self.operation_observer().leave(start, &[]);
             }
             self.finish_lazy(out, answer)?
         };
@@ -2285,15 +2285,14 @@ impl<
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(run, target.closure_id, 0.into(), &e_slot)?;
             let start = self
-                .functions
-                .instruments()
+                .operation_observer()
                 .enter(crate::kernels::constants::ADJACENCY.into());
             let dest = select_kernel::index_seeded::<Store>(
                 &mut run.buffers.scratch.graph,
                 &target,
                 &edges,
             );
-            self.functions.instruments().leave(start, &[]);
+            self.operation_observer().leave(start, &[]);
             select_kernel::finish_seeded_table(run, &target, &driving, &dest?)?;
             return Ok(KernelProgress::Done);
         }
@@ -2478,8 +2477,7 @@ impl<
         }
         if state.probe_span.is_none() {
             state.probe_span = Some(
-                self.functions
-                    .instruments()
+                self.operation_observer()
                     .enter(crate::kernels::constants::ANTI_PROBE.into()),
             );
             state.anti_phase = Some(AntiPhase::Probe { owner, args });
@@ -2709,11 +2707,10 @@ impl<
                 }
                 let source = execute::take_primary(run)?;
                 let start = self
-                    .functions
-                    .instruments()
+                    .operation_observer()
                     .enter(crate::kernels::constants::RENDER.into());
                 let answer = self.run_render(run, node, args, &source);
-                self.functions.instruments().leave(start, &[]);
+                self.operation_observer().leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
             }
@@ -2897,5 +2894,11 @@ impl<C: CompareServicePort, I, Words, Ops, Fns>
     type Comparison = C;
     fn comparison(&self) -> &C {
         &self.compare
+    }
+}
+
+impl<C, I, Words, Ops, Fns> ScalarBindingsServicePort for KernelsService<C, I, Words, Ops, Fns> {
+    fn selected_functions(&self) -> &Fns {
+        &self.items
     }
 }

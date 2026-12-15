@@ -4,7 +4,8 @@ use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::Cow;
 
 /// A typed word read from a row or produced by a scalar call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct ScalarCell(pub CellKind, pub CellWord);
 
 /// The spelling of a rendered cell; dictionary and path bytes are borrowed whenever possible.
@@ -94,18 +95,4 @@ pub(crate) struct DynamicPatternSlot {
     pub scope: DynamicPatternScope,
     /// Whether the compiled matcher is already present in `answers`.
     pub state: DynamicPatternState,
-}
-
-/// Only a symbol with a representable dictionary index identifies a spelling.
-/// Preserve the original operand on a refused conversion.
-impl TryFrom<ScalarCell> for ryo_symbols::lookup::types::TextId {
-    type Error = ScalarCell;
-    fn try_from(value: ScalarCell) -> Result<Self, Self::Error> {
-        if value.0 != CellKind::Symbol {
-            return Err(value);
-        }
-        u32::try_from(u64::from(value.1))
-            .map(Self::from)
-            .map_err(|_overflow| value)
-    }
 }

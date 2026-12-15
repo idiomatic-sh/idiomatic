@@ -726,7 +726,7 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
         assert_eq!(holds(&bound, text.as_bytes().into()), expected);
     }
 
-    let functions = super::service::ScalarFunctions::new(crate::FunctionItems::all(), Off);
+    let functions = CompareService::new(crate::FunctionItems::all(), Off);
     assert!(matches!(
         functions.apply(
             Function::StartsWith,

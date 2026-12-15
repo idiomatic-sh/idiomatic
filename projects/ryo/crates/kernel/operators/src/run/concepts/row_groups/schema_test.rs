@@ -122,7 +122,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         Box::new(one()),
         Box::new(one()),
     );
-    let raised = crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
+    let raised = crate::compare::service::CompareService::new(crate::FunctionItems::all(), Off)
         .projected_pure(
             &equal,
             &[vec![extended.column(0.into())]],
