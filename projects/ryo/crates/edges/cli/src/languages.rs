@@ -2,16 +2,39 @@
 //! The language providers this build links, one per adapter directory: each is linked for its
 //! registration with the policies selected by this edge.
 
+use ryo_language::BaseRoles;
+use ryo_language::BuildersService;
+use ryo_language::DecodedService;
+use ryo_language::DiagnosticRowsService;
+use ryo_language::ElementReadsService;
+use ryo_language::ExpansionMarksService;
+use ryo_language::ExpansionRoles;
+use ryo_language::FlowRoles;
+use ryo_language::KeysService;
+use ryo_language::LosslessTreesService;
+use ryo_language::NamesService;
+use ryo_language::ShapesService;
+use ryo_language::SourceTextService;
+use ryo_language::TargetRoles;
+use ryo_language::TargetsService;
+use ryo_language::Terms;
+use ryo_language::TermsService;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_python::settings::Settings;
+
 use instrumentation::Instruments;
 #[cfg(test)]
 use ryo_language::LanguageConnection;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    Dictionaries, FileTrees, FilesServicePort, FixedNamesError, LanguageRegistration, Languages,
-    OrdinaryRegistration, ProjectContextServicePort, TreeLookup, WalkDependenciesServicePort,
+    CellsService, Dictionaries, FileTrees, FilesServicePort, FixedNamesError, LanguageRegistration,
+    Languages, OrdinaryRegistration, ProjectContextServicePort, ProjectDependencies,
+    SymbolTableService, TextRoles, TreeLookup, WalkDependenciesServicePort, WalkSelection,
 };
+use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::collections::BTreeSet;
 
 /// Paired language connections registered once from the linked providers.
 #[derive(Clone, Debug)]
@@ -28,7 +51,7 @@ pub(crate) struct Registered<I, Words, Trees> {
 
 impl<I: Instruments, Words, Trees> Registered<I, Words, Trees> {
     /// Directory exclusions declared by the registered languages in stable order.
-    pub(crate) fn skipped(&self) -> std::collections::BTreeSet<&'static str> {
+    pub(crate) fn skipped(&self) -> BTreeSet<&'static str> {
         self.languages
             .0
             .iter()
@@ -79,10 +102,7 @@ where
         FixedNamesError,
     > {
         let dictionaries = ryo_symbols::factory::new(self.kit.clone());
-        let table = ryo_table::factory::new(
-            self.kit.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
+        let table = ryo_table::factory::new(self.kit.clone(), IndexSpare::default());
         let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
 
         let languages = register(&self, &trees, || dictionaries.clone())?;
@@ -97,17 +117,14 @@ where
     /// Rebuild the dictionary for each provider when comparing independent links.
     #[cfg(test)]
     pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection>, FixedNamesError> {
-        let table = ryo_table::factory::new(
-            self.kit.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
+        let table = ryo_table::factory::new(self.kit.clone(), IndexSpare::default());
         let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
         Ok(register(self, &trees, || ryo_symbols::factory::new(self.kit.clone()))?.0)
     }
 }
 
 /// Concrete parser and relation inputs returned by a configured worker.
-type Roles<W, L, S, D, R> = ryo_language::TextRoles<W, L, ryo_language::CellsService, S, D, R>;
+type Roles<W, L, S, D, R> = TextRoles<W, L, CellsService, S, D, R>;
 
 /// One selection for registration and for constructing workers on demand.
 struct Selection<I, P, W, L, S, D, R> {
@@ -166,13 +183,13 @@ where
         R: Fn(I) -> Relations + Send + Sync + 'static,
     {
         let words = self.words;
-        ryo_language::factory::new(ryo_language::WalkSelection {
+        ryo_language::factory::new(WalkSelection {
             instruments: self.kit,
             project: self.project,
-            worker: move |observer: I| ryo_language::TextRoles {
+            worker: move |observer: I| TextRoles {
                 dictionaries: words.clone(),
                 lookup: self.lookup.clone(),
-                cells: ryo_language::CellsService,
+                cells: CellsService,
                 source: (self.source)(observer.clone()),
                 diagnostics: (self.diagnostics)(observer.clone(), words.clone()),
                 relations: (self.relations)(observer),
@@ -196,71 +213,67 @@ where
     Context: ProjectContextServicePort + Send + Sync + 'static,
     Words: Dictionaries<Instruments = I>,
 {
-    let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees.clone());
+    let mut registrar = OrdinaryRegistration(SymbolTableService, trees.clone());
     let kit = &root.kit;
-    let project = || ryo_language::ProjectDependencies {
+    let project = || ProjectDependencies {
         files: (root.files)(kit.clone()),
         context: (root.context)(kit.clone()),
     };
     let lookup = FileTrees::lookup(LanguageRegistration::<I>::trees(&registrar)).clone();
     let inputs = || (kit.clone(), project, lookup.clone());
-    let text = ryo_language::SourceTextService::owned;
-    let diag = ryo_language::DiagnosticRowsService::new;
+    let text = SourceTextService::owned;
+    let diag = DiagnosticRowsService::new;
     let linked_css = {
-        let roles = |_| ryo_language::TargetRoles {
-            targets: ryo_language::TargetsService,
-            unknown_symbol: |reason| {
-                ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-            },
+        let roles = |_| TargetRoles {
+            targets: TargetsService,
+            unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
         };
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_css::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_go = {
-        let roles = |_| ryo_language::TermsService;
+        let roles = |_| TermsService;
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_go::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_html = {
-        let roles = |observer| ryo_language::BaseRoles {
-            links: ryo_language::TargetsService,
-            base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-                observer,
-            ),
+        let roles = |observer| BaseRoles {
+            links: TargetsService,
+            base: TargetResolutionService::owned(observer),
         };
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_html::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_json = {
-        let roles = |_| ryo_language::DecodedService;
+        let roles = |_| DecodedService;
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_json::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_markdown = {
-        let roles = |_| ryo_language::TargetsService;
+        let roles = |_| TargetsService;
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_markdown::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_python = {
-        let roles = |_| ryo_python::settings::Settings::default();
+        let roles = |_| Settings::default();
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), |_| (), diag, roles).bind();
         ryo_python::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_rust = {
-        let roles = |observer| ryo_language::ExpansionRoles {
-            elements: ryo_language::ElementReadsService,
-            decoded: ryo_language::DecodedService,
-            symbols: ryo_language::SymbolTableService,
-            names: ryo_language::NamesService,
-            builders: ryo_language::BuildersService,
-            expansion_marks: ryo_language::ExpansionMarksService,
-            shapes: ryo_language::ShapesService,
+        let roles = |observer| ExpansionRoles {
+            elements: ElementReadsService,
+            decoded: DecodedService,
+            symbols: SymbolTableService,
+            names: NamesService,
+            builders: BuildersService,
+            expansion_marks: ExpansionMarksService,
+            shapes: ShapesService,
             index: ryo_language::factory::new(observer).shapes(),
         };
         let words = dictionary();
@@ -274,9 +287,9 @@ where
         ryo_toml::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_typescript = {
-        let roles = |_| ryo_language::FlowRoles {
-            keys: ryo_language::KeysService,
-            flow_source: ryo_language::LosslessTreesService,
+        let roles = |_| FlowRoles {
+            keys: KeysService,
+            flow_source: LosslessTreesService,
         };
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();

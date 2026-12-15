@@ -1,19 +1,34 @@
 //! Proves the skips of the languages this build links are what the walks read: the languages' own
 //! declarations, not a list a test hands in.
 
-use instrumentation::Off;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::RootPath;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
-use ryo_ryoql::{QueryView, RyoQlQuery};
-
 use crate::edge::Edge;
-use crate::factory::rows;
-use crate::languages::LanguageRegistry;
+use crate::factory;
+use crate::languages::{LanguageRegistry, Registered};
 use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::render;
-use crate::output::render::types::Format;
+use crate::output::render::factory as rendering;
+use crate::output::render::types::{Destination, Format};
+use VocabularyEvent::{Begin, BeginKinds, End, EndKinds};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_language::{
+    ByteSlice, Bytes, Dictionaries, EntryObservation, FieldRequest, FileId, FilePath,
+    FilesServicePort, FillCompleteness, GivenProjectInventory, LanguageError, LanguageNaming,
+    LanguagePort as _, LanguagePortService, Languages, ManifestName, NoteRequest, ObservedEntries,
+    ObservedEntryState, PerFileSupport, PrimaryFileRole, ProjectContextServicePort,
+    ProjectFileRows, ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope,
+    ProjectToRead, Relation, Repository, RootPath, SourcePath, Symbols, SyntaxCompleteness,
+    VisitRequest, WalkRequest, WordRequest,
+};
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::{Cell, MemoryBudget, RowLimit, RunRequest, Slot, WorkerCount};
+use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Dependency, environment, and build directories at the root and nested, plus two source files.
 const FILES: [&str; 7] = [
@@ -28,7 +43,7 @@ const FILES: [&str; 7] = [
 
 /// Capture nested calls made while the registry links each walk.
 #[derive(Clone, Default)]
-struct VocabularyTrace(std::sync::Arc<std::sync::Mutex<Vec<VocabularyEvent>>>);
+struct VocabularyTrace(Arc<Mutex<Vec<VocabularyEvent>>>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VocabularyEvent {
@@ -38,37 +53,36 @@ enum VocabularyEvent {
     End,
 }
 
-impl instrumentation::Instruments for VocabularyTrace {
+impl Instruments for VocabularyTrace {
     type Start = &'static str;
 
-    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+    fn enter(&self, point: PointName) -> Self::Start {
         let name = <&str>::from(point);
         let event = match name {
-            "language.vocabulary" => VocabularyEvent::Begin,
-            _ if name.ends_with("::kind_names") => VocabularyEvent::BeginKinds,
+            "language.vocabulary" => Begin,
+            _ if name.ends_with("::kind_names") => BeginKinds,
             _ => return name,
         };
         self.0.lock().expect("trace lock").push(event);
         name
     }
 
-    fn leave(&self, start: Self::Start, _: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _: &[MeasurementCount]) {
         let event = match start {
-            "language.vocabulary" => VocabularyEvent::End,
-            _ if start.ends_with("::kind_names") => VocabularyEvent::EndKinds,
+            "language.vocabulary" => End,
+            _ if start.ends_with("::kind_names") => EndKinds,
             _ => return,
         };
         self.0.lock().expect("trace lock").push(event);
     }
 
-    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
 /// Each linked walk reads its ordered kinds once inside the registry's vocabulary span.
 /// A detached recorder loses the nested event even when all its answers are correct.
 #[test]
 fn every_registered_walk_records_kind_names_inside_the_root_vocabulary_span() {
-    use VocabularyEvent::{Begin, BeginKinds, End, EndKinds};
     let kit = VocabularyTrace::default();
     let registered = LanguageRegistry::new(
         kit.clone(),
@@ -101,39 +115,14 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         std::fs::create_dir_all(path.parent().expect("a parent directory")).expect("create dir");
         std::fs::write(path, "fn item() {}\n").expect("write source file");
     }
-    let kit = instrumentation::recording::Recorder::default();
-    let registered = LanguageRegistry::new(
+    let kit = Recorder::default();
+    let registry = LanguageRegistry::new(
         kit.clone(),
         |kit| ryo_language::factory::new(kit).files(),
         |kit| ryo_language::factory::new(kit).context(),
-    )
-    .connect()
-    .expect("all nine languages link");
-    let root = RootPath::from(directory.path().to_string_lossy().into_owned());
-    let edge = Edge::new(
-        root,
-        WorkerCount::from(1_u32),
-        registered,
-        render(
-            Format::Quiet,
-            ProgressSlot::default(),
-            crate::output::render::types::Destination::Console,
-            kit.clone(),
-        ),
     );
-    let rows_use_case =
-        rows(&edge.project, MemoryBudget::Machine).expect("query run composition builds");
-    let query = RyoQlQuery::try_from(QueryView::from(
-        "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
-    ))
-    .expect("valid query");
-    let report = rows_use_case
-        .rows(RunRequest {
-            root: directory.path().to_path_buf(),
-            queries: vec![query],
-            limit: RowLimit::default(),
-        })
-        .expect("rows run succeeds");
+    let registered = registry.clone().connect().expect("all nine languages link");
+    let found = walk(registered, directory.path());
     let snapshot = kit.snapshot().expect("balanced worker measurements");
     // One active language on one worker opens its reader and its layers once across both files.
     for (point, expected) in [
@@ -162,22 +151,75 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
             "missing {point}"
         );
     }
-    let mut found: Vec<String> = report
-        .rows
-        .iter()
-        .filter_map(|row| match row.cells.first() {
-            Some(ryo_query::Slot::Value(ryo_query::Cell::File(path))) => {
-                Some(path.as_ref().to_owned())
-            }
-            _ => None,
-        })
-        .collect();
-    found.sort();
     assert_eq!(
         found,
         vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()],
         "skipped directories from linked languages are not entered"
     );
+
+    // Register with a fresh dictionary per provider. An added file must be visible
+    // on the second walk while all the same directory exclusions still apply.
+    std::fs::write(directory.path().join("src/c.rs"), "fn added() {}\n").expect("add source");
+    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
+    let trees = ryo_tree::factory::new(kit.clone(), table.row_lookup());
+    let languages =
+        crate::languages::register(&registry, &trees, || ryo_symbols::factory::new(kit.clone()))
+            .expect("register with independent dictionaries");
+    let direct = Registered {
+        languages,
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        trees,
+        kit,
+    };
+    let observed = walk(direct, directory.path());
+    assert_eq!(observed, ["src/a.rs", "src/b.rs", "src/c.rs"]);
+}
+
+/// Run the production query against a particular provider registration.
+fn walk(
+    registered: Registered<
+        Recorder,
+        impl Dictionaries<Instruments = Recorder>,
+        impl TreesServicePort,
+    >,
+    directory: &Path,
+) -> Vec<String> {
+    let kit = registered.kit.clone();
+    let root = RootPath::from(directory.to_string_lossy().into_owned());
+    let edge = Edge::new(
+        root,
+        WorkerCount::from(1_u32),
+        registered,
+        rendering::render(
+            Format::Quiet,
+            ProgressSlot::default(),
+            Destination::Console,
+            kit,
+        ),
+    );
+    let rows_use_case =
+        factory::rows(&edge.project, MemoryBudget::Machine).expect("query run composition builds");
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
+    ))
+    .expect("valid query");
+    let report = rows_use_case
+        .rows(RunRequest {
+            root: directory.to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::default(),
+        })
+        .expect("rows run succeeds");
+    let mut found: Vec<String> = report
+        .rows
+        .iter()
+        .filter_map(|row| match row.cells.first() {
+            Some(Slot::Value(Cell::File(path))) => Some(path.as_ref().to_owned()),
+            _ => None,
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The linked set declares the directories of the nine languages it links.
@@ -232,11 +274,6 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
 /// without unconditionally forcing eager upfront semantic fills.
 #[test]
 fn all_registered_languages_report_complete_fills_on_clean_syntax() {
-    use ryo_language::{
-        ByteSlice, FieldRequest, FileId, FillCompleteness, LanguageNaming, NoteRequest, SourcePath,
-        Symbols, SyntaxCompleteness, VisitRequest, WalkRequest, WordRequest,
-    };
-
     let registered = LanguageRegistry::new(
         Off,
         |kit| ryo_language::factory::new(kit).files(),
@@ -298,14 +335,14 @@ fn source_locations_report_the_html_fragment_file() {
         RootPath::from(directory.path().to_string_lossy().into_owned()),
         WorkerCount::from(1_u32),
         registered,
-        render(
+        rendering::render(
             Format::Quiet,
             ProgressSlot::default(),
-            crate::output::render::types::Destination::Console,
+            Destination::Console,
             Off,
         ),
     );
-    let reader = rows(&edge.project, MemoryBudget::Machine).expect("query worker");
+    let reader = factory::rows(&edge.project, MemoryBudget::Machine).expect("query worker");
     let query = RyoQlQuery::try_from(QueryView::from(
         r#"let f = select file from "source-location"; emit f subject "file" key("file");"#,
     ))
@@ -320,7 +357,7 @@ fn source_locations_report_the_html_fragment_file() {
     let [row] = report.rows.as_slice() else {
         panic!("expected one keyed file")
     };
-    let Some(ryo_query::Slot::Value(ryo_query::Cell::File(path))) = row.cells.first() else {
+    let Some(Slot::Value(Cell::File(path))) = row.cells.first() else {
         panic!("expected the file cell")
     };
     assert_eq!(AsRef::<str>::as_ref(path), "sample.html");
@@ -373,24 +410,22 @@ fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recordi
 /// Override only the project classifier, leaving every parser and reader unchanged.
 struct SelectedManifest;
 
-impl ryo_language::FilesServicePort for SelectedManifest {
+impl FilesServicePort for SelectedManifest {
     fn primary_role_from_manifests(
         &self,
-        path: ryo_language::SourcePath<'_>,
-        _names: impl Iterator<Item = ryo_language::ManifestName>,
-    ) -> ryo_language::PrimaryFileRole {
+        path: SourcePath<'_>,
+        _names: impl Iterator<Item = ManifestName>,
+    ) -> PrimaryFileRole {
         if path.as_ref() == "custom.probe" {
-            ryo_language::PrimaryFileRole::Configuration
+            PrimaryFileRole::Configuration
         } else {
-            ryo_language::PrimaryFileRole::Source
+            PrimaryFileRole::Source
         }
     }
 }
 
 #[test]
 fn every_provider_uses_the_classifier_chosen_at_the_edge() {
-    use ryo_language::{PrimaryFileRole, SourcePath};
-
     let ordinary = LanguageRegistry::new(
         Off,
         |kit| ryo_language::factory::new(kit).files(),
@@ -438,45 +473,28 @@ fn every_provider_uses_the_classifier_chosen_at_the_edge() {
 /// and the host must reject the resulting incomplete answer.
 struct TruncatedContext<C> {
     context: C,
-    receipts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    receipts: Arc<AtomicUsize>,
 }
 
-impl<C> ryo_language::ProjectContextServicePort for TruncatedContext<C>
+impl<C> ProjectContextServicePort for TruncatedContext<C>
 where
-    C: ryo_language::ProjectContextServicePort,
+    C: ProjectContextServicePort,
 {
-    fn receipt<'a>(
-        &'a self,
-        entries: &'a ryo_language::ObservedEntries,
-    ) -> &'a [ryo_language::EntryObservation] {
-        let _previous = self
-            .receipts
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    fn receipt<'a>(&'a self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
+        let _previous = self.receipts.fetch_add(1, Ordering::Relaxed);
         match self.context.receipt(entries) {
             [_, rest @ ..] => rest,
             [] => &[],
         }
     }
 
-    fn state(
-        &self,
-        entries: &ryo_language::ObservedEntries,
-        path: &ryo_language::FilePath,
-    ) -> ryo_language::ObservedEntryState {
+    fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
         self.context.state(entries, path)
     }
 }
 
 #[test]
 fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
-    use ryo_language::{
-        Bytes, EntryObservation, FileId, FilePath, GivenProjectInventory, ObservedEntries,
-        ObservedEntryState, PerFileSupport, ProjectFileRows, ProjectRequest, ProjectSearchScope,
-        Relation, Repository, Symbols,
-    };
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let receipts = Arc::new(AtomicUsize::new(0));
     let registry = LanguageRegistry::new(
         Off,
@@ -557,14 +575,7 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
 }
 
 /// Validate independently of the selected policy before committing any provider output.
-fn assert_incomplete_receipt_rejected(
-    languages: ryo_language::Languages,
-    observed: &ryo_language::ObservedEntries,
-) {
-    use ryo_language::{
-        GivenProjectInventory, LanguageError, LanguagePort as _, LanguagePortService,
-        ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation, Repository, Symbols,
-    };
+fn assert_incomplete_receipt_rejected(languages: Languages, observed: &ObservedEntries) {
     let host = LanguagePortService::new(languages, Off);
     let project = ProjectToRead {
         root: &RootPath::from("repo".to_owned()),
@@ -591,7 +602,7 @@ fn assert_incomplete_receipt_rejected(
 
 /// Run the shipping generator with a partial provider checkout, isolated from the workspace.
 #[test]
-fn discovery_names_the_provider_missing_its_manifest() {
+fn discovery_reports_missing_manifests_and_imports_only_selected_provider_policies() {
     let checkout = tempfile::tempdir().expect("scratch checkout");
     let cli = checkout.path().join("edges/cli");
     let adapter = checkout.path().join("languages/adapters/example");
@@ -599,7 +610,7 @@ fn discovery_names_the_provider_missing_its_manifest() {
     std::fs::create_dir_all(adapter.join("src")).expect("provider sources");
     std::fs::write(cli.join("Cargo.toml"), "[dependencies]\n").expect("CLI manifest");
     let generator = cli.join(format!("generate{}", std::env::consts::EXE_SUFFIX));
-    let built = std::process::Command::new("rustc")
+    let built = Command::new("rustc")
         .env("CARGO_MANIFEST_DIR", &cli)
         .arg("--edition=2024")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
@@ -608,7 +619,7 @@ fn discovery_names_the_provider_missing_its_manifest() {
         .status()
         .expect("compile the registry generator");
     assert!(built.success());
-    let output = std::process::Command::new(generator)
+    let output = Command::new(&generator)
         .current_dir(&cli)
         .env("CARGO_MANIFEST_DIR", &cli)
         .output()
@@ -619,4 +630,57 @@ fn discovery_names_the_provider_missing_its_manifest() {
         diagnostic.contains("missing ../../languages/adapters/example/Cargo.toml"),
         "{diagnostic}"
     );
+
+    let providers = checkout.path().join("languages/adapters");
+    std::fs::rename(adapter, providers.join("go")).expect("Go provider");
+    std::fs::create_dir_all(providers.join("css/src")).expect("CSS provider");
+    for name in ["go", "css"] {
+        std::fs::write(providers.join(name).join("Cargo.toml"), "[package]\n")
+            .expect("provider manifest");
+    }
+    std::fs::create_dir_all(cli.join("src")).expect("registry output directory");
+    std::fs::write(
+        cli.join("Cargo.toml"),
+        "[dependencies]\nryo_go.workspace = true\nryo_css.workspace = true\n",
+    )
+    .expect("select providers");
+    let generated = Command::new(&generator)
+        .current_dir(&cli)
+        .output()
+        .expect("generate registry");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let module = std::fs::read_to_string(cli.join("src/languages.rs")).expect("generated module");
+    assert_eq!(module.matches("use ryo_language::TermsService;").count(), 1);
+    assert!(module.contains("use ryo_language::TargetRoles;"));
+    assert!(!module.contains("ryo_python"));
+    let css = module.find("let linked_css").expect("CSS registration");
+    let go = module.find("let linked_go").expect("Go registration");
+    assert!(css < go);
+
+    // A provider with its own source and diagnostics must not pull either default into scope.
+    std::fs::rename(providers.join("go"), providers.join("rust")).expect("Rust provider");
+    std::fs::rename(providers.join("css"), checkout.path().join("unlinked")).expect("unlink CSS");
+    std::fs::write(
+        cli.join("Cargo.toml"),
+        "[dependencies]\nryo_rust.workspace = true\n",
+    )
+    .expect("select only Rust");
+    let rust = Command::new(generator)
+        .current_dir(&cli)
+        .output()
+        .expect("generate Rust registry");
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let rust_module = std::fs::read_to_string(cli.join("src/languages.rs")).expect("Rust registry");
+    assert!(rust_module.contains("use ryo_language::ExpansionRoles;"));
+    for unused in ["SourceTextService", "DiagnosticRowsService", "TermsService"] {
+        assert!(!rust_module.contains(unused), "unexpected {unused}");
+    }
 }
