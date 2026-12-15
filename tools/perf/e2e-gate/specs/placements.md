@@ -46,7 +46,7 @@ The lock resolves **550 zero-minimum placements and 54 conditional placements**.
 | Resolved spec | Zero minimum | Conditional | Review focus |
 |---|---:|---:|---|
 | [adapter@0.5.6](../../../../tastemaker/specs/adapter/0.5.6/spec.toml) | 12 | 0 | Construction, private implementation and proof for every discovered role |
-| [application-service@0.2.7](../../../../tastemaker/specs/application-service/0.2.7/spec.toml) | 7 | 0 | Construction, private implementation and proof for every discovered role |
+| [application-service@0.2.8](../../../../tastemaker/specs/application-service/0.2.8/spec.toml) | 7 | 0 | Construction, private implementation and proof for every discovered role |
 | [cli@0.15.10](../../../../tastemaker/specs/cli/0.15.10/spec.toml) | 5 | 13 | Discover features and require their complete child roles |
 | [collection@0.1.7](../../../../tastemaker/specs/collection/0.1.7/spec.toml) | 5 | 0 | Discover features and require their complete child roles |
 | [command@0.3.8](../../../../tastemaker/specs/command/0.3.8/spec.toml) | 3 | 1 | Construction, private implementation and proof for every discovered role |
@@ -65,7 +65,7 @@ The lock resolves **550 zero-minimum placements and 54 conditional placements**.
 | [idiomatic-project@0.4.1](../../../../tastemaker/specs/idiomatic-project/0.4.1/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
 | [idiomatic-rust@0.3.8](../../../../tastemaker/specs/idiomatic-rust/0.3.8/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
 | [item@0.1.5](../../../../tastemaker/specs/item/0.1.5/spec.toml) | 4 | 0 | Construction, private implementation and proof for every discovered role |
-| [nu-hex@0.7.9](../../../../tastemaker/specs/nu-hex/0.7.9/spec.toml) | 12 | 1 | Discover features and require their complete child roles |
+| [nu-hex@0.7.10](../../../../tastemaker/specs/nu-hex/0.7.10/spec.toml) | 12 | 1 | Discover features and require their complete child roles |
 | [pipeline@0.1.0](../../../../tastemaker/specs/pipeline/0.1.0/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
 | [port@0.4.8](../../../../tastemaker/specs/port/0.4.8/spec.toml) | 5 | 0 | Discover features and require their complete child roles |
 | [provider-package@0.2.0](../../../../tastemaker/specs/provider-package/0.2.0/spec.toml) | 11 | 1 | Composition of the owning crate and its shared checks |
@@ -100,7 +100,7 @@ The lock resolves **550 zero-minimum placements and 54 conditional placements**.
 | [relation-catalog@0.1.2](../../../../projects/ryo/tastemaker/specs/relation-catalog/0.1.2/spec.toml) | 0 | 0 | Require a typed declaration, column names and independent row proof for every catalog entry |
 | [relation-member@0.1.4](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.4/spec.toml) | 1 | 0 | Discover each relation item and require its evidence. |
 | [sdk-crate@0.4.17](../../../../projects/ryo/tastemaker/specs/sdk-crate/0.4.17/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
-| [workflow-crate@0.4.19](../../../../projects/ryo/tastemaker/specs/workflow-crate/0.4.19/spec.toml) | 5 | 0 | Composition of the owning crate and its shared checks |
+| [workflow-crate@0.4.20](../../../../projects/ryo/tastemaker/specs/workflow-crate/0.4.20/spec.toml) | 5 | 0 | Composition of the owning crate and its shared checks |
 | [workspace@0.3.25](../../../../projects/ryo/tastemaker/specs/workspace/0.3.25/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 
 ## Outstanding verification

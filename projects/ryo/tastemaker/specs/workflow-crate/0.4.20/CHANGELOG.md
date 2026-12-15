@@ -1,3 +1,7 @@
+## 0.4.20
+
+Generate and check the same application service type, constructor and port implementation. Keep the operation signature specific to its contract.
+
 ## 0.4.19
 
 Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.

@@ -3,7 +3,7 @@ why = "Dependency inversion (DIP) keeps workflow policy behind inbound contracts
 conditions = { library-only = { description = "The crate's library root declares its domain or its application public and no inbound module.", rule = { rule = "library-only", include = ["src/lib.rs"] } } }
 specs = [
   { spec = "idiomatic.arch/crate-factory@0.1.3", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
-  { spec = "idiomatic.arch/application-service@0.2.7", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
+  { spec = "idiomatic.arch/application-service@0.2.8", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
   { spec = "idiomatic.arch/use-case@0.3.3", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = { param = "domain-libraries" } }, description = "The use cases of the core, one part each." },
   { spec = "idiomatic.arch/port@0.4.8", include = ["src/outbound/{port}"], count = { min = 0 }, description = "The outbound ports of the core, one part each." },
   { spec = "idiomatic.arch/concept@0.3.11", include = ["src/domain/{concept}"], count = { min = 0 }, description = "The domain concepts of the core, one part each: pure role filenames plus optional single-level private sub-concepts under `concepts/`." },

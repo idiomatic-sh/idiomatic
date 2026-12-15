@@ -44,6 +44,8 @@ pub(crate) fn new(scale: u8) -> impl ShortServicePort {
 files.'src/short/service.rs' = '''
 //! The `short` application operation.
 
+use super::interface::ShortServicePort;
+
 /// The operation, holding the scale it is given.
 pub(super) struct ShortService {
     scale: u8,
@@ -57,7 +59,7 @@ impl ShortService {
 
 }
 
-impl super::interface::ShortServicePort for ShortService {
+impl ShortServicePort for ShortService {
     /// Multiplies `value` by the configured scale.
     fn apply(&self, value: u8) -> u8 {
         value * self.scale

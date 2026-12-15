@@ -4,7 +4,7 @@ specs = [
   { spec = "idiomatic.arch/pipeline@0.1.0", include = ["src/inbound/use_cases/{use-case}"], description = "Check lifecycle runners and their expectations in every workflow use case." },
   { spec = "idiomatic.ryo/injected-components@0.2.13", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The factory wires the selected inputs." },
   { spec = "idiomatic.arch/rust-crate@0.2.4", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
-  { spec = "idiomatic.arch/nu-hex@0.7.9", include = ["."], params = { adapter-packages = [], domain-libraries = [] }, description = "Hexagonal inbound/application/domain/outbound architecture." },
+  { spec = "idiomatic.arch/nu-hex@0.7.10", include = ["."], params = { adapter-packages = [], domain-libraries = [] }, description = "Hexagonal inbound/application/domain/outbound architecture." },
   { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },
 ]
 templates = [
@@ -711,6 +711,12 @@ pub(super) struct CountService(Length);
 impl CountService { pub fn count(&self, value: Text) -> Length { Length(value.0.len()) } }
 '''
 then.findings = [
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/count/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/count/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
   { rule = "idiomatic.arch/component-construction-at-root", path = "flow/src/application/count/factory.rs", line = 4 },
   { rule = "idiomatic.arch/component-construction-at-root", path = "flow/src/application/trim/factory.rs", line = 4 },
   { rule = "idiomatic.arch/concrete-service-implementation", path = "flow/src/application/count/service.rs", line = 1 },

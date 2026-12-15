@@ -1,0 +1,126 @@
+description = "An application service with an injected collaborator and instruments."
+why = "Bind the contracts at construction. The same declarations generate and check the local implementation, constructor and port binding. Use the default contains match. Inputs, fields and domain methods vary by operation. Import the service port by name."
+content = '''
+//! The `{{ part }}` application operation.
+{% if scaffold | default(false) %}
+use super::interface::{{ part | pascal }}ServicePort;
+
+compile_error!("TM: import the operation request, report and error");
+compile_error!("TM: import the required collaborator contract as DependencyPort");
+compile_error!("TM: import the instruments contract as Instruments");
+{%- endif %}
+
+pub(super) struct {{ part | pascal }}Service<D: DependencyPort, I: Instruments> {
+    dependency: D,
+    kit: I,
+}
+
+impl<D: DependencyPort, I: Instruments> {{ part | pascal }}Service<D, I> {
+{%- if scaffold | default(false) %}
+    #[must_use = "Use the configured instance to run the operation."]
+{%- endif %}
+    pub(super) fn new(dependency: D, kit: I) -> Self {
+        Self { dependency, kit }
+    }
+}
+
+impl<D: DependencyPort, I: Instruments> {{ part | pascal }}ServicePort for {{ part | pascal }}Service<D, I> {
+{%- if scaffold | default(false) %}
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        compile_error!("TM: use self.dependency and measure the operation with self.kit")
+    }
+{%- endif %}
+}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = 'service.rs'
+params = { part = 'short' }
+
+[[scenarios]]
+id = 'service-file-names-its-operation'
+scenario = 'The service type, constructor and implemented contract match their generated declarations. Domain methods retain their own names.'
+given.files.'service.rs' = '''
+//! The `short` application operation.
+pub(super) struct ShortService { scale: u8 }
+impl ShortService {
+    pub(super) const fn new(scale: u8) -> Self { Self { scale } }
+}
+impl ShortServicePort for ShortService {
+    fn apply(&self, value: u8) -> u8 { value * self.scale }
+}
+'''
+
+[[scenarios]]
+id = 'service-file-missing'
+scenario = 'An operation without a service file is reported.'
+then.findings = [
+  { rule = 'service#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'wrong-implementation'
+scenario = 'A different service cannot own this operation even if the trait name is correct.'
+given.files."service.rs" = """
+pub(super) struct PriceService;
+impl PriceService { pub(super) fn new() -> Self { Self } }
+impl ShortServicePort for PriceService {}
+"""
+then.findings = [
+  { rule = "service#template", path = "service.rs" },
+  { rule = "service#template", path = "service.rs" },
+  { rule = "service#template", path = "service.rs" },
+  { rule = "service#template", path = "service.rs" },
+]
+
+[[scenarios]]
+id = 'wrong-constructor'
+scenario = 'A constructor with another name does not satisfy the generated entry point.'
+given.files."service.rs" = """
+pub(super) struct ShortService;
+impl ShortService { pub(super) fn build() -> Self { Self } }
+impl ShortServicePort for ShortService {}
+"""
+then.findings = [{ rule = "service#template", path = "service.rs" }]
+
+[[scenarios]]
+id = 'wrong-port'
+scenario = 'An implementation of another operation’s port does not satisfy this contract.'
+given.files."service.rs" = """
+pub(super) struct ShortService;
+impl ShortService { pub(super) fn new() -> Self { Self } }
+impl PriceServicePort for ShortService {}
+"""
+then.findings = [{ rule = "service#template", path = "service.rs" }]
+
+[[scenarios]]
+id = "alias-cannot-replace-service"
+scenario = "Renaming another implementation with a type alias cannot supply the required struct."
+given.files."service.rs" = '''
+type ShortService = PriceService;
+impl ShortService { pub(super) fn new() -> Self { Self } }
+impl ShortServicePort for ShortService {}
+'''
+then.findings = [{ rule = "service#template", path = "service.rs" }]
+
+[[scenarios]]
+id = "constructor-visibility"
+scenario = "The service constructor stays inside the component."
+given.files."service.rs" = '''
+pub(super) struct ShortService;
+impl ShortService { pub fn new() -> Self { Self } }
+impl ShortServicePort for ShortService {}
+'''
+then.findings = [{ rule = "service#template", path = "service.rs" }]
+
+[[scenarios]]
+id = "qualified-contract"
+scenario = "Use the imported port name in the implementation as the scaffold does."
+given.files."service.rs" = '''
+pub(super) struct ShortService;
+impl ShortService { pub(super) fn new() -> Self { Self } }
+impl super::interface::ShortServicePort for ShortService {}
+'''
+then.findings = [{ rule = "service#template", path = "service.rs" }]

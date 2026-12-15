@@ -1,3 +1,7 @@
+## 0.2.8
+
+Generate and check the same application service type, constructor and port implementation. Keep the operation signature specific to its contract.
+
 ## 0.2.7
 
 Use the service test scaffold that shows how to verify commands returning unit.
