@@ -21,7 +21,7 @@ pub trait NativeKeyedServicePort {
         ordinal: SourceOrdinal,
         condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
-    ) -> Result<BucketedScan<'t, S>, OperatorFault>
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
         P: PlanInputsServicePort<S>,

@@ -1,22 +1,95 @@
-//! Check that each execution borrows the same caller-selected instances.
-use super::interface::ExecutionPoliciesServicePort;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
-use crate::operands::types::ProbeMark;
-use instrumentation::recording::Recorder;
-#[test]
-fn worker_reuses_its_installed_policies() {
-    check(&crate::builder::execution(Recorder::default()));
+//! Verify policy selection through the normal single-source dispatch path.
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::types::BoundCondition;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::concepts::native_keyed::schema::BucketedScan;
+use crate::steps::types::SourceOrdinal;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::cell::OnceCell;
+
+use crate::compare::types::FunctionItems;
+use crate::operator_catalog::types::OperatorName;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::NodeTable;
+use crate::test_tables::Store;
+use crate::{builder, test_operations, test_worker};
+use instrumentation::Off;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Clone)]
+struct EmptyNative(Arc<AtomicUsize>);
+
+impl NativeKeyedServicePort for EmptyNative {
+    fn select_bucket<'t, D, S, P, R>(
+        &self,
+        _run: &mut Evaluation<'_, D, S, P, R>,
+        ordinal: SourceOrdinal,
+        _condition: BoundCondition<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
+    where
+        S: Tables + 't,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        assert_eq!(ordinal, 0.into());
+        assert!(slot.get().is_none());
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
+        Ok(BucketedScan::Empty)
+    }
 }
 
-fn check(policies: &impl ExecutionPoliciesServicePort) {
-    assert!(std::ptr::eq(policies.evaluator(), policies.evaluator()));
-    assert!(std::ptr::eq(policies.resolver(), policies.resolver()));
-    assert!(std::ptr::eq(policies.native(), policies.native()));
-    assert!(std::ptr::eq(policies.order(), policies.order()));
-    assert_eq!(
-        policies
-            .order()
-            .partner_ordinal(&ProbeMark::Probed(0.into())),
-        0.into()
+#[test]
+fn injected_native_probe_can_short_circuit_a_nonempty_select() {
+    let mut baseline = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    assert!(matches!(
+        test_worker::execute(&mut baseline).unwrap(),
+        NodeTable::Materialized(_)
+    ));
+    let mut work = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    let calls = Arc::new(AtomicUsize::default());
+    let policies = super::factory::new(
+        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::inputs::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        EmptyNative(Arc::clone(&calls)),
+        crate::kernels::concepts::select_order::factory::new(Off),
     );
+    let kernels = crate::kernels::factory::new(
+        &builder::operator_catalog(Off),
+        crate::compare::factory::new(FunctionItems, builder::globs(&Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+        crate::kernels::concepts::select::factory::new(Off),
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        policies,
+    );
+    let mut driver = crate::run::factory::new(
+        crate::run_driver::factory::new(
+            kernels,
+            crate::stops::factory::new(
+                FunctionItems,
+                builder::prefix(Off, &work.input.tree),
+                builder::globs(&Off),
+                Off,
+            ),
+            crate::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
+        Store::<false>::default(),
+        Off,
+    );
+    driver
+        .run(&work.plan, work.node, &mut work.input, &mut work.context)
+        .unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(matches!(driver.table(work.node), NodeTable::Empty));
+    driver.ended();
 }

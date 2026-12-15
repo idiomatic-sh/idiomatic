@@ -20,7 +20,7 @@ pub trait InputsServicePort {
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
         slot: &'t OnceCell<S::Table>,
-    ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
+    ) -> Result<ResolvedInput<'p, S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
         P: PlanInputsServicePort<S>,

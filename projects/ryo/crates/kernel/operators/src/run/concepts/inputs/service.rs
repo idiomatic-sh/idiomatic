@@ -12,11 +12,11 @@ use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::types::FrameSlotEntry;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
-    FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, KnownStop,
-    NativeExtent, NodeTable, OverflowEpoch, RunPhase, SlotDirty, StopEpoch, TableHandle,
-    WriterSlot,
+    FactRows, FileBuffers, FrameColoring, FrameSlot, HeldRows, KnownStop, NativeExtent, NodeTable,
+    OverflowEpoch, RunPhase, SlotDirty, StopEpoch, TableHandle, WriterSlot,
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::types::StopAnswer;
@@ -249,7 +249,7 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
         slot: &'t OnceCell<S::Table>,
-    ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
+    ) -> Result<ResolvedInput<'p, S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
         P: PlanInputsServicePort<S>,

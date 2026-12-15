@@ -2,8 +2,10 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
+use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
+use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
@@ -78,9 +80,7 @@ pub(crate) fn operator_catalog(
 }
 
 /// Select each execution collaborator before binding the worker.
-pub(crate) fn execution(
-    kit: impl Instruments,
-) -> impl ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort {
+pub(crate) fn execution(kit: impl Instruments) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
@@ -688,10 +688,7 @@ where
 }
 
 /// Select each prefix stage explicitly for the test worker.
-pub(crate) fn prefix_compiler<I, W>(
-    words: W,
-    kit: I,
-) -> impl ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort + Sync
+pub(crate) fn prefix_compiler<I, W>(words: W, kit: I) -> impl PrefixCompilationServicePort + Sync
 where
     I: Instruments,
     W: InternServicePort,

@@ -1,4 +1,5 @@
 //! Prepared ordinals and the live loans for evaluating one operator.
+use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
@@ -127,21 +128,14 @@ pub struct Evaluation<'r, D, S: Tables, P, R> {
 
 /// A predicate borrowed from the current bound step for a physical access choice.
 #[derive(Clone, Copy, Debug)]
-pub struct BoundCondition<'a>(pub(crate) &'a crate::compare::types::Scalar);
+pub struct BoundCondition<'a>(pub(crate) &'a Scalar);
 
-impl<'a> From<&'a crate::compare::types::Scalar> for BoundCondition<'a> {
-    fn from(value: &'a crate::compare::types::Scalar) -> Self {
+impl<'a> From<&'a Scalar> for BoundCondition<'a> {
+    fn from(value: &'a Scalar) -> Self {
         Self(value)
     }
 }
 
-impl<D, S: Tables, P, R> std::fmt::Debug for Evaluation<'_, D, S, P, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Evaluation")
-            .field("node", &self.node)
-            .finish_non_exhaustive()
-    }
-}
 impl<D, S: Tables, P, R> AsRef<PreparedProgram> for Evaluation<'_, D, S, P, R> {
     fn as_ref(&self) -> &PreparedProgram {
         self.program

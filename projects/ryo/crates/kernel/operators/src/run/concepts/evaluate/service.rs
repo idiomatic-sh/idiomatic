@@ -9,12 +9,12 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::schema::SlotReplacement;
+use crate::run::types::FrameSlotEntry;
 use crate::run::types::Publication;
 use crate::run::types::WorkerStorage;
-use crate::run::types::{
-    FileBuffers, FrameColoring, NodeTable, RunPhase, SlotReplacement, TableHandle, WriterSlot,
-};
-use crate::run::types::{FrameSlot, FrameSlotEntry, OperatorsPoint, SlotDirty};
+use crate::run::types::{FileBuffers, FrameColoring, NodeTable, RunPhase, TableHandle, WriterSlot};
+use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

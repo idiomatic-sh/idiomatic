@@ -7,6 +7,9 @@ use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 
 /// Bind the worker policies once before the first step.
+///
+/// The caller selects the instruments of each policy. Pass clones of the same
+/// worker recorder to all four factories to collect one complete trace.
 pub fn new<Evaluator, Resolver, Native, Order>(
     evaluator: Evaluator,
     resolver: Resolver,

@@ -1,5 +1,5 @@
 //! Wire names observed at the run boundary and closed point, count, and outcome mappings for operators.
-use super::types::SlotReplacement;
+use super::schema::SlotReplacement;
 use crate::compare::types::Function;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{OperatorsCount, OperatorsOutcome, OperatorsPoint};

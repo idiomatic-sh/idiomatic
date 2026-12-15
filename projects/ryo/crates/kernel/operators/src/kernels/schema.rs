@@ -4,6 +4,7 @@ use crate::kernels::concepts::execute::schema::KernelProgress;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -12,7 +13,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Range;
+impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(Evaluation))
+            .field(stringify!(node), &self.node)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Source and destination spellings within the same input shape.
 #[derive(Clone, Copy)]

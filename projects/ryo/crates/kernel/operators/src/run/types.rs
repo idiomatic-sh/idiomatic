@@ -241,7 +241,7 @@ pub struct SourceSpelling(pub(crate) Vec<u8>);
 
 /// Output and input projections may have different names, kinds and column counts.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum WriterSlot {
+pub enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
     Output(PlanNodeId),
     /// A source projection deduplicated by canonical `Shape`.
@@ -386,13 +386,4 @@ pub(crate) enum OperatorsOutcome {
     Empty,
     /// The worker must continue with this node.
     Proceed,
-}
-
-/// Whether replacing a memo slot overwrote an existing populated entry.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotReplacement {
-    /// Slot was previously `Absent` for this node (first population in this file/request).
-    FirstWrite,
-    /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
-    Overwritten,
 }

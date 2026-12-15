@@ -464,7 +464,7 @@ impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<I> {
         ordinal: SourceOrdinal,
         condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
-    ) -> Result<BucketedScan<'t, S>, OperatorFault>
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
     where
         S: Tables + 't,
         P: PlanInputsServicePort<S>,
@@ -492,7 +492,7 @@ fn read_bucket<'t, D, S, P, R>(
     ordinal: SourceOrdinal,
     condition: &Scalar,
     slot: &'t OnceCell<S::Table>,
-) -> Result<BucketedScan<'t, S>, OperatorFault>
+) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
 where
     S: Tables + 't,
     P: PlanInputsServicePort<S>,
