@@ -8,11 +8,12 @@ use crate::{
     report::{checks::OracleChecks, reference::point_checks},
 };
 use instrumentation::{
-    Instruments, MeasurementCount, OutcomeName, PointName,
+    Instruments, MeasurementCount, OutcomeName, PointName, PullPoint,
     recording::{Recorder, Snapshot},
 };
 use std::{
     collections::BTreeMap,
+    panic::Location,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -148,6 +149,13 @@ impl Instruments for ComponentKit {
             return None;
         }
         Some(self.0.enter(point))
+    }
+
+    fn enter_pull(&self, point: PullPoint) -> Self::Start {
+        if !self.begin(point.name()) {
+            return None;
+        }
+        Some(self.0.enter_pull(point))
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
@@ -287,20 +295,13 @@ impl Instruments for RecordingKit {
     type Start = RecordingStart;
 
     fn enter(&self, point: PointName) -> Self::Start {
-        let mut recording = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if recording.first_entry.is_none() {
-            recording.first_entry = Some(std::panic::Location::caller().file());
-            recording.extent.first = Some(point);
-        }
-        RecordingStart {
-            start: recording.recorder.enter(point),
-            point,
-            clock: collector::start(),
-        }
+        self.enter_at(point, Location::caller())
     }
+
+    fn enter_pull(&self, point: PullPoint) -> Self::Start {
+        self.enter_at(point.name(), point.location())
+    }
+
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         let elapsed = collector::elapsed(&start.clock);
         let mut recording = self
@@ -540,6 +541,23 @@ impl Observations {
 }
 
 impl RecordingKit {
+    /// Record the first production entry, including the origin of a lazy stream.
+    fn enter_at(&self, point: PointName, site: &'static Location<'static>) -> RecordingStart {
+        let mut recording = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if recording.first_entry.is_none() {
+            recording.first_entry = Some(site.file());
+            recording.extent.first = Some(point);
+        }
+        RecordingStart {
+            start: recording.recorder.enter(point),
+            point,
+            clock: collector::start(),
+        }
+    }
+
     /// Observe a single standalone operation measured through the ordinary measurement API.
     #[must_use]
     pub fn component(&self) -> ComponentKit {

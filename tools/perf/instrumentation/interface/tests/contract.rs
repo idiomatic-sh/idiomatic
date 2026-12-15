@@ -1,7 +1,7 @@
 //! Public API behavior observed by a consumer with its own units.
 use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, Off, OutcomeName, PointName, Unmeasured,
-    count_literal, outcome_literal, point_literal,
+    CountAmount, CountName, Instruments, MeasurementCount, Off, OutcomeName, PointName, PullPoint,
+    Unmeasured, count_literal, outcome_literal, point_literal,
 };
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,13 @@ impl Instruments for Witness {
             .unwrap()
             .push((point, std::panic::Location::caller().line()));
         point
+    }
+    fn enter_pull(&self, point: PullPoint) -> PointName {
+        self.entries
+            .lock()
+            .unwrap()
+            .push((point.name(), point.location().line()));
+        point.name()
     }
     fn leave(&self, _: PointName, counts: &[MeasurementCount]) {
         self.exits.lock().unwrap().push(counts.to_vec());
@@ -134,4 +141,50 @@ fn span_closes_once_on_unwind() {
     });
     assert!(result.is_err());
     assert_eq!(*observer.exits.lock().unwrap(), [Vec::new()]);
+}
+
+#[test]
+fn pulls_are_lazy_balanced_and_bound_to_the_producer() {
+    let observer = Witness::default();
+    let point = point_literal(b"scan");
+    let line = line!() + 1;
+    let mut items = observer.measure_pulls(point, 3..5);
+    assert!(observer.entries.lock().unwrap().is_empty());
+    assert_eq!(items.next(), Some(3));
+    assert_eq!(observer.exits.lock().unwrap().len(), 1);
+    assert_eq!(items.next(), Some(4));
+    assert_eq!(observer.exits.lock().unwrap().len(), 2);
+    assert_eq!(items.next(), None);
+    assert_eq!(items.next(), None);
+    assert_eq!(*observer.entries.lock().unwrap(), [(point, line); 3]);
+    assert_eq!(observer.exits.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn stopping_early_avoids_extra_pulls_and_leaves_no_span_open() {
+    let observer = Witness::default();
+    let point = point_literal(b"scan");
+    drop(observer.measure_pulls(point, 0..3));
+    let mut source = 0..3;
+    let mut items = observer.measure_pulls(point, &mut source);
+    assert_eq!(items.next(), Some(0));
+    assert_eq!(observer.exits.lock().unwrap().len(), 1);
+    drop(items);
+    assert_eq!(source.next(), Some(1));
+    assert_eq!(observer.entries.lock().unwrap().len(), 1);
+    assert_eq!(observer.exits.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_interrupted_pull_closes_its_span() {
+    let observer = Witness::default();
+    let result = std::panic::catch_unwind(|| {
+        let source = std::iter::from_fn(|| -> Option<()> { panic!("interrupted") });
+        observer
+            .measure_pulls(point_literal(b"scan"), source)
+            .next()
+    });
+    assert!(result.is_err());
+    assert_eq!(observer.entries.lock().unwrap().len(), 1);
+    assert_eq!(observer.exits.lock().unwrap().len(), 1);
 }

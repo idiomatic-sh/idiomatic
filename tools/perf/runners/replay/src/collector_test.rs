@@ -1,5 +1,7 @@
 use super::collector;
+use instrumentation::Instruments as _;
 use std::hint::black_box;
+use std::path::Path;
 use std::time::Duration;
 
 #[test]
@@ -17,7 +19,6 @@ fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {
 
 #[test]
 fn a_lending_replay_requires_exactly_one_dispatch_and_prices_its_body() {
-    use instrumentation::Instruments as _;
     let recorder = crate::RecordingKit::default();
     let kit = recorder.component();
     recorder.begin_sample();
@@ -86,7 +87,6 @@ fn nextest_lists_conformance_once_and_never_consumes_replay_listing() {
 
 #[test]
 fn point_probe_requires_one_call_to_the_full_worker_point() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.read");
     let worker = probe.worker();
     let storage = probe.storage();
@@ -115,7 +115,6 @@ fn point_probe_requires_one_call_to_the_full_worker_point() {
 
 #[test]
 fn point_probe_requires_each_selected_worker_pull_and_preserves_the_answer() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.pull");
     let worker = probe.worker();
     let storage = probe.storage();
@@ -156,7 +155,6 @@ fn point_probe_requires_each_selected_worker_pull_and_preserves_the_answer() {
 
 #[test]
 fn point_probe_preserves_output_and_allows_other_completed_points() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.read");
     let output = probe
         .verify_once(|| {
@@ -174,7 +172,6 @@ fn point_probe_preserves_output_and_allows_other_completed_points() {
 
 #[test]
 fn point_probe_resets_both_recorders_for_each_operation() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.read");
     let worker = probe.worker();
     let read = || worker.measure("provider.read".into(), || ());
@@ -187,7 +184,6 @@ fn point_probe_resets_both_recorders_for_each_operation() {
 
 #[test]
 fn point_probe_rejects_unfinished_spans_on_either_recorder() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.read");
     for (role, kit) in [("worker", probe.worker()), ("storage", probe.storage())] {
         let error = probe
@@ -238,7 +234,6 @@ fn keyed_probe_requires_a_whole_fill_name_before_dispatch() {
 
 #[test]
 fn keyed_probe_resets_recordings_and_preserves_output_with_other_calls() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.fill");
     let slot = crate::KeySlot::new(2, 3).unwrap();
     let worker = probe.worker();
@@ -261,7 +256,6 @@ fn keyed_probe_resets_recordings_and_preserves_output_with_other_calls() {
 
 #[test]
 fn keyed_probe_requires_one_paired_call_on_the_worker_only() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.fill");
     let slot = crate::KeySlot::new(2, 3).unwrap();
     for (workers, stores) in [(0_u64, 0_u64), (2, 0), (0, 1), (1, 1)] {
@@ -288,7 +282,6 @@ fn keyed_probe_requires_one_paired_call_on_the_worker_only() {
 
 #[test]
 fn keyed_probe_rejects_whole_fills_and_unfinished_scopes_on_either_recorder() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.fill");
     let slot = crate::KeySlot::new(2, 3).unwrap();
     let keyed = || {
@@ -326,7 +319,6 @@ fn keyed_probe_rejects_whole_fills_and_unfinished_scopes_on_either_recorder() {
 
 #[test]
 fn keyed_probe_checks_exactly_the_declared_counters_on_the_paired_point() {
-    use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.fill");
     let slot = crate::KeySlot::new(2, 3).unwrap();
     let [count, ordinal] = key_counts();
@@ -364,4 +356,26 @@ fn keyed_probe_checks_exactly_the_declared_counters_on_the_paired_point() {
             .unwrap_err();
         assert!(error.to_string().contains("provider.fill_key"));
     }
+}
+
+#[test]
+fn selected_pulls_keep_the_production_source_and_reject_an_unrelated_file() {
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.at_batch_point("reader.pull");
+    recorder.begin_sample();
+    let rows = kit.measure_pulls("reader.pull".into(), 0_u8..2);
+    assert_eq!(rows.collect::<Vec<_>>(), [0, 1]);
+    let observed = recorder.observations().expect("balanced pulls");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    observed
+        .verify_source(&src.join("collector_test.rs"))
+        .expect("producer");
+    let error = observed
+        .verify_source(&src.join("recording.rs"))
+        .expect_err("the recording helper is not the producer");
+    assert!(
+        error
+            .to_string()
+            .contains("expected first production entry")
+    );
 }

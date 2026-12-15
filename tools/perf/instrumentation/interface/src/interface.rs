@@ -1,5 +1,7 @@
 use crate::{MeasurementCount, OutcomeName, PointName};
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
+use std::panic::Location;
 
 struct Span<'a, I: Instruments> {
     instruments: &'a I,
@@ -17,6 +19,56 @@ impl<I: Instruments> Drop for Span<'_, I> {
     }
 }
 
+/// A point bound to the production site that creates a measured iterator.
+/// The site is recorded by [`Instruments::measure_pulls`] before any pulls.
+///
+/// ```compile_fail,E0451
+/// use instrumentation::{PullPoint, point_literal};
+/// let point = PullPoint {
+///     name: point_literal(b"read"),
+///     location: std::panic::Location::caller(),
+/// };
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct PullPoint {
+    name: PointName,
+    location: &'static Location<'static>,
+}
+
+impl PullPoint {
+    /// The selected measurement name.
+    #[must_use]
+    pub const fn name(self) -> PointName {
+        self.name
+    }
+
+    /// The call site that bound the source and point.
+    #[must_use]
+    pub const fn location(self) -> &'static Location<'static> {
+        self.location
+    }
+}
+
+struct Pulls<'a, I, S> {
+    instruments: &'a I,
+    point: PullPoint,
+    source: S,
+}
+
+impl<I: Instruments, S: Iterator> Iterator for Pulls<'_, I, S> {
+    type Item = S::Item;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let _span = Span {
+            instruments: self.instruments,
+            start: Some(self.instruments.enter_pull(self.point)),
+            thread_bound: PhantomData,
+        };
+        self.source.next()
+    }
+}
+
 /// Observes an operation through an adapter selected by its caller.
 pub trait Instruments: Clone + Send + Sync + 'static {
     /// State returned by an entry and consumed by its corresponding exit.
@@ -25,6 +77,33 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     /// Open the named span on the current thread.
     #[track_caller]
     fn enter(&self, point: PointName) -> Self::Start;
+
+    /// Open the span for one source pull. Observers recording source locations
+    /// use [`PullPoint::location`] to attribute it to the iterator's producer.
+    #[inline]
+    fn enter_pull(&self, point: PullPoint) -> Self::Start {
+        self.enter(point.name())
+    }
+
+    /// Time each source pull, including the first `None`. No call occurs
+    /// until the consumer requests an item. The span ends before control
+    /// returns to the consumer, including when the source unwinds.
+    #[track_caller]
+    #[inline]
+    fn measure_pulls<S>(&self, point: PointName, source: S) -> impl FusedIterator<Item = S::Item>
+    where
+        S: Iterator,
+    {
+        Pulls {
+            instruments: self,
+            point: PullPoint {
+                name: point,
+                location: Location::caller(),
+            },
+            source,
+        }
+        .fuse()
+    }
 
     /// Open a span now and close it without counts when the guard drops, even on unwind.
     /// Keep guards on the opening thread and drop nested guards in reverse order.
