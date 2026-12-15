@@ -11,28 +11,8 @@ use ryo_table::table::{
     types::{CellKind, ShapeColumn},
 };
 
-/// Minimal `ScalarWordsServicePort` implementation for binding unit tests.
-struct TestWords<Words>(ryo_symbols::intern::types::Dictionary, Words);
-
-impl<Words: ryo_symbols::intern::interface::InternServicePort>
-    super::interface::ScalarWordsServicePort for TestWords<Words>
-{
-    fn intern_word(
-        &mut self,
-        text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextId {
-        self.1.intern(&mut self.0, text)
-    }
-    fn path(
-        &self,
-        _file: ryo_table::table::types::CellWord,
-    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
-        b"".as_slice().into()
-    }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
-        &mut self.0
-    }
-}
+mod literals;
+mod words;
 
 #[test]
 fn binds_columns_literals_and_patterns() {
@@ -230,7 +210,12 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ));
 
     // Verify u64::MAX (absent) fails OutsidePresent (matching `col != lit`) while holding Outside (`not in`).
-    let mut res = TestWords(symbols, ryo_symbols::factory::new(instrumentation::Off));
+    let mut res = crate::test_worker::Context {
+        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
+        dictionary: symbols,
+        rendered: std::collections::BTreeMap::new(),
+        bytes: Vec::new(),
+    };
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
         verdict(evaluate_member_set(
@@ -256,13 +241,24 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
-    use super::schema::SelectBindStep;
-    use super::service::begin_select;
-    use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
-    use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let kit = instrumentation::recording::Recorder::default();
     let kernels =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    check(&kernels);
+    let snapshot = kit.snapshot().expect("binding faults close their own call");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
+    assert_eq!(point.calls, 6);
+    assert_eq!(point.outcomes["Done"], 1);
+    assert_eq!(point.outcomes["NeedGlobs"], 2);
+    assert_eq!(point.outcomes["Failed"], 3);
+}
+
+fn check(
+    service: &impl crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+) {
+    use super::schema::{BoundColumns, BoundSelect, SelectBindStep};
+    use super::service::begin_select;
+    use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let mut symbols =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
@@ -281,7 +277,7 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     };
     let mut binder = begin_select(&args);
     assert!(matches!(
-        kernels.bind_select_step(
+        service.bind_select_step(
             &mut binder,
             Some(Err(OperatorFault::NotRun)),
             &[],
@@ -292,11 +288,14 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     for first in [None, Some(OperatorFault::SourceNotText)] {
         let mut active = begin_select(&args);
         active.admission = first.clone().map(Box::new);
-        assert!(
-            matches!(kernels.bind_select_step(&mut active,None, &[],&mut symbols), Ok(SelectBindStep::NeedGlobs(patterns)) if patterns.len()==1)
-        );
+        let Ok(SelectBindStep::NeedGlobs(patterns)) =
+            service.bind_select_step(&mut active, None, &[], &mut symbols)
+        else {
+            panic!("expected a request to compile the literal glob");
+        };
+        assert_eq!(patterns, vec!["a*".to_owned().into()]);
         assert_eq!(
-            kernels
+            service
                 .bind_select_step(
                     &mut active,
                     Some(Err(OperatorFault::NotRun)),
@@ -308,9 +307,19 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
         );
         assert!(active.admission.is_none());
     }
-    let snapshot = kit.snapshot().expect("binding faults close their own call");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
-    assert_eq!(point.calls, 5);
-    assert_eq!(point.outcomes["NeedGlobs"], 2);
-    assert_eq!(point.outcomes["Failed"], 3);
+
+    let every = SelectArguments {
+        condition: RowCondition::Every,
+        ..args
+    };
+    let mut all = begin_select(&every);
+    let Ok(SelectBindStep::Done(BoundSelect {
+        condition: Scalar::Value(kind, word),
+        columns: BoundColumns::All,
+        admission: None,
+    })) = service.bind_select_step(&mut all, None, &[], &mut symbols)
+    else {
+        panic!("an unfiltered selection binds every row without a predicate");
+    };
+    assert_eq!((kind, word), (CellKind::Flag, 1_u64.into()));
 }
