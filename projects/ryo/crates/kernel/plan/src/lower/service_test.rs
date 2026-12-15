@@ -102,6 +102,18 @@ fn check(service: &impl LowerServicePort) {
                 .to_vec()
         })
     );
+    let unsupported = check_query(
+        r#"let a = select id, file, span from "syntax-tree" where kind = "gamma-root"; emit a subject file key(span);"#,
+    );
+    assert_eq!(
+        service.judge(&unsupported, &kinds),
+        Err(PlanError::UnknownKind(crate::lower::types::UnknownKind {
+            word: ryo_relations::description::types::KindWord::from("gamma-root".to_owned()),
+            languages: ["alpha", "beta"]
+                .map(|name| ryo_relations::description::types::LanguageName::from(name.to_owned()))
+                .to_vec(),
+        }))
+    );
 }
 
 #[test]
