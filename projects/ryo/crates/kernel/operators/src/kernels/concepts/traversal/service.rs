@@ -144,45 +144,6 @@ fn write_slot<T>(values: &mut [T], slot: NodeSlot) -> Result<&mut T, GraphFault>
     values.get_mut(slot.0).ok_or(GraphFault::ShapeMismatch)
 }
 
-/// Emit each node in a nontrivial component or with a self-edge exactly once.
-pub(crate) fn emit_components(
-    graph: &mut Components,
-    from: &impl ryo_table::column_read::interface::ColumnReadServicePort,
-    to: &impl ryo_table::column_read::interface::ColumnReadServicePort,
-    last: Option<RowNumber>,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), GraphFault> {
-    graph.nodes.clear();
-    graph.slots.clear();
-    graph.cyclic.clear();
-    let Some(last) = last else {
-        return Ok(());
-    };
-    for row in (0..=u32::from(last)).map(RowNumber::from) {
-        let origin = node_position(graph, Vertex(from.at(row)));
-        let successor = node_position(graph, Vertex(to.at(row)));
-        write_slot(&mut graph.forward, origin)?.push(successor);
-        write_slot(&mut graph.reverse, successor)?.push(origin);
-        if origin.0 == successor.0 {
-            *write_slot(&mut graph.cyclic, origin)? = VisitMark::Set;
-        }
-    }
-    graph.visited.clear();
-    graph.visited.resize(graph.nodes.len(), VisitMark::Clear);
-    mark_components(graph)?;
-    graph
-        .finish
-        .retain(|slot| graph.cyclic.get(slot.0) == Some(&VisitMark::Set));
-    graph
-        .finish
-        .sort_unstable_by_key(|slot| graph.nodes.get(slot.0));
-    for &slot in &graph.finish {
-        let word = read_slot(&graph.nodes, slot)?.0;
-        writer.row(&[word, word]);
-    }
-    Ok(())
-}
-
 /// Assign a number on the first sighting and reuse that slot's allocated edge lists.
 fn node_position(graph: &mut Components, word: Vertex) -> NodeSlot {
     *graph.slots.entry(word).or_insert_with(|| {
@@ -297,8 +258,8 @@ fn graph_ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, Graph
 }
 
 /// Check the full source is addressable before writing any output.
-fn last_row(source: &impl TableColumns) -> Result<Option<RowNumber>, GraphFault> {
-    usize::from(source.rows())
+fn last_row(rows: ryo_table::table::types::RowCount) -> Result<Option<RowNumber>, GraphFault> {
+    usize::from(rows)
         .checked_sub(1)
         .map(|last| {
             u32::try_from(last)
@@ -306,39 +267,6 @@ fn last_row(source: &impl TableColumns) -> Result<Option<RowNumber>, GraphFault>
                 .map_err(|_missing| GraphFault::ShapeMismatch)
         })
         .transpose()
-}
-
-/// Read the original edge rows once. Partition words precede the source in each lookup key.
-pub(crate) fn traverse(
-    scratch: &mut GraphScratch,
-    endpoints: Endpoints<'_>,
-    partitions: &[ColumnName],
-    source: &impl TableColumns,
-    shape: &Shape,
-    writer: &mut impl RowWriteServicePort,
-    destinations: Destinations,
-) -> Result<(), GraphFault> {
-    let columns = index(scratch, endpoints, partitions, source, shape, destinations)?;
-    for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
-        walk(
-            &scratch.edges,
-            &mut scratch.walk,
-            &columns.destination,
-            partition,
-            origin.0,
-            destinations,
-            |word, _position| {
-                writer.emit_partitioned(
-                    &columns,
-                    &scratch.partition_kinds,
-                    partition,
-                    origin.0,
-                    word,
-                );
-            },
-        )?;
-    }
-    Ok(())
 }
 
 /// Physical roots and row positions retained for the current indexed traversal.
@@ -357,27 +285,6 @@ pub(crate) fn scratch_edges(scratch: &GraphScratch) -> &Adjacency {
 #[cfg(test)]
 pub(crate) fn scratch_walk(scratch: &GraphScratch) -> &Search {
     &scratch.walk
-}
-
-/// Prepare a directional index for repeated keyed closure reads of the same source.
-pub(crate) fn index_reachable<'a, T>(
-    scratch: &mut GraphScratch,
-    endpoints: Endpoints<'_>,
-    partitions: &[ColumnName],
-    source: &'a T,
-    shape: &Shape,
-) -> Result<GraphColumns<T::Cursor<'a>>, GraphFault>
-where
-    T: TableColumns,
-{
-    index(
-        scratch,
-        endpoints,
-        partitions,
-        source,
-        shape,
-        Destinations::Reachable,
-    )
 }
 
 /// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
@@ -434,79 +341,6 @@ pub(crate) fn reachable_from(
     Ok(())
 }
 
-/// Keep row ordinals in original order without copying the input payload into adjacency.
-pub(crate) fn index<'a, T>(
-    scratch: &mut GraphScratch,
-    endpoints: Endpoints<'_>,
-    partitions: &[ColumnName],
-    source: &'a T,
-    shape: &Shape,
-    destinations: Destinations,
-) -> Result<GraphColumns<T::Cursor<'a>>, GraphFault>
-where
-    T: TableColumns,
-{
-    scratch.runs.clear();
-    scratch.reached_rows.clear();
-    let edges = &mut scratch.edges;
-    edges.partition_columns.clear();
-    for name in partitions {
-        let position = graph_ordinal(shape, name)?;
-        edges.partition_columns.push(position);
-    }
-    let mut opened = OpenedColumns::default();
-    let origin = graph_ordinal(shape, endpoints.start)?;
-    let from = source.open_column(&mut opened, origin);
-    let destination = graph_ordinal(shape, endpoints.end)?;
-    let to = source.open_column(&mut opened, destination);
-    scratch.partition_kinds.clear();
-    scratch.partition_kinds.extend(
-        edges
-            .partition_columns
-            .iter()
-            .map(|&column| source.kind(column)),
-    );
-    let columns = GraphColumns {
-        keys: source.bind_columns(&mut opened, &edges.partition_columns),
-        endpoints: [source.kind(origin), source.kind(destination)],
-        destination: to,
-    };
-    let last = last_row(source)?;
-
-    clear_partitions(&mut edges.groups);
-
-    edges.starts.clear();
-    edges.start_order.clear();
-    edges.fixed.clear();
-    for outgoing in &mut edges.outgoing {
-        outgoing.clear();
-    }
-    if let Some(last) = last {
-        for row in (0..=u32::from(last)).map(RowNumber::from) {
-            let group = enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
-            let from = Vertex(from.at(row));
-            let key = PartitionedVertex(group, from);
-            if destinations == Destinations::Fixed && from.0 == to.at(row) {
-                let _: bool = edges.fixed.insert(key);
-            }
-            let slot = if let Some(&slot) = edges.starts.get(&key) {
-                slot
-            } else {
-                let slot = NodeSlot(edges.starts.len());
-                let _: Option<NodeSlot> = edges.starts.insert(key, slot);
-                edges.start_order.push(key);
-                if slot.0 == edges.outgoing.len() {
-                    edges.outgoing.push(Vec::new());
-                }
-                slot
-            };
-            write_slot(&mut edges.outgoing, slot)?.push(row);
-        }
-    }
-
-    Ok(columns)
-}
-
 /// Walk one graph in build-139 discovery order, sharing the implementation with full materialization.
 fn walk(
     edges: &Adjacency,
@@ -549,25 +383,6 @@ fn walk(
     Ok(())
 }
 
-/// Emit the sorted self-pairs of nodes belonging to a nontrivial component or a self-loop.
-pub(crate) fn cycles(
-    scratch: &mut GraphScratch,
-    endpoints: Endpoints<'_>,
-    source: &impl TableColumns,
-    shape: &Shape,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), GraphFault> {
-    let start = graph_ordinal(shape, endpoints.start)?;
-    let end = graph_ordinal(shape, endpoints.end)?;
-    if source.kind(start) != source.kind(end) {
-        return Err(GraphFault::ShapeMismatch);
-    }
-    let last = last_row(source)?;
-    let from = source.column(start);
-    let to = source.column(end);
-    emit_components(&mut scratch.components, &from, &to, last, writer)
-}
-
 /// Translate graph addressing errors into the public operator refusal.
 pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
     match fault {
@@ -592,16 +407,13 @@ impl<'scan, Session: crate::kernels::concepts::unary::interface::UnaryServicePor
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         let io = self.active_io();
-        traverse(
-            scratch,
-            endpoints,
-            partitions,
-            io.source,
-            shape,
-            io.writer,
-            destinations,
-        )
-        .map_err(graph_fault)
+        let columns = io
+            .source
+            .index_graph(scratch, endpoints, partitions, shape, destinations)
+            .map_err(graph_fault)?;
+        io.writer
+            .write_graph(scratch, &columns, destinations)
+            .map_err(graph_fault)
     }
     fn cyclic_vertices(
         &mut self,
@@ -610,6 +422,174 @@ impl<'scan, Session: crate::kernels::concepts::unary::interface::UnaryServicePor
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let io = self.active_io();
-        cycles(scratch, endpoints, io.source, shape, io.writer).map_err(graph_fault)
+        let edges = io
+            .source
+            .component_edges(endpoints, shape)
+            .map_err(graph_fault)?;
+        io.writer
+            .emit_components(&mut scratch.components, edges)
+            .map_err(graph_fault)
+    }
+}
+
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
+impl<T: TableColumns> GraphIndexServicePort for T {
+    /// Open and index the declared partition and endpoint columns in encounter order.
+    fn index_graph(
+        &self,
+        scratch: &mut GraphScratch,
+        endpoints: Endpoints<'_>,
+        partitions: &[ColumnName],
+        shape: &Shape,
+        destinations: Destinations,
+    ) -> Result<GraphColumns<Self::Cursor<'_>>, GraphFault> {
+        scratch.runs.clear();
+        scratch.reached_rows.clear();
+        let edges = &mut scratch.edges;
+        edges.partition_columns.clear();
+        for name in partitions {
+            let position = graph_ordinal(shape, name)?;
+            edges.partition_columns.push(position);
+        }
+        let mut opened = OpenedColumns::default();
+        let origin = graph_ordinal(shape, endpoints.start)?;
+        let from = self.open_column(&mut opened, origin);
+        let destination = graph_ordinal(shape, endpoints.end)?;
+        let to = self.open_column(&mut opened, destination);
+        scratch.partition_kinds.clear();
+        scratch.partition_kinds.extend(
+            edges
+                .partition_columns
+                .iter()
+                .map(|&column| self.kind(column)),
+        );
+        let columns = GraphColumns {
+            keys: self.bind_columns(&mut opened, &edges.partition_columns),
+            endpoints: [self.kind(origin), self.kind(destination)],
+            destination: to,
+        };
+        let last = last_row(self.rows())?;
+
+        clear_partitions(&mut edges.groups);
+
+        edges.starts.clear();
+        edges.start_order.clear();
+        edges.fixed.clear();
+        for outgoing in &mut edges.outgoing {
+            outgoing.clear();
+        }
+        if let Some(last) = last {
+            for row in (0..=u32::from(last)).map(RowNumber::from) {
+                let group = enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
+                let from = Vertex(from.at(row));
+                let key = PartitionedVertex(group, from);
+                if destinations == Destinations::Fixed && from.0 == to.at(row) {
+                    let _: bool = edges.fixed.insert(key);
+                }
+                let slot = if let Some(&slot) = edges.starts.get(&key) {
+                    slot
+                } else {
+                    let slot = NodeSlot(edges.starts.len());
+                    let _: Option<NodeSlot> = edges.starts.insert(key, slot);
+                    edges.start_order.push(key);
+                    if slot.0 == edges.outgoing.len() {
+                        edges.outgoing.push(Vec::new());
+                    }
+                    slot
+                };
+                write_slot(&mut edges.outgoing, slot)?.push(row);
+            }
+        }
+
+        Ok(columns)
+    }
+    /// Validate both endpoint kinds and row bounds before lending each edge once.
+    fn component_edges(
+        &self,
+        endpoints: Endpoints<'_>,
+        shape: &Shape,
+    ) -> Result<impl Iterator<Item = (CellWord, CellWord)>, GraphFault> {
+        let start = graph_ordinal(shape, endpoints.start)?;
+        let end = graph_ordinal(shape, endpoints.end)?;
+        if self.kind(start) != self.kind(end) {
+            return Err(GraphFault::ShapeMismatch);
+        }
+        let last = last_row(self.rows())?;
+        let from = self.column(start);
+        let to = self.column(end);
+        Ok(last
+            .into_iter()
+            .flat_map(|row| 0..=u32::from(row))
+            .map(move |ordinal| {
+                let row = RowNumber::from(ordinal);
+                (from.at(row), to.at(row))
+            }))
+    }
+}
+impl<W: RowWriteServicePort> GraphOutputServicePort for W {
+    /// Emit all eligible paths using the opened destination cursor and partition keys.
+    fn write_graph(
+        &mut self,
+        scratch: &mut GraphScratch,
+        columns: &GraphColumns<impl ryo_table::column_read::interface::ColumnReadServicePort>,
+        destinations: Destinations,
+    ) -> Result<(), GraphFault> {
+        for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
+            walk(
+                &scratch.edges,
+                &mut scratch.walk,
+                &columns.destination,
+                partition,
+                origin.0,
+                destinations,
+                |word, _position| {
+                    self.emit_partitioned(
+                        columns,
+                        &scratch.partition_kinds,
+                        partition,
+                        origin.0,
+                        word,
+                    );
+                },
+            )?;
+        }
+        Ok(())
+    }
+    /// Emit each vertex in a nontrivial component or with a self-edge exactly once.
+    fn emit_components(
+        &mut self,
+        graph: &mut Components,
+        edges: impl Iterator<Item = (CellWord, CellWord)>,
+    ) -> Result<(), GraphFault> {
+        graph.nodes.clear();
+        graph.slots.clear();
+        graph.cyclic.clear();
+        for (origin, successor) in edges {
+            let origin = node_position(graph, Vertex(origin));
+            let successor = node_position(graph, Vertex(successor));
+            write_slot(&mut graph.forward, origin)?.push(successor);
+            write_slot(&mut graph.reverse, successor)?.push(origin);
+            if origin.0 == successor.0 {
+                *write_slot(&mut graph.cyclic, origin)? = VisitMark::Set;
+            }
+        }
+        if graph.nodes.is_empty() {
+            return Ok(());
+        }
+        graph.visited.clear();
+        graph.visited.resize(graph.nodes.len(), VisitMark::Clear);
+        mark_components(graph)?;
+        graph
+            .finish
+            .retain(|slot| graph.cyclic.get(slot.0) == Some(&VisitMark::Set));
+        graph
+            .finish
+            .sort_unstable_by_key(|slot| graph.nodes.get(slot.0));
+        for &slot in &graph.finish {
+            let word = read_slot(&graph.nodes, slot)?.0;
+            self.row(&[word, word]);
+        }
+        Ok(())
     }
 }

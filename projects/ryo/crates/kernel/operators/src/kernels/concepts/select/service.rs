@@ -1,4 +1,5 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -245,17 +246,18 @@ pub(crate) fn index_seeded<'a, S>(
 where
     S: Tables,
 {
-    crate::kernels::concepts::traversal::service::index_reachable(
-        graph,
-        crate::kernels::schema::Endpoints {
-            start: &target.closure.source,
-            end: &target.closure.destination,
-        },
-        &[],
-        edges,
-        target.edge_shape,
-    )
-    .map_err(crate::kernels::concepts::traversal::service::graph_fault)
+    edges
+        .index_graph(
+            graph,
+            crate::kernels::schema::Endpoints {
+                start: &target.closure.source,
+                end: &target.closure.destination,
+            },
+            &[],
+            target.edge_shape,
+            crate::kernels::schema::Destinations::Reachable,
+        )
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault)
 }
 
 /// Complete a seeded closure projection once adjacency indexing has succeeded.

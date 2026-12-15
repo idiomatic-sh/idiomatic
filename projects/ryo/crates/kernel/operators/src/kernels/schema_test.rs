@@ -1,9 +1,10 @@
 //! Direct proof of worker graph reuse on disjoint tables.
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 #[cfg(test)]
 mod adjacency;
 use super::schema::{Endpoints, GraphScratch};
-use crate::kernels::concepts::traversal::service::cycles;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::{
     table::{
@@ -35,24 +36,24 @@ fn repeated_worker_discards_prior_memberships() {
     for (input, expected) in cases {
         let table = TestTable::from_rows(&shape, input);
         let mut writer = TestWriter::new(&shape);
-        cycles(
-            &mut worker,
-            Endpoints {
-                start: &start,
-                end: &end,
-            },
-            &table.reader(),
-            &shape,
-            &mut writer,
-        )
-        .unwrap();
+        table
+            .reader()
+            .component_edges(
+                Endpoints {
+                    start: &start,
+                    end: &end,
+                },
+                &shape,
+            )
+            .and_then(|edges| writer.emit_components(&mut worker.components, edges))
+            .unwrap();
         assert_eq!(writer.finish().rows_as_words(), expected);
     }
 }
 
 #[test]
 fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
-    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
+    use crate::kernels::concepts::traversal::service::reachable_from;
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{
         table::types::{CellWord, ColumnName},
@@ -90,17 +91,18 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
         (&end, &start, 5, vec![]),
     ] {
         let _old = PORTS.replace(Some(Vec::new()));
-        let column = index_reachable(
-            &mut worker,
-            Endpoints {
-                start: source,
-                end: destination,
-            },
-            std::slice::from_ref(&file),
-            &reader,
-            &shape,
-        )
-        .unwrap();
+        let column = reader
+            .index_graph(
+                &mut worker,
+                Endpoints {
+                    start: source,
+                    end: destination,
+                },
+                std::slice::from_ref(&file),
+                &shape,
+                crate::kernels::schema::Destinations::Reachable,
+            )
+            .unwrap();
         for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
             reachable_from(
@@ -135,7 +137,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
 
 #[test]
 fn reindexing_the_same_origin_discards_prior_destination_positions() {
-    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
+    use crate::kernels::concepts::traversal::service::reachable_from;
     let names = ["source", "destination"]
         .map(|text| ryo_table::table::types::ColumnName::from(text.to_owned()));
     let shape: Shape = names
@@ -153,17 +155,18 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
     ] {
         let table = TestTable::from_rows(&shape, &rows);
         let reader = table.reader();
-        let destination = index_reachable(
-            &mut worker,
-            Endpoints {
-                start: &names[0],
-                end: &names[1],
-            },
-            &[],
-            &reader,
-            &shape,
-        )
-        .unwrap();
+        let destination = reader
+            .index_graph(
+                &mut worker,
+                Endpoints {
+                    start: &names[0],
+                    end: &names[1],
+                },
+                &[],
+                &shape,
+                crate::kernels::schema::Destinations::Reachable,
+            )
+            .unwrap();
         for _ in 0_u8..2 {
             let mut actual = Vec::new();
             reachable_from(&mut worker, &destination, &[], 1_u64.into(), |word| {
@@ -195,7 +198,7 @@ fn zero_width_projected_results_retain_their_row_count() {
 
 #[test]
 fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
-    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
+    use crate::kernels::concepts::traversal::service::reachable_from;
     use ryo_table::table::types::ColumnName;
     use std::hash::Hasher as _;
 
@@ -230,17 +233,18 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     let rows = TestTable::from_rows(&shape, &[&first, &second, &first]);
     let reader = rows.reader();
     let mut scratch = GraphScratch::default();
-    let bound = index_reachable(
-        &mut scratch,
-        Endpoints {
-            start: &start,
-            end: &end,
-        },
-        &keys,
-        &reader,
-        &shape,
-    )
-    .unwrap();
+    let bound = reader
+        .index_graph(
+            &mut scratch,
+            Endpoints {
+                start: &start,
+                end: &end,
+            },
+            &keys,
+            &shape,
+            crate::kernels::schema::Destinations::Reachable,
+        )
+        .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
         reachable_from(
@@ -258,7 +262,7 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
 #[test]
 fn empty_edge_table_traverses_and_indexes_once_per_column() {
     use super::schema::Destinations;
-    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from, traverse};
+    use crate::kernels::concepts::traversal::service::reachable_from;
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{
         table::types::ColumnName, worker_tables::interface::WorkerTablesServicePort as _,
@@ -292,19 +296,20 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _old = PORTS.replace(Some(Vec::new()));
     let mut writer = TestWriter::new(&output_shape);
-    traverse(
-        &mut scratch,
-        Endpoints {
-            start: &start,
-            end: &end,
-        },
-        &keys,
-        &store.read(&empty),
-        &shape,
-        &mut writer,
-        Destinations::Reachable,
-    )
-    .expect("empty traverse succeeds");
+    store
+        .read(&empty)
+        .index_graph(
+            &mut scratch,
+            Endpoints {
+                start: &start,
+                end: &end,
+            },
+            &keys,
+            &shape,
+            Destinations::Reachable,
+        )
+        .and_then(|columns| writer.write_graph(&mut scratch, &columns, Destinations::Reachable))
+        .expect("empty traverse succeeds");
     let opened_columns = |calls: &[PortCall]| {
         let mut columns = calls
             .iter()
@@ -328,17 +333,18 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _prior = PORTS.replace(Some(Vec::new()));
     let reader = store.read(&empty);
-    let bound = index_reachable(
-        &mut scratch,
-        Endpoints {
-            start: &start,
-            end: &end,
-        },
-        &keys,
-        &reader,
-        &shape,
-    )
-    .expect("empty index succeeds");
+    let bound = reader
+        .index_graph(
+            &mut scratch,
+            Endpoints {
+                start: &start,
+                end: &end,
+            },
+            &keys,
+            &shape,
+            Destinations::Reachable,
+        )
+        .expect("empty index succeeds");
     let mut reached = Vec::new();
     reachable_from(
         &mut scratch,

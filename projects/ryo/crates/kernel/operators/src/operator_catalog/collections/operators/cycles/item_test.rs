@@ -1,4 +1,6 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -50,17 +52,17 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let mut scratch = GraphScratch::default();
     let args = arguments();
     assert_eq!(
-        crate::kernels::concepts::traversal::service::cycles(
-            &mut scratch,
-            crate::kernels::schema::Endpoints {
-                start: &args.source,
-                end: &args.destination,
-            },
-            &edges.reader(),
-            &input,
-            &mut output,
-        )
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+        edges
+            .reader()
+            .component_edges(
+                crate::kernels::schema::Endpoints {
+                    start: &args.source,
+                    end: &args.destination,
+                },
+                &input
+            )
+            .and_then(|endpoints| output.emit_components(&mut scratch.components, endpoints))
+            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Ok(())
     );
     assert_eq!(
@@ -70,17 +72,17 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let empty = TestTable::from_rows(&input, &[]);
     let mut reused = TestWriter::new(&input);
     assert_eq!(
-        crate::kernels::concepts::traversal::service::cycles(
-            &mut scratch,
-            crate::kernels::schema::Endpoints {
-                start: &args.source,
-                end: &args.destination,
-            },
-            &empty.reader(),
-            &input,
-            &mut reused,
-        )
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+        empty
+            .reader()
+            .component_edges(
+                crate::kernels::schema::Endpoints {
+                    start: &args.source,
+                    end: &args.destination,
+                },
+                &input
+            )
+            .and_then(|endpoints| reused.emit_components(&mut scratch.components, endpoints))
+            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Ok(())
     );
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
@@ -103,17 +105,18 @@ fn mismatched_endpoints_refuse_before_output() {
     let mut output = TestWriter::new(&input);
     let args = arguments();
     assert_eq!(
-        crate::kernels::concepts::traversal::service::cycles(
-            &mut GraphScratch::default(),
-            crate::kernels::schema::Endpoints {
-                start: &args.source,
-                end: &args.destination,
-            },
-            &edges.reader(),
-            &input,
-            &mut output,
-        )
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+        edges
+            .reader()
+            .component_edges(
+                crate::kernels::schema::Endpoints {
+                    start: &args.source,
+                    end: &args.destination,
+                },
+                &input
+            )
+            .and_then(|endpoints| output
+                .emit_components(&mut GraphScratch::default().components, endpoints))
+            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Err(crate::OperatorFault::ShapeMismatch)
     );
     assert_eq!(output.finish().rows_as_words(), Vec::<Vec<u64>>::new());

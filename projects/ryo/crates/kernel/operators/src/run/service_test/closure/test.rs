@@ -1,5 +1,6 @@
 //! Partitioned walks and delivery of a real result larger than the former cell chunk.
 #![cfg(test)]
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::run::service_test::graphs::test::{chains, complete, joined};
 use crate::{NodeTable, OperatorFault, test_worker};
 const ORIGINAL: &str =
@@ -51,7 +52,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     use crate::kernels::concepts::binding::interface::KernelPrepare as _;
     use crate::kernels::concepts::recipe::types::BoundOperation;
     use crate::kernels::concepts::select::service::seeded_closure;
-    use crate::kernels::concepts::traversal::service::{graph_fault, index_reachable};
+    use crate::kernels::concepts::traversal::service::graph_fault;
     use crate::kernels::schema::{Endpoints, GraphScratch};
     use crate::kernels::service::KernelsService;
     use crate::operator_catalog::concepts::select_execution::service as seed;
@@ -90,17 +91,18 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let target = index_reachable(
-            &mut graph,
-            Endpoints {
-                start: &source,
-                end: &destination,
-            },
-            keys,
-            &edge,
-            edge_shape,
-        )
-        .map_err(graph_fault)?;
+        let target = edge
+            .index_graph(
+                &mut graph,
+                Endpoints {
+                    start: &source,
+                    end: &destination,
+                },
+                keys,
+                edge_shape,
+                crate::kernels::schema::Destinations::Reachable,
+            )
+            .map_err(graph_fault)?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
         let result = seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);

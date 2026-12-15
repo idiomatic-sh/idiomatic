@@ -17,6 +17,8 @@ pub(crate) mod extend_kernel;
 pub(crate) mod fits_rendered_kernel;
 pub(crate) mod flat_eval;
 pub(crate) mod follow_kernel;
+pub(crate) mod graph_index;
+pub(crate) mod graph_output;
 pub(crate) mod graph_traversal;
 pub(crate) mod group_count_kernel;
 pub(crate) mod group_digest_kernel;

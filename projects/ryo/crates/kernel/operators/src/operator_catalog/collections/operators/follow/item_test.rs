@@ -1,4 +1,6 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -41,19 +43,26 @@ fn evaluate(
         crate::EdgeKeys::Written(names) => names.as_slice(),
         crate::EdgeKeys::Unwritten => &[],
     };
-    crate::kernels::concepts::traversal::service::traverse(
-        scratch,
-        crate::kernels::schema::Endpoints {
-            start: &arguments.source,
-            end: &arguments.destination,
-        },
-        partitions,
-        &source.reader(),
-        &input,
-        &mut output,
-        crate::kernels::schema::Destinations::Fixed,
-    )
-    .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+    source
+        .reader()
+        .index_graph(
+            scratch,
+            crate::kernels::schema::Endpoints {
+                start: &arguments.source,
+                end: &arguments.destination,
+            },
+            partitions,
+            &input,
+            crate::kernels::schema::Destinations::Fixed,
+        )
+        .and_then(|columns| {
+            output.write_graph(
+                scratch,
+                &columns,
+                crate::kernels::schema::Destinations::Fixed,
+            )
+        })
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
     Ok(output.finish().rows_as_words())
 }
 

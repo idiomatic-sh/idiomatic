@@ -2,10 +2,10 @@
 use super::schema::Components;
 use crate::cases::check;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::traversal::service::emit_components as emit;
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
     table::{
@@ -81,14 +81,13 @@ fn domain_cycle_adjacency_service_test_succeeds() {
             reads: &to_reads,
         };
         let mut writer = TestWriter::new(&endpoints());
-        emit(
-            &mut graph,
-            &from_words,
-            &to_words,
-            Some(RowNumber::from(u32::try_from(from.len() - 1).unwrap())),
-            &mut writer,
-        )
-        .unwrap();
+        writer
+            .emit_components(
+                &mut graph,
+                (0..u32::try_from(from.len()).unwrap())
+                    .map(|row| (from_words.at(row.into()), to_words.at(row.into()))),
+            )
+            .unwrap();
         let stored = graph
             .forward
             .iter()
@@ -116,17 +115,22 @@ fn domain_cycle_adjacency_service_test_refuses() {
     let mut writer = TestWriter::new(&shape);
     let source_name = "from".to_owned().into();
     let dest_name = "missing".to_owned().into();
-    let result = crate::kernels::concepts::traversal::service::cycles(
-        &mut crate::kernels::schema::GraphScratch::default(),
-        crate::kernels::schema::Endpoints {
-            start: &source_name,
-            end: &dest_name,
-        },
-        &edges.reader(),
-        &shape,
-        &mut writer,
-    )
-    .map_err(crate::kernels::concepts::traversal::service::graph_fault);
+    let result = edges
+        .reader()
+        .component_edges(
+            crate::kernels::schema::Endpoints {
+                start: &source_name,
+                end: &dest_name,
+            },
+            &shape,
+        )
+        .and_then(|edges| {
+            writer.emit_components(
+                &mut crate::kernels::schema::GraphScratch::default().components,
+                edges,
+            )
+        })
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault);
     check(
         ORIGINAL,
         "a_destination_column_the_rows_lack_is_refused",
@@ -148,18 +152,20 @@ fn indexed(edges: &[&[u64]]) -> (Components, Vec<Vec<u64>>) {
     let reader = table.reader();
     let mut graph = Components::default();
     let mut writer = TestWriter::new(&shape);
-    let last = edges
-        .len()
-        .checked_sub(1)
-        .map(|row| u32::try_from(row).expect("fixture row ordinal").into());
-    emit(
-        &mut graph,
-        &reader.column(0.into()),
-        &reader.column(1.into()),
-        last,
-        &mut writer,
-    )
-    .expect("valid endpoint columns");
+    writer
+        .emit_components(
+            &mut graph,
+            reader
+                .component_edges(
+                    crate::kernels::schema::Endpoints {
+                        start: &"from".to_owned().into(),
+                        end: &"to".to_owned().into(),
+                    },
+                    &shape,
+                )
+                .unwrap(),
+        )
+        .expect("valid endpoint columns");
     (graph, writer.finish().rows_as_words())
 }
 
@@ -302,15 +308,15 @@ fn domain_adjacency_service_test_refuses() {
     let start = ryo_table::table::types::ColumnName::from("from".to_owned());
     let missing = ryo_table::table::types::ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = crate::kernels::concepts::traversal::service::index_reachable(
+    let fault = reader.index_graph(
         &mut crate::kernels::schema::GraphScratch::default(),
         crate::kernels::schema::Endpoints {
             start: &start,
             end: &missing,
         },
         &[],
-        &reader,
         &shape,
+        crate::kernels::schema::Destinations::Reachable,
     );
     let actual = match fault {
         Err(super::schema::GraphFault::Table(
