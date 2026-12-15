@@ -5,12 +5,8 @@ use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServiceP
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use instrumentation::Instruments;
 
-/// Borrow the worker context for one compilation.
-pub(crate) fn new<'a, I, P, S>(
-    instruments: &'a I,
-    patterns: &'a P,
-    semijoins: S,
-) -> impl PrefixJoinsServicePort
+/// Retain the stages chosen by the caller for prefix compilation.
+pub fn new<I, P, S>(instruments: I, patterns: P, semijoins: S) -> impl PrefixJoinsServicePort
 where
     I: Instruments,
     P: PrefixPatternsServicePort,

@@ -250,32 +250,26 @@ fn intern_single_node_matcher(
 }
 
 /// Register matchers and apply unary projections to syntax chains.
-pub(super) struct PrefixExpandService<'a, I, W, C, A> {
+pub(super) struct PrefixExpandService<I, W, C, A> {
     /// Recorder selected for this preparation.
-    instruments: &'a I,
+    instruments: I,
     /// Resolve literal text against the worker dictionary.
-    words: &'a W,
+    words: W,
     /// Bind kind constraints to the matcher.
-    predicates: &'a C,
+    predicates: C,
     /// Plan traversal anchors and finalize dispatch tables.
-    anchors: &'a A,
+    anchors: A,
 }
 
 impl<
-    'a,
     I: Instruments,
     W: LookupServicePort,
     C: PrefixPredicatesServicePort,
     A: PrefixAnchorsServicePort,
-> PrefixExpandService<'a, I, W, C, A>
+> PrefixExpandService<I, W, C, A>
 {
     /// Bind the worker dependencies for one compilation.
-    pub(super) const fn new(
-        instruments: &'a I,
-        words: &'a W,
-        predicates: &'a C,
-        anchors: &'a A,
-    ) -> Self {
+    pub(super) const fn new(instruments: I, words: W, predicates: C, anchors: A) -> Self {
         Self {
             instruments,
             words,
@@ -333,7 +327,7 @@ impl<
     W: LookupServicePort,
     C: PrefixPredicatesServicePort,
     A: PrefixAnchorsServicePort,
-> PrefixExpandServicePort for PrefixExpandService<'_, I, W, C, A>
+> PrefixExpandServicePort for PrefixExpandService<I, W, C, A>
 {
     /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
     fn register_chain_matcher(
@@ -415,7 +409,7 @@ impl<
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
     ) -> Option<PrefixNodeBinding> {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::register_union_matcher)).into();
         let start = kit.enter(point);
         let result = (|| {

@@ -10,8 +10,7 @@ use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
 use crate::prepare::concepts::binding::interface::BindingServicePort as _;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
-use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePort as _;
-use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort as _;
+use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
@@ -33,25 +32,27 @@ use std::sync::{Arc, Mutex};
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub(super) struct PrepareService<K, I, Words, C> {
+pub(super) struct PrepareService<K, I, Words, C, P> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
     /// Resolve catalog scope before planning per-file execution.
     catalog: C,
     /// Resolve literals during planning.
     dictionaries: Words,
+    /// Compiler selected independently of the kernel recipes.
+    prefixes: P,
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K: KernelPrepareServicePort, I, Words, C> OperatorShapeServicePort<OperatorCall>
-    for PrepareService<K, I, Words, C>
+impl<K: KernelPrepareServicePort, I, Words, C, P> OperatorShapeServicePort<OperatorCall>
+    for PrepareService<K, I, Words, C, P>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.kernels.shape_of(call, inputs)
     }
 }
 
-impl<K, I: Instruments, Words, C> ObservationServicePort for PrepareService<K, I, Words, C> {
+impl<K, I: Instruments, Words, C, P> ObservationServicePort for PrepareService<K, I, Words, C, P> {
     type Kit = I;
 
     fn operation_observer(&self) -> &I {
@@ -64,14 +65,22 @@ impl<
     I: Instruments,
     Words: InternServicePort,
     C: CatalogServicePort + Sync,
-> PrepareService<K, I, Words, C>
+    P: PrefixCompilationServicePort + Sync,
+> PrepareService<K, I, Words, C, P>
 {
     /// Install one kernel owner for both schema derivation and recipe binding.
-    pub(super) fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
+    pub(super) fn new(
+        kernels: K,
+        dictionaries: Words,
+        catalog: C,
+        prefixes: P,
+        instruments: I,
+    ) -> Self {
         Self {
             kernels,
             catalog,
             dictionaries,
+            prefixes,
             instruments,
         }
     }
@@ -88,7 +97,7 @@ impl<
         self.collect_demands(&mut graph, logical, &admission_faults)?;
         self.precompute_partition_subgraphs(&mut graph);
         let prefix = self
-            .prefix_compiler()
+            .prefixes
             .compile_program(graph.as_ref(), kind_words, symbols);
         graph.0.prefix = prefix;
         Ok(graph)
@@ -156,7 +165,8 @@ impl<
     I: Instruments,
     Words: InternServicePort,
     C: CatalogServicePort + Sync,
-> PrepareServicePort for PrepareService<K, I, Words, C>
+    P: PrefixCompilationServicePort + Sync,
+> PrepareServicePort for PrepareService<K, I, Words, C, P>
 {
     fn prepare(
         &self,
@@ -190,7 +200,9 @@ impl<
     }
 }
 
-impl<K, I, Words: InternServicePort, C> BindingWordsServicePort for PrepareService<K, I, Words, C> {
+impl<K, I, Words: InternServicePort, C, P> BindingWordsServicePort
+    for PrepareService<K, I, Words, C, P>
+{
     type Words = Words;
     fn literals(&self) -> &Words {
         &self.dictionaries
@@ -291,7 +303,7 @@ fn schema_fault(
     }
 }
 
-impl<K, I, Words, C: CatalogServicePort> AsRef<C> for PrepareService<K, I, Words, C> {
+impl<K, I, Words, C: CatalogServicePort, P> AsRef<C> for PrepareService<K, I, Words, C, P> {
     fn as_ref(&self) -> &C {
         &self.catalog
     }

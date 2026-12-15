@@ -38,6 +38,7 @@ fn prepared_program_is_send_sync() {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&LogicalProgram::default(), &[], &mut dictionary)
@@ -74,6 +75,7 @@ fn empty_prepared_program_reads_empty() {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&borrowed, &[], &mut dictionary)
@@ -190,6 +192,7 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut words)
@@ -321,6 +324,7 @@ fn succeeds() {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let first = observer.prepare(&empty, &[], &mut words).unwrap();
@@ -392,4 +396,67 @@ fn published_plan_summaries_describe_the_requested_producer() {
         PreparedNode::from((&plan, projected)).subject_scope,
         SubjectScope::AllRows
     ));
+}
+
+#[test]
+fn preparation_installs_the_selected_prefix_compilers_output() {
+    use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
+    use crate::prepare::concepts::prefix::types::{PrefixFingerprint, SyntaxPrefixProgram};
+    use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+    use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+    use crate::prepare::types::BoundGraph;
+    use ryo_symbols::intern::types::Dictionary;
+    use ryo_table::table::types::CellWord;
+
+    struct SelectedCompiler;
+    impl PrefixCompilationServicePort for SelectedCompiler {
+        fn compile_program(
+            &self,
+            graph: &BoundGraph,
+            kind_words: &[CellWord],
+            _: &Dictionary,
+        ) -> SyntaxPrefixProgram {
+            assert_eq!(graph.nodes.len(), 1);
+            assert_eq!(kind_words, [CellWord::from(73_u64)]);
+            SyntaxPrefixProgram {
+                fingerprint: PrefixFingerprint(991),
+                ..SyntaxPrefixProgram::default()
+            }
+        }
+        fn compile_select_step(
+            &self,
+            _: &PairSelectCtx<'_>,
+            _: &[Option<Vec<ChainState>>],
+            _: &Dictionary,
+            _: &mut PrefixCompiler,
+        ) -> Option<StepResult> {
+            None
+        }
+    }
+    let words = ryo_symbols::factory::new(Off);
+    let mut dictionary = words.layer(&FrozenDictionary::default());
+    let planner = crate::prepare::factory::new(
+        test_worker::kernels(words.clone(), Off),
+        words,
+        crate::builder::relation_catalog(Off),
+        SelectedCompiler,
+        Off,
+    );
+    let mut logical = LogicalProgram::default();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let sources = [PlanInput::Relation(0.into())];
+    builder.input(&mut logical, sources[0], Shape::from(Vec::new()));
+    let call = OperatorCall::Base(0.into());
+    let _node = builder.node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&sources),
+            scope: StepScope::PerFile,
+        },
+    );
+    let prepared = planner
+        .prepare(&logical, &[73_u64.into()], &mut dictionary)
+        .unwrap();
+    assert_eq!(prepared.as_ref().prefix.fingerprint, PrefixFingerprint(991));
 }

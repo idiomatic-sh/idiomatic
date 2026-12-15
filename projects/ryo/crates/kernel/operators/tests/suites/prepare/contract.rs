@@ -21,8 +21,9 @@ fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let prepare = ryo_operators::prepare::factory::new(
         crate::builder::kernels(words.clone(), Off),
-        words,
+        words.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(words, Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);

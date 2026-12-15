@@ -4,7 +4,7 @@ use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use ryo_symbols::intern::types::Dictionary;
 
 /// Bind an inner join or probed semijoin to a syntax pattern.
-pub(crate) trait PrefixJoinsServicePort {
+pub trait PrefixJoinsServicePort {
     /// Decline when the join needs a general table evaluation.
     fn compile_select_pair(
         &self,

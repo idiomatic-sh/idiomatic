@@ -461,24 +461,24 @@ pub(crate) struct StaticPartitionEntry {
 
 /// Resolved node records and demand indexes shared by workers.
 #[derive(Default, Debug)]
-pub(crate) struct BoundGraph {
+pub struct BoundGraph {
     /// Registered operator nodes in their numeric order.
-    pub nodes: Vec<BoundNode>,
+    pub(crate) nodes: Vec<BoundNode>,
     /// Physical input columns required across rules.
-    pub demands: Vec<InputDemand>,
+    pub(crate) demands: Vec<InputDemand>,
     /// Physical demands by authored rule number, including sparse rule numbers.
-    pub rule_demands: FxHashMap<RuleOrdinal, Vec<InputDemand>>,
+    pub(crate) rule_demands: FxHashMap<RuleOrdinal, Vec<InputDemand>>,
     /// Rules whose output cannot be bound.
-    pub refused: Vec<RuleFault>,
+    pub(crate) refused: Vec<RuleFault>,
     /// Emission declaration mode governing single-consumer intermediate table release.
-    pub emission: EmissionMode,
+    pub(crate) emission: EmissionMode,
     /// Precomputed static closed partition-keyed subgraphs keyed by `PartitionTarget`.
-    pub partition_subgraphs: FxHashMap<PartitionTarget, StaticPartitionEntry>,
+    pub(crate) partition_subgraphs: FxHashMap<PartitionTarget, StaticPartitionEntry>,
     /// Compiled CSR single-pass syntax prefix program over `Base(Tree(Elements))` chains.
-    pub prefix: SyntaxPrefixProgram,
+    pub(crate) prefix: SyntaxPrefixProgram,
     /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
     /// cleared to `None` before preparation returns.
-    pub compile_cache: Option<Mutex<PatternCache>>,
+    pub(crate) compile_cache: Option<Mutex<PatternCache>>,
 }
 
 /// Whether a subgraph includes an expensive graph or tree traversal operator.

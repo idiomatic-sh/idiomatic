@@ -7,7 +7,7 @@ use crate::steps::types::PlanNodeId;
 use ryo_symbols::intern::types::Dictionary;
 
 /// Expand and register branches while preserving the projection of each syntax chain.
-pub(crate) trait PrefixExpandServicePort {
+pub trait PrefixExpandServicePort {
     /// Reuse an equivalent single-node or anchored multi-register matcher.
     fn register_chain_matcher(
         &self,

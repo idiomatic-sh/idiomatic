@@ -16,6 +16,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
+use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
@@ -474,20 +475,20 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
 }
 
 /// Resolve and merge a pair of syntax chains.
-pub(super) struct PrefixJoinsService<'a, I, P, S> {
+pub(super) struct PrefixJoinsService<I, P, S> {
     /// Recorder selected for this preparation.
-    instruments: &'a I,
+    instruments: I,
     /// Resolve input chains and apply scalar conjuncts.
-    patterns: &'a P,
+    patterns: P,
     /// Attach a probed chain to its retained input.
     semijoins: S,
 }
 
-impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort>
-    PrefixJoinsService<'a, I, P, S>
+impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort>
+    PrefixJoinsService<I, P, S>
 {
     /// Bind the worker dependencies for one compilation.
-    pub(super) const fn new(instruments: &'a I, patterns: &'a P, semijoins: S) -> Self {
+    pub(super) const fn new(instruments: I, patterns: P, semijoins: S) -> Self {
         Self {
             instruments,
             patterns,
@@ -501,8 +502,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsService
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        let left = inputs.left;
-        let right = inputs.right;
+        let (left, right) = (inputs.left, inputs.right);
         let left_reg_count = Count::from(left.regs.len());
         let total_raw = left.regs.len() + right.regs.len();
         if total_raw > MAX_PATTERN_REGS * 2 {
@@ -532,8 +532,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsService
         if join_unifications == 0 {
             return None;
         }
-        let mut raw_links: Vec<ChainLink> =
-            Vec::with_capacity(left.links.len() + right.links.len());
+        let mut raw_links = Vec::with_capacity(left.links.len() + right.links.len());
         raw_links.extend(left.links.iter().cloned());
         for link in &right.links {
             raw_links.push(offset_link(link, left_reg_count)?);
@@ -575,8 +574,13 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsService
         };
         collect_inner_upstream_buckets(inputs, &mut merged);
         for conjunct in residual_conjuncts {
-            self.patterns
-                .apply_one_conjunct(&mut merged, conjunct, pair_map, symbols, compiler)?;
+            self.patterns.apply_one_conjunct(
+                &mut merged,
+                Conjunct(conjunct),
+                pair_map,
+                symbols,
+                compiler,
+            )?;
         }
         for reg in &mut merged.regs {
             self.semijoins.refresh_unfiltered_text(reg);
@@ -678,7 +682,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsService
 }
 
 impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort>
-    PrefixJoinsServicePort for PrefixJoinsService<'_, I, P, S>
+    PrefixJoinsServicePort for PrefixJoinsService<I, P, S>
 {
     fn compile_select_pair(
         &self,
@@ -686,7 +690,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
         let start = kit.enter(point);
         let result = if ctx.selection.admission.is_some() {

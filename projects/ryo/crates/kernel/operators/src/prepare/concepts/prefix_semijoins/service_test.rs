@@ -1,16 +1,15 @@
 use super::interface::PrefixSemijoinsServicePort;
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, FieldCondition, PrefixAtom, PrefixMaterializeMode, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_probes;
 use crate::{
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    prepare::service::PrepareService, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -23,16 +22,10 @@ use std::ops::Index;
 #[test]
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
     let words = ryo_symbols::factory::new(Off);
-    let planner = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        words,
-        crate::builder::relation_catalog(Off),
-        Off,
-    );
     check(&super::factory::new(
-        &Off,
-        &planner,
-        prefix_probes::factory::new(&Off),
+        Off,
+        prefix_patterns::factory::new(Off, words),
+        prefix_probes::factory::new(Off),
     ));
 }
 
@@ -56,16 +49,10 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
 #[test]
 fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        kit.clone(),
-    );
     check_unification(&super::factory::new(
-        owner.operation_observer(),
-        &owner,
-        prefix_probes::factory::new(owner.operation_observer()),
+        kit.clone(),
+        prefix_patterns::factory::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        prefix_probes::factory::new(kit.clone()),
     ));
     let snapshot = kit.snapshot().unwrap();
     let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"];
@@ -120,16 +107,10 @@ fn check_unification(owner: &impl PrefixSemijoinsServicePort) {
 #[test]
 fn antijoin_with_a_union_excludes_each_right_branch() {
     let words = ryo_symbols::factory::new(Off);
-    let planner = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        words,
-        crate::builder::relation_catalog(Off),
-        Off,
-    );
     check_antijoin(&super::factory::new(
-        &Off,
-        &planner,
-        prefix_probes::factory::new(&Off),
+        Off,
+        prefix_patterns::factory::new(Off, words),
+        prefix_probes::factory::new(Off),
     ));
 }
 

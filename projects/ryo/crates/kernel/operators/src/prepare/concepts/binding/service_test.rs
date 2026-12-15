@@ -42,6 +42,7 @@ fn binds_logical_projection_graph() {
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
@@ -62,6 +63,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let call = OperatorCall::Project(ProjectArguments {
@@ -103,8 +105,9 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     let mut symbols = words.layer(&FrozenDictionary::default());
     let service = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
-        words,
+        words.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(words, Off),
         Off,
     );
     let requested = ColumnName::from("absent".to_owned());

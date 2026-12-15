@@ -1064,6 +1064,7 @@ fn shield_a_prefix_differential_oracle_300_plans() {
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let mut coverage = OracleCoverage::default();
@@ -1213,6 +1214,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1347,6 +1349,7 @@ fn prepare_coloring_test_program(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, dict)
@@ -1541,6 +1544,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1655,6 +1659,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1757,6 +1762,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)

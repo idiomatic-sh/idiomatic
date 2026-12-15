@@ -111,6 +111,7 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let mut sum = Elapsed {

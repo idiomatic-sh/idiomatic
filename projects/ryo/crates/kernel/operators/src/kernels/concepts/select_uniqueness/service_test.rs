@@ -275,6 +275,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
@@ -414,6 +415,7 @@ fn build_group_min_pair_plan(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;

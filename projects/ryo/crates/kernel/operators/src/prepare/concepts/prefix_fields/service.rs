@@ -1,7 +1,6 @@
 //! Closed boolean algebra over [`FieldCondition`] and per-register [`NodeCheck`] lowering.
 use super::interface::PrefixFieldsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
 };
@@ -11,7 +10,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::steps::types::RelationInput;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
@@ -313,9 +312,21 @@ fn compile_field_inner(
     }
 }
 
-impl<Owner: ObservationServicePort> PrefixFieldsServicePort for Owner {
+/// Selected syntax fields for prefix compilation.
+#[derive(Clone)]
+pub(super) struct PrefixFieldsService<I> {
+    /// Record prefix decisions.
+    instruments: I,
+}
+impl<I: Instruments> PrefixFieldsService<I> {
+    /// Install the caller's selection.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
     fn bind_nodes(&self, registers: &[RegState]) -> Option<Vec<NodeCheck>> {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
         let start = kit.enter(point);
         let result = (|| {

@@ -7,17 +7,18 @@ use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
 
 /// Source and projection metadata shared by pair compilation and structural joins.
-pub(crate) struct PairSelectCtx<'a> {
+#[derive(Debug)]
+pub struct PairSelectCtx<'a> {
     /// Owning prepared graph for resolving `Base(Tree)` inputs.
-    pub graph: &'a BoundGraph,
+    pub(crate) graph: &'a BoundGraph,
     /// Bound 2-source `Select` node.
-    pub bound: &'a BoundNode,
+    pub(crate) bound: &'a BoundNode,
     /// Compiled selection recipe.
-    pub selection: &'a Selection,
+    pub(crate) selection: &'a Selection,
     /// Select operator arguments.
-    pub args: &'a SelectArguments,
+    pub(crate) args: &'a SelectArguments,
     /// Previously compiled chains indexed by `plan_index`.
-    pub chains: &'a [Option<ChainState>],
+    pub(crate) chains: &'a [Option<ChainState>],
 }
 
 /// Bundled resolved inputs for an inner (non-probed) 2-source `Select` join.

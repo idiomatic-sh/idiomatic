@@ -8,7 +8,6 @@ use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegSt
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixAtom, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::service::PrepareService;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -108,12 +107,7 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
 #[test]
 fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_checks() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        kit.clone(),
-    );
+    let owner = super::factory::new(kit.clone());
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
     let reg = |word| RegState {
         expr: kind(word),

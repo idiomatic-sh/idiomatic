@@ -351,6 +351,7 @@ fn build_declared_work<'plan>(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(

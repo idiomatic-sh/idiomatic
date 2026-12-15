@@ -231,6 +231,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         ),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

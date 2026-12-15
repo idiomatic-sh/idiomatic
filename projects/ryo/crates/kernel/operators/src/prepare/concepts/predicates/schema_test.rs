@@ -19,8 +19,9 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
     let words = ryo_symbols::factory::new(Off);
     let binder = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
-        words,
+        words.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(words, Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

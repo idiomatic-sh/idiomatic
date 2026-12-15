@@ -6,14 +6,14 @@ use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
 
 /// One side of a comparison between children with the same parent.
-#[derive(Clone, Copy)]
-pub(crate) struct SiblingSide<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct SiblingSide<'a> {
     /// Register graph for this side.
-    pub chain: &'a ChainState,
+    pub(crate) chain: &'a ChainState,
     /// Register of the shared parent.
-    pub parent: PrefixReg,
+    pub(crate) parent: PrefixReg,
     /// Projection mapping for this source.
-    pub columns: PrefixColMap<'a>,
+    pub(crate) columns: PrefixColMap<'a>,
 }
 
 /// Universal axis domain resolution pairing optional merged `Elements` relation with its check.
@@ -37,7 +37,7 @@ pub(super) struct ResolvedAxisDomain {
 }
 
 /// Index into `rhs.links` consumed by a linear probe step.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct ProbeLinkIdx(pub(super) usize);
 
 /// One linear probe step selected from `cur` during existential lowering.
@@ -49,3 +49,7 @@ pub(super) struct LinearProbeStep {
     /// Runtime probe step.
     pub(super) step: ProbeStep,
 }
+
+/// Scalar conjuncts joining the two sides of a sibling probe.
+#[derive(Clone, Copy, Debug)]
+pub struct SiblingPredicates<'a>(pub(crate) &'a [&'a crate::compare::types::Scalar]);

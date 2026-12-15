@@ -9,7 +9,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::Presence;
 
 /// Merge a probed input directly or lower a structural witness.
-pub(crate) trait PrefixSemijoinsServicePort {
+pub trait PrefixSemijoinsServicePort {
     /// Compile a probe while retaining just the requested output columns.
     fn compile_probed_semijoin(
         &self,

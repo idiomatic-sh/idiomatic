@@ -117,6 +117,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
@@ -216,6 +217,7 @@ where
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())

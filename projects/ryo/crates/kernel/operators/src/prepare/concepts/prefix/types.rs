@@ -259,11 +259,11 @@ pub(crate) struct ChildOrdinalGuard {
 
 /// Joined `(left, right)` register pair resolved from an antijoin's key columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct AntijoinRegPair {
+pub struct AntijoinRegPair {
     /// Register on the host (left) chain.
-    pub host: PrefixReg,
+    pub(crate) host: PrefixReg,
     /// Matching register on the excluded (right) chain.
-    pub rhs: PrefixReg,
+    pub(crate) rhs: PrefixReg,
 }
 
 /// Specification for counting direct children of a bound register (`GroupCount` fusion).
@@ -290,7 +290,7 @@ pub enum PatternGuard {
 
 /// Polarity of a semi-join or anti-join witness check rooted at a pattern register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CheckPolarity {
+pub enum CheckPolarity {
     /// Succeeds iff at least one witness satisfies the probe chain (`Has*`).
     Exists,
     /// Succeeds iff zero witnesses satisfy the probe chain (`NotHas*` / `Antijoin`).
@@ -486,15 +486,15 @@ pub struct PrefixMatcher {
 
 /// Per-node lazy materialization recipe pointing to a deduplicated [`PrefixMatcher`].
 #[derive(Clone, Debug)]
-pub(crate) struct PrefixNodeBinding {
+pub struct PrefixNodeBinding {
     /// Deduplicated matcher producing hit tuples for this node.
-    pub matcher: PrefixMatcherId,
+    pub(crate) matcher: PrefixMatcherId,
     /// Output columns in physical table order (register indices address emitted hit slots `0..stride`).
-    pub output: Box<[PrefixOutCol]>,
+    pub(crate) output: Box<[PrefixOutCol]>,
     /// Whether lazy materialization must deduplicate projected rows.
-    pub dedup: PrefixDedup,
+    pub(crate) dedup: PrefixDedup,
     /// Whether non-empty hits materialize directly or delegate to `RunService`.
-    pub mode: PrefixMaterializeMode,
+    pub(crate) mode: PrefixMaterializeMode,
 }
 
 /// Immutable CSR syntax prefix program attached to a [`crate::prepare::types::PreparedProgram`].

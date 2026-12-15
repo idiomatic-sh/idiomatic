@@ -16,6 +16,7 @@ fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
         kit.clone(),
     );
     planner.populate_stop_metadata(&mut graph);

@@ -240,6 +240,7 @@ fn swapped_kernel_answers_its_operator() {
         swapped.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())

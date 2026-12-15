@@ -24,8 +24,9 @@ fn forward_reference_fails_before_graph_allocation() {
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let prepare = ryo_operators::prepare::factory::new(
         crate::builder::kernels(words.clone(), Off),
-        words,
+        words.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(words, Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);

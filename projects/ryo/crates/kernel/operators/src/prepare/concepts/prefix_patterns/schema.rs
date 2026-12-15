@@ -4,7 +4,8 @@ use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolved input [`ChainState`] paired with whether it comes directly from a base tree relation.
-pub(crate) struct ResolvedInputChain {
+#[derive(Debug)]
+pub struct ResolvedInputChain {
     /// Compiled provenance chain for this input side.
     pub chain: ChainState,
     /// `Present` when the input is a direct `BoundSource::Tree` or single-hop `Base(Tree)`.
@@ -19,3 +20,13 @@ pub(crate) enum MergedRel {
     /// Both sides agreed on this single relation (or only one side carried it).
     Same(RelationInput),
 }
+
+/// One scalar conjunct borrowed from the selected recipe.
+#[derive(Clone, Copy, Debug)]
+pub struct Conjunct<'a>(pub(crate) &'a crate::compare::types::Scalar);
+
+/// The selected recipe borrowed for multi-register compilation.
+#[derive(Clone, Copy, Debug)]
+pub struct PatternSelection<'a>(
+    pub(crate) &'a crate::operator_catalog::collections::operators::select::types::Selection,
+);

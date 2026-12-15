@@ -8,7 +8,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
-use crate::prepare::service::PrepareService;
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
 
@@ -52,11 +51,9 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
-        crate::builder::relation_catalog(Off),
+    let owner = super::factory::new(
         Off,
+        crate::prepare::concepts::prefix_fields::factory::new(Off),
     );
     let built = owner.build_tree_pattern(&chain).expect("built pattern");
     assert_eq!(built.pattern.anchors.len(), 2_usize);

@@ -343,7 +343,7 @@ fn compute_node_profile(
     }
 }
 
-impl<K, I, Words, C: CatalogServicePort> PrepareService<K, I, Words, C> {
+impl<K, I, Words, C: CatalogServicePort, P> PrepareService<K, I, Words, C, P> {
     /// Only known file-local catalog rows, trees and clean producers qualify.
     fn file_local_inputs(
         &self,
@@ -372,7 +372,7 @@ impl<K, I, Words, C: CatalogServicePort> PrepareService<K, I, Words, C> {
     }
 }
 
-impl<K, I, Words, C> BindingServicePort for PrepareService<K, I, Words, C>
+impl<K, I, Words, C, P> BindingServicePort for PrepareService<K, I, Words, C, P>
 where
     C: CatalogServicePort,
     Self: ObservationServicePort

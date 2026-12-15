@@ -491,6 +491,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         swapped,
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);

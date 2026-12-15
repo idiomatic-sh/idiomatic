@@ -7,7 +7,7 @@ use crate::prepare::types::BoundGraph;
 use ryo_table::table::types::CellWord;
 
 /// Publish dispatch indexes and the fingerprint of a bound prefix plan.
-pub(crate) trait PrefixAnchorsServicePort {
+pub trait PrefixAnchorsServicePort {
     /// Lower a multi-register chain when a kind-constrained anchor reaches every register.
     fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern>;
     /// Finalize dispatch tables and fingerprint for a non-empty [`PrefixCompiler`].

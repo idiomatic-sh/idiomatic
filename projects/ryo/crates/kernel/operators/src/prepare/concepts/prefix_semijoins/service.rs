@@ -14,6 +14,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
+use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
@@ -191,31 +192,21 @@ fn record_probed_upstream_buckets(
 }
 
 /// Attach positive or negative probes to retained syntax chains.
-pub(super) struct PrefixSemijoinsService<'a, I, P, B> {
+#[derive(Clone)]
+pub(super) struct PrefixSemijoinsService<I, P, B> {
     /// Recorder selected for this preparation.
-    instruments: &'a I,
+    instruments: I,
     /// Resolve input chains and apply scalar conjuncts.
-    patterns: &'a P,
+    patterns: P,
     /// Compile existential checks and axis constraints.
     probes: B,
 }
 
-impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone> Clone
-    for PrefixSemijoinsService<'_, I, P, B>
-{
-    fn clone(&self) -> Self {
-        Self {
-            instruments: self.instruments,
-            patterns: self.patterns,
-            probes: self.probes.clone(),
-        }
-    }
-}
-impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
-    PrefixSemijoinsService<'a, I, P, B>
+impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
+    PrefixSemijoinsService<I, P, B>
 {
     /// Bind the worker dependencies for one compilation.
-    pub(super) const fn new(instruments: &'a I, patterns: &'a P, probes: B) -> Self {
+    pub(super) const fn new(instruments: I, patterns: P, probes: B) -> Self {
         Self {
             instruments,
             patterns,
@@ -279,7 +270,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePor
 }
 
 impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
-    PrefixSemijoinsServicePort for PrefixSemijoinsService<'_, I, P, B>
+    PrefixSemijoinsServicePort for PrefixSemijoinsService<I, P, B>
 {
     fn refresh_unfiltered_text(&self, reg: &mut RegState) {
         if reg.reads_base_text == Presence::Absent {
@@ -363,7 +354,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         host_reg: PrefixReg,
         probed_direct: Presence,
     ) -> Option<()> {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::unify_single_reg_probed)).into();
         let start = kit.enter(point);
         let result = self.unify_register(next, probed_copy, host_reg, probed_direct);
@@ -414,14 +405,19 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         next.elements_rel = spec.elements_rel;
         next.edges_rel = spec.edges_rel;
         for conjunct in split.kept {
-            self.patterns
-                .apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
+            self.patterns.apply_one_conjunct(
+                &mut next,
+                Conjunct(conjunct),
+                kept_map,
+                symbols,
+                compiler,
+            )?;
         }
         let mut probed_copy = probed.clone();
         for conjunct in split.probed {
             self.patterns.apply_one_conjunct(
                 &mut probed_copy,
-                conjunct,
+                Conjunct(conjunct),
                 probed_map,
                 symbols,
                 compiler,
@@ -440,7 +436,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                     parent: split.probed_anchor,
                     columns: probed_map,
                 },
-                &split.cross,
+                crate::prepare::concepts::prefix_probes::schema::SiblingPredicates(&split.cross),
             )?;
             record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
             next.checks.push(check);

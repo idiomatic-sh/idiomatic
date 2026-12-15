@@ -843,6 +843,7 @@ where
         kernels,
         dictionaries.clone(),
         builder::relation_catalog(kit.clone()),
+        builder::prefix_compiler(dictionaries.clone(), kit.clone()),
         kit,
     )
     .prepare(&graph, &[], &mut dictionary)

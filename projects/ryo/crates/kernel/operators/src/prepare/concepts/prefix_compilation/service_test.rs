@@ -12,10 +12,8 @@ use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
-use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePort as _;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{BoundGraph, FaultRisk, PlanInput};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -30,15 +28,11 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), kit),
-        words,
-        crate::builder::relation_catalog(kit),
-        kit,
+    let empty = crate::builder::prefix_compiler(words, kit).compile_program(
+        &BoundGraph::default(),
+        &[],
+        &dictionary,
     );
-    let empty = service
-        .prefix_compiler()
-        .compile_program(&BoundGraph::default(), &[], &dictionary);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
 
@@ -88,12 +82,7 @@ fn csr_dispatch_indexes_each_matching_kind() {
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), kit),
-        words.clone(),
-        crate::builder::relation_catalog(kit),
-        kit,
-    );
+    let compiler = crate::builder::prefix_compiler(words.clone(), kit);
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -153,7 +142,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
             args: &args,
             chains: &[],
         };
-        owner.prefix_compiler().compile_select_step(
+        compiler.compile_select_step(
             &context,
             &unions,
             &work.context.dictionary,

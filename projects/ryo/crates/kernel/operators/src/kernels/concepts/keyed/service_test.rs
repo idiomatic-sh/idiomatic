@@ -156,6 +156,7 @@ fn prepare_probed_antijoin_plan(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)?;

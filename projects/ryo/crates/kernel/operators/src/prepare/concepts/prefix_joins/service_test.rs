@@ -68,6 +68,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());

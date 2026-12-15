@@ -6,19 +6,20 @@ use crate::steps::types::SourceOrdinal;
 use ryo_tree::tree_read::types::Presence;
 
 /// Kept and probed inputs with the resolved native relations.
-pub(crate) struct ProbedJoinSpec<'a> {
+#[derive(Debug)]
+pub struct ProbedJoinSpec<'a> {
     /// Left input chain (source 0).
-    pub left: &'a ChainState,
+    pub(crate) left: &'a ChainState,
     /// Right input chain (source 1).
-    pub right: &'a ChainState,
+    pub(crate) right: &'a ChainState,
     /// Probed source ordinal (`0` or `1`).
-    pub probed_side: SourceOrdinal,
+    pub(crate) probed_side: SourceOrdinal,
     /// Bound `Select` recipe.
-    pub selection: &'a Selection,
+    pub(crate) selection: &'a Selection,
     /// Merged `Elements` relation input.
-    pub elements_rel: Option<RelationInput>,
+    pub(crate) elements_rel: Option<RelationInput>,
     /// Merged `Edges` relation input.
-    pub edges_rel: Option<RelationInput>,
+    pub(crate) edges_rel: Option<RelationInput>,
     /// Whether the probed side came directly from a `BoundSource::Tree` or `Base(Tree)`.
-    pub probed_direct: Presence,
+    pub(crate) probed_direct: Presence,
 }

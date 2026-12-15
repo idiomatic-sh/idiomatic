@@ -1,7 +1,7 @@
 //! Unit proofs for `prepare::concepts::prefix_probes::service` existential and sibling probes.
 #![cfg(test)]
 use super::interface::PrefixProbesServicePort;
-use super::schema::SiblingSide;
+use super::schema::{SiblingPredicates, SiblingSide};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{
@@ -30,7 +30,7 @@ use std::ops::Index;
 
 #[test]
 fn converts_linear_and_sibling_chains_into_existential_checks() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(Off));
 }
 
 fn check(service: &impl PrefixProbesServicePort) {
@@ -129,11 +129,12 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let words = ryo_symbols::factory::new(kit.clone());
     let planner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit.clone()),
-        words,
+        words.clone(),
         crate::builder::relation_catalog(kit.clone()),
+        crate::builder::prefix_compiler(words, kit.clone()),
         kit.clone(),
     );
-    check_sibling(&super::factory::new(planner.operation_observer()));
+    check_sibling(&super::factory::new(planner.operation_observer().clone()));
     let snapshot = kit.snapshot().unwrap();
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"];
     assert_eq!(point.calls, 5);
@@ -161,13 +162,13 @@ fn check_sibling(owner: &impl PrefixProbesServicePort) {
     let inclusive = Scalar::Compare(Comparator::GreaterOrEqual, ordinal(1), ordinal(0));
     assert_eq!(
         owner
-            .bind_sibling(side(0), side(1), &[&inclusive])
+            .bind_sibling(side(0), side(1), SiblingPredicates(&[&inclusive]))
             .map(|probe| probe.host),
         None
     );
     assert!(
         owner
-            .bind_sibling(side(0), side(1), &[&strict, &strict])
+            .bind_sibling(side(0), side(1), SiblingPredicates(&[&strict, &strict]))
             .is_none()
     );
     assert!(
@@ -178,17 +179,19 @@ fn check_sibling(owner: &impl PrefixProbesServicePort) {
                     parent: PrefixReg(1),
                     ..side(1)
                 },
-                &[&strict]
+                SiblingPredicates(&[&strict])
             )
             .is_none()
     );
     assert_eq!(
         owner
-            .bind_sibling(side(0), side(1), &[&reversed])
+            .bind_sibling(side(0), side(1), SiblingPredicates(&[&reversed]))
             .map(|probe| probe.host),
         Some(PrefixReg(1))
     );
-    let check = owner.bind_sibling(side(0), side(1), &[&strict]).unwrap();
+    let check = owner
+        .bind_sibling(side(0), side(1), SiblingPredicates(&[&strict]))
+        .unwrap();
     assert_eq!(check.host, PrefixReg(1));
     assert!(matches!(
         check.steps.as_ref(),
@@ -201,7 +204,7 @@ fn check_sibling(owner: &impl PrefixProbesServicePort) {
 
 #[test]
 fn antijoin_accepts_a_shared_id_key_and_declines_unrelated_columns() {
-    check_antijoin(&super::factory::new(&Off));
+    check_antijoin(&super::factory::new(Off));
 }
 
 fn check_antijoin(service: &impl PrefixProbesServicePort) {
@@ -266,7 +269,7 @@ fn check_antijoin(service: &impl PrefixProbesServicePort) {
 
 #[test]
 fn child_axis_adds_a_related_id_and_deep_axis_falls_back() {
-    check_axis(&super::factory::new(&Off));
+    check_axis(&super::factory::new(Off));
 }
 
 fn check_axis(service: &impl PrefixProbesServicePort) {

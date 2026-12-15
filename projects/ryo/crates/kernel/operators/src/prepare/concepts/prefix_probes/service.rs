@@ -410,19 +410,19 @@ fn resolve_axis_domain(
 
 /// Lower structural constraints into tree traversal checks.
 #[derive(Clone)]
-pub(super) struct PrefixProbesService<'a, I> {
+pub(super) struct PrefixProbesService<I> {
     /// Recorder selected for this preparation.
-    instruments: &'a I,
+    instruments: I,
 }
 
-impl<'a, I: Instruments> PrefixProbesService<'a, I> {
+impl<I: Instruments> PrefixProbesService<I> {
     /// Bind the worker dependencies for one compilation.
-    pub(super) const fn new(instruments: &'a I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<'_, I> {
+impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
     fn chain_to_existential_check(
         &self,
         rhs: &ChainState,
@@ -676,12 +676,12 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<'_, I> {
         &self,
         kept: SiblingSide<'_>,
         probed: SiblingSide<'_>,
-        cross: &[&Scalar],
+        cross: super::schema::SiblingPredicates<'_>,
     ) -> Option<ExistentialCheck> {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_sibling)).into();
         let start = kit.enter(point);
-        let result = try_probed_sibling_check(kept, probed, cross);
+        let result = try_probed_sibling_check(kept, probed, cross.0);
         let outcome = if result.is_some() {
             stringify!(Bound)
         } else {

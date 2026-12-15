@@ -21,6 +21,7 @@ use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_joins::interface::PrefixJoinsServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
+use crate::prepare::concepts::prefix_patterns::schema::PatternSelection;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
@@ -265,13 +266,13 @@ fn compile_union(
 }
 
 /// Compile syntax prefixes for one bound program.
-pub(super) struct PrefixCompilationService<'a, I, P, A, B, S, J, E> {
+pub(super) struct PrefixCompilationService<I, P, A, B, S, J, E> {
     /// Recorder selected for this preparation.
-    instruments: &'a I,
+    instruments: I,
     /// Resolve input chains and apply scalar conjuncts.
-    patterns: &'a P,
+    patterns: P,
     /// Plan traversal anchors and finalize dispatch tables.
-    anchors: &'a A,
+    anchors: A,
     /// Compile existential checks and axis constraints.
     probes: B,
     /// Attach a probed chain to its retained input.
@@ -283,7 +284,6 @@ pub(super) struct PrefixCompilationService<'a, I, P, A, B, S, J, E> {
 }
 
 impl<
-    'a,
     I: Instruments,
     P: PrefixPatternsServicePort,
     A: PrefixAnchorsServicePort,
@@ -291,13 +291,13 @@ impl<
     S: PrefixSemijoinsServicePort,
     J: PrefixJoinsServicePort,
     E: PrefixExpandServicePort,
-> PrefixCompilationService<'a, I, P, A, B, S, J, E>
+> PrefixCompilationService<I, P, A, B, S, J, E>
 {
     /// Bind the worker dependencies for one compilation.
     pub(super) const fn new(
-        instruments: &'a I,
-        patterns: &'a P,
-        anchors: &'a A,
+        instruments: I,
+        patterns: P,
+        anchors: A,
         probes: B,
         semijoins: S,
         joins: J,
@@ -349,8 +349,12 @@ impl<
                     .source_shapes
                     .first()
                     .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
-                self.patterns
-                    .compile_multi_reg_select(&base, selection, symbols, compiler)
+                self.patterns.compile_multi_reg_select(
+                    &base,
+                    PatternSelection(selection),
+                    symbols,
+                    compiler,
+                )
             }
             (Some(Producer::Node(src_id)), _) => {
                 let prev = chains
@@ -376,7 +380,7 @@ impl<
             return Some(single);
         }
         self.patterns
-            .compile_multi_reg_select(prev, selection, symbols, compiler)
+            .compile_multi_reg_select(prev, PatternSelection(selection), symbols, compiler)
     }
 
     /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
@@ -581,7 +585,7 @@ impl<
     S: PrefixSemijoinsServicePort,
     J: PrefixJoinsServicePort,
     E: PrefixExpandServicePort,
-> PrefixCompilationServicePort for PrefixCompilationService<'_, I, P, A, B, S, J, E>
+> PrefixCompilationServicePort for PrefixCompilationService<I, P, A, B, S, J, E>
 {
     /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
     fn compile_select_step(
@@ -649,7 +653,7 @@ impl<
         kind_words: &[CellWord],
         symbols: &Dictionary,
     ) -> SyntaxPrefixProgram {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = super::constants::COMPILE_PROGRAM.into();
         let start = kit.enter(point);
         let program = self.build_program(graph, kind_words, symbols);

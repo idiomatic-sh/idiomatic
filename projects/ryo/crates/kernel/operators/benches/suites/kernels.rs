@@ -268,8 +268,9 @@ impl SelectGraph {
         ) = file_tree;
         let prepare = ryo_operators::prepare::factory::new(
             kernels,
-            dictionaries,
+            dictionaries.clone(),
             builder::relation_catalog(kit.clone()),
+            builder::prefix_compiler(dictionaries, kit.clone()),
             kit,
         );
         let plan = PrepareServicePort::prepare(

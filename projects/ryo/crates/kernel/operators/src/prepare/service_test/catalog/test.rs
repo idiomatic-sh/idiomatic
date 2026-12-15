@@ -221,14 +221,23 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     for (rule, node) in [(0, good_node), (1, bad_node), (2, child)] {
         builder.emit(&mut logical, rule.into(), node, 0.into());
     }
+    let plan = prepare_catalog(&logical);
+    original_rule_faults(&plan);
+}
+
+fn prepare_catalog(logical: &LogicalProgram<'_>) -> PreparedProgram {
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    let plan =
-        crate::prepare::factory::new(kernels, symbols, crate::builder::relation_catalog(Off), Off)
-            .prepare(&logical, &[], &mut words)
-            .unwrap();
-    original_rule_faults(&plan);
+    crate::prepare::factory::new(
+        kernels,
+        symbols.clone(),
+        crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(symbols, Off),
+        Off,
+    )
+    .prepare(logical, &[], &mut words)
+    .unwrap()
 }
 
 fn original_rule_faults(plan: &PreparedProgram) {

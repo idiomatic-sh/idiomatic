@@ -8,7 +8,6 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
     PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::service::PrepareService;
 use crate::run::concepts::prefix_match::service::eval_predicate;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -90,12 +89,7 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 #[test]
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        kit.clone(),
-    );
+    let owner = super::factory::new(kit.clone());
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
     assert_eq!(owner.bind_kinds(&kind, &[]), None);

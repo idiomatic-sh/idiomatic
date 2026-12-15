@@ -35,8 +35,9 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let binder = PrepareService::new(
         crate::test_worker::kernels(dictionaries.clone(), Off),
-        dictionaries,
+        dictionaries.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(dictionaries, Off),
         Off,
     );
     let shape = Shape::from(
@@ -94,8 +95,9 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let binder = PrepareService::new(
         crate::test_worker::kernels(dictionaries.clone(), Off),
-        dictionaries,
+        dictionaries.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(dictionaries, Off),
         Off,
     );
     let shape = Shape::from(

@@ -6,8 +6,7 @@ use super::service::output_determines_all_regs;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
 use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
-    prepare::service::PrepareService, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -72,12 +71,7 @@ fn edges_chain_maps_physical_columns_and_child_determines_parent() {
 #[test]
 fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        kit.clone(),
-    );
+    let owner = super::factory::new(kit.clone(), ryo_symbols::factory::new(kit.clone()));
     let tree = |slot: u32| {
         PlanInput::Tree(TreeInput {
             relation: slot.into(),

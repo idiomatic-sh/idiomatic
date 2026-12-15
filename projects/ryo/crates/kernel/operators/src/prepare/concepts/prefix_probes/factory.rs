@@ -3,8 +3,8 @@ use super::interface::PrefixProbesServicePort;
 use super::service::PrefixProbesService;
 use instrumentation::Instruments;
 
-/// Borrow the worker context for one compilation.
-pub(crate) fn new<I>(instruments: &I) -> impl PrefixProbesServicePort + Clone
+/// Record structural probe decisions with the supplied instruments.
+pub fn new<I>(instruments: I) -> impl PrefixProbesServicePort + Clone
 where
     I: Instruments,
 {

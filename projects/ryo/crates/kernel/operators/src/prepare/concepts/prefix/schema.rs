@@ -14,8 +14,8 @@ use rustc_hash::FxHashMap;
 use ryo_tree::tree_read::types::Presence;
 
 /// Zero-allocation column lookup over either a single-source or two-source `Select` input map.
-#[derive(Clone, Copy)]
-pub(crate) enum PrefixColMap<'a> {
+#[derive(Clone, Copy, Debug)]
+pub enum PrefixColMap<'a> {
     /// Single-source column table (`source == 0`).
     Single(&'a [PrefixOutCol]),
     /// Two-source column tables (`source == 0` -> `left`, `source == 1` -> `right`), mapped to merged regs.
@@ -87,17 +87,17 @@ pub(crate) enum MatcherKey {
 
 /// Compile-time state of one tree-position register inside a [`ChainState`].
 #[derive(Clone, Debug)]
-pub(crate) struct RegState {
+pub struct RegState {
     /// Accumulated kind/text/span-regex filter on this register.
-    pub expr: CompiledExpr,
+    pub(crate) expr: CompiledExpr,
     /// Accumulated `tree.field_of(pos)` constraint on this register.
-    pub field: FieldCondition,
+    pub(crate) field: FieldCondition,
     /// Whether this register came from an `Edges.child` requiring `pos != 0 && parent_of(pos) != pos`.
-    pub must_have_parent: Presence,
+    pub(crate) must_have_parent: Presence,
     /// Whether the underlying `Elements` projection for this register read column 2 (`text`).
-    pub reads_base_text: Presence,
+    pub(crate) reads_base_text: Presence,
     /// Whether this register came from an unfiltered `Elements` source reading text (fault-sensitive).
-    pub unfiltered_text_source: Presence,
+    pub(crate) unfiltered_text_source: Presence,
 }
 
 /// Structural link connecting two registers inside a compile-time [`ChainState`].
@@ -127,44 +127,44 @@ pub(crate) enum ChainLink {
 
 /// Compile-time provenance accumulated along single-node and multi-hop syntax prefix DAGs.
 #[derive(Clone, Debug)]
-pub(crate) struct ChainState {
+pub struct ChainState {
     /// Underlying `TreeForm::Elements` relation input, if any register came from `Elements`.
-    pub elements_rel: Option<RelationInput>,
+    pub(crate) elements_rel: Option<RelationInput>,
     /// Underlying `TreeForm::Edges` relation input, if any edge/axis came from `Edges`.
-    pub edges_rel: Option<RelationInput>,
+    pub(crate) edges_rel: Option<RelationInput>,
     /// Per-register compile-time state (`1..=MAX_PATTERN_REGS`).
-    pub regs: Vec<RegState>,
+    pub(crate) regs: Vec<RegState>,
     /// Structural parent/child and axis links connecting `regs`.
-    pub links: Vec<ChainLink>,
+    pub(crate) links: Vec<ChainLink>,
     /// Pairwise and ordinal guards on `regs`.
-    pub guards: Vec<PatternGuard>,
+    pub(crate) guards: Vec<PatternGuard>,
     /// Semi-join / anti-join witness probes attached to `regs`.
-    pub checks: Vec<ExistentialCheck>,
+    pub(crate) checks: Vec<ExistentialCheck>,
     /// Direct child-count specifications referenced by `guards` and `output_cols`.
-    pub child_counts: Vec<ChildCountSpec>,
+    pub(crate) child_counts: Vec<ChildCountSpec>,
     /// Sorted unique kind words from upstream text-reading `Select` nodes requiring span validation.
-    pub upstream_text_kinds: Vec<LiteralWord>,
+    pub(crate) upstream_text_kinds: Vec<LiteralWord>,
     /// Sorted unique non-empty field words from upstream field-bucketed text-reading nodes.
-    pub upstream_text_fields: Vec<LiteralWord>,
+    pub(crate) upstream_text_fields: Vec<LiteralWord>,
     /// Sorted unique kind words from `NotExists` / axis-domain text-reading nodes (validated on non-empty left).
-    pub rhs_text_kinds: Vec<LiteralWord>,
+    pub(crate) rhs_text_kinds: Vec<LiteralWord>,
     /// Sorted unique non-empty field words from `NotExists` / axis-domain text-reading nodes.
-    pub rhs_text_fields: Vec<LiteralWord>,
+    pub(crate) rhs_text_fields: Vec<LiteralWord>,
     /// Whether an unfiltered upstream text-reading source requires a once-per-file full span check.
-    pub upstream_all_spans: Presence,
+    pub(crate) upstream_all_spans: Presence,
     /// Whether an unfiltered RHS/probed text-reading source requires a once-per-file full span check on non-empty left.
-    pub rhs_all_spans: Presence,
+    pub(crate) rhs_all_spans: Presence,
     /// Output columns in physical table order.
-    pub output_cols: Box<[PrefixOutCol]>,
+    pub(crate) output_cols: Box<[PrefixOutCol]>,
     /// Whether an earlier step already deduplicated rows without preserving unique keys.
-    pub dedup: PrefixDedup,
+    pub(crate) dedup: PrefixDedup,
     /// Whether this node materializes directly or delegates non-empty results to `RunService`.
-    pub mode: PrefixMaterializeMode,
+    pub(crate) mode: PrefixMaterializeMode,
 }
 
 /// Intermediate boolean expression produced while compiling `Select` / `SourceMatches` chains.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CompiledExpr {
+pub enum CompiledExpr {
     /// Constant true (no additional filter).
     True,
     /// Constant false (unsatisfiable filter).
@@ -189,24 +189,25 @@ pub(crate) enum KindConstraint {
 }
 
 /// Temporary compiler builder holding deduplicated predicates, constant texts, and matchers during `prepare`.
-#[derive(Default)]
-pub(crate) struct PrefixCompiler {
+#[derive(Default, Debug)]
+pub struct PrefixCompiler {
     /// Deduplicated byte predicates.
-    pub predicates: Vec<BytePredicate>,
+    pub(crate) predicates: Vec<BytePredicate>,
     /// Predicate key -> dense [`PrefixPredicateId`].
-    pub pred_index: FxHashMap<PredKey, PrefixPredicateId>,
+    pub(crate) pred_index: FxHashMap<PredKey, PrefixPredicateId>,
     /// Deduplicated constant UTF-8 text literals for lazy interning (`Extend`).
-    pub texts: Vec<PrefixPatternBytes>,
+    pub(crate) texts: Vec<PrefixPatternBytes>,
     /// Constant UTF-8 text bytes -> dense [`PrefixTextId`].
-    pub text_index: FxHashMap<PrefixPatternBytes, PrefixTextId>,
+    pub(crate) text_index: FxHashMap<PrefixPatternBytes, PrefixTextId>,
     /// Deduplicated single-node, multi-hop, and union matchers.
-    pub matchers: Vec<PrefixMatcher>,
+    pub(crate) matchers: Vec<PrefixMatcher>,
     /// Matcher key -> dense [`PrefixMatcherId`].
-    pub matcher_index: FxHashMap<MatcherKey, PrefixMatcherId>,
+    pub(crate) matcher_index: FxHashMap<MatcherKey, PrefixMatcherId>,
 }
 
 /// Result of compiling one `BoundNode` during prefix program construction.
-pub(crate) enum StepResult {
+#[derive(Debug)]
+pub enum StepResult {
     /// Single tree-pattern or single-node chain.
     Single(Box<ChainState>),
     /// Fused multi-branch union of compatible `Direct` chains.
@@ -214,7 +215,8 @@ pub(crate) enum StepResult {
 }
 
 /// Compiled [`TreePattern`] paired with output columns remapped to emitted hit slots `0..emit_regs.len()`.
-pub(crate) struct BuiltPattern {
+#[derive(Debug)]
+pub struct BuiltPattern {
     /// Canonical multi-hop tree pattern ready for deduplication.
     pub pattern: TreePattern,
     /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.

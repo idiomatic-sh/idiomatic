@@ -326,6 +326,7 @@ impl<'a> OwnedPlan<'a> {
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             builder::relation_catalog(Off),
+            builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
             Off,
         )
         .prepare(&logical, kind_words, dict)

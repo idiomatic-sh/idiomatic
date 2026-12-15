@@ -162,6 +162,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             crate::builder::relation_catalog(Off),
+            crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
             Off,
         )
         .prepare(&logical, &[], &mut words)

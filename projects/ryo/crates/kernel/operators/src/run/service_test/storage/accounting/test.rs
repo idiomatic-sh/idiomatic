@@ -154,6 +154,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     )
     .prepare(&authored, &[], work.context.symbols())

@@ -106,8 +106,9 @@ where
     let words = context.dictionaries.clone();
     let plan = ryo_operators::prepare::factory::new(
         builder::kernels(words.clone(), Off),
-        words,
+        words.clone(),
         builder::relation_catalog(Off),
+        builder::prefix_compiler(words, Off),
         Off,
     )
     .prepare(&logical, kinds.vocabulary_words(), &mut context.dictionary)

@@ -49,6 +49,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
                 hint::black_box(kernels.clone()),
                 dictionaries.clone(),
                 crate::builder::relation_catalog(Off),
+                crate::builder::prefix_compiler(dictionaries.clone(), Off),
                 Off,
             )
         });
@@ -117,6 +118,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
         kernels,
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(dictionaries.clone(), Off),
         Off,
     );
     let call = OperatorCall::Project(ProjectArguments {
@@ -153,6 +155,7 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
         kernels.clone(),
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(dictionaries.clone(), Off),
         Off,
     );
     let schema = crate::test_operations::schema();
@@ -206,7 +209,13 @@ pub(crate) fn planner(
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
     (
-        ryo_operators::prepare::factory::new(kernels, dictionaries, catalog, kit.clone()),
+        ryo_operators::prepare::factory::new(
+            kernels,
+            dictionaries.clone(),
+            catalog,
+            crate::builder::prefix_compiler(dictionaries, kit.clone()),
+            kit.clone(),
+        ),
         ryo_operators::prepare::concepts::logical_program::factory::new(kit),
         dictionary,
     )

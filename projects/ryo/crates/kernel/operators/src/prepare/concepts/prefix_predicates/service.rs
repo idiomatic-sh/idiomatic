@@ -3,7 +3,6 @@ use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
@@ -12,7 +11,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::schema::ColumnNumber;
@@ -759,9 +758,21 @@ pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
     needs
 }
 
-impl<Owner: ObservationServicePort> PrefixPredicatesServicePort for Owner {
+/// Selected syntax predicates for prefix compilation.
+#[derive(Clone)]
+pub(super) struct PrefixPredicatesService<I> {
+    /// Record prefix decisions.
+    instruments: I,
+}
+impl<I: Instruments> PrefixPredicatesService<I> {
+    /// Install the caller's selection.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> PrefixPredicatesServicePort for PrefixPredicatesService<I> {
     fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_kinds)).into();
         let start = kit.enter(point);
         let binding = if required.is_empty() {

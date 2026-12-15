@@ -1,10 +1,9 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 use super::interface::PrefixPatternsServicePort;
+use super::schema::{Conjunct, PatternSelection};
 use super::schema::{MergedRel, ResolvedInputChain};
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
-use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
@@ -22,9 +21,9 @@ use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
 use crate::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
@@ -304,12 +303,28 @@ fn apply_structural_compare(
     Some(())
 }
 
-impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServicePort for Owner {
+/// Selected syntax patterns for prefix compilation.
+#[derive(Clone)]
+pub(super) struct PrefixPatternsService<I, W> {
+    /// Record prefix decisions.
+    instruments: I,
+    /// Resolve literal words.
+    words: W,
+}
+impl<I: Instruments, W: LookupServicePort> PrefixPatternsService<I, W> {
+    /// Install the caller's selection.
+    pub(super) const fn new(instruments: I, words: W) -> Self {
+        Self { instruments, words }
+    }
+}
+impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
+    for PrefixPatternsService<I, W>
+{
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(
         &self,
         chain: &mut ChainState,
-        conjunct: &Scalar,
+        Conjunct(conjunct): Conjunct<'_>,
         cols: PrefixColMap<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
@@ -336,7 +351,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServ
             | Scalar::Call(..) => {}
         }
 
-        let empty_word = match self.literals().find(symbols, [].as_slice().into()) {
+        let empty_word = match self.words.find(symbols, [].as_slice().into()) {
             TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
             TextLookup::Missing => None,
         };
@@ -381,7 +396,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServ
     fn compile_multi_reg_select(
         &self,
         prev: &ChainState,
-        selection: &Selection,
+        PatternSelection(selection): PatternSelection<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
@@ -409,7 +424,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServ
         }
         let col_map = PrefixColMap::Single(&prev.output_cols);
         for conjunct in conjuncts {
-            self.apply_one_conjunct(&mut next, conjunct, col_map, symbols, compiler)?;
+            self.apply_one_conjunct(&mut next, Conjunct(conjunct), col_map, symbols, compiler)?;
         }
         for (prev_reg, next_reg) in prev.regs.iter().zip(&mut next.regs) {
             if prev_reg.unfiltered_text_source == Presence::Present
@@ -454,7 +469,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServ
         bound: &BoundNode,
         chains: &[Option<ChainState>],
     ) -> Option<[ResolvedInputChain; 2]> {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
         let resolve = |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains);

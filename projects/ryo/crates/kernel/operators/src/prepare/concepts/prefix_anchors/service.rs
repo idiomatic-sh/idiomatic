@@ -1,7 +1,6 @@
 //! Build canonical [`TreePattern`]s with all valid rarest-kind [`AnchorPlan`]s and emitted register mappings.
 use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
@@ -12,9 +11,9 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId,
     PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort as _;
+use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort;
 use crate::prepare::types::{BoundGraph, BoundNode};
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHasher};
 use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::{KindBits, Presence};
@@ -675,13 +674,32 @@ pub(crate) fn compute_fingerprint_from_parts(
     hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
 }
 
-impl<Owner: ObservationServicePort> PrefixAnchorsServicePort for Owner {
+/// Selected syntax anchors for prefix compilation.
+#[derive(Clone)]
+pub(super) struct PrefixAnchorsService<I, F> {
+    /// Record prefix decisions.
+    instruments: I,
+    /// Bind the field constraints for every register.
+    fields: F,
+}
+impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsService<I, F> {
+    /// Install the caller's selection.
+    pub(super) const fn new(instruments: I, fields: F) -> Self {
+        Self {
+            instruments,
+            fields,
+        }
+    }
+}
+impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
+    for PrefixAnchorsService<I, F>
+{
     fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {
         if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
             return None;
         }
         let _rel = chain.elements_rel?;
-        assemble_pattern(chain, self.bind_nodes(&chain.regs)?)
+        assemble_pattern(chain, self.fields.bind_nodes(&chain.regs)?)
     }
     fn finalize_program(
         &self,
@@ -691,7 +709,7 @@ impl<Owner: ObservationServicePort> PrefixAnchorsServicePort for Owner {
         node_to_binding: Vec<Option<PrefixNodeBinding>>,
         node_to_matcher: Vec<Option<PrefixMatcherId>>,
     ) -> SyntaxPrefixProgram {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::finalize_program)).into();
         let start = kit.enter(point);
         let mut kind_offsets = Vec::new();

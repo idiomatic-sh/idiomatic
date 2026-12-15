@@ -6,12 +6,12 @@ use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServ
 use instrumentation::Instruments;
 use ryo_symbols::lookup::interface::LookupServicePort;
 
-/// Borrow the worker context for one compilation.
-pub(crate) fn new<'a, I, W, C, A>(
-    instruments: &'a I,
-    words: &'a W,
-    predicates: &'a C,
-    anchors: &'a A,
+/// Retain the stages chosen by the caller for prefix compilation.
+pub fn new<I, W, C, A>(
+    instruments: I,
+    words: W,
+    predicates: C,
+    anchors: A,
 ) -> impl PrefixExpandServicePort
 where
     I: Instruments,

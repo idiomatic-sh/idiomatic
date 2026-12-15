@@ -562,8 +562,9 @@ where
     };
     let plan = ryo_operators::prepare::factory::new(
         kernels,
-        dictionaries,
+        dictionaries.clone(),
         relation_catalog(kit.clone()),
+        prefix_compiler(dictionaries, kit.clone()),
         kit,
     )
     .prepare(&logical, &[], context.symbols())?;
@@ -684,4 +685,28 @@ where
         ops::prefix::factory::new(kit, scan, patterns, tables, unions)
     };
     ops::factory::new(recorder, codec, prefix)
+}
+
+/// Select each prefix stage explicitly for the test worker.
+pub(crate) fn prefix_compiler<I, W>(
+    words: W,
+    kit: I,
+) -> impl ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort + Sync
+where
+    I: Instruments,
+    W: InternServicePort,
+{
+    use ops::prepare::concepts::{
+        prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
+        prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
+    };
+    let patterns = prefix_patterns::factory::new(kit.clone(), words.clone());
+    let anchors =
+        prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone()));
+    let predicates = prefix_predicates::factory::new(kit.clone());
+    let probes = prefix_probes::factory::new(kit.clone());
+    let semijoins = prefix_semijoins::factory::new(kit.clone(), patterns.clone(), probes.clone());
+    let joins = prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone());
+    let expand = prefix_expand::factory::new(kit.clone(), words, predicates, anchors.clone());
+    prefix_compilation::factory::new(kit, patterns, anchors, probes, semijoins, joins, expand)
 }

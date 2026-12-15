@@ -1,13 +1,12 @@
 //! Resolve join inputs before merging their register graphs.
 use super::schema::ResolvedInputChain;
-use crate::compare::types::Scalar;
-use crate::operator_catalog::collections::operators::select::types::Selection;
+use super::schema::{Conjunct, PatternSelection};
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap, PrefixCompiler};
 use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_symbols::intern::types::Dictionary;
 
 /// Resolve the sources of a syntax join and bind its predicates to the resulting registers.
-pub(crate) trait PrefixPatternsServicePort {
+pub trait PrefixPatternsServicePort {
     /// Decline when either source cannot be lowered to a chain.
     fn resolve_pair_inputs(
         &self,
@@ -19,7 +18,7 @@ pub(crate) trait PrefixPatternsServicePort {
     fn apply_one_conjunct(
         &self,
         chain: &mut ChainState,
-        conjunct: &Scalar,
+        conjunct: Conjunct<'_>,
         cols: PrefixColMap<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
@@ -28,7 +27,7 @@ pub(crate) trait PrefixPatternsServicePort {
     fn compile_multi_reg_select(
         &self,
         prev: &ChainState,
-        selection: &Selection,
+        selection: PatternSelection<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
