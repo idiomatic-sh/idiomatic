@@ -33,11 +33,15 @@ pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
     let mut indexes =
         ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
     let lookup = indexes.clone();
+    let mut buffers = IndexSpare::default();
     bencher.bench_local(|| {
         let index = indexes.build((0..count).map(ordinal_key));
         let _retained_after_black_box = indexes.give_back(black_box(index));
-        let batched = indexes.build((0..count).map(|ordinal| adjacent_key(&lookup, ordinal)));
-        let _batched_capacity = indexes.give_back(black_box(batched));
+        let batched = indexes.build_in(
+            &mut buffers,
+            (0..count).map(|ordinal| adjacent_key(&lookup, ordinal)),
+        );
+        let _batched_capacity = indexes.recycle_in(&mut buffers, black_box(batched));
     });
 }
 

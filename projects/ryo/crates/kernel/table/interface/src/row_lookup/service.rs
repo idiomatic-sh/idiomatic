@@ -40,15 +40,12 @@ impl<I: Instruments> RowLookupService<I> {
     pub(super) fn new(instruments: I, spare: IndexSpare) -> Self {
         Self { instruments, spare }
     }
-}
-use super::interface::RowLookupServicePort;
-impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
-    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
-        let spare = &mut self.spare;
-        let PostingInput { buffer, input_rows } = prepare_keys(keys, spare);
+    /// Charge construction only after all input keys have been validated.
+    fn publish(&self, buffers: &mut IndexSpare, input: PostingInput) -> ColumnIndex {
+        let PostingInput { buffer, input_rows } = input;
         let start = self.instruments.enter(TablePoint::BuildIndex.into());
-        let index = postings(&buffer, input_rows, spare);
-        return_scratch(spare, buffer);
+        let index = postings(&buffer, input_rows, buffers);
+        return_scratch(buffers, buffer);
         self.instruments.leave(
             start,
             &[
@@ -64,6 +61,24 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
             ],
         );
         index
+    }
+}
+use super::interface::RowLookupServicePort;
+impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
+    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        let input = prepare_keys(keys, &mut self.spare);
+        let mut buffers = std::mem::take(&mut self.spare);
+        let built = self.publish(&mut buffers, input);
+        self.spare = buffers;
+        built
+    }
+    fn build_in(
+        &self,
+        buffers: &mut IndexSpare,
+        keys: impl ExactSizeIterator<Item = IndexKey>,
+    ) -> ColumnIndex {
+        let input = prepare_keys(keys, buffers);
+        self.publish(buffers, input)
     }
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
         let index = index.as_ref();
@@ -106,12 +121,10 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
 
     /// Returns the index's storage to the worker's bounded spare.
     fn give_back(&mut self, index: ColumnIndex) -> Count {
-        let spare = &mut self.spare;
-        let index = PostingStorage::from(index);
-        retain_buffer(spare, index.offsets);
-        retain_buffer(spare, index.rows);
-        retain_map(spare, index.spans);
-        spare.as_ref().cells
+        recycle(&mut self.spare, index)
+    }
+    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count {
+        recycle(buffers, index)
     }
 
     /// Returns a single word unchanged, or combines several words in column order.
@@ -129,6 +142,15 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
         let hash = combine(IndexKey::from(first.wrapping_mul(KEY_MULTIPLIER)), second);
         cells.fold(hash, combine)
     }
+}
+
+/// Retain only within the original allocation budget.
+fn recycle(spare: &mut IndexSpare, index: ColumnIndex) -> Count {
+    let index = PostingStorage::from(index);
+    retain_buffer(spare, index.offsets);
+    retain_buffer(spare, index.rows);
+    retain_map(spare, index.spans);
+    spare.as_ref().cells
 }
 
 /// Prepared keys with a validated posting count.
