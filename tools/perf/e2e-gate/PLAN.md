@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Vocabulary registration above [#1116](https://github.com/idiomatic-sh/idiomatic/pull/1116).** [The implementation](https://github.com/idiomatic-sh/idiomatic/commit/eec67ad5e) removes the public author helper and its 11 concrete service selectors. All in-tree callers were migrated. The walk contract owns the operation for publishing checked names. A private service bound at the factory uses the registration dictionary and recorder. An independent shared test checks empty and ordered vocabularies. The production conversion test additionally checks exact length and slot assignments on the registered instance.
+
+- **Local.** The identical language-interface TM scope fell from 774 to 733, with 41 removed and zero additions. Ten existing suppressions remain in that scope. The complete package passed with all features. After Opus review the default unit run passed all 260 tests, including the stronger exact-length check. Strict Clippy and the 1,596 audit and 1,487 sampled checks passed. Asymptote held all 16 allocation budgets.
+- **Coverage.** The walk replay now gets its registrar from the harness and actually calls both registration operations. The fixture reset guard stays in the replay. The asset ledger records a gap where a same-named helper could satisfy the method check.
+- **Remote.** The branch was published separately. Parent Ryo checks were still running. The workspace scan at #1116 does not include this change. Public concrete services used by older fixtures still need individual migrations.
+
 **Decoder injection above [#1115](https://github.com/idiomatic-sh/idiomatic/pull/1115).** The [implementation](https://github.com/idiomatic-sh/idiomatic/commit/1e134885e) binds the shared decoder to the selected worker recorder. Python, JSON, Rust and TypeScript use that binding. The generated CLI supplies it through existing worker roles. The same factory supplies the binary64 replay. Python clocks count actual lazy pulls, including exhaustion.
 
 - **Workspace baseline.** The full scan of #1115 found 7,208 findings, zero import findings and 28 suppressions. The previous full scan at #1112 had 7,301 findings. Of 14 additions, two exposed a Go and planner service name collision. The planner follow-up owns the fix.
