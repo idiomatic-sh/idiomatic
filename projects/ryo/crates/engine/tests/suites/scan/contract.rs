@@ -285,6 +285,7 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
         paths: &[SourcePath::from("src/mixed.ext")],
     };
     scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        assert_eq!(session.places.len(), 2_usize);
         let enabled = [
             scan::enabled_rule(
                 session.places[0],
@@ -308,6 +309,7 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
             ProjectNotes::Unwanted,
         );
         scan.status.expect("mixed-kind scan");
+        assert_eq!(answers.rules.len(), 2_usize);
         assert_eq!(scan.counters.certified, RuleCount::from(1_u64));
         assert_eq!(scan.counters.evaluated, RuleCount::from(1_u64));
         file::assert_rows(
