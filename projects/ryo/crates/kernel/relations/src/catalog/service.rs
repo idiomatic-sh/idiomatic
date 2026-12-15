@@ -251,7 +251,7 @@ impl NameRef<'static> {
 }
 
 impl<'a> NameRef<'a> {
-    /// Borrow a catalog spelling without allocating.
+    /// Borrow a spelling without allocating or checking catalog membership.
     #[must_use = "the name is returned by value"]
     pub const fn literal(value: super::types::NameSpelling<'a>) -> Self {
         super::types::wrap_name_ref(value)

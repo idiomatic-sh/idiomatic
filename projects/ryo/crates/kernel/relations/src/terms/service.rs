@@ -198,7 +198,7 @@ const fn vocabulary_owner(block: WordBlock) -> NameText<'static> {
 }
 
 impl Symbol {
-    /// The word of the empty text, interned first on every run.
+    /// The symbol reserved for empty text by the file facts contract.
     pub const EMPTY_WORD: Self = super::types::wrap_symbol(0);
     /// The absence of a file symbol.
     pub const NO_SYMBOL: Self = super::types::wrap_symbol(u32::MAX);
@@ -213,7 +213,7 @@ impl super::types::ReasonName {
 }
 
 impl UnknownReason {
-    /// Declare a code in the language's reserved range at compile time.
+    /// Construct a constant reason code. The language owns the allocation of codes.
     #[must_use = "the declared reason is returned by value"]
     pub const fn declared<const CODE: u8>() -> Self {
         super::types::wrap_unknown_reason(CODE)
