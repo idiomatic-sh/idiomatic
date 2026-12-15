@@ -161,7 +161,8 @@ where
 {
     use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
     let shape = test_shape(&[("key", CellKind::Number)]);
-    let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
+    let shapes = super::super::prepared_shape::factory::new(Off);
+    let prepared = shapes.open(&shape);
     let reader = super::super::worker_reader::factory::new::<C, _>(Off);
     let empty = RowCount::from(0);
     let first = RowNumber::from(0);
@@ -227,20 +228,6 @@ where
     let retained_table = retained.finish();
     assert_eq!(RowCount::from(&retained_table), one);
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
-    // A fresh provider writer must recover the buffer from an abandoned write.
-    drop(service.open_pooled(&prepared, 17.into()));
-    let mut input = service.open_filler(&prepared).take();
-    assert_eq!(input, Vec::<CellWord>::new());
-    assert!(input.capacity() >= 17);
-    input.push(8_u64.into());
-    let mut filler = service.open_filler(&prepared);
-    filler.column(input);
-    assert_eq!(
-        filler
-            .filled()
-            .map(|validated| validated.inner.columns.clone()),
-        Ok(vec![vec![CellWord::from(8_u64)]])
-    );
     let blank = service.open_filler(&prepared);
     assert_eq!(
         blank.filled().map(|validated| validated.inner.rows),
@@ -251,6 +238,15 @@ where
     assert_eq!(
         single_fill.filled().map(|validated| validated.inner.rows),
         Ok(one)
+    );
+    let pair = test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
+    let two_columns = shapes.open(&pair);
+    let mut uneven = service.open_filler(&two_columns);
+    uneven.column(vec![single_word]);
+    uneven.column(gathered_words.to_vec());
+    assert_eq!(
+        uneven.filled().map(|validated| validated.inner.rows),
+        Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
     excess.column(vec![1_u64.into()]);
@@ -307,5 +303,31 @@ fn mixed_commands_append_to_the_same_batch_in_order() {
             CellWord::from(7_u64),
             CellWord::from(3_u64)
         ]]
+    );
+}
+
+#[test]
+fn provider_recovers_the_abandoned_pooled_buffer() {
+    use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
+    let context = crate::tables::types_test::context(
+        crate::tables::types_test::pool::new(Off),
+        Rc::default(),
+    );
+    let service = super::factory::new(context, Off);
+    let shape = test_shape(&[("key", CellKind::Number)]);
+    let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
+    // A fresh provider writer must recover the buffer from an abandoned write.
+    drop(service.open_pooled(&prepared, 17.into()));
+    let mut input = service.open_filler(&prepared).take();
+    assert_eq!(input, Vec::<CellWord>::new());
+    assert!(input.capacity() >= 17);
+    input.push(8_u64.into());
+    let mut filler = service.open_filler(&prepared);
+    filler.column(input);
+    assert_eq!(
+        filler
+            .filled()
+            .map(|validated| validated.inner.columns.clone()),
+        Ok(vec![vec![CellWord::from(8_u64)]])
     );
 }

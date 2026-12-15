@@ -330,10 +330,23 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         snapshot.threads[&std::thread::current().id()].points["table.word_map.translate"].calls,
         1
     );
+    // Inspect after the translation count so these extra reads cannot affect it.
+    let raw = store.raw(&slot);
+    let bound = store.read(&table);
+    let raw_column = raw.column(0.into());
+    let bound_column = bound.column(0.into());
+    for (row, (original, translated)) in
+        (0_u32..).zip([(1_u64, 42_u64), (0, 27), (1, 42), (99, 91)])
+    {
+        assert_eq!(raw_column.at(row.into()), original.into());
+        assert_eq!(bound_column.at(row.into()), translated.into());
+    }
 }
 
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 #[test]
 fn worker_publishes_and_receives_the_same_ordered_rows() {
