@@ -7,6 +7,8 @@ extern crate self as ryo_operators;
 /// Scalar expressions and bound comparisons.
 pub mod compare;
 pub mod factory;
+/// Bind scalar cell matching to one worker file.
+pub mod match_binding;
 /// Shared operands of authored calls.
 pub mod operands;
 /// Query vocabulary and per-operation output schemas.
@@ -15,6 +17,8 @@ pub mod operator_catalog;
 pub mod prepare;
 /// Evaluate the graph on a worker.
 pub mod run;
+/// Test bound predicates using the current file dictionary.
+pub mod scalar_match;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
 /// Bind plan codecs or syntax execution to their worker inputs.

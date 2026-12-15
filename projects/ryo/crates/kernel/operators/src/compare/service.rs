@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - compare::service owns CompareService, scalar evaluation, SymbolSet, and lock-free 2-bit AnswerPages as one cohesive scalar-evaluation module
 //! Bind scalar predicates and evaluate prepared programs against worker cells.
 use super::types::{AliasName, AliasSpelling, ExpressionTree, PlanExpression, SharedExpression};
 impl From<String> for AliasName {
@@ -24,8 +23,11 @@ use super::collections::functions::{
         PredicateMode,
     },
 };
+#[cfg(test)]
+use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+#[cfg(test)]
 use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
-use super::schema::{DynamicPatternScope, DynamicPatternSlot, DynamicPatternState};
+use super::schema::DynamicPatternScope;
 use super::types::{BoundComparison, BoundPredicate};
 
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
@@ -178,31 +180,6 @@ where
             FunctionResult::Bound(_) => Err(OperatorFault::WrongBinding),
         }
     }
-    /// Apply a text-producing scalar function after all operands have been evaluated.
-    fn make_text(
-        &self,
-        selected: Function,
-        values: &[ScalarCell],
-        res: &mut impl ScalarWordsServicePort,
-    ) -> Result<ScalarCell, OperatorFault> {
-        let text = if let [value] = values[..] {
-            self.write(selected, &[res.spelling(value).0.as_ref().into()])?
-        } else {
-            let pieces = values
-                .iter()
-                .map(|value| res.spelling(*value).0.into_owned())
-                .collect::<Vec<_>>();
-            let inputs = pieces
-                .iter()
-                .map(|piece| piece.as_slice().into())
-                .collect::<Vec<_>>();
-            self.write(selected, &inputs)?
-        };
-        Ok(ScalarCell(
-            CellKind::Symbol,
-            u64::from(u32::from(res.intern_word(text.0.as_slice().into()))).into(),
-        ))
-    }
 }
 /// Factory for comparisons with a compiled literal side.
 #[derive(Clone, Debug)]
@@ -240,7 +217,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         term: &Scalar,
         columns: &[Vec<C>],
         rows: &[RowNumber],
-        res: &mut impl ScalarWordsServicePort,
+        res: &mut impl ScalarEvaluationServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         C: ColumnRead,
@@ -277,7 +254,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
                 let mut hit = false;
                 for entry in items {
                     let alternative = self.evaluate_row_pure(entry, columns, rows, res)?;
-                    if res.compare(subject, alternative) == Some(std::cmp::Ordering::Equal) {
+                    if res.order_cells(subject, alternative) == Some(std::cmp::Ordering::Equal) {
                         hit = true;
                         break;
                     }
@@ -310,7 +287,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
                 }
                 let item = self.scalar_function(*function)?;
                 match FunctionKind::from(item) {
-                    FunctionKind::MakeText => self.make_text(item, &values, res)?,
+                    FunctionKind::MakeText => res.make_text(item, &values)?,
                     FunctionKind::Predicate => {
                         let [left, right] = values[..] else {
                             return Err(OperatorFault::WrongBinding);
@@ -322,7 +299,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
                         }
                         let test =
                             self.bind_literal(*function, res.spelling(right).0.as_ref().into())?;
-                        ScalarCell::from(res.matched(left, &test))
+                        ScalarCell::from(res.matched(left.0, left.1, &test))
                     }
                 }
             }
@@ -341,9 +318,12 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         C: ColumnRead,
         I: Instruments,
     {
-        Ok(verdict(
-            self.evaluate_row_pure(predicate, columns, rows, resources)?,
-        ))
+        Ok(verdict(self.evaluate_row_pure(
+            predicate,
+            columns,
+            rows,
+            &mut self.evaluation(resources),
+        )?))
     }
     /// Evaluate one output expression into the worker's word domain in unit tests.
     #[cfg(test)]
@@ -358,7 +338,9 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         C: ColumnRead,
         I: Instruments,
     {
-        Ok(self.evaluate_row_pure(operand, columns, rows, resources)?.1)
+        Ok(self
+            .evaluate_row_pure(operand, columns, rows, &mut self.evaluation(resources))?
+            .1)
     }
     /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
     #[cfg(test)]
@@ -370,17 +352,8 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         answers: &mut super::types::AnswerBank,
         res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
-        let Some(slot) = res.lookup_dynamic_pattern_slot(function, right, answers) else {
-            let test = self.bind(function, res.spelling(right).0.as_ref().into())?;
-            return Ok(ScalarCell::from(res.matched(left, &test)));
-        };
-        if slot.state == DynamicPatternState::Missing {
-            let compiled = self.bind(function, TextBytes::from(&res.symbols()[slot.key.symbol]))?;
-            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
-        }
-        Ok(res
-            .eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
-            .expect("the chosen map retains the just-resolved pattern, even across eviction"))
+        self.evaluation(res)
+            .evaluate_dynamic_pattern(function, left, right, answers)
     }
 }
 impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareServicePort
@@ -440,135 +413,6 @@ pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutc
     }
 }
 
-/// Invert a cached predicate outcome when a page exception bit is set.
-fn flip_outcome(outcome: PredicateOutcome) -> PredicateOutcome {
-    match outcome {
-        PredicateOutcome::Holds => PredicateOutcome::Fails,
-        PredicateOutcome::Fails => PredicateOutcome::Holds,
-    }
-}
-
-/// Symbol offset indexed inside a [`super::types::PageSlab`].
-#[derive(Clone, Copy)]
-struct SymbolOffset(usize);
-
-/// Whether a [`super::types::PageSlab`] lookup served a cached verdict or evaluated the matcher.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CacheFill {
-    /// Verdict was already stored in the 2-bit page slab.
-    Hit,
-    /// Matcher ran for an unseen symbol and populated the 2-bit slot.
-    Evaluated,
-}
-
-/// Outcome and cache status returned by [`lookup_slab`].
-#[derive(Clone, Copy)]
-struct LookupVerdict {
-    /// Predicate verdict for the queried symbol.
-    outcome: PredicateOutcome,
-    /// Whether the underlying matcher ran on this lookup.
-    fill: CacheFill,
-}
-
-/// Look up or populate one 2-bit verdict in a sparse 512-symbol `PageSlab`.
-fn lookup_slab(
-    slab: &mut super::types::PageSlab,
-    id: SymbolOffset,
-    predicate: &BoundComparison,
-    dictionary: &ryo_symbols::intern::types::Dictionary,
-    symbol: ryo_symbols::lookup::types::TextId,
-) -> LookupVerdict {
-    let test = || holds(predicate, TextBytes::from(&dictionary[symbol]));
-    let page = id.0 / 512;
-    let word = (id.0 % 512) / 64;
-    let bit = 1_u64 << (id.0 % 64);
-    if slab.slots.len() <= page {
-        slab.slots.resize(page + 1, super::types::PageSlot(0));
-    }
-    let slot = slab.slots.get(page).copied().unwrap_or_default().0;
-    if slot == 0 {
-        let answer = test();
-        let mut seen = super::types::PageBits::default();
-        if let Some(slot_word) = seen.0.get_mut(word) {
-            slot_word.0 = bit;
-        }
-        slab.tested.push(super::types::TestedPage {
-            seen,
-            default: answer,
-            exceptions: None,
-        });
-        if let Ok(encoded) = u32::try_from(slab.tested.len())
-            && let Some(dest) = slab.slots.get_mut(page)
-        {
-            *dest = super::types::PageSlot(encoded);
-        }
-        return LookupVerdict {
-            outcome: answer,
-            fill: CacheFill::Evaluated,
-        };
-    }
-    let slot_idx = usize::try_from(slot).unwrap_or(1).saturating_sub(1);
-    let Some(entry) = slab.tested.get(slot_idx) else {
-        return LookupVerdict {
-            outcome: test(),
-            fill: CacheFill::Evaluated,
-        };
-    };
-    if entry.seen.0.get(word).is_some_and(|bits| bits.0 & bit != 0) {
-        let opposite = entry.exceptions.is_some_and(|index| {
-            let exc_idx = usize::try_from(index.get()).unwrap_or(1).saturating_sub(1);
-            slab.exceptions
-                .get(exc_idx)
-                .and_then(|bits| bits.0.get(word))
-                .is_some_and(|bits| bits.0 & bit != 0)
-        });
-        let outcome = if opposite {
-            flip_outcome(entry.default)
-        } else {
-            entry.default
-        };
-        return LookupVerdict {
-            outcome,
-            fill: CacheFill::Hit,
-        };
-    }
-    let default = entry.default;
-    let exceptions = entry.exceptions;
-    let answer = test();
-    if answer != default {
-        let exc_idx = if let Some(index) = exceptions {
-            usize::try_from(index.get()).unwrap_or(1).saturating_sub(1)
-        } else {
-            let next_idx = slab.exceptions.len();
-            slab.exceptions.push(super::types::PageBits::default());
-            if let Ok(encoded) = u32::try_from(next_idx + 1)
-                && let Some(page_entry) = slab.tested.get_mut(slot_idx)
-            {
-                page_entry.exceptions = std::num::NonZeroU32::new(encoded);
-            }
-            next_idx
-        };
-        if let Some(bits) = slab
-            .exceptions
-            .get_mut(exc_idx)
-            .and_then(|arr| arr.0.get_mut(word))
-        {
-            bits.0 |= bit;
-        }
-    }
-    if let Some(slot_word) = slab
-        .tested
-        .get_mut(slot_idx)
-        .and_then(|page_entry| page_entry.seen.0.get_mut(word))
-    {
-        slot_word.0 |= bit;
-    }
-    LookupVerdict {
-        outcome: answer,
-        fill: CacheFill::Evaluated,
-    }
-}
-
 /// Clear a page slab, shrinking outlier allocations so peak file sizes do not pin RSS.
 fn clear_slab(slab: &mut super::types::PageSlab) {
     slab.slots.clear();
@@ -610,7 +454,7 @@ pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
 }
 
 /// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
-fn sync_base(
+pub(crate) fn sync_base(
     bank: &mut super::types::AnswerBank,
     dictionary: &ryo_symbols::intern::types::Dictionary,
 ) {
@@ -673,10 +517,11 @@ pub(crate) fn retain(expr: &mut Scalar, bank: &mut super::types::AnswerBank) {
     }
 }
 
+#[cfg(test)]
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
-use super::constants::{FALSE, TRUE};
-use super::schema::{ScalarCell, WordSpelling};
-use super::types::{AnswerScope, Comparator, Scalar};
+
+use super::schema::ScalarCell;
+use super::types::{AnswerScope, Scalar};
 use crate::steps::types::SourceOrdinal;
 
 use ryo_table::{
@@ -686,7 +531,6 @@ use ryo_table::{
         types::{CellKind, CellWord, RowNumber},
     },
 };
-use std::borrow::Cow;
 
 /// Read a single cell from the opened source column cursors.
 pub(crate) fn read_row_cell<C>(
@@ -893,242 +737,15 @@ pub(crate) fn spelling_id(value: ScalarCell) -> Option<ryo_symbols::lookup::type
     (value.0 == CellKind::Symbol).then_some(id.into())
 }
 
-impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
-    fn compare_cells(
-        &mut self,
-        op: Comparator,
-        left_term: &Scalar,
-        right_term: &Scalar,
-        left_value: ScalarCell,
-        right_value: ScalarCell,
-    ) -> ScalarCell {
-        let result = if matches!(
-            (left_term, right_term),
-            (Scalar::Column(..), Scalar::Column(..))
-        ) && left_value.0 == right_value.0
-            && matches!(op, Comparator::Equal | Comparator::NotEqual)
-        {
-            (left_value.1 == right_value.1 && u64::from(left_value.1) != u64::MAX)
-                == (op == Comparator::Equal)
-        } else if left_value.0 == right_value.0
-            && matches!(op, Comparator::Equal | Comparator::NotEqual)
-            && matches!(
-                left_value.0,
-                CellKind::Symbol
-                    | CellKind::Number
-                    | CellKind::Node
-                    | CellKind::Span
-                    | CellKind::Flag
-            )
-        {
-            if u64::from(left_value.1) == u64::MAX || u64::from(right_value.1) == u64::MAX {
-                false
-            } else {
-                (left_value.1 == right_value.1) == (op == Comparator::Equal)
-            }
-        } else {
-            self.compare(left_value, right_value)
-                .is_some_and(|order| match op {
-                    Comparator::Equal => order.is_eq(),
-                    Comparator::NotEqual => order.is_ne(),
-                    Comparator::Less => order.is_lt(),
-                    Comparator::LessOrEqual => order.is_le(),
-                    Comparator::Greater => order.is_gt(),
-                    Comparator::GreaterOrEqual => order.is_ge(),
-                })
-        };
-        ScalarCell::from(result)
-    }
-    fn evaluate_member_set(
-        &mut self,
-        subject: ScalarCell,
-        set_kind: CellKind,
-        set: &super::types::SymbolSet,
-        membership: super::types::Membership,
-    ) -> ScalarCell {
-        if u64::from(subject.1) == u64::MAX {
-            return ScalarCell::from(membership == super::types::Membership::Outside);
-        }
-        let hit = if subject.0 == set_kind {
-            symbol_set_contains(set, subject.1) == MembershipHit::Present
-        } else {
-            set.words.iter().any(|&word| {
-                self.compare(subject, ScalarCell(set_kind, word.0.into()))
-                    == Some(std::cmp::Ordering::Equal)
-            })
-        };
-        ScalarCell::from(match membership {
-            super::types::Membership::Inside => hit,
-            super::types::Membership::Outside | super::types::Membership::OutsidePresent => !hit,
-        })
-    }
-    fn test_scalar(
-        &mut self,
-        test: &BoundComparison,
-        value: ScalarCell,
-        scope: AnswerScope,
-        answers: Option<&mut super::types::AnswerBank>,
-    ) -> ScalarCell {
-        if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
-            if let Some(id) = spelling_id(value) {
-                let dictionary = self.symbols();
-                sync_base(bank, dictionary);
-                let raw_id = u32::from(id);
-                let base_count = bank.base_count.0;
-                let Some(pages) = bank.matchers.get_mut(slot.0) else {
-                    return ScalarCell::from(self.matched(value, test));
-                };
-                let lookup = if raw_id < base_count {
-                    let offset = SymbolOffset(usize::try_from(raw_id).unwrap_or(usize::MAX));
-                    lookup_slab(&mut pages.base, offset, test, dictionary, id)
-                } else {
-                    let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                    let offset =
-                        SymbolOffset(usize::try_from(raw_id - base_count).unwrap_or(usize::MAX));
-                    let result = lookup_slab(&mut pages.local, offset, test, dictionary, id);
-                    if was_clean {
-                        bank.dirty_local.push(slot);
-                    }
-                    result
-                };
-                if lookup.fill == CacheFill::Evaluated {
-                    #[cfg(test)]
-                    {
-                        pages.evaluations.0 += 1;
-                    }
-                }
-                return ScalarCell::from(lookup.outcome == PredicateOutcome::Holds);
-            }
-            if value.0 == CellKind::File
-                && let Some(pages) = bank.matchers.get_mut(slot.0)
-            {
-                if let Some(prev) = pages.last_file
-                    && prev.file == value.1
-                {
-                    return ScalarCell::from(prev.outcome == PredicateOutcome::Holds);
-                }
-                let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                let outcome = holds(test, self.path(value.1));
-                pages.last_file = Some(super::types::FileVerdict {
-                    file: value.1,
-                    outcome,
-                });
-                if was_clean {
-                    bank.dirty_local.push(slot);
-                }
-                #[cfg(test)]
-                {
-                    pages.evaluations.0 += 1;
-                }
-                return ScalarCell::from(outcome == PredicateOutcome::Holds);
-            }
-        }
-        ScalarCell::from(self.matched(value, test))
-    }
-    fn lookup_dynamic_pattern_slot(
-        &mut self,
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+impl<I: Instruments, Fns: ScalarSelectionServicePort> ExpressionBindingServicePort
+    for CompareService<I, Fns>
+{
+    fn bind_expression(
+        &self,
         function: Function,
-        right: ScalarCell,
-        answers: &mut super::types::AnswerBank,
-    ) -> Option<DynamicPatternSlot> {
-        let symbol = spelling_id(right)?;
-        sync_base(answers, self.symbols());
-        let scope = if u32::from(symbol) < answers.base_count.0 {
-            DynamicPatternScope::Base
-        } else {
-            DynamicPatternScope::Local
-        };
-        let key = super::types::DynamicPatternKey { function, symbol };
-        let present = match scope {
-            DynamicPatternScope::Base => answers.dynamic_base.contains_key(&key),
-            DynamicPatternScope::Local => answers.dynamic_local.contains_key(&key),
-        };
-        let state = if present {
-            DynamicPatternState::Cached
-        } else {
-            DynamicPatternState::Missing
-        };
-        Some(DynamicPatternSlot { key, scope, state })
-    }
-    fn eval_cached_dynamic_pattern(
-        &mut self,
-        answers: &mut super::types::AnswerBank,
-        key: super::types::DynamicPatternKey,
-        scope: DynamicPatternScope,
-        left: ScalarCell,
-    ) -> Option<ScalarCell> {
-        let cached = match scope {
-            DynamicPatternScope::Base => answers.dynamic_base.get_mut(&key)?,
-            DynamicPatternScope::Local => answers.dynamic_local.get_mut(&key)?,
-        };
-        if left.0 == CellKind::File {
-            if let Some(prev) = cached.last_file
-                && prev.file == left.1
-            {
-                return Some(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
-            }
-            let was_clean = cached.last_file.is_none();
-            let outcome = holds(&cached.compiled, self.path(left.1));
-            cached.last_file = Some(super::types::FileVerdict {
-                file: left.1,
-                outcome,
-            });
-            if scope == DynamicPatternScope::Base && was_clean {
-                answers.dirty_dynamic_base.push(key);
-            }
-            return Some(ScalarCell::from(outcome == PredicateOutcome::Holds));
-        }
-        Some(ScalarCell::from(self.matched(left, &cached.compiled)))
-    }
-    fn matched(&mut self, value: ScalarCell, test: &BoundComparison) -> PredicateOutcome {
-        if matches!(test.as_ref(), BoundPredicate::Finite(_)) && spelling_id(value).is_none() {
-            return PredicateOutcome::Fails;
-        }
-        holds(test, self.spelling(value).0.as_ref().into())
-    }
-    fn spelling(&mut self, value: ScalarCell) -> WordSpelling<'_> {
-        WordSpelling(match value.0 {
-            CellKind::Symbol => spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
-                Cow::Borrowed(TextBytes::from(&self.symbols()[id]).into())
-            }),
-            CellKind::Number => {
-                Cow::Owned(u64::from(value.1).cast_signed().to_string().into_bytes())
-            }
-            CellKind::File => Cow::Borrowed(self.path(value.1).into()),
-            CellKind::Flag => Cow::Borrowed(if u64::from(value.1) == 1 {
-                TRUE.0.as_bytes()
-            } else {
-                FALSE.0.as_bytes()
-            }),
-            CellKind::Node | CellKind::Span => Cow::Borrowed(&[]),
-        })
-    }
-    fn compare(&mut self, left: ScalarCell, right: ScalarCell) -> Option<std::cmp::Ordering> {
-        if u64::from(left.1) == u64::MAX || u64::from(right.1) == u64::MAX {
-            return None;
-        }
-        Some(match (left.0, right.0) {
-            (CellKind::Number, CellKind::Number) => {
-                (u64::from(left.1).cast_signed()).cmp(&(u64::from(right.1).cast_signed()))
-            }
-            (CellKind::Symbol, CellKind::Symbol) => {
-                if left.1 == right.1 {
-                    return Some(std::cmp::Ordering::Equal);
-                }
-                let dictionary = self.symbols();
-                let left_text: &[u8] = TextBytes::from(&dictionary[spelling_id(left)?]).into();
-                let right_text: &[u8] = TextBytes::from(&dictionary[spelling_id(right)?]).into();
-                left_text.cmp(right_text)
-            }
-            (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)
-            | (CellKind::File | CellKind::Number | CellKind::Flag, CellKind::Symbol)
-            | (CellKind::File, CellKind::File) => self
-                .spelling(left)
-                .0
-                .into_owned()
-                .as_slice()
-                .cmp(self.spelling(right).0.as_ref()),
-            _ => left.1.cmp(&right.1),
-        })
+        right: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
+        self.bind(function, right)
     }
 }

@@ -69,3 +69,42 @@ impl<
         crate::compare::concepts::binding::factory::new(self.operation_observer(), self)
     }
 }
+
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+
+impl<Owner> EvaluationBindingServicePort for Owner
+where
+    Owner: crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort
+        + crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort,
+    Owner::Selection:
+        crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+{
+    fn evaluation<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + 'a {
+        crate::compare::concepts::scalar_evaluation::factory::new(
+            self.operation_observer(),
+            self.selected_functions(),
+            self,
+            words,
+        )
+    }
+}
+
+impl<
+    I: Instruments,
+    F: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+> crate::match_binding::interface::MatchBindingServicePort
+    for crate::compare::service::CompareService<I, F>
+{
+    fn matcher<'a>(
+        &'a self,
+        file: &'a mut impl crate::run::interface::Resources,
+    ) -> impl crate::scalar_match::interface::ScalarMatchServicePort + 'a {
+        self.evaluation(file)
+    }
+}

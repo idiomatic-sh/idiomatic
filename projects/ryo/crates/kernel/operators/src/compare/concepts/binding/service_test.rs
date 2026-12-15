@@ -1,5 +1,6 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
 
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
@@ -216,6 +217,8 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         rendered: std::collections::BTreeMap::new(),
         bytes: Vec::new(),
     };
+    let worker = CompareService::new(crate::FunctionItems::all(), instrumentation::Off);
+    let mut res = worker.evaluation(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
         verdict(res.evaluate_member_set(

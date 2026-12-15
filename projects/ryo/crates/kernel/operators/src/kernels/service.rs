@@ -1,18 +1,13 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
-use crate::compare::collections::functions::interface::{
-    FunctionKind, PredicateMode, ScalarFamily,
-};
+use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::schema::ScalarCell;
 
-use crate::compare::service::{read_row_cell, verdict};
-use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
+use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -618,145 +613,6 @@ impl<
         }
     }
 
-    /// Evaluate one bound expression against row cursors using `self.compare`.
-    fn evaluate_row<Col>(
-        &self,
-        term: &Scalar,
-        columns: &[Vec<Col>],
-        rows: &[RowNumber],
-        answers: &mut crate::compare::types::AnswerBank,
-        res: &mut impl ScalarWordsServicePort,
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        Col: ColumnRead,
-    {
-        Ok(match term {
-            Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
-            }
-            Scalar::Value(kind, word) => ScalarCell(*kind, *word),
-            Scalar::And(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
-                    == PredicateOutcome::Holds
-                    && verdict(self.evaluate_row(right, columns, rows, answers, res)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Or(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
-                    == PredicateOutcome::Holds
-                    || verdict(self.evaluate_row(right, columns, rows, answers, res)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_row(value, columns, rows, answers, res)?)
-                    == PredicateOutcome::Fails,
-            ),
-            Scalar::Compare(op, left, right) => {
-                let lv = self.evaluate_row(left, columns, rows, answers, res)?;
-                let rv = self.evaluate_row(right, columns, rows, answers, res)?;
-                res.compare_cells(*op, left, right, lv, rv)
-            }
-            Scalar::Member(left, items, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
-                let mut hit = false;
-                for entry in items {
-                    let alt = self.evaluate_row(entry, columns, rows, answers, res)?;
-                    if res.compare(subject, alt) == Some(std::cmp::Ordering::Equal) {
-                        hit = true;
-                        break;
-                    }
-                }
-                ScalarCell::from(hit == (*neg == Membership::Inside))
-            }
-            Scalar::MemberSet(left, kind, set, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
-                res.evaluate_member_set(subject, *kind, set, *neg)
-            }
-            Scalar::Test(test, left, scope) => {
-                let value = self.evaluate_row(left, columns, rows, answers, res)?;
-                res.test_scalar(test, value, *scope, Some(answers))
-            }
-            Scalar::RejectedPattern(pattern, reason, arguments) => {
-                for argument in arguments {
-                    let _value = self.evaluate_row(argument, columns, rows, answers, res)?;
-                }
-                return Err(OperatorFault::InvalidPattern(Box::new(
-                    crate::operator_catalog::errors::InvalidPatternFault {
-                        pattern: pattern.clone(),
-                        reason: reason.as_ref().clone(),
-                    },
-                )));
-            }
-            Scalar::Call(function, arguments) => {
-                let item = self.scalar_function(*function)?;
-                match FunctionKind::from(item) {
-                    FunctionKind::MakeText => {
-                        let mut values = Vec::with_capacity(arguments.len());
-                        for argument in arguments {
-                            values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
-                        }
-                        self.make_text(item, &values, res)?
-                    }
-                    FunctionKind::Predicate => {
-                        let [left_arg, right_arg] = arguments.as_slice() else {
-                            return Err(OperatorFault::WrongBinding);
-                        };
-                        let left = self.evaluate_row(left_arg, columns, rows, answers, res)?;
-                        let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
-                        let mode = PredicateMode::from(item);
-                        if mode == PredicateMode::TextOnly
-                            && crate::compare::service::spelling_id(right).is_none()
-                        {
-                            return Ok(ScalarCell::from(false));
-                        }
-                        // The selected capability determines cache eligibility. Key and bind
-                        // by the requested name so the binder applies the mapping only once.
-                        if matches!(mode, PredicateMode::Pattern | PredicateMode::Patterns) {
-                            return self
-                                .evaluate_dynamic_pattern(*function, left, right, answers, res);
-                        }
-                        let test = self
-                            .compare
-                            .bind(*function, res.spelling(right).0.as_ref().into())?;
-                        ScalarCell::from(res.matched(left, &test))
-                    }
-                }
-            }
-        })
-    }
-
-    /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
-    fn evaluate_dynamic_pattern(
-        &self,
-        function: Function,
-        left: ScalarCell,
-        right: ScalarCell,
-        answers: &mut crate::compare::types::AnswerBank,
-        res: &mut impl ScalarWordsServicePort,
-    ) -> Result<ScalarCell, OperatorFault> {
-        let Some(slot) = res.lookup_dynamic_pattern_slot(function, right, answers) else {
-            let test = self
-                .compare
-                .bind(function, res.spelling(right).0.as_ref().into())?;
-            return Ok(ScalarCell::from(res.matched(left, &test)));
-        };
-        if slot.state == crate::compare::schema::DynamicPatternState::Missing {
-            let compiled = self.compare.bind(
-                function,
-                ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
-            )?;
-            crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
-        }
-        if let Some(cell) = res.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left) {
-            return Ok(cell);
-        }
-        let test = self.compare.bind(
-            function,
-            ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
-        )?;
-        Ok(ScalarCell::from(res.matched(left, &test)))
-    }
-
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
     #[inline(never)]
     fn run_select_pair_distinct<S, Store>(
@@ -786,8 +642,9 @@ impl<
         let mut empty_emit = EmptyEmit::NoneYet;
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
+        let mut evaluator = self.evaluation(resources);
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, answers, resources)
+            evaluator.evaluate_row(term, &columns, rows, answers)
         };
         let ctx = PairContext {
             columns: &columns,
@@ -887,8 +744,9 @@ impl<
         let mut projections = None;
         let mut fields = Vec::new();
         let answers = &mut *scratch.answers;
+        let mut evaluator = self.evaluation(resources);
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, answers, resources)
+            evaluator.evaluate_row(term, &columns, rows, answers)
         };
         let ctx = PairContext {
             columns: &columns,
@@ -1059,8 +917,9 @@ impl<
             spec.reaches,
             spec.phase,
         )?;
+        let mut evaluator = self.evaluation(resources);
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, scratch.answers, resources)
+            evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };
         let outcome = (|| -> Result<(), OperatorFault> {
             while let Some(current) = next_candidate(&mut scan, last_hit)? {
@@ -2900,5 +2759,18 @@ impl<C: CompareServicePort, I, Words, Ops, Fns>
 impl<C, I, Words, Ops, Fns> ScalarBindingsServicePort for KernelsService<C, I, Words, Ops, Fns> {
     fn selected_functions(&self) -> &Fns {
         &self.items
+    }
+}
+
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
+    for KernelsService<C, I, Words, Ops, Fns>
+{
+    fn bind_expression(
+        &self,
+        function: crate::compare::types::Function,
+        right: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> Result<crate::compare::types::BoundComparison, OperatorFault> {
+        self.compare.bind(function, right)
     }
 }

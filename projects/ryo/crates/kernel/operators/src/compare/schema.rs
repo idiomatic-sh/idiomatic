@@ -9,6 +9,7 @@ use std::borrow::Cow;
 pub(crate) struct ScalarCell(pub CellKind, pub CellWord);
 
 /// The spelling of a rendered cell; dictionary and path bytes are borrowed whenever possible.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct WordSpelling<'a>(pub Cow<'a, [u8]>);
 
 impl From<bool> for ScalarCell {

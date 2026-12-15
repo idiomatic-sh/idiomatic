@@ -9,7 +9,7 @@ pub(crate) trait ScalarWordsServicePort {
     /// Retain a spelling in the worker dictionary.
     fn intern_word(&mut self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextId;
     /// Resolve a symbol or retain text produced by this expression.
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary;
+    fn symbols(&self) -> &ryo_symbols::intern::types::Dictionary;
 }
 
 impl<R: crate::run::concepts::resources::interface::Resources> ScalarWordsServicePort for R {
@@ -19,7 +19,7 @@ impl<R: crate::run::concepts::resources::interface::Resources> ScalarWordsServic
     fn intern_word(&mut self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextId {
         crate::run::concepts::resources::interface::Resources::intern_word(self, text)
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
-        crate::run::concepts::resources::interface::Resources::symbols(self)
+    fn symbols(&self) -> &ryo_symbols::intern::types::Dictionary {
+        crate::run::concepts::resources::interface::Resources::words(self)
     }
 }
