@@ -287,32 +287,68 @@ fn multi_threaded_concurrent_share_take_give_list_reclaims_cleanly() {
 
 #[test]
 fn shares_bind_batches_to_the_worker_and_recycle_buffers() {
-    check(&super::factory::new(Off));
+    let retained = Retained::default();
+    check(&super::factory::new(Clone::clone(&retained)), &retained);
 }
-fn check(pool: &impl ColumnPoolServicePort) {
-    let guard = pool.share(WorkerShare(2.into()));
-    let worker = pool.for_share(&guard);
-    let mut batch = worker.list(2.into());
-    assert_eq!(batch.0.len(), 0);
-    worker.take(16.into(), 2.into(), &mut batch);
-    assert_eq!(batch.0.len(), 2);
-    let first = batch.0.first_mut().expect("first buffer");
-    first.push(CellWord::from(8_u64));
-    let ptr = first.as_ptr();
-    worker.give(batch);
-    let mut reused = worker.list(2.into());
-    worker.take(16.into(), 2.into(), &mut reused);
-    assert!(reused.0.iter().all(Vec::is_empty));
-    assert!(reused.0.iter().any(|col| col.as_ptr() == ptr));
-    worker.give(reused);
-    let mut retained = pool.list(1.into());
-    assert_eq!(retained.0.len(), 0);
+fn check(pool: &impl ColumnPoolServicePort, probe: &Retained) {
     assert_eq!(
-        pool.take_retained(7.into(), 1.into(), &mut retained),
-        Count::from(7)
+        pool.for_share(&pool.share(WorkerShare(1.into())))
+            .list(2.into()),
+        PoolColumns::default()
     );
-    assert_eq!(pool.recharge_retained(7.into(), 9.into()), Count::from(9));
+    let guard = pool.share(WorkerShare(2.into()));
+    assert_eq!(
+        pool.for_share(&guard).list(1.into()),
+        PoolColumns::default()
+    );
+    let worker = pool.for_share(&guard);
+    let empty = PoolColumns(Vec::new());
+    assert_eq!(pool.list(2.into()), empty);
+    let mut batch = PoolColumns::default();
+    let cleared = PoolColumns(vec![Vec::new(), Vec::new()]);
+    assert_ne!(batch, cleared);
+    pool.take(16.into(), 2.into(), &mut batch);
+    assert_eq!(batch, cleared);
+    let first = batch.0.first_mut().expect("first column");
+    first.push(CellWord::from(8_u64));
+    let pointer = first.as_ptr().addr();
+    assert_ne!(probe.cells(), 32);
+    pool.give(batch);
+    assert_eq!(probe.cells(), 32);
+
+    // The bound handle must still use the originating slot from a different thread.
+    let reused = std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut fresh = worker.list(2.into());
+                worker.take(16.into(), 2.into(), &mut fresh);
+                fresh
+            })
+            .join()
+            .expect("worker slot available")
+    });
+    assert_eq!(reused, cleared);
+    assert!(
+        reused.0.iter().any(|col| col.as_ptr().addr() == pointer),
+        "share retains both buffers"
+    );
+
+    let mut retained = PoolColumns::default();
+    assert_eq!(
+        pool.take_retained(8.into(), 1.into(), &mut retained),
+        Count::from(8)
+    );
+    let charged = retained.0.first().expect("retained buffer").as_ptr();
+    assert_eq!(pool.recharge_retained(8.into(), 9.into()), Count::from(9));
+    assert_ne!(probe.cells(), 8);
     pool.give_retained(9.into(), retained);
+    assert_eq!(probe.cells(), 8);
+    let mut returned = PoolColumns::default();
+    pool.take(8.into(), 1.into(), &mut returned);
+    assert_eq!(
+        returned.0.first().expect("reclaimed buffer").as_ptr(),
+        charged
+    );
 }
 
 #[test]
@@ -351,4 +387,33 @@ fn root_exposes_a_shareable_pool() {
     pool.take(8.into(), 2.into(), &mut columns);
     assert_eq!(columns.0.len(), 2);
     pool.give(columns);
+}
+
+/// Observe the number of cells the pool actually retained in its last return.
+#[derive(Clone, Default)]
+struct Retained(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl Retained {
+    fn cells(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+impl instrumentation::Instruments for Retained {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        if start == instrumentation::point_literal(b"store.pool.give") {
+            let retained = counts
+                .iter()
+                .find(|item| item.name == instrumentation::count_literal(b"rows_out"))
+                .expect("give records retained cells");
+            self.0.store(
+                u64::from(retained.value),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+    fn outcome(&self, _: Self::Start, _: instrumentation::OutcomeName) {}
 }
