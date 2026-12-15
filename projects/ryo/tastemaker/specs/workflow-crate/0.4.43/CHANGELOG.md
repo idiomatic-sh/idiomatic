@@ -1,58 +1,66 @@
-## 0.4.41
+## 0.4.43
+
+Check independent success and declared refusal evidence through selected services and local payload views.
+
+## 0.4.42
 
 Use the updated Rust crate layout for shared unit helper proofs.
 
-## 0.4.40
+## 0.4.41
 
 Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
 
+## 0.4.40
+
+Check the allocation target against its selected harness, including single-file workload dispatch.
+
 ## 0.4.39
-
-Require executable suite registration for ordinary and isolated domain tests.
-
-## 0.4.38
 
 Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
 
-## 0.4.37
+## 0.4.38
 
 Trace receiver and argument dependencies without conflating local variables with method and qualified function names.
 
-## 0.4.36
+## 0.4.37
 
 Check the result of a consuming method after an independently verified state transition.
 
+## 0.4.36
+
+Use crate-visible outbound contracts behind the public factory and inbound use cases. Refer to the inbound data types directly in shared tests. Keep the application namespace and its contracts internal. Scope the test runner to its crate.
+
 ## 0.4.35
-
-Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.
-
-## 0.4.34
 
 Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
 
-## 0.4.33
+## 0.4.34
 
 Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
 
-## 0.4.32
+## 0.4.33
 
 Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.
 
-## 0.4.31
+## 0.4.32
 
 Verify returned handles by binding them on the same service and reading an independently checked result.
 
-## 0.4.30
+## 0.4.31
 
 Require independent evidence for services with both mutations and consuming selectors.
 
+## 0.4.30
+
+Require each port fake to test its own contract even outside a product workspace.
+
 ## 0.4.29
 
-Use the corrected scaffold command for missing domain service suites.
+Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
 
 ## 0.4.28
 
-Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
+Generate the public error enum and its required error derive from one declaration. Keep failure variants and messages as author inputs.
 
 ## 0.4.27
 
@@ -84,11 +92,11 @@ Check the generated factory constructor name and visibility while leaving its ty
 
 ## 0.4.20
 
-Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+Generate and check the same application service type, constructor and port implementation. Keep the operation signature specific to its contract.
 
 ## 0.4.19
 
-Use the catalog declaration spec at the schema boundary and the domain collection spec everywhere else.
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
 
 ## 0.4.18
 
@@ -148,51 +156,55 @@ Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.4
 
-Discover the catalog proof at its owning collection without workspace registration.
+Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.3
 
 Use the updated contracts for independently scaffolded roles.
 
-# domain-crate 0.4.2
+## 0.4.2
 
-Inherit public API enforcement from the domain spec.
+Use the updated contracts for independently scaffolded roles.
 
-# domain-crate 0.4.1
+# workflow-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# domain-crate 0.4.0
+# workflow-crate 0.4.0
 
-Expose concept contracts, data, errors and construction. Keep services and nested concepts private.
+Expose inbound use cases, their data and errors, and construction. Keep implementation layers private.
 
-# domain-crate 0.3.4
+# workflow-crate 0.3.4
 
-Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
+Require a distinct OutboundPort contract for each outbound adapter. Keep domain services separate from outbound registration.
 
-# domain-crate 0.3.3
-
-Require service port implementations throughout the crate.
-
-# 0.3.2
+# 0.3.3
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
 
-# 0.3.1
+# 0.3.2
 
 Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+# workflow-crate 0.3.1
+
+- Check injected inbound and application services under the shared hexagonal roles.
 
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
 
-# 0.2.2
+# 0.2.3
 
 Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
 
+# 0.2.2
+
+Require complete port and adapter layouts, including their interfaces and shared contracts.
+
 # 0.2.1
 
-Classify catalog relation descriptors as checked data declarations.
+Require every outbound adapter to run its own port contract directly from an active test.
 
 # 0.2.0
 

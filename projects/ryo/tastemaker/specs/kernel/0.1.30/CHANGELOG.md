@@ -1,3 +1,7 @@
+## 0.1.30
+
+Check independent success and declared refusal evidence through selected services and local payload views.
+
 ## 0.1.29
 
 Apply the shared unit helper proof to domain and storage crates.

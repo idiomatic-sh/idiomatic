@@ -1,3 +1,7 @@
+## 0.4.41
+
+Check independent success and declared refusal evidence through selected services and local payload views.
+
 ## 0.4.40
 
 Use the updated Rust crate layout for shared unit helper proofs.

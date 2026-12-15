@@ -1,3 +1,7 @@
+## 0.1.17
+
+Check independent success and declared refusal evidence through selected services and local payload views.
+
 ## 0.1.16
 
 Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.

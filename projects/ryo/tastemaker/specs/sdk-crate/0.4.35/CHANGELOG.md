@@ -1,3 +1,7 @@
+## 0.4.35
+
+Check independent success and declared refusal evidence through selected services and local payload views.
+
 ## 0.4.34
 
 Apply the single production build to SDK entries.
