@@ -791,13 +791,20 @@ use ryo_table::table_write::interface::TableWriteServicePort as WriterPort;
 struct Contents { words: Vec<CellWord> }
 struct TestTable(Contents);
 struct TestWriter;
-struct TestReader;
+struct TestReader<'a>(&'a TestTable);
 struct Store;
-impl ryo_table::table_columns::interface::TableColumnsServicePort for TestReader { fn column(&self) {} }
+impl ryo_table::table_columns::interface::TableColumnsServicePort for TestReader<'_> { fn column(&self) {} }
 impl WriterPort for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
-impl ryo_table::tables::interface::TablesServicePort for Store { type Store = Self; }
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+impl StoreFactory for Store { type Store = Self; }
 '''
-given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::worker_tables::interface::WorkerTablesServicePort for Store { type Reader = TestReader; type Writer = TestWriter; }'
+given.files.'packages/accepted/tests/support/tables/builder.rs' = '''
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+impl Tables for Store {
+    type Reader<'t> = TestReader<'t> where Self: 't;
+    type Writer = TestWriter;
+}
+'''
 then.findings = []
 
 [[scenarios]]
