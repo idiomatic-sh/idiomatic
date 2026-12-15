@@ -54,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(kind: Input) -> Value {
     super::factory::new(
         QuietKit,
-        crate::factory::build_view(
+        crate::fixtures::contracts::build_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
@@ -79,7 +79,7 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
-        crate::factory::build_view(
+        crate::fixtures::contracts::build_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),

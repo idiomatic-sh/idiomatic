@@ -203,9 +203,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::factory::build_syntax(
+                &crate::fixtures::contracts::build_syntax(
                     crate::fixtures::contract::QuietKit,
-                    crate::factory::build_view(
+                    crate::fixtures::contracts::build_view(
                         crate::fixtures::contract::QuietKit,
                         ryo_language::testing::dictionaries::factory::new(
                             crate::fixtures::contract::QuietKit,
@@ -327,7 +327,7 @@ fn parse_with(
     let parser = PrefixLog::default();
     let adapter = super::factory::new(
         parser.clone(),
-        crate::factory::build_view(
+        crate::fixtures::contracts::build_view(
             parser.clone(),
             ryo_language::testing::dictionaries::factory::new(parser.clone()),
         ),
@@ -351,15 +351,15 @@ fn succeeds() {
     check_source_reader();
     check(&super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::build_view(
+        crate::fixtures::contracts::build_view(
             crate::fixtures::contract::QuietKit,
             ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         ),
         ryo_language::LosslessTreesService,
     ));
-    check(&crate::factory::build_syntax(
+    check(&crate::fixtures::contracts::build_syntax(
         crate::fixtures::contract::QuietKit,
-        crate::factory::build_view(
+        crate::fixtures::contracts::build_view(
             crate::fixtures::contract::QuietKit,
             ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         ),

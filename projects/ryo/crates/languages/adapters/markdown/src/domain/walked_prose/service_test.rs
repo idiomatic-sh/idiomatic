@@ -9,8 +9,8 @@ use crate::domain::inline_prose::interface::InlineProseServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort as _;
-use crate::factory::build_view;
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::build_view;
 use crate::fixtures::contracts::parse;
 use ryo_language::{
     ByteSlice, ByteSpan, FileId, Missing, NodeId, Offset, Position, ReportText, Rows, SourcePath,

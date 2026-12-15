@@ -212,9 +212,9 @@ pub(in super::super) fn walked_table(text: &str) -> impl ryo_language::TreeRead 
     ));
     {
         let builder = ryo_language::TreeRead::writer(&mut table, Count::from(64_usize));
-        let adapter = crate::factory::build_syntax(
+        let adapter = crate::fixtures::contracts::build_syntax(
             crate::fixtures::contract::QuietKit,
-            crate::factory::build_view(
+            crate::fixtures::contracts::build_view(
                 crate::fixtures::contract::QuietKit,
                 ryo_language::testing::dictionaries::factory::new(
                     crate::fixtures::contract::QuietKit,

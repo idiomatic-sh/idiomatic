@@ -11,7 +11,6 @@ use crate::domain::file_view::types::{MarkdownFile, MarkdownScratch, PendingCarr
 use crate::domain::language::constants::SKIPS;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::{field_name, fields, kind_names};
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::types::MarkdownPoint;
@@ -19,9 +18,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NoSyntaxRenderer, RelationsItem, Rows,
-    SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
@@ -32,7 +31,7 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the Markdown walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, F, R>
+pub(super) struct WalkPorts<S, I, L, F, R, G>
 where
     I: Instruments,
 {
@@ -44,6 +43,8 @@ where
     pub(super) instruments: I,
     /// File views selected by the provider.
     pub(super) views: F,
+    /// Vocabulary and storage conventions selected at worker creation.
+    pub(super) grammar: G,
     /// Coverage and dispatch for the worker's typed relation readers.
     pub(super) fills: R,
 }
@@ -124,11 +125,12 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, I, L, F, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, F, R>>
+impl<S, I, L, F, R, G> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, F, R, G>>
 where
     F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     I: Instruments,
 {
@@ -286,16 +288,17 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, F, R, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, F, R>>, V>
+impl<S, I, L, F, R, G, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, F, R, G>>, V>
 where
     Tree: ryo_language::TreeRead,
     F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, F, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, F, R, G>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -363,11 +366,12 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, F, R> Fillers for WalkProviderService<WalkPorts<S, I, L, F, R>>
+impl<S, I, L, F, R, G> Fillers for WalkProviderService<WalkPorts<S, I, L, F, R, G>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
@@ -520,10 +524,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::new()),
-        }
+        self.ports.grammar.vocabulary()
     }
 }

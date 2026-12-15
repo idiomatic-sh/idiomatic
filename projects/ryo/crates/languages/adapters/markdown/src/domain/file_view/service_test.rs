@@ -64,7 +64,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a synthetic heading tree and reads its written text and heading level.
 fn check_heading_level() -> Value {
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::build_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
@@ -121,7 +121,7 @@ fn check_heading_level() -> Value {
 
 /// Builds a synthetic inline-code tree and reads its recorded decoded text.
 fn check_decoded_span() -> Value {
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::build_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
@@ -171,7 +171,7 @@ fn subject(scenario: Input) -> Value {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
             let mut parts = Vec::new();
-            crate::factory::build_view(
+            crate::fixtures::contracts::build_view(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
             )
@@ -204,14 +204,16 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        tagged_node,
+        256_u32,
+        |offset, file, at| tagged_node(*offset, file, at),
         ryo_language::TargetsService,
     ));
     let targets = ObservedTargets::default();
     check(&super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        tagged_node,
+        256_u32,
+        |offset, file, at| tagged_node(*offset, file, at),
         targets.clone(),
     ));
     assert_eq!(targets.0.load(Ordering::Relaxed), 1);
@@ -219,8 +221,8 @@ fn succeeds() {
 }
 
 /// Use a distinct node namespace while retaining the fixture's position numbering.
-fn tagged_node(file: FileId, at: Position) -> NodeId {
-    CellsService.node_id(FileId::from(u32::from(file) + 256), at)
+fn tagged_node(offset: u32, file: FileId, at: Position) -> NodeId {
+    CellsService.node_id(FileId::from(u32::from(file) + offset), at)
 }
 
 /// Observe the selected target classifier independently of the row buffer.
@@ -472,11 +474,30 @@ where
     ryo_language::CatalogMembership: From<[Item; 0]>,
 {
     use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
-    let worker = crate::factory::build_worker(
+    let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let lookup =
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone();
+    let worker = crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::domain::language::factory::new(QuietKit),
-        view,
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: CellsService,
+                source: ryo_language::SourceTextService::owned(QuietKit),
+                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: ryo_language::TargetsService,
+            },
+            constructors: (
+                crate::outbound::syntax::adapters::pulldown_cmark::factory::new,
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                move |_, _, _, _, _| view,
+                crate::factory::build_readers,
+            ),
+        },
     );
     check_with(fixture, Item::kinds(), |shown, bytes| {
         let summary = FillProbe::new(&worker, QuietKit)
@@ -510,7 +531,7 @@ where
 {
     assert_eq!(
         check_worker::<Item>(
-            crate::factory::build_view(
+            crate::fixtures::contracts::build_view(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit)
             ),
@@ -524,7 +545,8 @@ where
         inner: super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            tagged_node,
+            256_u32,
+            |offset, file, at| tagged_node(*offset, file, at),
             ryo_language::TargetsService,
         ),
         calls: Arc::clone(&calls),
@@ -601,7 +623,8 @@ fn the_parser_model_and_inline_reader_use_the_same_view() {
         inner: super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            tagged_node,
+            256_u32,
+            |offset, file, at| tagged_node(*offset, file, at),
             ryo_language::TargetsService,
         ),
         calls: Arc::clone(&calls),

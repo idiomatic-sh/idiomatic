@@ -9,8 +9,8 @@ use crate::domain::model::{
     types::{Holding, Scoped, Section, Sections, Up},
 };
 use crate::domain::syntax::types::Level;
-use crate::factory::build_view;
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::build_view;
 use crate::fixtures::contracts::parse;
 use ryo_language::{ByteSlice, FileId, Offset, Position, SourcePath};
 use std::borrow::Cow;

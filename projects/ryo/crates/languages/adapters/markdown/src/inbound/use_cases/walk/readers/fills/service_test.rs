@@ -59,8 +59,11 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let readers = crate::factory::build_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::factory::build_view(
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+        crate::fixtures::contracts::build_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
