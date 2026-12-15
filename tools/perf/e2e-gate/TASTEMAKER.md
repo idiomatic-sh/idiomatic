@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 97 | 11 |
+| [Asset bugs](#asset-bugs) | 98 | 11 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Worker registration omitted the reader assembly choice** · The language scaffold binds the four required constructors and the local reader assembly function. The rule checks that the provider directly returns its Readers record, rejects a missing or shadowed builder and accepts distinct private domain factory paths. Both definitions and a fresh provider render passed locally. Full provider migration is still open.
 - [ ] **Command declarations need ownership checks beyond the surface syntax.** · Verify receiver and argument identity for ordinary and prevalidated commands, including macro expansion and aliases that cross modules. A source-level signature scan alone cannot establish these properties.
 - [x] **The CLI scaffold required a public command trait inside a private module.** · The [command interface](../../../tastemaker/specs/command/0.3.12/templates/interface/template.toml) now requires pub(crate). [Command privacy](../../../tastemaker/specs/cli/0.15.15/rules/command-privacy/rule.toml) rejects exposure in public declarations and signatures. Opus caught a leaking runner example. The corrected example runs and the external import fails with E0603.
 - [x] **Program selectors and opaque restore results need independent proof.** · Shared service proof 0.1.16 now observes the selected binder, loader and snapshot behavior plus the restored program payload. The matched programs scans went from 54 to 50 with zero suppressions. The 491 native scenarios include independent checker, projection and custom result impostor controls.
