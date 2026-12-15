@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -897,7 +897,14 @@ let assoc-lists = select n.path as path,n.port as port,n.member as member,e.id a
 let assoc-bounds = select l.path as path,l.port as port,l.member as member,e.id as bound from assoc-lists as l join edges as e on l.list=e.parent where e.kind="type-bound";
 let assoc-targets = select b.path as path,b.port as port,b.member as member,t.target as target from assoc-bounds as b join types as t on b.bound=t.owner where glob_any(t.name,"?*ServicePort");
 let assoc-impls = select a.path as path,a.service as service,a.worker as port,a.member as member,b.target as target from associated-names as a join assoc-targets as b on a.path=b.path and a.worker=b.port and a.member=b.member;
-let assoc-reads = select p.file as file,p.id as id,p.path as path,p.service as service,p.port as port,p.method as method,h.spelling as spelling from projected-methods as p join handle-productions as h on p.id=h.id;
+let shared-outputs = antijoin(left=ref-outputs,right=mut-borrows,left-on=["ty"],right-on=["id"]);
+let borrowed-members = select r.id as id,t.target as spelling from shared-outputs as r join types as t on r.ty=t.owner where matches(t.target,"^Self::[A-Za-z_][A-Za-z_0-9]*$");
+let member-bound-counts = group-count(from=assoc-bounds,keys=["path","port","member"],count="n",distinct="bound");
+let local-members = select b.path as path,b.port as port,b.member as member from member-bound-counts as b join assoc-targets as a on b.path=a.path and b.port=a.port and b.member=a.member where b.n=1 and glob_any(a.target,"crate::*");
+let borrowed-calls = select p.file as file,p.id as id,p.path as path,p.service as service,p.port as port,p.method as method,h.spelling as spelling from projected-methods as p join borrowed-members as h on p.id=h.id;
+let local-borrows = select c.file as file,c.id as id,c.path as path,c.service as service,c.port as port,c.method as method,c.spelling as spelling from borrowed-calls as c join local-members as b on c.path=b.path and c.port=b.port where c.spelling=concat("Self::",b.member);
+let produced-reads = select p.file as file,p.id as id,p.path as path,p.service as service,p.port as port,p.method as method,h.spelling as spelling from projected-methods as p join handle-productions as h on p.id=h.id;
+let assoc-reads = union(left=produced-reads,right=local-borrows);
 let assoc-roles = select a.file as file,a.id as id,a.path as path,a.method as method,b.target as target from assoc-reads as a join assoc-impls as b on a.path=b.path and a.port=b.port and a.service=b.service where a.spelling=concat("Self::",b.member);
 let assoc-packages = select a.file as file,a.id as id,a.method as method,a.target as target,s.crate as package from assoc-roles as a join sources as s on a.path=s.path;
 let associated-readings = select a.id as id,a.file as file from assoc-packages as a join inspections as i on a.package=i.package and a.method=i.method where a.target=concat("crate::",i.prefix,"::interface::",i.port);
@@ -6110,3 +6117,134 @@ fn check(service: &impl super::interface::ReadServicePort) {
 }
 '''
 then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+[[scenarios]]
+id = "borrowed-associated-output"
+scenario = "A shared borrow of a local associated output is exercised through its explicitly bounded reader port."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "borrowed-foreign-bound"
+scenario = "A shared borrow cannot use an operation from a similarly named foreign bound."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::other::interface::ReaderServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
+'''
+then.findings = [{path="src/read/service.rs"}]
+
+[[scenarios]]
+id = "borrowed-output-mut"
+scenario = "An exclusive output may mutate its backing storage and does not count as a shared observation."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &mut Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> &mut Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
+'''
+then.findings = [{path="src/read/service.rs"}]
+
+[[scenarios]]
+id = "borrowed-output-ambiguous"
+scenario = "Do not infer the dispatch target of a borrowed member with multiple service bounds."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort + crate::other::interface::OtherServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
+'''
+then.findings = [{path="src/read/service.rs"}]
+
+[[scenarios]]
+id = "borrowed-output-repeated"
+scenario = "Comparing two calls to the same reader is not independent evidence."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), service.read().read(5)); }
+'''
+then.findings = [{path="src/read/service.rs"}]
+
+[[scenarios]]
+id = "borrowed-output-command"
+scenario = "A command cannot replace the declared value operation on a borrowed handle."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().other(5), ()); }
+'''
+given.files.'src/reader/service.rs' = '''
+impl super::interface::ReaderServicePort for Reader {
+    fn read(&self, n: u8) -> u8 { n + 1 }
+    fn other(&self, n: u8) {}
+}
+'''
+then.findings = [{path="src/read/service.rs"}, {path="src/reader/service.rs"}]
