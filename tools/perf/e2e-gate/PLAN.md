@@ -27,6 +27,43 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Resolve selector variables in the compiled collection gate · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [d812c0353](https://github.com/idiomatic-sh/idiomatic/commit/d812c0353) on [#979](https://github.com/idiomatic-sh/idiomatic/pull/979). Read placement variables from the same pinned spec or product manifest as each include and exclude. Resolve both sides of the comparison. Undefined and malformed references fail before placement. An empty list has the same meaning as in Tastemaker. Existing anti-removal checks stay active. |
+| Discovery | The old checker crashed on the catalog exclusion. The corrected checker selected 78 contracts in eight collections across six crates. It resolved 349 historical Ryo manifest and spec blobs. The focused tests cover exact exclusions, literal and variable selectors, empty lists, malformed inputs and the removal guard. |
+| Review | Opus requested checks for malformed tables, empty values and malformed spec references. The three malformed reference regressions extend the focused suite to 72 tests. Resolution is deliberately scoped to the Ryo selectors consumed by the checker. |
+| Verification | Ruff lint and formatting passed. Asymptote passed collection-contracts and ci-tests on the integrated tree. Direct pytest passed 651 tests and seven subtests. The first local run had CI scripts on PYTHONPATH, so commitizen.py shadowed the installed package. Removing that environment override restored the same command environment as CI. |
+| Earlier failure | [#969](https://github.com/idiomatic-sh/idiomatic/actions/runs/49421080933/job/152121745022) reported 38 timing failures including SDK report writing and validation dispatch, plus public API failures. Investigate timing under quiet conditions. No thresholds changed. |
+| Workspace | The Ryo tree and shared assets are identical to #979. Its full workspace scan applies unchanged with 8,281 findings and 30 suppressions. |
+| Remote | [#979 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49429485921) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Put query application services and both workflows behind factories · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [3372d3653](https://github.com/idiomatic-sh/idiomatic/commit/3372d3653) on [#978](https://github.com/idiomatic-sh/idiomatic/pull/978). Budget, spread and pipeline now have private implementations with local factories and interfaces. The query and rows operations also have private factories. The CLI, SDK, tests and replay callers use one crate constructor. The three services change the same public factory, query environments and SDK composition so the commits travel together. |
+| Public migration | The old concrete constructors are gone. For production ports use `factory::new((ports, kit)).bind_pipeline().query()` or finish with `.rows()`. Callers can supply their own pipeline to `factory::new((pipeline, kit)).query()` and `factory::new((pipeline, memory, headings, kit)).rows()`. Only the binding step selects the pipeline. The operation implementations are shared. |
+| Review | Opus identified a pipeline that was private to the assembly function even though its contract was exported. The external points test now passes a borrowed offline pipeline through both operations and checks replies, the selected recorder and the pre-publication gate. Three samples of both budget outcomes across four corpora confirmed each sample gets a fresh preparation. The harness passed 100 assertions per outcome. |
+| Coverage | All three application placements now have a factory and interface. This does not establish complete inversion. The default pipeline assembly still selects six concrete domain collaborators. The rows gate is still a per-call callback. Further work must keep the publication check at the correct point in the session. |
+| Local | Strict all-target and all-feature Clippy passed for query, SDK and CLI. The integrated tests and doctests passed with 286 test results in 17 groups. All 24 query outbound contracts, five workflows, 49 individual component operations and 165 wrong-answer audits passed. The independent performance runner compiled offline with all targets. |
+| Boundary | Both feature modes checked 24 libraries. The consumer check fell from 2,802 to 2,792 findings. The factory check rose from 14 to 27 and the signature check from 2,769 to 2,776. The current public builder returns a concrete construction scope and exports environment and input types, which conflicts with the opaque factory requirement. Replace the builder exposure without sacrificing caller substitution. The public pipeline contract still names application types. Do not treat it as the final workflow API. |
+| Migration debt | The additional findings include seven module-cycle reports, seven public surface reports, four missing service contract proofs and three operation parameter reports. Across all roles, 164 of 471 service files have a sibling factory. The dependency parameter rule still reports 1,174 findings. Resolve the workflow boundary and those proofs before expanding this construction pattern. |
+| Workspace | TM found 8,281 violations (1 net cleared since #978, 6,970 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 45 findings and added 44. Suppressions moved from 30 to 30. |
+| Remote | [#978 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49428398836) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Run provider wiring checks through the standard case runners · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [ea6424855](https://github.com/idiomatic-sh/idiomatic/commit/ea6424855) on [#977](https://github.com/idiomatic-sh/idiomatic/pull/977). Each of eight adapter tests now names the wiring case, builds the selected worker dependencies in its fixture and checks an independent expected value through the crate runner. The Ryo tree matches the scanned source at 242a75118. |
+| Review | Opus challenged a draft that put bare helper calls ahead of the contract. The revised dispatch runs the port contract and behavior cases before a separate named wiring row. A failed earlier group can still prevent the row from running. The individual production replays remain independent. |
+| Verification | All 21 selected Go, Python and Rust adapter success tests and strict Clippy passed. In an isolated checkout, disconnecting the worker recorder for six Rust adapters, substituting a different Go counter and bypassing the selected Python resolver failed exactly the eight expected tests. |
+| Integration | On dca231973 Asymptote reported a failure in collection-contracts. The directory selector parser rejected the catalog variable in a nested exclusion. The other nine selected tools reported no failures and all 12 allocation comparisons held. Keep the contract check in place and verify the fix against both sides of the change. |
+| Workspace | TM found 8,282 violations (8 net cleared since #977, 6,969 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 8 findings and added 0. Suppressions moved from 30 to 30. |
+| Remote | [#977 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49427395460) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Finish locating factories beside outbound adapters · 2026-12-15
 
 | Evidence | Result |
