@@ -187,7 +187,10 @@ fn pattern(
     Ok(pattern)
 }
 
-impl<Owner: ObservationServicePort> UnaryServicePort for Owner {
+impl<
+    Owner: ObservationServicePort + crate::compare::concepts::binding::interface::BindingServicePort,
+> UnaryServicePort for Owner
+{
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
     fn run_render<D, S, P, R>(
         &self,
@@ -227,7 +230,9 @@ impl<Owner: ObservationServicePort> UnaryServicePort for Owner {
     {
         let resources = &mut *ctx.resources;
         match operation {
-            Call::Extend(arguments) => self.extend(arguments, source.rows(), resources, out),
+            Call::Extend(arguments) => {
+                self.extend(arguments, source.rows(), resources.symbols(), out)
+            }
             Call::Order(arguments) => self.order(arguments, source, shape, resources, out),
             Call::SpanBetween(arguments) => self.span_between(
                 arguments,
@@ -239,7 +244,7 @@ impl<Owner: ObservationServicePort> UnaryServicePort for Owner {
             Call::SpanBounds(arguments) => self.span_bounds(arguments, source, shape, out),
             Call::Replace(arguments) => {
                 let pattern = pattern(&step.data)?;
-                self.replace(arguments, pattern, source, shape, resources, out)
+                self.replace(arguments, pattern, source, shape, resources.symbols(), out)
             }
             Call::Antijoin(_)
             | Call::AsOf(_)
@@ -389,16 +394,23 @@ impl<Owner: ObservationServicePort> UnaryServicePort for Owner {
                 self.source_matches(arguments, pattern, source, shape, resources, out)
             }
             Call::Words(arguments) => self.words(arguments, source, shape, resources, out),
-            Call::Prefixes(arguments) => self.prefixes(arguments, source, shape, resources, out),
+            Call::Prefixes(arguments) => {
+                self.prefixes(arguments, source, shape, resources.symbols(), out)
+            }
             Call::Rank(arguments) => {
                 let BoundOperation::Ranks(ranks) = &step.data else {
                     return Err(OperatorFault::Unbound);
                 };
                 self.rank(arguments, ranks, source, shape, resources, out)
             }
-            Call::FitsRendered(arguments) => {
-                self.fits_rendered(arguments, source, shape, resources, out)
-            }
+            Call::FitsRendered(arguments) => self.fits_rendered(
+                arguments,
+                source,
+                shape,
+                resources.words(),
+                resources.source(),
+                out,
+            ),
             Call::Antijoin(_)
             | Call::AsOf(_)
             | Call::Axis(_)

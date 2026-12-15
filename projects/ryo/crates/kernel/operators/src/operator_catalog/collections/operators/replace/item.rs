@@ -1,7 +1,6 @@
 //! Catalog and execution behavior for the replace operator.
 use crate::compare::types::LiteralText;
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::ReplaceArguments;
 
@@ -30,8 +29,12 @@ enum Rewrite {
     Replaced,
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::ReplaceKernelServicePort for Owner
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::super::interface::ReplaceKernelServicePort for Owner
 {
     type Arguments = ReplaceArguments;
     /// Append rewritten text IDs through the current worker dictionary.
@@ -41,7 +44,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -53,9 +56,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 let column = ordinal(shape, &arguments.text)?;
                 let text = input.column(column);
 
-                let input_words = u64::from(ryo_symbols::lookup::types::TextCount::from(
-                    resources.words(),
-                ));
+                let input_words = u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols));
                 let mut changed = crate::compare::types::MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
                 for row in row_numbers(input.rows())? {
@@ -70,21 +71,20 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     let id = u32::try_from(raw)
                         .map_err(|_cause| OperatorFault::ShapeMismatch)?
                         .into();
-                    let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-                        &resources.words()[id],
-                    ));
+                    let bytes =
+                        <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[id]));
                     let rewritten_text =
                         replace(regex, bytes.into(), &arguments.replacement, &mut changed);
                     let value = if rewritten_text == Rewrite::Replaced {
-                        resources.intern_word(changed.0.as_slice().into())
+                        self.literals().intern(symbols, changed.0.as_slice().into())
                     } else if let ryo_symbols::lookup::types::TextLookup::Found(ordinary) =
-                        resources.find_word(bytes.into())
+                        self.literals().find(&*symbols, bytes.into())
                     {
                         ordinary
                     } else {
                         // The source can be a reserved slot with no ordinary peer.
                         changed.0.extend_from_slice(bytes);
-                        resources.intern_word(changed.0.as_slice().into())
+                        self.literals().intern(symbols, changed.0.as_slice().into())
                     };
                     rewritten.push(u64::from(u32::from(value)).into());
                 }

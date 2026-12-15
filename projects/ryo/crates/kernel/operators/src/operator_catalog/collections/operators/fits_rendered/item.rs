@@ -1,6 +1,5 @@
 //! Catalog and execution behavior for the fits-rendered operator.
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::FitsRenderedArguments;
 
@@ -67,7 +66,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         arguments: &FitsRenderedArguments,
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        file: crate::run::concepts::resources::types::OpenFileBytes<'_>,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -78,7 +78,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 };
 
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let raw = <&[u8]>::from(resources.source());
+                let raw = <&[u8]>::from(file);
                 let _source =
                     std::str::from_utf8(raw).map_err(|_invalid| OperatorFault::SourceNotText)?;
                 let max = usize::try_from(i64::from(arguments.max_line))
@@ -97,13 +97,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 let mut rendered = String::new();
                 for at in row_numbers(input.rows())? {
                     rendered.clear();
-                    let symbols = resources.symbols();
+
                     for (lit, col) in arguments.literals.iter().zip(&texts) {
                         rendered.push_str(lit.as_ref());
                         let id = u32::try_from(u64::from(col.at(at)))
                             .map_err(|_invalid| OperatorFault::ShapeMismatch)?;
                         if u64::from(id)
-                            >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
+                            >= u64::from(ryo_symbols::lookup::types::TextCount::from(symbols))
                         {
                             return Err(OperatorFault::ShapeMismatch);
                         }
@@ -118,11 +118,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         .map_err(|_invalid| OperatorFault::InvalidSpan)?;
                     let end = usize::try_from(word & u64::from(u32::MAX))
                         .map_err(|_invalid| OperatorFault::InvalidSpan)?;
-                    let source = <&[u8]>::from(resources.source());
-                    let Some(before) = source.get(..start) else {
+
+                    let Some(before) = raw.get(..start) else {
                         return Err(OperatorFault::InvalidSpan);
                     };
-                    let Some(region) = source.get(start..end) else {
+                    let Some(region) = raw.get(start..end) else {
                         return Err(OperatorFault::InvalidSpan);
                     };
                     let _region = std::str::from_utf8(region)

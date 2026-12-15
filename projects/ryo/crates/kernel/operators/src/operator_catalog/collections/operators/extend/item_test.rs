@@ -151,3 +151,40 @@ fn operator_contract() {
         crate::cases::Recipe::Read,
     );
 }
+
+#[test]
+fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
+    use crate::operator_catalog::collections::operators::interface::ExtendKernelServicePort as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    use ryo_table::table::types::{CellKind, ShapeColumn};
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
+    let recorder = instrumentation::recording::Recorder::default();
+    let dictionaries = ryo_symbols::factory::new(recorder.clone());
+    let mut symbols = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let worker = crate::test_worker::kernels(dictionaries, instrumentation::Off);
+    let arguments = ExtendArguments {
+        from: 0.into(),
+        values: vec![ExtendedValue {
+            name: "suffix".to_owned().into(),
+            value: PlanConstant::Text("here".to_owned().into()),
+        }],
+    };
+    let shape = vec![ShapeColumn {
+        name: "suffix".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]
+    .into();
+    let mut writer = crate::test_tables::TestWriter::new(&shape);
+    worker
+        .extend(&arguments, 2.into(), &mut symbols, &mut writer)
+        .expect("extension");
+    let rows = writer.finish().rows_as_words();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], rows[1]);
+    let id = u32::try_from(rows[0][0]).expect("symbol");
+    let bytes = ryo_symbols::lookup::types::TextBytes::from(&symbols[id.into()]);
+    assert_eq!(<&[u8]>::from(bytes), b"here");
+    let snapshot = recorder.snapshot().unwrap();
+    let measured = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(measured["symbols.intern"].calls, 1);
+}
