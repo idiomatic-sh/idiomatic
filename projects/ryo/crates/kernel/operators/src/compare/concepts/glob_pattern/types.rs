@@ -56,7 +56,7 @@ pub(crate) struct Subject<'a>(pub &'a str);
 pub(crate) struct GlobText<'a>(pub &'a str);
 
 /// The authored glob and a literal that must occur in every matching subject.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OwnedGlobText {
     /// The original glob when its pattern needs interpretation.
     pub pattern: AuthoredGlob,
@@ -117,5 +117,5 @@ pub(crate) struct RegexFragment(pub &'static str);
 pub(crate) struct GlobRegex(pub String);
 
 /// Exact source retained while an interpreted glob is prepared for reuse.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AuthoredGlob(pub Box<str>);

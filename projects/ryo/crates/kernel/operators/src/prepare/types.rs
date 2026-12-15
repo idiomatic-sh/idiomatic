@@ -95,7 +95,7 @@ pub struct TreeInput<'p> {
 }
 
 /// Input availability needed before a step may yield rows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gate {
     /// Every listed input must contribute.
     AllOf(InputSet),
@@ -106,7 +106,7 @@ pub enum Gate {
 }
 
 /// Provenance retained for a prepared producer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoundSource {
     /// Output of an earlier prepared node.
     Node(PlanNodeId),
@@ -133,7 +133,7 @@ pub enum BoundSource {
 }
 
 /// Which subjects can yield rows after the file phase.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubjectScope {
     /// Every subject can participate.
     AllRows,
@@ -142,7 +142,7 @@ pub enum SubjectScope {
 }
 
 /// Positions of inputs used by one step.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputSet(pub Box<[InputNumber]>);
 
 /// Smallest read a consumer asks of a relation.
@@ -164,7 +164,7 @@ pub struct RuleFault {
 }
 
 /// Provenance of one output column.
-#[derive(Clone, Debug, Copy)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq)]
 pub enum ColumnOrigin {
     /// Value copied from an input column.
     Input {
@@ -178,7 +178,7 @@ pub enum ColumnOrigin {
 }
 
 /// Condition under which execution may fail.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowFailure {
     /// This operation cannot fault on a row.
     Never,
@@ -189,7 +189,7 @@ pub enum RowFailure {
 }
 
 /// A bound predicate over one input column.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepTest {
     /// Input in the owning plan.
     pub input: InputNumber,
@@ -202,7 +202,7 @@ pub struct StepTest {
 }
 
 /// Input requirements and provenance for a prepared step.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepSummary {
     /// Input availability needed to produce rows.
     pub gate: Gate,

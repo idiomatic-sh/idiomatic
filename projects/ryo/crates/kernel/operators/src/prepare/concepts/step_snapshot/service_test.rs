@@ -2,10 +2,16 @@
 
 use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
+use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
 use crate::prepare::concepts::snapshot::types::{
-    GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, PatternString, PreparedRestoreFault,
+    BoundNodeSnapshot, CallPoolId, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
+    GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot,
+    NodeProfileSnapshot, OptionalNodeFault, OptionalPreparedStep, PatternString,
+    PreparedRestoreFault, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
+    ScanSelectivitySnapshot, ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
+    TraversalCostSnapshot,
 };
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
@@ -45,6 +51,67 @@ fn base_node(shape: &Shape) -> BoundNode {
     }
 }
 
+/// The wire representation of a base relation in the first pool slot.
+fn stored_node() -> BoundNodeSnapshot {
+    BoundNodeSnapshot {
+        call_id: CallPoolId(0_u32),
+        shape_id: ShapePoolId(0_u32),
+        node_inputs: Vec::new(),
+        node_sources: Vec::new(),
+        subject_scope: SubjectScope::AllRows,
+        step_summary: StepSummary {
+            gate: Gate::Always,
+            fails: RowFailure::Never,
+            columns: Box::new([]),
+            tests: Box::new([]),
+        },
+        consumer_class: ConsumersSnapshot::Unused,
+        consumers_total: Count::from(0_usize),
+        node_producers: Vec::new(),
+        input_shapes: Vec::new(),
+        step_binding: OptionalPreparedStep::Absent,
+        node_fault: OptionalNodeFault::Absent,
+        step_lifetime: StepScope::PerFile,
+        node_profile: NodeProfileSnapshot {
+            heavy_traversal: TraversalCostSnapshot::Light,
+            subgraph_weight: SubgraphWeightValue(0_u16),
+            unfiltered_scan: ScanSelectivitySnapshot::Selective,
+            subgraph_may_fault: FaultRiskSnapshot::Clean,
+            file_domain: FileDomainSnapshot::General,
+            multiplicity_blind: MultiplicityBlindnessSnapshot::Observing,
+            relation_deps_mask: RelationDepsMask(0_u64),
+            relation_deps_overflow: RelationOverflowSnapshot::Bounded,
+            probe_reachable: ProbeReachabilitySnapshot::None,
+        },
+        node_stop_flags: StopFlagsBits(0_u8),
+        node_stop_deps: StopDepsSnapshot::None,
+    }
+}
+
+/// A compiled suffix and an interpreted pattern with a required directory.
+fn glob_entry() -> GlobPoolEntry {
+    GlobPoolEntry {
+        compiled_patterns: vec![PatternString("^.*\\.rs$".to_owned())],
+        interpreted: vec![InterpretedGlobSnapshot {
+            glob_pattern: PatternString("src/a*.rs".to_owned()),
+            required_start: GlobByteOffset(0_u32),
+            required_end: GlobByteOffset(4_u32),
+        }],
+    }
+}
+
+/// Two independent shapes let restoration distinguish reversed pool indices.
+fn restored_pools(first: Shape, second: Shape) -> RestoredPools {
+    RestoredPools {
+        shapes: vec![first, second],
+        regexes: Vec::new(),
+        globs: Vec::new(),
+        calls: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        symbol_sets: Vec::new(),
+        node_count: Count::from(2_usize),
+    }
+}
+
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
     check(&super::factory::new(instrumentation::Off));
@@ -58,31 +125,35 @@ fn check(service: &impl StepSnapshotServicePort) {
         kind: CellKind::Node,
     }]);
     let node = || base_node(&shape);
-    assert_eq!(service.snapshot_nodes(&[node()], &mut pools).len(), 1);
-    let snapshots = service.snapshot_nodes(&[node(), node()], &mut pools);
-    assert_eq!(snapshots.len(), 2);
-    assert_eq!(snapshots[0].shape_id, snapshots[1].shape_id);
+    assert_eq!(
+        service.snapshot_nodes(&[node()], &mut pools),
+        [stored_node()]
+    );
+    assert_eq!(
+        service.snapshot_nodes(&[node(), node()], &mut pools),
+        [stored_node(), stored_node()]
+    );
+    let mut second = stored_node();
+    second.shape_id = ShapePoolId(1);
+    let snapshots = vec![second, stored_node()];
     assert_eq!(pools.shapes.len(), 1_usize);
 
-    let mut restored = RestoredPools {
-        shapes: vec![shape],
-        regexes: Vec::new(),
-        globs: Vec::new(),
-        calls: vec![OperatorCall::Base(RelationInput::from(0_u32))],
-        symbol_sets: Vec::new(),
-        node_count: Count::from(2_usize),
-    };
+    let word = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("name".to_owned()),
+        kind: CellKind::Symbol,
+    }]);
+    let mut restored = restored_pools(shape.clone(), word.clone());
     assert_eq!(
         service
             .restore_nodes(snapshots.clone(), &restored)
-            .map(|nodes| nodes.len()),
-        Ok(2)
+            .map(|nodes| nodes.into_iter().map(|step| step.shape).collect::<Vec<_>>()),
+        Ok(vec![word, shape])
     );
-    restored.shapes.clear();
+    restored.shapes.truncate(1);
     assert_eq!(
         service
             .restore_nodes(snapshots, &restored)
-            .map(|nodes| nodes.len()),
+            .map(|nodes| nodes.into_iter().map(|step| step.shape).collect::<Vec<_>>()),
         Err(PreparedRestoreFault::InvalidPoolIndex)
     );
 
@@ -98,24 +169,27 @@ fn check(service: &impl StepSnapshotServicePort) {
     assert_eq!(
         service
             .compile_regex(&PatternString("^abc$".to_owned()))
-            .map(|regex| regex.is_match(b"abc")),
-        Ok(true)
+            .map(|regex| [regex.is_match(b"abc"), regex.is_match(b"xabc")]),
+        Ok([true, false])
     );
     assert_eq!(
         service
             .compile_regex(&PatternString("[".to_owned()))
-            .map(|regex| regex.is_match(b"abc")),
+            .map(|regex| [regex.is_match(b"abc"), regex.is_match(b"xabc")]),
         Err(PreparedRestoreFault::InvalidPatternCompilation)
     );
 
-    let entry = GlobPoolEntry {
-        compiled_patterns: vec![PatternString("^.*\\.rs$".to_owned())],
-        interpreted: vec![InterpretedGlobSnapshot {
-            glob_pattern: PatternString("src/a*.rs".to_owned()),
-            required_start: GlobByteOffset(0_u32),
-            required_end: GlobByteOffset(4_u32),
-        }],
+    let entry = glob_entry();
+    let text = OwnedGlobText {
+        pattern: AuthoredGlob("src/a*.rs".into()),
+        required: GlobIndex(0)..GlobIndex(4),
     };
+    assert_eq!(
+        service
+            .compile_glob_entry(entry.clone())
+            .map(|program| program.interpreted),
+        Ok(std::sync::Arc::from([text]))
+    );
     let valid = service.compile_glob_entry(entry.clone());
     let compiled = valid.expect("valid glob compiles");
     assert_eq!(compiled.interpreted.len(), 1_usize);
@@ -135,8 +209,10 @@ fn check(service: &impl StepSnapshotServicePort) {
         }],
     };
     assert_eq!(
-        service.compile_glob_entry(bad).unwrap_err(),
-        PreparedRestoreFault::InvalidGlobBounds
+        service
+            .compile_glob_entry(bad)
+            .map(|program| program.interpreted),
+        Err(PreparedRestoreFault::InvalidGlobBounds)
     );
 }
 

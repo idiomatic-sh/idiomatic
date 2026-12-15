@@ -418,7 +418,7 @@ pub enum StopDepsSnapshot {
 }
 
 /// Plain-data snapshot of `BoundNode`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundNodeSnapshot {
     /// Pooled call index.
     pub call_id: CallPoolId,
