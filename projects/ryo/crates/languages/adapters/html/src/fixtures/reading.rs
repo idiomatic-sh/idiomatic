@@ -28,17 +28,8 @@ pub(crate) fn new<I>(
 where
     I: Instruments,
 {
-    let language = crate::domain::language::factory::new(worker.clone());
     Reader {
-        walk: crate::factory::build_worker(
-            worker.clone(),
-            ryo_language::testing::dictionaries::factory::new(worker),
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                storage.clone(),
-            ))
-            .clone(),
-            language,
-        ),
+        walk: crate::fixtures::contracts::worker(worker, storage.clone()),
         storage,
     }
 }

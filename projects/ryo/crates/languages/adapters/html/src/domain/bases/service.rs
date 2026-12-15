@@ -5,25 +5,29 @@ use super::constants::{
     SEPARATOR, SLASH,
 };
 use super::interface::Bases;
-use super::types::{Base, BasePath, BaseReader, RelativePathShape, Targeting, UrlBuffer, Whose};
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{
-    NameText, SourcePath, TargetReach, Targets as _, TargetsService, WrittenTarget,
-};
-
-/// Stateless unit service implementing `Bases`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BasesService;
-
-impl Bases for BasesService {
-    type Reader<I: ryo_language::Instruments> = BaseReader<I>;
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        BaseReader { instruments }
+use super::types::{Base, BasePath, RelativePathShape, Targeting, UrlBuffer, Whose};
+use ryo_language::{NameText, SourcePath, TargetReach, Targets, WrittenTarget};
+/// Resolve document bases and links with their selected policies.
+#[derive(Debug)]
+pub(super) struct BasesService<I, T, B> {
+    /// Provider recorder.
+    instruments: I,
+    /// Resolve an individual link.
+    links: T,
+    /// Resolve the base once per document.
+    base: B,
+}
+impl<I, T, B> BasesService<I, T, B> {
+    /// Retain the selected resolver policies and recorder.
+    pub(super) const fn new(instruments: I, links: T, base: B) -> Self {
+        Self {
+            instruments,
+            links,
+            base,
+        }
     }
-
+}
+impl<I: ryo_language::Instruments, T: Targets, B: Targets> Bases for BasesService<I, T, B> {
     fn resolved<'a>(
         &self,
         at: &Targeting<'_>,
@@ -32,7 +36,7 @@ impl Bases for BasesService {
         scratch: &'a mut UrlBuffer,
     ) -> NameText<'a> {
         let written_str = <&str>::from(written.0);
-        if written_str.is_empty() || TargetsService.reach_of(written) == TargetReach::Outside {
+        if written_str.is_empty() || self.links.reach_of(written) == TargetReach::Outside {
             return written.0;
         }
         let located = match (&at.base, whose) {
@@ -46,7 +50,9 @@ impl Bases for BasesService {
         {
             return written.0;
         }
-        let target = TargetsService.resolve_target(SourcePath::from(located), written);
+        let target = self
+            .links
+            .resolve_target(SourcePath::from(located), written);
         scratch.0.clear();
         scratch.0.push_str(target.as_ref());
         NameText::from(scratch.0.as_str())
@@ -75,7 +81,9 @@ fn relative_path_shape(written: WrittenTarget<'_>) -> RelativePathShape {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> {
+impl<I: ryo_language::Instruments, T: Targets, B: Targets> super::interface::ReadBase
+    for BasesService<I, T, B>
+{
     fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
         let mark = self
             .instruments
@@ -86,9 +94,7 @@ impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> 
             )));
         let base = match href {
             None => Base::Absent,
-            Some(target) if TargetsService.reach_of(target) == TargetReach::Outside => {
-                Base::Outside
-            }
+            Some(target) if self.base.reach_of(target) == TargetReach::Outside => Base::Outside,
             Some(target) => {
                 // The URL without its query and fragment: they are not part of the directory the base names.
                 let raw = <&str>::from(target.0);
@@ -101,7 +107,7 @@ impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> 
                     Base::Absent
                 } else {
                     let named = String::from(
-                        TargetResolutionService::new(&self.instruments)
+                        self.base
                             .resolve_target(file, WrittenTarget(NameText::from(path))),
                     );
                     // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.

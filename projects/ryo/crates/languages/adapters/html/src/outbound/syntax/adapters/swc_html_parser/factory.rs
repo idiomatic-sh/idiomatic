@@ -13,8 +13,6 @@ pub(crate) fn new<I, B>(
 where
     I: ryo_language::Instruments,
     B: Bases + Send + Sync + 'static,
-    B::Reader<I>: Send + Sync + 'static,
 {
-    let reader = bases.reader(instruments.clone());
-    super::adapter::SyntaxSwcHtmlParserAdapter::new(instruments, bases, reader, source)
+    super::adapter::SyntaxSwcHtmlParserAdapter::new(instruments, bases, source)
 }

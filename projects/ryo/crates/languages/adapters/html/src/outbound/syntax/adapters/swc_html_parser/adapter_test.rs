@@ -260,7 +260,6 @@ fn every_reference() -> Result<String, String> {
 
 /// Verify the injected reader independently of the parser timer.
 fn parser_uses_the_selected_source_reader() {
-    use crate::domain::bases::service::BasesService;
     use crate::domain::syntax::types::Kind;
     use crate::domain::tokens::types::Token;
     use crate::inbound::use_cases::walk::fixtures::CountingKit;
@@ -272,7 +271,13 @@ fn parser_uses_the_selected_source_reader() {
     };
     let plain = super::factory::new(
         kit.clone(),
-        BasesService,
+        crate::domain::bases::factory::new(
+            kit.clone(),
+            ryo_language::TargetsService,
+            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+                kit.clone(),
+            ),
+        ),
         ryo_language::LosslessTreesService,
     );
     let input = "<p>café</p>";
@@ -301,7 +306,13 @@ fn parser_uses_the_selected_source_reader() {
 
     let measured = super::factory::new(
         kit.clone(),
-        BasesService,
+        crate::domain::bases::factory::new(
+            kit.clone(),
+            ryo_language::TargetsService,
+            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+                kit.clone(),
+            ),
+        ),
         ryo_language::SourceTextService::owned(kit.clone()),
     );
     let actual =
@@ -331,14 +342,6 @@ impl crate::domain::bases::interface::ReadBase for Outside {
 }
 
 impl crate::domain::bases::interface::Bases for Outside {
-    type Reader<I: ryo_language::Instruments> = Self;
-    fn reader<I>(&self, _instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        *self
-    }
-
     fn resolved<'a>(
         &self,
         at: &crate::domain::bases::types::Targeting<'_>,

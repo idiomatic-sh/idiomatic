@@ -117,8 +117,8 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
 }
 
 /// Distinguish the selected encoder from the catalog default.
-fn numbered(file: FileId, at: Position) -> NodeId {
-    NodeId::from(1000 * u64::from(u32::from(file)) + u64::from(u32::from(at)))
+fn numbered(scale: u64, file: FileId, at: Position) -> NodeId {
+    NodeId::from(scale * u64::from(u32::from(file)) + u64::from(u32::from(at)))
 }
 
 /// Check a dictionary round trip independently of the numeric symbol.
@@ -128,7 +128,8 @@ fn subject(input: Input) -> Value {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
-        numbered,
+        1000_u64,
+        |scale, file, at| numbered(*scale, file, at),
     );
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -153,7 +154,8 @@ fn succeeds() {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
-        numbered,
+        1000_u64,
+        |scale, file, at| numbered(*scale, file, at),
     ));
     worker_measures_file_completion("html.walk.finished");
     worker_measures_file_completion(concat!(

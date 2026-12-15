@@ -7,7 +7,7 @@ use super::{
     writer::{Numbered, end, start},
 };
 use crate::domain::{
-    bases::interface::{Bases, ReadBase},
+    bases::interface::Bases,
     extras::types::Extra,
     nodes::types::Node,
     syntax::{
@@ -29,25 +29,22 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(super) struct SyntaxSwcHtmlParserAdapter<I, T, B, R> {
+pub(super) struct SyntaxSwcHtmlParserAdapter<I, T, B> {
     /// Reads the valid UTF-8 prefix of the source.
     source: T,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Resolves URL-valued attributes against the document base.
     resolver: B,
-    /// Determines the document base before URL resolution.
-    bases: R,
 }
 
-impl<I, T, B, R> SyntaxSwcHtmlParserAdapter<I, T, B, R> {
+impl<I, T, B> SyntaxSwcHtmlParserAdapter<I, T, B> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, resolver: B, bases: R, source: T) -> Self {
+    pub(super) const fn new(instruments: I, resolver: B, source: T) -> Self {
         Self {
             source,
             instruments,
             resolver,
-            bases,
         }
     }
 }
@@ -131,31 +128,30 @@ impl<
     I: ryo_language::Instruments,
     T: Trees + Send + Sync + 'static,
     B: Bases + Send + Sync + 'static,
-    R: ReadBase + Send + Sync + 'static,
-> SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B, R>
+> SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
 {
     type Scratch = ();
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T, B, R>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T, B>;
 }
 
 /// The worker and its destination for one HTML file. SWC keeps no buffers across visits.
-pub(super) struct SyntaxSwcHtmlParserReader<'a, Tree, I, T, B, R> {
+pub(super) struct SyntaxSwcHtmlParserReader<'a, Tree, I, T, B> {
     /// The source, base URL and lexical readers configured at the edge.
-    worker: &'a SyntaxSwcHtmlParserAdapter<I, T, B, R>,
+    worker: &'a SyntaxSwcHtmlParserAdapter<I, T, B>,
     /// The numbered file tree for this visit.
     writer: Numbered<'a, Tree, I, B>,
 }
 
-impl<'a, Tree, I, T, B, R>
+impl<'a, Tree, I, T, B>
     From<(
-        &'a SyntaxSwcHtmlParserAdapter<I, T, B, R>,
+        &'a SyntaxSwcHtmlParserAdapter<I, T, B>,
         &'a mut Tree,
         &'a mut (),
-    )> for SyntaxSwcHtmlParserReader<'a, Tree, I, T, B, R>
+    )> for SyntaxSwcHtmlParserReader<'a, Tree, I, T, B>
 {
     fn from(
         (worker, writer, ()): (
-            &'a SyntaxSwcHtmlParserAdapter<I, T, B, R>,
+            &'a SyntaxSwcHtmlParserAdapter<I, T, B>,
             &'a mut Tree,
             &'a mut (),
         ),
@@ -167,8 +163,8 @@ impl<'a, Tree, I, T, B, R>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Bases, R: ReadBase>
-    SyntaxReadServicePort for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B, R>
+impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Bases>
+    SyntaxReadServicePort for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let worker = self.worker;
@@ -211,7 +207,7 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Ba
                     value: NameText::from(document.mode.as_str()),
                 }]);
                 let targeting = worker
-                    .bases
+                    .resolver
                     .based(request.path, base_href(&document.children));
                 for item in &document.children {
                     out.child(item, &targeting);

@@ -4,14 +4,7 @@ use super::types::{Targeting, UrlBuffer, Whose};
 use ryo_language::{NameText, SourcePath, WrittenTarget};
 
 /// Operations computing a document's effective base and resolving written URLs.
-pub(crate) trait Bases {
-    /// Document base reader bound to the provider kit.
-    type Reader<I: ryo_language::Instruments>: ReadBase;
-    /// Bind the document operation at provider construction.
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait Bases: ReadBase {
     /// Resolves `written` against `at` according to `whose`, reusing `scratch` when an owned buffer is needed.
     fn resolved<'a>(
         &self,

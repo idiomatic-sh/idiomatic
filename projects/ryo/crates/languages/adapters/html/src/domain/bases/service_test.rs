@@ -1,7 +1,5 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
 
-use super::interface::{Bases as _, ReadBase as _};
-use super::service::BasesService;
 use super::types::{UrlBuffer, Whose};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{NameText, SourcePath, WrittenTarget};
@@ -138,14 +136,20 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
-    let at = BasesService
-        .reader(crate::fixtures::contract::QuietKit)
-        .based(
-            SourcePath::from("docs/a.html"),
-            base.map(|href| WrittenTarget(NameText::from(href))),
-        );
+    use super::interface::{Bases as _, ReadBase as _};
+    let service = crate::domain::bases::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::TargetsService,
+        ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+            crate::fixtures::contract::QuietKit,
+        ),
+    );
+    let at = service.based(
+        SourcePath::from("docs/a.html"),
+        base.map(|href| WrittenTarget(NameText::from(href))),
+    );
     let mut scratch = UrlBuffer::default();
-    let actual = <&str>::from(BasesService.resolved(
+    let actual = <&str>::from(service.resolved(
         &at,
         WrittenTarget(NameText::from(written)),
         whose,

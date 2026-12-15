@@ -325,15 +325,7 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         ..CountingKit::default()
     };
     let summary = FillProbe::new(
-        &crate::factory::build_worker(
-            kit.clone(),
-            ryo_language::testing::dictionaries::factory::new(kit.clone()),
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                kit.clone(),
-            ))
-            .clone(),
-            crate::domain::language::factory::new(kit.clone()),
-        ),
+        &crate::fixtures::contracts::worker(kit.clone(), kit.clone()),
         kit.clone(),
         ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
     )

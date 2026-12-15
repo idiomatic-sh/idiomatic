@@ -71,7 +71,8 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
-        |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
+        ryo_language::CellsService,
+        ryo_language::Cells::node_id,
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
@@ -146,7 +147,8 @@ fn succeeds() {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
-        |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
+        ryo_language::CellsService,
+        ryo_language::Cells::node_id,
     );
     check(
         &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
@@ -181,11 +183,15 @@ fn direct_readers_use_the_injected_view() {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
-        move |_, _| marker,
+        marker,
+        |value, _, _| *value,
     );
     let readers = crate::factory::build_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         ObservedView::new(view.clone(), &probe),
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)

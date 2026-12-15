@@ -1,61 +1,74 @@
 //! Link or register this provider with caller-supplied dependencies.
-use ryo_language::FileTrees as _;
 
-use crate::domain::bases::service::BasesService;
-use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::HtmlScratch;
-use crate::inbound::use_cases::walk::{self, readers::fills};
+use ryo_language::BoundWalkServicePort as _;
 use ryo_language::Instruments;
-
-/// Bind the parser and its source and base URL readers to the worker's instruments.
-pub(crate) fn build_syntax<I>(
-    instruments: I,
-) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = ()>
-where
-    I: Instruments,
-{
-    crate::outbound::syntax::adapters::swc_html_parser::factory::new(
-        instruments.clone(),
-        BasesService,
-        ryo_language::SourceTextService::owned(instruments),
-    )
-}
+use ryo_language::{TextRoles, WalkDependenciesServicePort};
 
 /// Bind the selected inputs once and construct a walk for each reader.
-fn build_walk<I, L>(
+pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Links, Base, Diagnostics>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    lookup: impl ryo_language::TreeLookup,
-    language: impl Fn(I) -> L + Send + Sync + 'static,
+    dependencies: D,
 ) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
+    Worker: ryo_language::walk::interface::WalkProviderServicePort<
+        Instruments = I,
+        Scratch = HtmlScratch,
+    >,
 >
 where
     I: Instruments,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Worker: Fn(
+            I,
+        ) -> TextRoles<
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Diagnostics,
+            ryo_language::BaseRoles<Links, Base>,
+        > + Send
+        + Sync
+        + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
+    Text: ryo_language::Trees + Send + Sync + 'static,
+    Links: ryo_language::Targets + Send + Sync + 'static,
+    Base: ryo_language::Targets + Send + Sync + 'static,
+    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
 {
-    move || {
-        build_worker(
-            instruments.clone(),
-            dictionaries.clone(),
-            lookup.clone(),
-            language(instruments.clone()),
-        )
-    }
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::swc_html_parser::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::domain::file_view::factory::new,
+            crate::domain::bases::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    view: impl FileViewServicePort<I> + Clone + Send + Sync + 'static,
-) -> impl fills::interface::RelationReadersServicePort<I>
+    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
+    view: impl crate::domain::file_view::interface::FileViewServicePort<I>
+    + Clone
+    + Send
+    + Sync
+    + 'static,
+) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
     let values = crate::domain::walked_values::factory::new(instruments.clone(), view.clone());
-    fills::interface::Readers {
+    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
         comment: relations::comment::factory::new(instruments.clone(), view.clone()),
         defines: relations::defines::factory::new(instruments.clone(), values.clone()),
         prose: relations::prose::factory::new(instruments.clone(), values.clone()),
@@ -66,36 +79,11 @@ where
             view.clone(),
         ),
         string_literal: relations::string_literal::factory::new(instruments.clone(), view),
-        syntax_error: relations::syntax_error::factory::new(
-            instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(instruments, dictionaries),
-        ),
+        syntax_error: relations::syntax_error::factory::new(instruments, diagnostics),
     }
 }
 
-/// Builds the concrete HTML walk wired with its parser and measuring kit.
-pub(crate) fn build_worker<I>(
-    instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    lookup: impl ryo_language::TreeLookup,
-    language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
-where
-    I: Instruments,
-{
-    let views = crate::domain::file_view::factory::new(
-        instruments.clone(),
-        dictionaries.clone(),
-        lookup,
-        |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
-    );
-    let readers = build_readers(instruments.clone(), dictionaries, views.clone());
-    let fills = fills::factory::new(instruments.clone(), readers);
-    let syntax = build_syntax(instruments.clone());
-    walk::factory::new(instruments, syntax, language, views, fills)
-}
-
-/// Builds the concrete HTML project reader.
+/// Bind the project use case for both linking and registration.
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
     dependencies: ryo_language::ProjectDependencies<F, C>,
@@ -116,9 +104,9 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if HTML's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R>(
+pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Links, Base, Diagnostics>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
@@ -126,15 +114,32 @@ where
     I: Instruments,
     F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
+    D::Worker: Fn(
+            I,
+        ) -> TextRoles<
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Diagnostics,
+            ryo_language::BaseRoles<Links, Base>,
+        > + Send
+        + Sync
+        + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
+    Text: ryo_language::Trees + Send + Sync + 'static,
+    Links: ryo_language::Targets + Send + Sync + 'static,
+    Base: ryo_language::Targets + Send + Sync + 'static,
+    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(
-        instruments.clone(),
-        dictionaries.clone(),
-        registrar.trees().lookup().clone(),
-        crate::domain::language::factory::new,
-    );
-    let project = build_project(instruments.clone(), dependencies);
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
