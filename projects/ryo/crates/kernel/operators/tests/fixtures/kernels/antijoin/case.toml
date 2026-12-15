@@ -67,6 +67,13 @@ counts = {}
 
 [[points]]
 operation = "antijoin"
+point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "antijoin"
 point = "ryo_operators::kernels::service::kernel"
 calls = 1
 counts = {}

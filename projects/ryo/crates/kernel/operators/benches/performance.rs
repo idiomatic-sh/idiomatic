@@ -17,8 +17,9 @@ use std::process::{Command, Stdio};
 use suites::compare::CompareReplay;
 use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
-    AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, Driver, FirstRows, Install,
-    IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionScan,
+    ActiveKernel, AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, Driver,
+    FirstRows, Install, IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput,
+    SelectReplay, SelectionScan,
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
@@ -118,6 +119,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, bind_worker)?;
+    suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, ActiveKernel>, _>(
+        &run_dir, bind_scan,
+    )?;
     suite
         .run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, Driver>, _>(&run_dir, bind_scan)?;
     suite

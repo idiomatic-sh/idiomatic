@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 
 [components]
+"kernel.active" = "src/kernels/concepts/active_kernel/service.rs"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.driver" = "src/run/concepts/run_driver/service.rs"
 "run.install" = "src/run/concepts/evaluate/service.rs"
@@ -42,6 +43,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"kernel.active" = 1
 "kernel_prepare.shape" = 1
 # Derived workload. Prepare the recorded union first, then time one identity pack.
 # Only the original union cells and schema are the reference answer.
@@ -168,8 +170,29 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "kernel.active"
+point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
 operation = "project"
 point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "union"
+point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

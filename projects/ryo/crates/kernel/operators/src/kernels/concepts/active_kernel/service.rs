@@ -5,9 +5,12 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::types::{Evaluation, KernelOutcome, KernelRun, PreparedStep};
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::{PlanInputs, Resources};
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Exclusive resources for a single operation.
-pub(super) struct ActiveKernelService<'a, K, D, P, R> {
+pub(super) struct ActiveKernelService<'a, I, K, D, P, R> {
+    /// Recorder selected for the active worker.
+    kit: &'a I,
     /// Kernel choice used for this request.
     kernels: &'a K,
     /// Recursive upstream execution.
@@ -18,15 +21,17 @@ pub(super) struct ActiveKernelService<'a, K, D, P, R> {
     resources: &'a mut R,
 }
 
-impl<'a, K, D, P, R> ActiveKernelService<'a, K, D, P, R> {
+impl<'a, I: Instruments, K, D, P, R> ActiveKernelService<'a, I, K, D, P, R> {
     /// Retain the selected providers only through the requested step.
     pub(super) const fn new(
+        kit: &'a I,
         kernels: &'a K,
         driver: &'a D,
         inputs: &'a mut P,
         resources: &'a mut R,
     ) -> Self {
         Self {
+            kit,
             kernels,
             driver,
             inputs,
@@ -35,7 +40,8 @@ impl<'a, K, D, P, R> ActiveKernelService<'a, K, D, P, R> {
     }
 }
 
-impl<'a, S, K, D, P, R> ActiveKernelServicePort<'a, S> for ActiveKernelService<'a, K, D, P, R>
+impl<'a, S, I: Instruments, K, D, P, R> ActiveKernelServicePort<'a, S>
+    for ActiveKernelService<'a, I, K, D, P, R>
 where
     S: Tables + 'a,
     K: ExecutionBindingServicePort,
@@ -57,7 +63,11 @@ where
             rows_in: run.rows_in,
             output: run.output,
         };
-        let answer = self.kernels.execution(&mut frame).execute(step);
+        let answer = self
+            .kit
+            .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
+                self.kernels.execution(&mut frame).execute(step)
+            });
         KernelOutcome {
             answer,
             rows_in: frame.rows_in,
