@@ -12,7 +12,7 @@ use ryo_ryoql::CheckedQuery;
 /// The `validate.validate.judge` measuring point is emitted by the validator
 /// so every injected `JudgeOutboundPort` implementation records it once.
 #[derive(Debug)]
-pub(crate) struct JudgePlanAdapter<L, I> {
+pub(super) struct JudgePlanAdapter<L, I> {
     /// Underlying plan lowering collaborator.
     lower: L,
     /// Worker measurements for calls into the concrete service.
@@ -22,7 +22,7 @@ pub(crate) struct JudgePlanAdapter<L, I> {
 impl<L, I> JudgePlanAdapter<L, I> {
     /// Wraps a plan `Lower` collaborator and its measurement kit.
     #[must_use = "use the constructed judge adapter as a JudgeOutboundPort"]
-    pub(crate) const fn new(lower: L, kit: I) -> Self {
+    pub(super) const fn new(lower: L, kit: I) -> Self {
         Self {
             lower,
             instruments: kit,

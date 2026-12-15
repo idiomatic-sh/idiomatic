@@ -1,6 +1,5 @@
 //! Builds the `check` port adapters by constructor injection.
 
-use super::adapters::ryoql::adapter::CheckRyoqlAdapter;
 use crate::outbound::check::interface::CheckOutboundPort;
 use instrumentation::Instruments;
 use ryo_ryoql::Check;
@@ -12,5 +11,5 @@ where
     C: Check + 'static,
     I: Instruments,
 {
-    CheckRyoqlAdapter::new(check, kit)
+    super::adapters::ryoql::factory::new(check, kit)
 }

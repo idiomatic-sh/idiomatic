@@ -1,6 +1,5 @@
-//! Contract and forwarding proofs for [`CheckRyoqlAdapter`].
+//! Contract and forwarding proofs for the bound adapter.
 
-use super::adapter::CheckRyoqlAdapter;
 use crate::outbound::check::factory::ryoql as check_factory;
 use crate::outbound::check::fixtures::contract::check as check_contract;
 use crate::outbound::check::fixtures::fake::{NoopInstruments, real_check_service};
@@ -99,7 +98,7 @@ fn duplicate_named_declarations() -> Vec<NamedRelationSchema> {
 
 #[test]
 fn passes_contract() {
-    let adapter = CheckRyoqlAdapter::new(real_check_service(), NoopInstruments);
+    let adapter = super::factory::new(real_check_service(), NoopInstruments);
     check_contract(&adapter);
     let built = check_factory(real_check_service(), NoopInstruments);
     check_contract(&built);
@@ -133,7 +132,8 @@ fn check_adapter_forwards_request_and_attribution() {
 
     let asked = Arc::new(Mutex::new(Vec::new()));
     let located_words = Arc::new(Mutex::new(Vec::new()));
-    let adapter = CheckRyoqlAdapter::new(
+    let point = ryo_replay::PointProbe::new("validate.check.ryoql");
+    let adapter = super::factory::new(
         MockCheck {
             answers: Mutex::new(
                 vec![Ok(checked_fixture.clone()), Err(expected_refusal.clone())].into(),
@@ -152,7 +152,7 @@ fn check_adapter_forwards_request_and_attribution() {
             located_words: Arc::clone(&located_words),
             attributions: Mutex::new(vec![expected_origin.clone(), Attribution::Unlocated].into()),
         },
-        NoopInstruments,
+        point.worker(),
     );
 
     let named = duplicate_named_declarations();
@@ -163,8 +163,9 @@ fn check_adapter_forwards_request_and_attribution() {
         named: named.clone(),
     };
 
-    let checked = adapter
-        .check(request.clone())
+    let checked = point
+        .verify_once(|| adapter.check(request.clone()))
+        .expect("one measured check on the selected recorder")
         .expect("adapter forwards check success");
     assert_eq!(checked, checked_fixture);
     assert_eq!(

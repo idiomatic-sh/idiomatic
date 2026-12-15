@@ -1,6 +1,7 @@
 //! The `check` port, implemented over RyoQL's `Check`.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

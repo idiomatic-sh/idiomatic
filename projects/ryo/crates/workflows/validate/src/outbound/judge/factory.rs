@@ -1,6 +1,5 @@
 //! Builds the `judge` port adapters by constructor injection.
 
-use super::adapters::plan::adapter::JudgePlanAdapter;
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use instrumentation::Instruments;
 use ryo_plan::lower::interface::Lower;
@@ -12,5 +11,5 @@ where
     L: Lower + 'static,
     I: Instruments,
 {
-    JudgePlanAdapter::new(lower, kit)
+    super::adapters::plan::factory::new(lower, kit)
 }

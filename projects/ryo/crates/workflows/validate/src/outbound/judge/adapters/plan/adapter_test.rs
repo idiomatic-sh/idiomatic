@@ -1,6 +1,5 @@
-//! Contract and forwarding proofs for [`JudgePlanAdapter`].
+//! Contract and forwarding proofs for the bound adapter.
 
-use super::adapter::JudgePlanAdapter;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use crate::outbound::judge::factory::plan as judge_factory;
 use crate::outbound::judge::fixtures::contract::check as check_contract;
@@ -64,21 +63,25 @@ impl Lower for MockLower {
 
 #[test]
 fn passes_contract() {
-    let adapter = JudgePlanAdapter::new(real_lower_service(), NoopInstruments);
+    let adapter = super::factory::new(real_lower_service(), NoopInstruments);
     check_contract(&adapter);
     let built = judge_factory(real_lower_service(), NoopInstruments);
     check_contract(&built);
 }
 
-#[test]
-fn judge_adapter_forwards_verdict() {
-    let checked = sample_checked_query();
-    let kinds = KindVocabularies(vec![KindVocabulary {
+fn demo_kinds() -> KindVocabularies {
+    KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
         fields: Vec::new(),
         fixed: Vec::new(),
-    }]);
+    }])
+}
+
+#[test]
+fn judge_adapter_forwards_verdict() {
+    let checked = sample_checked_query();
+    let kinds = demo_kinds();
 
     let typed_refusal = CheckError::Invalid {
         span: QuerySpan {
@@ -98,7 +101,8 @@ fn judge_adapter_forwards_verdict() {
     });
 
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let adapter = JudgePlanAdapter::new(
+    let point = ryo_replay::PointProbe::new("validate.judge.plan");
+    let adapter = super::factory::new(
         MockLower {
             answers: Mutex::new(
                 vec![
@@ -131,11 +135,12 @@ fn judge_adapter_forwards_verdict() {
             ),
             observed: Arc::clone(&observed),
         },
-        NoopInstruments,
+        point.worker(),
     );
 
-    let first = adapter
-        .judge(&checked, &kinds)
+    let first = point
+        .verify_once(|| adapter.judge(&checked, &kinds))
+        .expect("one measured judgment on the selected recorder")
         .expect("first verdict succeeds");
     assert_eq!(first.steps, StepCount::from(2_u64));
     assert_eq!(first.headings, vec![ColumnName::from(String::from("id"))]);
