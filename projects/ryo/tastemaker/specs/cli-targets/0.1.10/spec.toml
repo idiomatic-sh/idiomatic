@@ -4,7 +4,7 @@ params.product = { type = "identifier", description = "Executable name." }
 params.library = { type = "identifier", description = "Library name." }
 specs = [
   { spec = "idiomatic.arch/rust-crate@0.2.8", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
-  { spec = "idiomatic.arch/cli@0.15.15", include = ["."], params = { library = { param = "library" }, markdown = "offered", product = { param = "product" }, writes = [], probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked" }, description = "Ryo CLI command tree, outcome, output, and smoke/contract tests." },
+  { spec = "idiomatic.arch/cli@0.15.16", include = ["."], params = { library = { param = "library" }, markdown = "offered", product = { param = "product" }, writes = [], probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked" }, description = "Ryo CLI command tree, outcome, output, and smoke/contract tests." },
 ]
 
 [given]

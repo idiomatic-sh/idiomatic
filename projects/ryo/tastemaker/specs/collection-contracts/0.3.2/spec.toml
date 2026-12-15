@@ -2,7 +2,7 @@ description = "Run the same typed Rust behavior checker on every member of a col
 why = "The Rust test gate and Tastemaker both discover obligations from production item and adapter directories. Test helpers and the member registry cannot opt out a new implementation."
 closed = false
 rules = [
-  { rule = "idiomatic.arch/collection-contract-test@0.2.1", include = ["interface.rs", "*/item.rs", "*/item_test.rs", "*/adapter.rs", "*/adapter_test.rs"], params = { checker = { param = "checker" }, entry = { param = "entry" } }, description = "Require a direct call from the named member test." },
+  { rule = "idiomatic.arch/collection-contract-test@0.2.2", include = ["interface.rs", "*/item.rs", "*/item_test.rs", "*/adapter.rs", "*/adapter_test.rs"], params = { checker = { param = "checker" }, entry = { param = "entry" } }, description = "Require a direct call from the named member test." },
 ]
 
 [params]

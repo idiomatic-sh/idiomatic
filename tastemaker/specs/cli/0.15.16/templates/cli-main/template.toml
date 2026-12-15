@@ -3,10 +3,33 @@ why = "Starts the command line on jemalloc (mimalloc on Windows), as ruff and uv
 content = '''
 //! The {{ product }} command line.
 
+#[cfg(target_os = "windows")]
+use mimalloc::MiMalloc;
+use std::process::ExitCode;
+#[cfg(all(
+    not(target_os = "windows"),
+    not(target_os = "openbsd"),
+    not(target_os = "aix"),
+    not(target_os = "android"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "powerpc64",
+        target_arch = "riscv64"
+    )
+))]
+use tikv_jemallocator::Jemalloc;
+{% if scaffold | default(false) -%}
+use {{ library }}::resources::{BuildIdentity, CommandLine, StartDirectory};
+{% if present["output-render"] | default(false) -%}
+use {{ library }}::resources::CliRunnerServicePort as _;
+{% endif -%}
+{% endif -%}
+
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: MiMalloc = MiMalloc;
 
 /// The allocator wherever jemalloc builds: jemalloc, as ruff and uv ship it.
 #[cfg(all(
@@ -22,20 +45,19 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
     )
 ))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: Jemalloc = Jemalloc;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
 {% if scaffold | default(false) %}    let start = match std::env::current_dir() {
         Ok(start) => start,
         Err(error) => return compile_error!("TM: report the startup directory error and select its exit code"),
     };
-{% if present["output-render"] | default(false) %}    use {{ library }}::resources::CliRunnerServicePort as _;
-{% endif %}    {{ library }}::factory::new(
-        {{ library }}::resources::StartDirectory(start),
-        {{ library }}::resources::BuildIdentity(env!("CARGO_PKG_VERSION")),
+    {{ library }}::factory::new(
+        StartDirectory(start),
+        BuildIdentity(env!("CARGO_PKG_VERSION")),
 {% if present["output-render"] | default(false) %}        compile_error!("TM: select the instrumentation kit"),
 {% endif %}{% for part in instances.command | default([]) %}        compile_error!("TM: select the {{ part.resource }} {{ part.name }} workflow, typed settings and output at startup"),
-{% endfor %}    ){% if present["output-render"] | default(false) %}.run{% endif %}({{ library }}::resources::CommandLine(std::env::args_os().collect()))
+{% endfor %}    ){% if present["output-render"] | default(false) %}.run{% endif %}(CommandLine(std::env::args_os().collect()))
 {% endif %}}
 '''
 
@@ -53,10 +75,27 @@ scenario = 'The rendered template passes.'
 given.files.'cli/src/main.rs' = '''
 //! The cli command line.
 
+#[cfg(target_os = "windows")]
+use mimalloc::MiMalloc;
+use std::process::ExitCode;
+#[cfg(all(
+    not(target_os = "windows"),
+    not(target_os = "openbsd"),
+    not(target_os = "aix"),
+    not(target_os = "android"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "powerpc64",
+        target_arch = "riscv64"
+    )
+))]
+use tikv_jemallocator::Jemalloc;
+
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: MiMalloc = MiMalloc;
 
 /// The allocator wherever jemalloc builds: jemalloc, as ruff and uv ship it.
 #[cfg(all(
@@ -72,9 +111,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
     )
 ))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: Jemalloc = Jemalloc;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let start = std::env::current_dir()
         .map(|directory| directory.display().to_string())
         .unwrap_or_default();
@@ -88,10 +127,27 @@ scenario = 'A file may carry more than its template.'
 given.files.'cli/src/main.rs' = '''
 //! The cli command line.
 
+#[cfg(target_os = "windows")]
+use mimalloc::MiMalloc;
+use std::process::ExitCode;
+#[cfg(all(
+    not(target_os = "windows"),
+    not(target_os = "openbsd"),
+    not(target_os = "aix"),
+    not(target_os = "android"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "powerpc64",
+        target_arch = "riscv64"
+    )
+))]
+use tikv_jemallocator::Jemalloc;
+
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: MiMalloc = MiMalloc;
 
 /// The allocator wherever jemalloc builds: jemalloc, as ruff and uv ship it.
 #[cfg(all(
@@ -107,9 +163,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
     )
 ))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: Jemalloc = Jemalloc;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let start = std::env::current_dir()
         .map(|directory| directory.display().to_string())
         .unwrap_or_default();
@@ -125,7 +181,7 @@ scenario = 'A main left on the system allocator: each allocator static it lacks 
 given.files.'cli/src/main.rs' = '''
 //! The cli command line.
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let start = std::env::current_dir()
         .map(|directory| directory.display().to_string())
         .unwrap_or_default();
