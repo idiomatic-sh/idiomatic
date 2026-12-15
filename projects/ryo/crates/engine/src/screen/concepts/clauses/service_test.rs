@@ -783,7 +783,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         .expect("catalog has at least one relation");
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(std::collections::BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(std::collections::BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -882,7 +882,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     let binding = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(std::collections::BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(std::collections::BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),

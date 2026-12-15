@@ -35,11 +35,8 @@ fn plan_enters_every_point() {
 
     let worker_rules = first_worker_rule();
     let (binding, step) = first_binding_and_step();
-    let node_count = service.logical(&plan, &worker_rules, |_program, nodes| {
-        let _mapped = ryo_plan::lower::service::node(&nodes, binding, step);
-        1_usize
-    });
-    assert_eq!(node_count, 1);
+    let first_node = service.logical(&plan, &worker_rules, |_, nodes| nodes[(binding, step)]);
+    assert_eq!(u32::from(first_node), 0_u32);
 
     let accepted_checked = check_query(
         r#"let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
@@ -219,10 +216,7 @@ fn check_merge(
     assert_eq!(plan.unplanned.len(), 1);
     service.logical(&plan, &first_worker_rule(), |_, nodes| {
         let (binding, step) = first_binding_and_step();
-        assert_eq!(
-            ryo_plan::lower::service::node(&nodes, binding, step),
-            ryo_operators::PlanNodeId::from(0_u32)
-        );
+        assert_eq!(u32::from(nodes[(binding, step)]), 0_u32);
     });
 }
 

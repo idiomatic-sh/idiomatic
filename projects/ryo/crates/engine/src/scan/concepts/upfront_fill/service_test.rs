@@ -92,7 +92,7 @@ fn collect_upfront_relations_skips_excluded_bindings_and_builds_entry() {
 
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         Vec::new(),
     );
@@ -131,7 +131,7 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
     let binding_num = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -247,7 +247,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let binding_num = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -372,7 +372,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
 fn make_single_read_group(binding_num: BindingNumber, rel: Relation) -> PreparedGroup {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -539,7 +539,7 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
     };
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![
             make_entry(b0, &[rel_a, Relation::FilesystemLine]),

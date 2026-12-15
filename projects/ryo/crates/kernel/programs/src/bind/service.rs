@@ -248,7 +248,7 @@ impl<E: BindEnv> Bind for BindService<E> {
                 }
                 _ => MergedBuild {
                     prepared: Ok(Arc::new(PreparedProgram::default())),
-                    nodes: ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+                    nodes: StepNodes::from(BTreeMap::new()),
                     dense_ordinals: None,
                     slice_plan: None,
                 },
@@ -393,7 +393,7 @@ pub fn node(
     binding: BindingNumber,
     step: StepNumber,
 ) -> PlanNodeId {
-    ryo_plan::lower::service::node(&bound_programs.as_ref().nodes, binding, step)
+    bound_programs.as_ref().nodes[(binding, step)]
 }
 
 /// Lends a successful binding's output.

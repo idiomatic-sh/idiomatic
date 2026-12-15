@@ -24,8 +24,8 @@ use crate::lower::types::PreparedLogical;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::{
-    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
-    StepNodes, StepNodesData, UnplannedRule, WorkerRule,
+    BindingNodes, BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule,
+    RuleEmit, RuleRole, StepNodes, UnplannedRule, WorkerRule,
 };
 use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::interface::Partition;
@@ -38,7 +38,7 @@ use ryo_operators::{LogicalProgram, PlanInput, PlanNodeId, RelationInput, StepNu
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::table::types::Count;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 /// Collaborator environment required to construct a lowerer.
 pub(super) trait LowerEnv: Send + Sync {
@@ -453,7 +453,7 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
             .collect();
         let program =
             assemble_logical_program(&declarations, &nodes, &borrowed_lists, &subjects, &emits);
-        let step_map = step_nodes(bindings);
+        let step_map = StepNodes::from(bindings);
         self.parts.instruments.leave(
             start,
             &[
@@ -508,48 +508,20 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
     }
 }
 
-/// Build [`StepNodes`] from each binding's node identifiers in local-step order.
-///
-/// Two bindings can share a node in the merged plan.
-///
-/// ```
-/// use ryo_operators::{PlanNodeId, StepNumber};
-/// use ryo_plan::{lower::service::{node, step_nodes}, lower::types::BindingNumber};
-///
-/// let first = BindingNumber(0.into());
-/// let second = BindingNumber(1.into());
-/// let shared = PlanNodeId::from(0);
-/// let nodes = step_nodes([(first, vec![shared]), (second, vec![shared])].into());
-/// let start = StepNumber::from(0_usize);
-/// assert_eq!(node(&nodes, first, start), node(&nodes, second, start));
-/// ```
-#[must_use = "StepNodes must be handed to the caller that resolves merged plan steps."]
-pub fn step_nodes(bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> StepNodes {
-    StepNodes::from(StepNodesData { bindings })
-}
+impl std::ops::Index<(BindingNumber, StepNumber)> for StepNodes {
+    type Output = PlanNodeId;
 
-/// Resolve the merged [`PlanNodeId`] for a binding and local step number.
-///
-/// # Panics
-///
-/// Panics if `binding` or `step` is not present in `nodes`.
-#[must_use = "The resolved PlanNodeId identifies the step in the merged logical program."]
-pub fn node(nodes: &StepNodes, binding: BindingNumber, step: StepNumber) -> PlanNodeId {
-    let steps = std::ops::Index::index(&nodes.as_ref().bindings, &binding);
-    *std::ops::Index::index(steps, usize::from(step))
-}
-
-/// Borrow the ordered [`PlanNodeId`] list for `binding`, if present in `nodes`.
-#[must_use = "Remap or inspect the binding's merged node addresses."]
-pub fn binding_nodes(nodes: &StepNodes, binding: BindingNumber) -> super::types::BindingNodes<'_> {
-    match nodes.as_ref().bindings.get(&binding) {
-        Some(list) => super::types::BindingNodes::Present(list.as_slice()),
-        None => super::types::BindingNodes::Absent,
+    fn index(&self, (binding, step): (BindingNumber, StepNumber)) -> &Self::Output {
+        let steps = std::ops::Index::index(self.as_ref(), &binding);
+        std::ops::Index::index(steps, usize::from(step))
     }
 }
 
-/// Borrow the full binding-to-node map backing `nodes`.
-#[must_use = "Inspect or snapshot every binding's merged node addresses."]
-pub fn step_nodes_map(nodes: &StepNodes) -> &BTreeMap<BindingNumber, Vec<PlanNodeId>> {
-    &nodes.as_ref().bindings
+impl<'a> From<(&'a StepNodes, BindingNumber)> for BindingNodes<'a> {
+    fn from((nodes, binding): (&'a StepNodes, BindingNumber)) -> Self {
+        match nodes.as_ref().get(&binding) {
+            Some(list) => Self::Present(list.as_slice()),
+            None => Self::Absent,
+        }
+    }
 }

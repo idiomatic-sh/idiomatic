@@ -5,7 +5,6 @@ use crate::cases::{lower_service, pack_rule, parse_modules, sample_kinds, worker
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use ryo_operators::StepNumber;
 use ryo_table::table::types::Count;
@@ -35,22 +34,20 @@ fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
         worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     service.logical(&plan, &rules, |_program, step_map| {
-        let r0_emit = node(
-            &step_map,
+        let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
                 crate::lower::types::RuleEmit::Written(written) => written.step,
                 crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
-        );
-        let r1_emit = node(
-            &step_map,
+        )];
+        let r1_emit = step_map[(
             BindingNumber(Count::from(1_usize)),
             match &plan.rules[1].emit {
                 crate::lower::types::RuleEmit::Written(written) => written.step,
                 crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
-        );
+        )];
         assert_eq!(
             r0_emit, r1_emit,
             "unfolded helper-projected scan must merge identically with direct-base scan"

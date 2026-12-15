@@ -316,7 +316,7 @@ fn with_antijoin(
     let right_name = RelationName::from("right_rel".to_owned());
     let bound = ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Named(left_name.clone()), right_source],
         Vec::new(),
     );

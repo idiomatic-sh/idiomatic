@@ -107,7 +107,7 @@ impl LowerServicePort for ContractLower {
         for worker in rules {
             let _prev = mappings.insert(worker.binding, vec![PlanNodeId::from(0_u32)]);
         }
-        then(&graph, ryo_plan::lower::service::step_nodes(mappings))
+        then(&graph, StepNodes::from(mappings))
     }
 
     fn judge(

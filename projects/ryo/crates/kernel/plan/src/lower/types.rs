@@ -327,20 +327,35 @@ pub struct JudgedQuery {
     pub headings: Vec<ColumnName>,
 }
 
-/// Private backing storage for [`StepNodes`].
+/// Map each binding and local step number to its merged logical node.
+///
+/// Indexing requires a known binding and a step in range. For a potentially
+/// missing binding use [`BindingNodes::from`] and inspect the returned slice.
+///
+/// ```
+/// use ryo_operators::{PlanNodeId, StepNumber};
+/// use ryo_plan::lower::types::{BindingNumber, StepNodes};
+/// use std::collections::BTreeMap;
+///
+/// let first = BindingNumber(0.into());
+/// let second = BindingNumber(1.into());
+/// let shared = PlanNodeId::from(0);
+/// let nodes = StepNodes::from(BTreeMap::from([(first, vec![shared]), (second, vec![shared])]));
+/// let start = StepNumber::from(0_usize);
+/// assert_eq!(nodes[(first, start)], nodes[(second, start)]);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StepNodesData {
-    /// Mapping from binding number to merged logical node identifiers.
-    pub bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>,
+pub struct StepNodes(BTreeMap<BindingNumber, Vec<PlanNodeId>>);
+
+impl From<BTreeMap<BindingNumber, Vec<PlanNodeId>>> for StepNodes {
+    fn from(value: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> Self {
+        Self(value)
+    }
 }
 
-/// Map from `(BindingNumber, StepNumber)` to the merged logical program's [`PlanNodeId`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepNodes(StepNodesData);
-
-impl From<StepNodesData> for StepNodes {
-    fn from(value: StepNodesData) -> Self {
-        Self(value)
+impl AsRef<BTreeMap<BindingNumber, Vec<PlanNodeId>>> for StepNodes {
+    fn as_ref(&self) -> &BTreeMap<BindingNumber, Vec<PlanNodeId>> {
+        &self.0
     }
 }
 
@@ -351,12 +366,6 @@ pub enum BindingNodes<'a> {
     Present(&'a [PlanNodeId]),
     /// The binding has no entry in [`StepNodes`].
     Absent,
-}
-
-impl AsRef<StepNodesData> for StepNodes {
-    fn as_ref(&self) -> &StepNodesData {
-        &self.0
-    }
 }
 
 /// Native keys retained between normalization passes for one pack.

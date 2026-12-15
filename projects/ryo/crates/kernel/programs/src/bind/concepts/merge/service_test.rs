@@ -427,7 +427,7 @@ fn publish_entries_keeps_refusals_and_declines_an_unresolved_attempt() {
     ];
     let build = MergedBuild {
         prepared: Err(OperatorFault::MissingInput),
-        nodes: ryo_plan::lower::service::step_nodes(std::collections::BTreeMap::new()),
+        nodes: ryo_plan::lower::types::StepNodes::from(std::collections::BTreeMap::new()),
         dense_ordinals: None,
         slice_plan: None,
     };

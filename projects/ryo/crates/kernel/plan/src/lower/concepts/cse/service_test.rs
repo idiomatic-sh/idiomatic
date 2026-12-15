@@ -6,7 +6,6 @@ use crate::cases::{
 };
 use crate::lower::concepts::cse::service::build_wrapper_projection;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use ryo_operators::{
     CountMark, ExpressionColumn, OperatorCall, PlanExpression, PlanNodeId, ProbeMark, RowCondition,
@@ -98,14 +97,13 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
             "only r2's scan may project the expensive text column"
         );
 
-        let r0_emit_node = node(
-            &step_map,
+        let r0_emit_node = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
                 crate::lower::types::RuleEmit::Written(written) => written.step,
                 crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
-        );
+        )];
         assert!(usize::try_from(u32::from(r0_emit_node)).unwrap_or(usize::MAX) < total_nodes);
     });
     assert_eq!(count_enters(&log.events(), point), 1);
@@ -158,22 +156,20 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
         let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
 
-        let r0_emit = node(
-            &step_map,
+        let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
                 crate::lower::types::RuleEmit::Written(written) => written.step,
                 crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
-        );
-        let r1_emit = node(
-            &step_map,
+        )];
+        let r1_emit = step_map[(
             BindingNumber(Count::from(1_usize)),
             match &plan.rules[1].emit {
                 crate::lower::types::RuleEmit::Written(written) => written.step,
                 crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
-        );
+        )];
         assert_ne!(r0_emit, r1_emit);
         assert_eq!(
             ryo_operators::prepare::service::shape(&prepared, r0_emit)
@@ -284,21 +280,19 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
             .iter()
             .position(|call| matches!(call, OperatorCall::Select(_)))
             .expect("rule 0 scan step");
-        let r0_h_node = node(
-            &step_map,
+        let r0_h_node = step_map[(
             BindingNumber(Count::from(0_usize)),
             StepNumber::from(r0_h_step),
-        );
+        )];
         let r1_h_step = plan.rules[1]
             .steps
             .iter()
             .position(|call| matches!(call, OperatorCall::Select(_)))
             .expect("rule 1 scan step");
-        let r1_h_node = node(
-            &step_map,
+        let r1_h_node = step_map[(
             BindingNumber(Count::from(1_usize)),
             StepNumber::from(r1_h_step),
-        );
+        )];
         let h_cols = ryo_operators::prepare::service::shape(&prepared, r0_h_node).as_ref();
         assert_eq!(
             h_cols.len(),

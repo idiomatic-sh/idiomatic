@@ -737,7 +737,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> Bind for FullBind<D> {
         };
         bound_programs(
             prepared,
-            ryo_plan::lower::service::step_nodes(steps),
+            ryo_plan::lower::types::StepNodes::from(steps),
             inputs,
             entries,
         )

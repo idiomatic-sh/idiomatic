@@ -291,7 +291,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         Vec::new(),
         Vec::<BindEntry>::new(),
     );
@@ -533,7 +533,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
         prepared,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(Relation::FilesystemFile)],
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -930,7 +930,7 @@ fn bind_merged_entries(
         let RuleEmit::Written(emit_info) = &rule.emit else {
             continue;
         };
-        let emit_node = ryo_plan::lower::service::node(step_nodes, binding, emit_info.step);
+        let emit_node = step_nodes[(binding, emit_info.step)];
         let out_shape = ryo_operators::prepare::service::shape(merged, emit_node);
         let subject = ColumnNumber::try_from((out_shape, NameText::from("file")))
             .unwrap_or(ColumnNumber::from(0_u32));

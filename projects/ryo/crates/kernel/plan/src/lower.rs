@@ -12,8 +12,7 @@ pub mod interface;
 mod schema;
 #[cfg(test)]
 mod schema_test;
-/// `StepNodes` helpers.
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Public plan request and output types.
