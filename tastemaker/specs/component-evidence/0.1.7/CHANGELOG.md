@@ -1,0 +1,31 @@
+## 0.1.7
+
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+
+## 0.1.6
+
+Follow an immutable local from a component factory to its borrowed service checker.
+
+## 0.1.5
+
+Recognize direct checks of values computed by returned Rust functions.
+
+## 0.1.4
+
+Check projected results, collected iterators and changes to borrowed outputs.
+
+## 0.1.3
+
+Check consuming service selectors through independently verified operations on the returned port.
+
+## 0.1.2
+
+Require observable, independently checked effects for service operations that return unit.
+
+## 0.1.1
+
+Apply unit and replay obligations to the same set of executable roles.
+
+## 0.1.0
+
+Apply unit and replay obligations to the same set of executable roles.

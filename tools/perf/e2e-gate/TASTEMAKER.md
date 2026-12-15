@@ -3,13 +3,13 @@
 | Area | Addressed | Still open |
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 1 in Ryo |
-| [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 46 | 3 |
+| [TM tool updates](#tm-tool-updates) | 0 | 15 |
+| [Asset bugs](#asset-bugs) | 47 | 2 |
 | [Asset updates](#asset-updates) | 1 | 12 |
 
 A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
 
-Use the tool sections for behavior shared across projects. Use the asset sections for rules, specs, templates and the checks that consume them. Label the actual owner where a failure crosses that boundary. Update the existing entry with the smallest reproduction, the result and a delivery link. Each linked title preserves its original evidence, including the [isolated provider reproduction](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#reproduce-the-provider-case). [Ryo’s plan](PLAN.md) tracks the migration.
+Use the tool sections for behavior shared across projects. Use the asset sections for rules, specs, templates and the checks that consume them. Label the actual owner where a failure crosses that boundary. Update the existing entry with the smallest reproduction, the result and a delivery link. Linked titles preserve the original evidence, including the [isolated provider reproduction](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#reproduce-the-provider-case). [Ryo’s plan](PLAN.md) tracks the migration.
 
 ## TM tool bugs
 
@@ -35,14 +35,16 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [ ] **[14. Explain the cost of a scoped check](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L87)** · Help prototype. Explain what a path filter actually evaluates. The Go check took over seven minutes on a busy host. A help prototype explains filtering but does not reduce scan time.
 - [ ] **[15. Explain cross-file scaffold prerequisites](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L88)** · Proposed. Identify the owner of a nested replay before writing files. Point to the paired suite and the missing source when the selected location is wrong.
 - [ ] **[22. Reuse unchanged analysis across clean worktrees](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L95)** · Proposed. Measure reuse across clean worktrees. Two trees built roughly 1 GiB of cache each. Check cold and warm timings and compare every result after changing just one tree.
+- [ ] **28. Generate and check structural requirements from one declaration** · Proposed. On TM 0.1.7 the [application service](../../../tastemaker/specs/application-service/0.2.7/spec.toml) example under `src/short` passed. With a fresh cache per change, an extra file, a renamed port and a renamed factory function failed. Renaming the implementation to `PriceService` or changing the operation name consistently across files passed. The [service template](../../../tastemaker/specs/application-service/0.2.7/templates/service/template.toml) derives both names from the directory. Change a required name once in a spec. Regenerate the component and verify that the new shape passes and the old shape fails without editing another rule. Test the same invariant for a required file and for a nested component. Retain independent behavior and replay checks.
 
 ## Asset bugs
 
-- [ ] **[A worker and its reader share a type](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L16)** · Rule · in progress. Five providers failed the conversion check. Require the selected worker and an exclusive buffer, then independently verify the bound reader operation. The original case is in [#973](https://github.com/idiomatic-sh/idiomatic/pull/973).
 - [ ] **[An associated operation looked like a concrete selection](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L39)** · Rule · in progress. Nine providers produced 27 reports. Prove the associated declaration and reciprocal implementation belong together. Reject an unrelated caller choosing that concrete type.
 - [ ] **[A macro keyword became a replay identity](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L35)** · Rule · workaround [#887](https://github.com/idiomatic-sh/idiomatic/pull/887). The supported method form cleared 34 spurious captures. The alternative spelling remains unsupported.
 
-### Verified in open PRs
+### Verified on the stack
+
+- [x] **[A worker and its reader share a type](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L16)** · Verified locally. The [dependency rule](../../../tastemaker/rules/no-operation-dependency-params/0.1.4/rule.toml) accepted direct worker and buffer borrows for all five providers. The [test rule](../../../tastemaker/rules/service-contract-test/0.1.6/rule.toml) still rejected their original helper-only proofs. Independent direct assertions passed. Seven construction mutations and nine checker mutations failed in every provider.
 
 - [x] **[CI ignored pinned selector variables](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L13)** · CI · open PR [#980](https://github.com/idiomatic-sh/idiomatic/pull/980). The reader resolves both manifests independently and rejects malformed selectors and lost coverage.
 - [x] **[A local adapter looked like an external library](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L14)** · Open PR [#990](https://github.com/idiomatic-sh/idiomatic/pull/990). All 20 client-at-adapter 0.3.1 scenarios passed. The two original providers went from four reports to zero. External alias and absolute imports still failed.
