@@ -65,3 +65,33 @@ fn link_and_document_policies_resolve_the_selected_path() {
     );
     assert_eq!(calls(), 1);
 }
+
+#[test]
+fn flow_reparse_uses_the_valid_utf8_prefix() {
+    let roles = super::types::FlowRoles {
+        keys: crate::KeysService,
+        flow_source: crate::LosslessTreesService,
+    };
+    let input = crate::ByteSlice::from(b"word\xff".as_slice());
+    assert_eq!(
+        roles.flow_source.readable_text(input).0,
+        crate::NameText::from("word")
+    );
+}
+
+#[test]
+fn expansion_names_start_with_an_empty_symbol_table() {
+    use crate::Names as _;
+    let roles = super::types::ExpansionRoles {
+        elements: crate::ElementReadsService,
+        decoded: crate::DecodedService,
+        symbols: crate::SymbolTableService,
+        names: crate::NamesService,
+        builders: crate::BuildersService,
+        expansion_marks: crate::ExpansionMarksService,
+    };
+    assert_eq!(
+        roles.names.name_count(&crate::Symbols::default()),
+        crate::Count::from(0_usize)
+    );
+}

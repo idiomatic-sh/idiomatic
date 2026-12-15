@@ -56,3 +56,29 @@ pub struct BaseRoles<L, B> {
     /// Resolve the base itself against the document's original address.
     pub base: B,
 }
+
+/// Independent structural key and flow reparse policies.
+#[derive(Debug, Clone)]
+pub struct FlowRoles<K, S> {
+    /// Index keys for the current file.
+    pub keys: K,
+    /// Read the same input while constructing the flow graph.
+    pub flow_source: S,
+}
+
+/// Worker policies for resolving names and expanding syntax in source order.
+#[derive(Debug, Clone)]
+pub struct ExpansionRoles<E, D, S, N, B, M> {
+    /// Read elements of the input file.
+    pub elements: E,
+    /// Decode source tokens.
+    pub decoded: D,
+    /// Manage the per-file symbols.
+    pub symbols: S,
+    /// Read and compare names.
+    pub names: N,
+    /// Attach generated syntax to the file.
+    pub builders: B,
+    /// Distinguish expansions from original source.
+    pub expansion_marks: M,
+}
