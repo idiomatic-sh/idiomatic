@@ -35,7 +35,8 @@ pub trait WorkerWriteServicePort {
         shape: &<Self::Store as Tables>::Prepared,
         room: RowCount,
     ) -> <Self::Store as Tables>::AnswerWriter;
-    /// Recycle a worker-owned table.
+    /// Give up one owned table handle. A frame or caller retaining another
+    /// handle can still read it. Storage is reusable after the final release.
     fn release(&mut self, table: <Self::Store as PackTables>::Table);
     /// Compose ordered pieces into a population.
     ///

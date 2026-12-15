@@ -68,6 +68,14 @@ impl<S: Tables> From<S> for FileBuffers<S> {
 impl<S: Tables> FileBuffers<S> {
     /// Lend the selected store's writes without transferring ownership or bypassing word binding.
     ///
+    /// ```
+    /// use ryo_operators::{FileBuffers, worker_write::interface::WorkerWriteServicePort};
+    /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
+    /// fn prepare<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared {
+    ///     worker.writes().prepare(shape)
+    /// }
+    /// ```
+    ///
     /// The worker never exposes a mutable store reference.
     /// ```compile_fail,E0599
     /// use ryo_operators::FileBuffers;
