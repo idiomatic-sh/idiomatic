@@ -70,7 +70,7 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes, TextId}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -358,7 +358,7 @@ impl BddCrossFile {
                 ryo_relations::RowWriterService::new(rec.clone()),
                 rec.clone(),
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            dictionaries: ryo_symbols::factory::new(rec.clone()),
             trees: ryo_tree::FileTreeFactory::new(rec.clone()),
             instruments: rec,
         })
@@ -400,16 +400,16 @@ impl CrossFile for BddCrossFile {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         self.backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
 
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store, Self::Instruments>,
+        _handed: Handovers<Self::Store>,
         _retained: &mut ClosedPopulations<BddAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -550,8 +550,8 @@ fn bdd_load_group(
     lower: &LowerService<BddLoadEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dictionary = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let _empty = dictionary.intern(TextBytes::from(&[][..]));

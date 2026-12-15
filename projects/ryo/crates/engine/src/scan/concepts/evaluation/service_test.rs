@@ -61,7 +61,7 @@ use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
     cells::types::FileId,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::{types::{FrozenDictionary, TextBytes}, interface::LookupServicePort as _}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
     TableFill, TableWrite as _, WorkerShare,
@@ -81,7 +81,7 @@ impl HostTables for EmptyHost {
     fn fill<W, K>(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -104,7 +104,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for EmptyProject {
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> WitnessAvailability
     where
@@ -114,7 +114,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for EmptyProject {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -144,7 +144,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for CountingProject {
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> WitnessAvailability
     where
@@ -154,7 +154,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for CountingProject {
     }
     fn file_tables<O, W>(
         &self,
-        request: FileTablesRequest<'_, O, W, K>,
+        request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -434,9 +434,9 @@ fn translate_word(
     scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     key: GroupKey,
     text: &[u8],
-) -> (ryo_symbols::TextId, CellWord) {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+) -> (ryo_symbols::lookup::types::TextId, CellWord) {
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let id = dict.intern(TextBytes::from(text));
@@ -461,8 +461,8 @@ fn translate_word(
 )]
 #[test]
 fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -501,7 +501,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
@@ -603,7 +603,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         .groups
         .get(&key)
         .expect("group");
-    let fresh_id = ryo_symbols::TextId::from(u32::try_from(u64::from(fresh_word)).expect("u32 id"));
+    let fresh_id = ryo_symbols::lookup::types::TextId::from(u32::try_from(u64::from(fresh_word)).expect("u32 id"));
     assert_eq!(
         wg.dictionary.text(fresh_id),
         TextBytes::from(&b"fresh_in_file2"[..]),
@@ -612,7 +612,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     assert_eq!(
         wg.dictionary
             .find(TextBytes::from(&b"stale_from_file1"[..])),
-        ryo_symbols::TextLookup::Missing,
+        ryo_symbols::lookup::types::TextLookup::Missing,
         "reset must clear ephemeral dictionary entries back to base so dictionary memory stays bounded across files"
     );
     assert_eq!(
@@ -663,7 +663,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
@@ -920,7 +920,7 @@ impl ryo_language::FactSource for CountingFacts {
         &mut self,
         relation: Relation,
         _demand: &ryo_language::Demand,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> ryo_language::FactAnswer {
         self.fill_calls += 1_usize;
@@ -948,7 +948,7 @@ impl ryo_language::FactSource for CountingFacts {
 
     fn named(
         &mut self,
-        request: ryo_language::NamedRequest<'_, '_, Off>,
+        request: ryo_language::NamedRequest<'_, '_>,
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>> {
         self.named_calls += 1_usize;
@@ -972,7 +972,7 @@ impl ryo_language::FactSource for CountingFacts {
     fn render(
         &mut self,
         _request: ryo_language::RenderRequest<'_>,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
     ) -> Result<ryo_language::RenderOutcome, ryo_language::WalkError> {
         Ok(ryo_language::RenderOutcome::NotApplicable)
     }
@@ -984,7 +984,7 @@ fn assert_both_groups_have_shared_function_row(
     keys: [GroupKey; 2],
 ) {
     use crate::scan::concepts::file_inputs::types::RelationSlot;
-    use ryo_symbols::{Lookup as _, TextId};
+    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
     use ryo_table::{StoredRead as _, Tables as _};
 
     let fn_ord = catalog.number_of(Relation::Function);
@@ -1048,7 +1048,7 @@ fn open_two_load_scratch<'p>(
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
@@ -1214,12 +1214,12 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         named_calls: 0_usize,
     };
     let (mut fact_words, mut named_words) = (
-        ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
-        ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
     );

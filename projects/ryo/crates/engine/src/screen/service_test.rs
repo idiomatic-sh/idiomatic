@@ -77,10 +77,8 @@ use ryo_relations::{
     cells::interface::Cells as _,
     cells::types::Value,
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{
-    Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
-};
+use ryo_symbols::{DictionaryFactory, intern::interface::InternServicePort as _};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{types::{FrozenDictionary, TextBytes, TextId, TextLookup}, interface::LookupServicePort as _}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
@@ -260,10 +258,10 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
 fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut load_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
     let frozen = ryo_symbols::intern::service::freeze(load_dict);
-    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
+    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
@@ -458,7 +456,7 @@ fn assert_compilation_phases(kit: &RecordingKit) {
 fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut load_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
     let mut logical = ryo_operators::prepare::service::logical_program();
     let shape = Shape::from(vec![ShapeColumn {
@@ -509,8 +507,8 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
             }),
         }],
     );
-    let mut dict_a = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
-    let mut dict_b = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
+    let mut dict_a = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
+    let mut dict_b = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
     let reqs = ScreenRequirements::for_programs(&programs);
     let s_a = service.prepare_screens(
         &programs,
@@ -535,7 +533,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
 
     assert_compilation_phases(&kit);
     let other_service = make_service(&kit);
-    let mut dict_c = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
+    let mut dict_c = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
     let s_c = other_service.prepare_screens(
         &programs,
         &reqs,
@@ -742,7 +740,7 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
     .lower()
 }
 
-fn intern_kind_words(dict: &mut Dictionary<Off>, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
+fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
     Cow::Owned(
         kind_names
             .iter()
@@ -920,7 +918,7 @@ fn build_and_bind(
 ) -> (
     Programs,
     BoundPrograms,
-    Dictionary<Off>,
+    Dictionary,
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
@@ -950,7 +948,7 @@ fn build_and_bind(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
@@ -984,7 +982,7 @@ fn build_and_bind(
         worker_rules.push(wr);
     }
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
+    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let (merged, step_nodes) = lower.logical(&plan, &worker_rules, |logical, nodes| {
         let prepared = prepare
@@ -1008,7 +1006,7 @@ fn prepare_claimed_screens(
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
-    owner_dict: &mut Dictionary<Off>,
+    owner_dict: &mut Dictionary,
 ) -> Screens {
     let kind_names: Vec<NameText<'static>> =
         KINDS.iter().map(|&kind| NameText::from(kind)).collect();
@@ -1046,7 +1044,7 @@ struct ParityFile {
     tree: FileTree<Off>,
     source: Vec<u8>,
     words: Vec<TextId>,
-    dict: Dictionary<Off>,
+    dict: Dictionary,
     complete: Completeness,
     parse: ParseRecovery,
     unknown_facts: bool,
@@ -1056,7 +1054,7 @@ struct ParityFile {
 
 impl ParityFile {
     fn new(programs: &Programs, source: &[u8], tokens: &[(u16, u32, u32)]) -> Self {
-        let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs));
+        let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
         let mut tree = FileTreeFactory::new(Off).empty();
         {
             let mut w =
@@ -1204,7 +1202,7 @@ impl PlanInputs<Store> for EvalInputs<'_> {
         _: RelationInput,
         _: &Demand,
         _: &mut FileBuffers<Store>,
-        _: &mut Dictionary<Off>,
+        _: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -1254,7 +1252,7 @@ impl RenderRows for NoRender {
 struct EvalResources<'a> {
     source: &'a [u8],
     absent: TextId,
-    dict: Dictionary<Off>,
+    dict: Dictionary,
 }
 impl Resources for EvalResources<'_> {
     type Instruments = Off;
@@ -1277,7 +1275,7 @@ impl Resources for EvalResources<'_> {
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(self.source)
     }
-    fn symbols(&mut self) -> &mut Dictionary<Off> {
+    fn symbols(&mut self) -> &mut Dictionary {
         &mut self.dict
     }
 }
@@ -1306,7 +1304,7 @@ fn eval_spans_screen_off(
     let mut resources = EvalResources {
         source: &file.source,
         absent: ryo_programs::absent_word(programs),
-        dict: DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs)),
+        dict: ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs)),
     };
     runner
         .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
@@ -1737,7 +1735,7 @@ fn build_and_bind_c3a(
 ) -> (
     Programs,
     BoundPrograms,
-    Dictionary<Off>,
+    Dictionary,
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
@@ -1757,7 +1755,7 @@ fn build_and_bind_c3a(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
@@ -1791,14 +1789,14 @@ fn build_and_bind_c3a(
         worker_rules.push(wr);
     }
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
+    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
     let binder = ryo_programs::BindService::<C3aBindEnv>::new(
         lower_service(Off),
         crate::scan::service_test::test_prepare(),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let linked = c3a_linked_language();
@@ -1820,7 +1818,7 @@ fn prepare_c3a_screens(
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
-    owner_dict: &mut Dictionary<Off>,
+    owner_dict: &mut Dictionary,
 ) -> Screens {
     let kind_names: Vec<NameText<'static>> =
         KINDS.iter().map(|&kind| NameText::from(kind)).collect();

@@ -36,7 +36,7 @@ use ryo_plan::{
 };
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{Dictionaries as _, FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::interface::{InternServicePort as _, InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes}};
 use ryo_table::{ColumnName, ColumnNumber, Count, PackTables, WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
@@ -217,7 +217,7 @@ fn build_split_select_programs() -> Programs {
         scopes,
     };
     let relations = [catalog_plan_relation(Relation::Function)];
-    let mut dict = ryo_symbols::DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, &KIND_NAMES);
     let mut logical = ryo_operators::logical_program();

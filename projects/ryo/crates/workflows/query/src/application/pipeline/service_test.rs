@@ -95,7 +95,7 @@ use ryo_relations::{
     },
 };
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes, TextId}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -504,7 +504,7 @@ impl MatrixCrossFile {
                 ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
                 rec.clone(),
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            dictionaries: ryo_symbols::factory::new(rec.clone()),
             trees: ryo_tree::FileTreeFactory::new(rec.clone()),
             instruments: rec,
         })
@@ -538,15 +538,15 @@ impl CrossFile for MatrixCrossFile {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         self.backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _h: &mut Handover<Self::Store, Self::Instruments>) {}
+    fn receive(&self, _h: &mut Handover<Self::Store>) {}
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handovers: Handovers<Self::Store, Self::Instruments>,
+        _handovers: Handovers<Self::Store>,
         _ret: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -620,8 +620,8 @@ fn load_matrix_group(
     lower: &LowerService<MatrixLowerEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let _empty = dict.intern(TextBytes::from(&[][..]));
@@ -2877,7 +2877,7 @@ fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages
         ProgramBase, programs,
     };
     use ryo_relations::description::types::RelationName;
-    use ryo_symbols::{FrozenDictionary, TextId};
+    use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
     let lang_port = full_stack::ExtLanguagePort::new();
     let connections = lang_port.connections();

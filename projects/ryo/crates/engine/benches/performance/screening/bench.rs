@@ -143,7 +143,7 @@ where
         build_lower(),
         prepare,
         CatalogService,
-        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         kit,
     )
 }

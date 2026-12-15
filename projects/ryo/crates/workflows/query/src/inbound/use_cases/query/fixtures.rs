@@ -66,7 +66,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, StoreFactory,
     WorkerShare,
@@ -296,7 +296,7 @@ impl FakeCrossFile {
                 ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
                 rec.clone(),
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            dictionaries: ryo_symbols::factory::new(rec.clone()),
             trees: ryo_tree::FileTreeFactory::new(rec.clone()),
             instruments: rec,
         })
@@ -326,7 +326,7 @@ impl CrossFile for FakeCrossFile {
         let service = self.backend();
         let dummy_programs = programs(
             FrozenDictionary::default(),
-            ryo_symbols::TextId::from(0_u32),
+            ryo_symbols::lookup::types::TextId::from(0_u32),
             Vec::new(),
             Vec::new(),
         );
@@ -338,16 +338,16 @@ impl CrossFile for FakeCrossFile {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         self.backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store, Self::Instruments>,
+        _handed: Handovers<Self::Store>,
         _retained: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -554,8 +554,8 @@ fn load_one_fixture_group(
     lower: &LowerService<FixtureLowerEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dictionary = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let _empty = dictionary.intern(TextBytes::from(&[][..]));

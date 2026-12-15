@@ -34,7 +34,7 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
 use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
@@ -54,7 +54,7 @@ impl HostTables for TestStub {
     fn fill<W, K>(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -74,7 +74,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for TestStub {
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> WitnessAvailability
     where
@@ -84,7 +84,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for TestStub {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -250,7 +250,7 @@ pub(super) struct RecordingSink {
 impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for RecordingSink {
     fn carry<'t>(
         &mut self,
-        _: CarrySource<'_, K>,
+        _: CarrySource<'_>,
         _: &mut FileBuffers<TestStore>,
         _: FileId,
         _: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
@@ -317,12 +317,12 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
         operators: test_catalog(),
         symbols: SymbolTableService,
         openers: stub,
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         instruments: Off,
     });
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(&b""[..]));

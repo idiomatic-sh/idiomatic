@@ -12,7 +12,7 @@ use ryo_operators::{
     RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{Dictionary, FrozenDictionary, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -39,7 +39,7 @@ impl PlanInputs<TestStore> for DummyInputs {
         _relation: RelationInput,
         _demand: &Demand,
         _buffers: &mut FileBuffers<TestStore>,
-        _symbols: &mut Dictionary<Off>,
+        _symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Err(OperatorFault::MissingInput)
     }
@@ -91,7 +91,7 @@ impl RenderRows for DummyRender {
 }
 
 struct DummyResources {
-    dict: Dictionary<Off>,
+    dict: Dictionary,
     absent: TextId,
 }
 
@@ -113,7 +113,7 @@ impl Resources for DummyResources {
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(&b""[..])
     }
-    fn symbols(&mut self) -> &mut Dictionary<Off> {
+    fn symbols(&mut self) -> &mut Dictionary {
         &mut self.dict
     }
 }
@@ -237,8 +237,8 @@ fn two_input_program(
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -265,8 +265,8 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
     };
     let mut resources = DummyResources {
-        dict: ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        dict: ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
         absent: TextId::from(0_u32),
@@ -362,8 +362,8 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         output: Vec::new(),
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
-    let dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let factory = Store::default();

@@ -249,7 +249,7 @@ where
 {
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::DictionaryFactory::new(instruments.clone()),
+        dictionaries: ryo_symbols::factory::new(instruments.clone()),
         trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
         language: DemoWorkerLanguage(port, PhantomData),
         stores: Store::default(),

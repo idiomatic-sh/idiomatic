@@ -39,7 +39,7 @@ use ryo_relations::{
     description::interface::Description as _,
     description::types::LanguageName,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::StoreFactory as _;
 use ryo_table::{CellWord, ColumnNumber, Count, TableFill, WorkerShare};
 use std::collections::BTreeMap;
@@ -177,7 +177,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for MalformedWitnessProje
         _relation: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -191,7 +191,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for MalformedWitnessProje
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -264,8 +264,8 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let stores = Store::default();
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
-        dictionary: ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(instrumentation::Off),
             &FrozenDictionary::default(),
         ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
@@ -334,11 +334,11 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         .release_all(&mut worker_group.buffers);
 }
 
-fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, instrumentation::Off> {
+fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
     GroupWorkerState {
         buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
-        dictionary: ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(instrumentation::Off),
             &FrozenDictionary::default(),
         ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
@@ -439,7 +439,7 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             .slot(line_ord)
             .and_then(std::cell::OnceCell::get)
             .is_some();
-        let interned = u64::from(ryo_symbols::Lookup::count(&wg.dictionary));
+        let interned = u64::from(ryo_symbols::lookup::interface::LookupServicePort::count(&wg.dictionary));
         wg.fact_cache.release_all(&mut wg.buffers);
         (populated, interned)
     };
