@@ -1,7 +1,7 @@
 description = "Each enrolled provider runs its collection's typed row and instrumentation contract."
 why = "Collection-specific production paths, row constructors and central test registrations belong to the provider architecture."
 rules = [
-  { rule = "idiomatic.arch/item-contract@0.3.0", include = ["Cargo.toml", "src/domain/relations/collections/relations/*/item.rs", "tests/support/relations.rs", "tests/points.rs"], params = { owners = ["**/Cargo.toml", "Cargo.toml"], implementations = ["**/src/domain/relations/collections/relations/*/item.rs", "src/domain/relations/collections/relations/*/item.rs"], registries = ["**/tests/support/relations.rs", "tests/support/relations.rs"], runner = "item_fixtures", registration = "fixture", oracle = "expected", tests = ["**/tests/points.rs", "tests/points.rs"], test-marker = "test", entry = "relation_item_contracts", registry-call = "support::relations::item_fixtures", check = "check_item_contracts" }, description = "Every concrete relation has independent expected rows and a measured production entry in the central unit suite." },
+  { rule = "idiomatic.arch/item-contract@0.3.0", include = ["Cargo.toml", "src/domain/relations/collections/relations/*/item.rs", "tests/support/relations.rs", "tests/points.rs"], params = { owners = ["**/Cargo.toml", "Cargo.toml"], implementations = ["**/src/domain/relations/collections/relations/*/item.rs", "src/domain/relations/collections/relations/*/item.rs"], registries = ["**/tests/support/relations.rs", "tests/support/relations.rs"], runner = "item_fixtures", registration = "fixture", oracle = "expected", tests = ["**/tests/points.rs", "tests/points.rs"], test-marker = "test", entry = "relation_item_contracts", registry-call = "support::relations::item_fixtures", check = "ryo_replay::rows::check_item_contracts" }, description = "Every concrete relation has independent expected rows and a measured production entry in the central unit suite." },
 ]
 
 [given]
@@ -11,7 +11,7 @@ closed = false
 specs = [{ spec = "idiomatic.ryo/provider-item-units", include = ["adapters/{name}"] }]
 """
 files."adapters/first/Cargo.toml" = "[package]\nname=\"first\"\nversion=\"0.0.0\""
-files."adapters/first/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+files."adapters/first/tests/points.rs" = "#[test] fn relation_item_contracts() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }"
 files."adapters/first/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
 
 [[scenarios]]
@@ -30,16 +30,23 @@ scenario = "An identically named item and an exercised registry in another provi
 given.files."adapters/second/Cargo.toml" = "[package]\nname=\"second\"\nversion=\"0.0.0\""
 given.files."adapters/second/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
 given.files."adapters/second/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
-given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }"
 then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
 
 [[scenarios]]
 id = "other-provider-cannot-run-registry"
 scenario = "A provider's own registry remains uncovered when only a neighboring provider exercises its suite."
 given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
-given.files."adapters/first/tests/points.rs" = "fn helper() { check_item_contracts(support::relations::item_fixtures()); }"
+given.files."adapters/first/tests/points.rs" = "fn helper() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }"
 given.files."adapters/second/Cargo.toml" = "[package]\nname=\"second\"\nversion=\"0.0.0\""
 given.files."adapters/second/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
 given.files."adapters/second/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
-given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }"
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
+
+[[scenarios]]
+id = "local-lookalike"
+scenario = "A provider-local helper bearing the suite name cannot replace the shared behavioral check."
+given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+given.files."adapters/first/tests/points.rs" = "fn check_item_contracts(_: Cases) {} #[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
 then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]

@@ -1,3 +1,7 @@
+## 0.4.71
+
+Adopt provider-item-units 0.2.1 and exercise the qualified checker in the provider examples.
+
 ## 0.4.70
 
 Use language 0.5.66 to require contracts and service tests for vocabulary operations. Keep their generic checker in service_test.rs, leaving vocabulary_test.rs responsible for the standard names.

@@ -3,7 +3,7 @@ why = "Every language provider under `crates/languages/adapters/{lang}` has iden
 specs = [
   { spec = "idiomatic.ryo/collection-contracts@0.3.1", include = ["src/domain/*/collections/links"], count = { min = 0 }, params = { shape = "function", checker = "crate::fixtures::project::check_links", entry = "succeeds" }, description = "Every link reader proves its project contract." },
   { spec = "idiomatic.ryo/collection-contracts@0.3.1", include = ["src/domain/*/collections/manifests"], count = { min = 0 }, params = { shape = "function", checker = "crate::fixtures::manifest::check", entry = "succeeds" }, description = "Every manifest reader proves its manifest contract." },
-  { spec = "idiomatic.ryo/provider-item-units@0.2.0", include = ["."], description = "Check every relation item against this provider's typed fixture registry and measured test entry." },
+  { spec = "idiomatic.ryo/provider-item-units@0.2.1", include = ["."], description = "Check every relation item against this provider's typed fixture registry and measured test entry." },
   { spec = "idiomatic.ryo/injected-components@0.2.24", include = ["."], params = { declarations = [], proofs = [{ package = "idiomatic.ryo", spec = "language", template = "language-domain-relations-collections-relations", layout = "collection" }] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
   { spec = "idiomatic.ryo/language@0.5.66", include = ["."], params = { lang = { param = "lang" } }, description = "Language provider layout, contracts, fixtures, and benchmark rules." },
   { spec = "idiomatic.arch/provider-package@0.2.0", include = ["."], description = "Provider crate package layout." },
@@ -386,7 +386,7 @@ id = "discovered-provider-relation-unit"
 scenario = "A newly discovered provider must register its own relation item even when a sibling tests the same relation."
 given.files."adapters/demo/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
 given.files."adapters/demo/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
-given.files."adapters/demo/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+given.files."adapters/demo/tests/points.rs" = "#[test] fn relation_item_contracts() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }"
 given.files."adapters/grove/Cargo.toml" = '[package]'
 given.files."adapters/grove/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
 then.only = ["idiomatic.arch/item-contract"]
@@ -471,7 +471,7 @@ given.files.'adapters/demo/src/domain/nodes/service_test.rs' = '#[test] fn succe
 given.files.'adapters/demo/src/domain/relations/collections/relations.rs' = 'mod branch;'
 given.files.'adapters/demo/src/domain/relations/collections/relations/branch/item.rs' = 'struct Branch;'
 given.files.'adapters/demo/tests/support/relations.rs' = 'fn item_fixtures() { fixture(Relation::Branch, branch::expected()); }'
-given.files.'adapters/demo/tests/points.rs' = '#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }'
+given.files.'adapters/demo/tests/points.rs' = '#[test] fn relation_item_contracts() { ryo_replay::rows::check_item_contracts(support::relations::item_fixtures()); }'
 given.files.'adapters/demo/src/inbound/use_cases/walk/readers/spans/service.rs' = ''
 given.files.'adapters/demo/src/inbound/use_cases/walk/readers/spans/service_test.rs' = '#[test] fn succeeds() { check(); }'
 given.files.'adapters/demo/src/inbound/use_cases/walk/readers/names/service.rs' = ''
