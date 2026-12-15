@@ -9,6 +9,7 @@ use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
     CrossFile as _, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
@@ -284,7 +285,7 @@ where
 {
     build_service_with_budget(
         crate::factory::new((scheduler, recorder)).spread(),
-        ryo_engine::factory::new(Off),
+        ryo_engine::factory::new(Off).budget(),
     )
 }
 

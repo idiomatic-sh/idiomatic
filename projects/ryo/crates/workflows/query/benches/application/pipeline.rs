@@ -7,6 +7,7 @@ use crate::outbound::corpus::memory::{
 };
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
     CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers,
@@ -163,7 +164,7 @@ where
         PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: replay_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),
@@ -803,7 +804,7 @@ where
         PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: replay_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),

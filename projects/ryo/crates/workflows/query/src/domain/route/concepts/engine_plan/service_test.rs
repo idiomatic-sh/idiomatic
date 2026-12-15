@@ -8,11 +8,12 @@ use crate::domain::route::service_test::fake_store::Store as FakeStore;
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
-    MissingContribution, PriceService, ProjectPopulation, ScanEnv, ScanParts, ScanService,
-    ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
-    WholeFileOpeners, WitnessRunService,
+    MissingContribution, ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenParts,
+    ScreenServicePort, ScreeningPassEnv, ScreeningPassService, SerialSpread, WholeFileOpeners,
+    WitnessRunService,
 };
 use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -748,29 +749,18 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullB
     }
 }
 
-pub(crate) struct FullScreenEnv<D>(std::marker::PhantomData<fn() -> D>);
+pub(crate) struct FullPassEnv<Sc, D, Trees, Tab>(std::marker::PhantomData<(Sc, D, Trees, Tab)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreenEnv
-    for FullScreenEnv<D>
-{
-    type Dictionaries = D;
-    type Price = PriceService<Off>;
-    type Clauses = ClausesService<Off>;
-    type WitnessRun = WitnessRunService<Off>;
-    type Compare = CompareService<Off>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type Description = DescriptionService;
-    type Instruments = Off;
-}
-
-pub(crate) struct FullPassEnv<D, Trees, Tab>(std::marker::PhantomData<(D, Trees, Tab)>);
-
-impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Instruments = Off>>
-    ScreeningPassEnv for FullPassEnv<D, Trees, Tab>
+impl<
+    Sc: ScreenServicePort + 'static,
+    Trees: FileTrees,
+    Tab: TableServicePort,
+    D: ryo_language::Dictionaries<Instruments = Off>,
+> ScreeningPassEnv for FullPassEnv<Sc, D, Trees, Tab>
 {
     type Trees = Trees;
     type Table = Tab;
-    type Screen = ScreenService<FullScreenEnv<D>>;
+    type Screen = Sc;
     type Dictionaries = D;
     type Symbols = SymbolTableService;
     type Instruments = Off;
@@ -823,16 +813,17 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> WholeFi
     }
 }
 
-pub(crate) struct FullScanEnv<Prefix, D, Trees, Tab>(
-    std::marker::PhantomData<(Prefix, D, Trees, Tab)>,
+pub(crate) struct FullScanEnv<Sc, Prefix, D, Trees, Tab>(
+    std::marker::PhantomData<(Sc, Prefix, D, Trees, Tab)>,
 );
 
 impl<
+    Sc: ScreenServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
     Trees: FileTrees,
     Tab: TableServicePort,
     D: ryo_language::Dictionaries<Instruments = Off>,
-> ScanEnv for FullScanEnv<Prefix, D, Trees, Tab>
+> ScanEnv for FullScanEnv<Sc, Prefix, D, Trees, Tab>
 {
     type Table = Tab;
     type Host = RequestHosts;
@@ -840,10 +831,10 @@ impl<
     type Stores = FakeStore;
     type Locate = Trees::Locate;
     type Openers = FullOpeners<Trees, D>;
-    type ScreeningPass = ScreeningPassService<FullPassEnv<D, Trees, Tab>>;
+    type ScreeningPass = ScreeningPassService<FullPassEnv<Sc, D, Trees, Tab>>;
     type Run = FullRun<Prefix, D>;
     type Bind = FullBind<D>;
-    type PrepareScreens = ScreenService<FullScreenEnv<D>>;
+    type PrepareScreens = Sc;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
@@ -896,13 +887,18 @@ impl<
     type Instruments = Off;
 }
 
-fn build_screen_service<D>(dictionaries: D) -> ScreenService<FullScreenEnv<D>>
+fn build_screen_service<D>(dictionaries: D) -> impl ScreenServicePort
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
-    ScreenService::new(ScreenParts {
+    ryo_engine::factory::new(ScreenParts {
         dictionaries,
-        price: PriceService::new(Off),
+        price: ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+            compactor: ryo_engine::factory::new(Off).compact(),
+            price: Count::from,
+            instruments: Off,
+        })
+        .cost(),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -914,6 +910,7 @@ where
         description: DescriptionService,
         instruments: Off,
     })
+    .screen()
 }
 
 fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
@@ -955,7 +952,15 @@ fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
 
 pub(crate) fn build_scan_service<D>(
     dictionaries: D,
-) -> ScanService<FullScanEnv<impl PrefixServicePort, D, impl FileTrees, impl TableServicePort>>
+) -> ScanService<
+    FullScanEnv<
+        impl ScreenServicePort,
+        impl PrefixServicePort,
+        D,
+        impl FileTrees,
+        impl TableServicePort,
+    >,
+>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
@@ -1045,7 +1050,7 @@ where
         ),
         locate: trees.locate(),
         spread: SerialSpread::new(Off),
-        budget: ryo_engine::factory::new(Off),
+        budget: ryo_engine::factory::new(Off).budget(),
         missing: NoopMissing,
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),

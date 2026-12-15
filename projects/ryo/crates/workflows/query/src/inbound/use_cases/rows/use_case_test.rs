@@ -31,6 +31,7 @@ use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use instrumentation::recording::Recorder;
@@ -721,7 +722,7 @@ fn build_rows_with_cache(
                 rows_per_file,
             },
             cross_file: rows_fake_cross_file(
-                ryo_engine::factory::new(recorder.clone()),
+                ryo_engine::factory::new(recorder.clone()).budget(),
                 recorder.clone(),
                 ryo_symbols::factory::new(recorder.clone()),
                 ryo_language::testing::trees::factory::new(recorder.clone()),
@@ -1213,13 +1214,31 @@ impl QueryHeadingsOutboundPort for RegressionHeadings {
     }
 }
 
-struct FullRowsEnv<Prefix, ScanPrefix, B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr> {
+struct FullRowsEnv<
+    Screening,
+    Prefix,
+    ScanPrefix,
+    B,
+    CrossTrees,
+    ScanTrees,
+    Tab,
+    D,
+    Ca,
+    Co,
+    L,
+    P,
+    R,
+    Sc,
+    Sr,
+> {
+    screen: core::marker::PhantomData<Screening>,
     dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
+    Screening: ryo_engine::ScreenServicePort + 'static,
     ScanPrefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
@@ -1234,7 +1253,23 @@ impl<
     Sc,
     Sr,
 > RowsEnv
-    for FullRowsEnv<Prefix, ScanPrefix, B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr>
+    for FullRowsEnv<
+        Screening,
+        Prefix,
+        ScanPrefix,
+        B,
+        CrossTrees,
+        ScanTrees,
+        Tab,
+        D,
+        Ca,
+        Co,
+        L,
+        P,
+        R,
+        Sc,
+        Sr,
+    >
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: crate::outbound::corpus::interface::CorpusOutboundPort,
@@ -1254,6 +1289,7 @@ where
     >;
     type Scan = ryo_engine::ScanService<
         crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
+            Screening,
             ScanPrefix,
             D,
             ScanTrees,
@@ -1295,7 +1331,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
     .expect("project-only query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1370,7 +1406,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
     .expect("function query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,

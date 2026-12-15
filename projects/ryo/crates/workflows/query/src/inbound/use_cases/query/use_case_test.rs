@@ -39,6 +39,7 @@ use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
 
 use instrumentation::recording::Recorder;
@@ -509,7 +510,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, CorpusFake, _, _>> {
             scan,
             cross_file: fake_cross_file(
-                ryo_engine::factory::new(rec.clone()),
+                ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
                 ryo_language::testing::trees::factory::new(rec.clone()),
@@ -643,7 +644,7 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     > {
         scan: RichScan::new(),
         cross_file: fake_cross_file(
-            ryo_engine::factory::new(rec.clone()),
+            ryo_engine::factory::new(rec.clone()).budget(),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
             ryo_language::testing::trees::factory::new(rec.clone()),
@@ -955,13 +956,31 @@ fn fails() {
     run(&cases(), Word::Fails, subject);
 }
 
-struct FullQueryEnv<Prefix, ScanPrefix, B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr> {
+struct FullQueryEnv<
+    Screening,
+    Prefix,
+    ScanPrefix,
+    B,
+    CrossTrees,
+    ScanTrees,
+    Tab,
+    D,
+    Ca,
+    Co,
+    L,
+    P,
+    R,
+    Sc,
+    Sr,
+> {
+    screen: core::marker::PhantomData<Screening>,
     dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
+    Screening: ryo_engine::ScreenServicePort + 'static,
     ScanPrefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
@@ -976,7 +995,23 @@ impl<
     Sc,
     Sr,
 > PipelineEnv
-    for FullQueryEnv<Prefix, ScanPrefix, B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr>
+    for FullQueryEnv<
+        Screening,
+        Prefix,
+        ScanPrefix,
+        B,
+        CrossTrees,
+        ScanTrees,
+        Tab,
+        D,
+        Ca,
+        Co,
+        L,
+        P,
+        R,
+        Sc,
+        Sr,
+    >
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: CorpusOutboundPort,
@@ -996,6 +1031,7 @@ where
     >;
     type Scan = ryo_engine::ScanService<
         crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
+            Screening,
             ScanPrefix,
             D,
             ScanTrees,
@@ -1057,7 +1093,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, _, _, _>> {
         scan,
         cross_file: fake_cross_file(
-            ryo_engine::factory::new(kit.clone()),
+            ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             ryo_symbols::factory::new(kit.clone()),
             ryo_language::testing::trees::factory::new(kit.clone()),
@@ -1139,7 +1175,7 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     .expect("project-only query parses");
 
     let uc = crate::factory::new(PipelineParts::<
-        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>,
+        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>,
     > {
         scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
         cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
@@ -1216,7 +1252,7 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     .expect("function query parses");
 
     let uc = crate::factory::new(PipelineParts::<
-        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>,
+        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>,
     > {
         scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
         cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(

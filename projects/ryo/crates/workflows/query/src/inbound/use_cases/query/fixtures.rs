@@ -26,6 +26,7 @@ use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use instrumentation::recording::Recorder;
@@ -807,7 +808,7 @@ pub(crate) fn build_use_case(
     let use_case = crate::factory::new(PipelineParts::<TestQueryEnv<_, _, _, _>> {
         scan,
         cross_file: fake_cross_file(
-            ryo_engine::factory::new(rec.clone()),
+            ryo_engine::factory::new(rec.clone()).budget(),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
             ryo_language::testing::trees::factory::new(rec.clone()),

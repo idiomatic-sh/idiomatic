@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    MissingContribution, Screen, ScreenFile, ScreenRequirements, ScreenScratch, ScreenTarget,
-    Screens, Verdict, WholeFileOpeners,
+    MissingContribution, ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort,
+    ScreenTarget, Screens, Verdict, WholeFileOpeners,
 };
 use ryo_language::{
     Dictionary, FilePath, LanguageConnection, LanguageError, LanguageNumber, LanguagePort,
@@ -149,7 +149,7 @@ impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
     }
 }
 
-/// Zero-erasure `Arc` wrapper sharing one [`Screen`] service between screening pass and scan prep.
+/// Zero-erasure `Arc` wrapper sharing one [`ScreenServicePort`] service between screening pass and scan prep.
 #[derive(Debug)]
 pub(crate) struct SharedScreen<T>(pub(crate) Arc<T>);
 
@@ -159,7 +159,7 @@ impl<T> Clone for SharedScreen<T> {
     }
 }
 
-impl<T: Screen> Screen for SharedScreen<T> {
+impl<T: ScreenServicePort> ScreenServicePort for SharedScreen<T> {
     fn prepare_screens(
         &self,
         programs: &Programs,

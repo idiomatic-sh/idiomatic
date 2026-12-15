@@ -3,6 +3,7 @@
 use crate::query_fixture::QueryScenario;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_plan::lower::types::{RuleId, WrittenText};
@@ -157,7 +158,7 @@ pub(crate) fn bind_query(
     > {
         scan,
         cross_file: replay_cross_file(
-            ryo_engine::factory::new(kit.clone()),
+            ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             dictionaries,
             trees,
@@ -401,7 +402,7 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
     > {
         scan: ReplayScan::default(),
         cross_file: replay_cross_file(
-            ryo_engine::factory::new(InnerOff),
+            ryo_engine::factory::new(InnerOff).budget(),
             InnerOff,
             ryo_symbols::factory::new(InnerOff),
             ryo_language::testing::trees::factory::new(InnerOff),

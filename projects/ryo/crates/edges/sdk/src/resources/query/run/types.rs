@@ -11,9 +11,8 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
-    ClausesService, CrossFileEnv, CrossFileService, ExactService, MissingContribution,
-    PriceService, ProjectPopulation, ScanEnv, ScanService, ScreenEnv, ScreenService,
-    ScreeningPassEnv, ScreeningPassService, WitnessRunService,
+    CrossFileEnv, CrossFileService, MissingContribution, ProjectPopulation, ScanEnv, ScanService,
+    ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
 };
 use ryo_language::{LanguagePortService, SymbolTableService};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -112,46 +111,31 @@ type SdkProjectPopulation<K, Words, Stores> =
 type SdkRun<K, Words, Prefix> =
     RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K, Prefix>, K>;
 
-/// Static [`ScreenEnv`] binding pricing, clauses, witness checks, and static catalogs.
-#[derive(Debug)]
-pub(crate) struct SdkScreenEnv<K, Words>(PhantomData<(K, Words)>);
-
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ScreenEnv
-    for SdkScreenEnv<K, Words>
-{
-    type Dictionaries = Words;
-    type Price = PriceService<K>;
-    type Clauses = ClausesService<K>;
-    type WitnessRun = WitnessRunService<K>;
-    type Compare = CompareService<K>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<K>, K>;
-    type Description = DescriptionService;
-    type Instruments = K;
-}
-
 /// Static [`ScreeningPassEnv`] binding the shared screen service, symbol table, and kit `K`.
 #[derive(Debug)]
-pub(crate) struct SdkPassEnv<K, Words, Trees, Table>(PhantomData<(K, Words, Trees, Table)>);
+pub(crate) struct SdkPassEnv<Sc, K, Words, Trees, Table>(PhantomData<(Sc, K, Words, Trees, Table)>);
 
 impl<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
-> ScreeningPassEnv for SdkPassEnv<K, Words, Trees, Table>
+    Sc: ScreenServicePort + 'static,
+> ScreeningPassEnv for SdkPassEnv<Sc, K, Words, Trees, Table>
 {
     type Trees = Trees;
     type Table = Table;
     type Dictionaries = Words;
-    type Screen = SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>;
+    type Screen = SharedScreen<Sc>;
     type Symbols = SymbolTableService;
     type Instruments = K;
 }
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and per-worker language openers.
 #[derive(Debug)]
-pub(crate) struct SdkScanEnv<K, Words, Binder, Trees, Prefix, Table, Stores>(
+pub(crate) struct SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>(
     PhantomData<(K, Words, Binder, Trees, Prefix, Table, Stores)>,
+    PhantomData<Sc>,
 );
 
 impl<
@@ -161,8 +145,9 @@ impl<
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
+    Sc: ScreenServicePort + 'static,
     Binder: BindServicePort + 'static,
-> ScanEnv for SdkScanEnv<K, Words, Binder, Trees, Prefix, Table, Stores>
+> ScanEnv for SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>
 {
     type Dictionaries = Words;
     type Table = Table;
@@ -172,10 +157,10 @@ impl<
     type Stores = Stores;
     type Locate = Trees::Locate;
     type Openers = RegisteredOpeners<LanguagePortService<K>>;
-    type ScreeningPass = ScreeningPassService<SdkPassEnv<K, Words, Trees, Table>>;
+    type ScreeningPass = ScreeningPassService<SdkPassEnv<Sc, K, Words, Trees, Table>>;
     type Run = SdkRun<K, Words, Prefix>;
     type Bind = Binder;
-    type PrepareScreens = SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>;
+    type PrepareScreens = SharedScreen<Sc>;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<K>;
@@ -243,6 +228,7 @@ where
 pub(crate) struct SdkQueryEnv<
     K,
     Words,
+    Sc,
     Binder,
     Trees,
     Prefix,
@@ -261,6 +247,8 @@ pub(crate) struct SdkQueryEnv<
 > {
     /// Measuring kit type marker.
     kit: PhantomData<(K, Words, Binder, Trees, Prefix, Table, Stores)>,
+    /// Selected screen implementation.
+    screen: PhantomData<Sc>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -286,6 +274,7 @@ pub(crate) struct SdkQueryEnv<
 impl<
     K,
     Words,
+    Sc: ScreenServicePort + 'static,
     Binder: BindServicePort + 'static,
     Trees,
     Prefix,
@@ -305,6 +294,7 @@ impl<
     for SdkQueryEnv<
         K,
         Words,
+        Sc,
         Binder,
         Trees,
         Prefix,
@@ -342,7 +332,8 @@ where
     type CrossFile = SharedCrossFile<
         CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>,
     >;
-    type Scan = SharedScan<ScanService<SdkScanEnv<K, Words, Binder, Trees, Prefix, Table, Stores>>>;
+    type Scan =
+        SharedScan<ScanService<SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>>>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;

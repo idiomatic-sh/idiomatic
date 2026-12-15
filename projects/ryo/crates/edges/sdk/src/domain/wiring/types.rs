@@ -4,8 +4,8 @@
 use core::marker::PhantomData;
 use ryo_engine::{
     ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun, Handover,
-    Handovers, ProjectInputs, ProjectPopulation, Screen, ScreenFile, ScreenRequirements,
-    ScreenScratch, ScreenTarget, Screens, Verdict,
+    Handovers, ProjectInputs, ProjectPopulation, ScreenFile, ScreenRequirements, ScreenScratch,
+    ScreenServicePort, ScreenTarget, Screens, Verdict,
 };
 use ryo_language::{
     Dictionary, FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort,
@@ -146,7 +146,7 @@ pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
 #[derive(Debug)]
 pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);
 
-/// Static zero-erasure `Arc` wrapper sharing one constructed [`Screen`] service across
+/// Static zero-erasure `Arc` wrapper sharing one constructed [`ScreenServicePort`] service across
 /// `ScreeningPassService` and `ScanService::prepare_screens`.
 #[derive(Debug)]
 pub(crate) struct SharedScreen<T>(pub(crate) Arc<T>);
@@ -157,7 +157,7 @@ impl<T> Clone for SharedScreen<T> {
     }
 }
 
-impl<T: Screen> Screen for SharedScreen<T> {
+impl<T: ScreenServicePort> ScreenServicePort for SharedScreen<T> {
     fn prepare_screens(
         &self,
         programs: &Programs,

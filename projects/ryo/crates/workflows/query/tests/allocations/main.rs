@@ -8,6 +8,7 @@
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileSink, FileAnswers, FileRead, Handover, Handovers,
@@ -800,7 +801,7 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
     > {
         scan: AllocScan(core::marker::PhantomData),
         cross_file: alloc_cross_file(
-            ryo_engine::factory::new(AllocOff),
+            ryo_engine::factory::new(AllocOff).budget(),
             ryo_symbols::factory::new(AllocOff),
             ryo_language::testing::trees::factory::new(AllocOff),
         ),

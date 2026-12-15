@@ -5,6 +5,7 @@ use crate::fake_store::Store as ReplayStore;
 use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
@@ -445,7 +446,7 @@ where
             ),
             locate: trees.locate(),
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
-            budget: ryo_engine::factory::new(InnerOff),
+            budget: ryo_engine::factory::new(InnerOff).budget(),
             missing: ReplayMissing,
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(InnerOff),

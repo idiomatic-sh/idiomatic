@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
@@ -11,8 +12,8 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService, PriceService,
-    ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts, ScreenService,
+    ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
+    ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenParts, ScreenServicePort,
     ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
@@ -247,49 +248,34 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort
     }
 }
 
-/// Static [`ScreenEnv`] binding pricing, clauses, witness checks, and static catalogs.
-#[derive(Debug)]
-pub(crate) struct CliScreenEnv<I, Words>(PhantomData<fn() -> (I, Words)>);
-
-impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> ScreenEnv
-    for CliScreenEnv<I, Words>
-{
-    type Dictionaries = Words;
-    type Price = PriceService<I>;
-    type Clauses = ClausesService<I>;
-    type WitnessRun = WitnessRunService<I>;
-    type Compare = CompareService<I>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<I>, I>;
-    type Description = DescriptionService;
-    type Instruments = I;
-}
-
 /// Track the selected worker types without storing or owning them.
 type WorkerTypes<T> = PhantomData<fn() -> T>;
 
 /// Static [`ScreeningPassEnv`] binding shared screen, symbol table, and kit `I`.
 #[derive(Debug)]
-pub(crate) struct CliPassEnv<I, Words, Trees, Table>(WorkerTypes<(I, Words, Trees, Table)>);
+pub(crate) struct CliPassEnv<Sc, I, Words, Trees, Table>(WorkerTypes<(Sc, I, Words, Trees, Table)>);
 
 impl<
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
-> ScreeningPassEnv for CliPassEnv<I, Words, Trees, Table>
+    Sc: ScreenServicePort + 'static,
+> ScreeningPassEnv for CliPassEnv<Sc, I, Words, Trees, Table>
 {
     type Trees = Trees;
     type Table = Table;
     type Dictionaries = Words;
-    type Screen = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
+    type Screen = SharedScreen<Sc>;
     type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
-pub(crate) struct CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>(
+pub(crate) struct CliScanEnv<Sc, I, Words, Binder, Trees, Prefix, Table, Stores>(
     WorkerTypes<(I, Words, Binder, Trees, Prefix, Table, Stores)>,
+    PhantomData<Sc>,
 );
 
 impl<
@@ -299,8 +285,9 @@ impl<
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
+    Sc: ScreenServicePort + 'static,
     Binder: BindServicePort + 'static,
-> ScanEnv for CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>
+> ScanEnv for CliScanEnv<Sc, I, Words, Binder, Trees, Prefix, Table, Stores>
 {
     type Dictionaries = Words;
     type Table = Table;
@@ -310,10 +297,10 @@ impl<
     type Stores = Stores;
     type Locate = Trees::Locate;
     type Openers = CliOpeners<LanguagePortService<I>>;
-    type ScreeningPass = ScreeningPassService<CliPassEnv<I, Words, Trees, Table>>;
+    type ScreeningPass = ScreeningPassService<CliPassEnv<Sc, I, Words, Trees, Table>>;
     type Run = CliRun<I, Words, Prefix>;
     type Bind = Binder;
-    type PrepareScreens = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
+    type PrepareScreens = SharedScreen<Sc>;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<I>;
@@ -381,6 +368,7 @@ struct CliRowsEnv<
     I,
     Words,
     L,
+    Sc,
     Binder,
     Trees,
     Prefix,
@@ -399,6 +387,8 @@ struct CliRowsEnv<
 > {
     /// Measuring kit marker.
     kit: WorkerTypes<(I, Words, Binder, Trees, Prefix, Table, Stores)>,
+    /// Selected screen implementation.
+    screen: PhantomData<Sc>,
     /// Lowering service used to derive headings.
     lower: PhantomData<fn() -> L>,
     /// Rule budget marker.
@@ -427,6 +417,7 @@ impl<
     I,
     Words,
     L: LowerServicePort + 'static,
+    Sc: ScreenServicePort + 'static,
     Binder: BindServicePort + 'static,
     Trees,
     Prefix,
@@ -447,6 +438,7 @@ impl<
         I,
         Words,
         L,
+        Sc,
         Binder,
         Trees,
         Prefix,
@@ -482,7 +474,7 @@ where
     Mem: MemoryOutboundPort,
 {
     type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>>;
-    type Scan = ScanService<CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>>;
+    type Scan = ScanService<CliScanEnv<Sc, I, Words, Binder, Trees, Prefix, Table, Stores>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
     type Corpus = Co;
@@ -659,7 +651,7 @@ where
         });
 
     Ok(
-        RowsPorts::<CliRowsEnv<I, Words, _, _, Trees, _, _, _, _, S, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<CliRowsEnv<I, Words, _, _, _, Trees, _, _, _, _, S, _, _, _, _, _, _, _, _>> {
             scan,
             cross_file,
             language,
@@ -803,6 +795,7 @@ fn scanner<I, Words, L, Trees, Prefix, Table, Stores>(
     registered: &crate::languages::Registered<I, Words, Trees>,
 ) -> ScanService<
     CliScanEnv<
+        impl ScreenServicePort + 'static + use<I, Words, L, Trees, Prefix, Table, Stores>,
         I,
         Words,
         impl BindServicePort + 'static + use<I, Words, L, Trees, Prefix, Table, Stores>,
@@ -830,19 +823,25 @@ where
         instruments: kit.clone(),
     })
     .binder();
-    let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I, Words>>::new(
-        ScreenParts {
+    let screen = SharedScreen(Arc::new(
+        ryo_engine::factory::new(ScreenParts {
             dictionaries: registered.dictionaries.clone(),
-            price: PriceService::new(kit.clone()),
+            price: ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+                compactor: ryo_engine::factory::new(kit.clone()).compact(),
+                price: ryo_table::table::types::Count::from,
+                instruments: kit.clone(),
+            })
+            .cost(),
             clauses: ClausesService::new(kit.clone()),
             witness_run: WitnessRunService::new(kit.clone()),
             compare: inputs.compare,
             exact: ExactService::new(CatalogService, inputs.operators.clone(), kit.clone()),
             description: DescriptionService,
             instruments: kit.clone(),
-        },
-    )));
-    let pass = ScreeningPassService::<CliPassEnv<I, Words, Trees, Table>>::new(
+        })
+        .screen(),
+    ));
+    let pass = ScreeningPassService::<CliPassEnv<_, I, Words, Trees, Table>>::new(
         screen.clone(),
         SymbolTableService,
         registered.dictionaries.clone(),
@@ -850,7 +849,7 @@ where
         &registered.trees,
         kit.clone(),
     );
-    ScanService::<CliScanEnv<I, Words, _, Trees, Prefix, Table, Stores>>::new(ScanParts {
+    ScanService::<CliScanEnv<_, I, Words, _, Trees, Prefix, Table, Stores>>::new(ScanParts {
         pass,
         run: inputs.run,
         stores: inputs.stores,

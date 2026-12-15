@@ -8,6 +8,7 @@
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AnswerWords, BudgetCheck, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers,
     CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink,
@@ -1068,7 +1069,7 @@ fn build_query_use_case(
     > {
         scan: PointsScan(core::marker::PhantomData),
         cross_file: points_cross_file(
-            ryo_engine::factory::new(kit.clone()),
+            ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             ryo_symbols::factory::new(kit.clone()),
             ryo_language::testing::trees::factory::new(kit.clone()),
@@ -1181,7 +1182,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
         ),
         locate: trees.locate(),
         spread: ryo_query::factory::new((sched, kit.clone())).spread(),
-        budget: ryo_engine::factory::new(kit.clone()),
+        budget: ryo_engine::factory::new(kit.clone()).budget(),
         missing: PointsMissing,
         projector: ryo_relations::FormService::new(
             ryo_relations::RowEncoder::new(kit.clone()),
@@ -1217,7 +1218,7 @@ fn exercise_rows_points(
         RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: PointsScan(core::marker::PhantomData),
             cross_file: points_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),
@@ -1261,7 +1262,7 @@ fn exercise_rows_points(
         RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: PointsScan(core::marker::PhantomData),
             cross_file: points_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),

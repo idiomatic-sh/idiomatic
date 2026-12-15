@@ -23,6 +23,7 @@ use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::inbound::use_cases::query::types::PipelineEnv;
 use crate::inbound::use_cases::query::types::PipelineParts;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use crate::outbound::cache::errors::CacheError;
@@ -971,7 +972,7 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
             action: MatrixScanAction::Deliver,
         },
         cross_file: matrix_cross_file(
-            ryo_engine::factory::new(rec.clone()),
+            ryo_engine::factory::new(rec.clone()).budget(),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
             ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1125,7 +1126,7 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
                     action: MatrixScanAction::Deliver,
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1293,7 +1294,7 @@ fn cache_invalidation_matrix_covers_b4_and_b5() {
                 action: MatrixScanAction::Deliver,
             },
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(rec.clone()),
+                ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
                 ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1347,7 +1348,7 @@ fn soundness_matrix_covers_m1_and_m3() {
                     action: MatrixScanAction::Deliver,
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1416,7 +1417,7 @@ fn soundness_matrix_covers_m2_and_m4() {
                     action: MatrixScanAction::Observe("outside.txt".to_owned()),
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1463,7 +1464,7 @@ fn soundness_matrix_covers_m2_and_m4() {
                 action: MatrixScanAction::Deliver,
             },
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(rec.clone()),
+                ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
                 ryo_language::testing::trees::factory::new(rec.clone()),
@@ -1506,6 +1507,7 @@ fn soundness_matrix_covers_m2_and_m4() {
 }
 
 struct FullPipelineEnv<
+    Screening,
     Prefix,
     ScanPrefix,
     B,
@@ -1521,12 +1523,14 @@ struct FullPipelineEnv<
     Sc,
     Sr,
 > {
+    screen: core::marker::PhantomData<Screening>,
     dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
+    Screening: ryo_engine::ScreenServicePort + 'static,
     ScanPrefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
@@ -1542,6 +1546,7 @@ impl<
     Sr,
 > PipelineEnv
     for FullPipelineEnv<
+        Screening,
         Prefix,
         ScanPrefix,
         B,
@@ -1576,6 +1581,7 @@ where
     >;
     type Scan = ryo_engine::ScanService<
         crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
+            Screening,
             ScanPrefix,
             D,
             ScanTrees,
@@ -1639,7 +1645,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_pipeline() {
     .expect("project-only query parses");
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1709,7 +1715,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
     .expect("function query parses");
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -2211,7 +2217,7 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
     };
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -2380,7 +2386,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
                 action: MatrixScanAction::Deliver,
             },
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(discard_rec.clone()),
+                ryo_engine::factory::new(discard_rec.clone()).budget(),
                 discard_rec.clone(),
                 ryo_symbols::factory::new(discard_rec.clone()),
                 ryo_language::testing::trees::factory::new(discard_rec.clone()),
@@ -2422,7 +2428,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
                 action: MatrixScanAction::Deliver,
             },
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(active_rec.clone()),
+                ryo_engine::factory::new(active_rec.clone()).budget(),
                 active_rec.clone(),
                 ryo_symbols::factory::new(active_rec.clone()),
                 ryo_language::testing::trees::factory::new(active_rec.clone()),
@@ -2581,7 +2587,7 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
                     action: MatrixScanAction::Deliver,
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -2635,7 +2641,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
                     action: MatrixScanAction::Deliver,
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -2711,7 +2717,7 @@ fn check_given_corpus_edits() {
                     action: MatrixScanAction::Deliver,
                 },
                 cross_file: matrix_cross_file(
-                    ryo_engine::factory::new(rec.clone()),
+                    ryo_engine::factory::new(rec.clone()).budget(),
                     rec.clone(),
                     ryo_symbols::factory::new(rec.clone()),
                     ryo_language::testing::trees::factory::new(rec.clone()),
@@ -2984,7 +2990,7 @@ fn scan_failure_after_rows_rejects_request_without_cache_publish() {
                 ])),
             },
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(rec.clone()),
+                ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
                 ryo_language::testing::trees::factory::new(rec.clone()),
@@ -3063,7 +3069,7 @@ fn refuses_over_budget_without_panic_or_cache_publish() {
         > {
             scan: OverBudgetScan::new(&trees),
             cross_file: matrix_cross_file(
-                ryo_engine::factory::new(rec.clone()),
+                ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
                 trees,

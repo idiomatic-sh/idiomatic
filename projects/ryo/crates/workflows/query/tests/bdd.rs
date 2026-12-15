@@ -7,6 +7,7 @@
 
 use instrumentation::recording::Recorder;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileSink, FileAnswers, FileRead, Handover, Handovers,
@@ -1123,7 +1124,7 @@ fn bdd_query_run(world: &mut Behavior) {
             rows_per_file: 1_usize,
         },
         cross_file: bdd_cross_file(
-            ryo_engine::factory::new(kit.clone()),
+            ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             ryo_symbols::factory::new(kit.clone()),
             ryo_language::testing::trees::factory::new(kit.clone()),
@@ -1181,7 +1182,7 @@ fn bdd_rows_run(world: &mut Behavior) {
                 rows_per_file: world.rows_per_file,
             },
             cross_file: bdd_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),

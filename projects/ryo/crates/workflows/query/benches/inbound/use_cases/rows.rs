@@ -9,6 +9,7 @@ use crate::outbound::corpus::memory::{
 };
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_language::RootPath;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_query::RunRequest;
@@ -112,7 +113,7 @@ where
         RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: replay_cross_file(
-                ryo_engine::factory::new(kit.clone()),
+                ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),
@@ -260,7 +261,7 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
         RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: replay_cross_file(
-                ryo_engine::factory::new(InnerOff),
+                ryo_engine::factory::new(InnerOff).budget(),
                 InnerOff,
                 ryo_symbols::factory::new(InnerOff),
                 ryo_language::testing::trees::factory::new(InnerOff),
