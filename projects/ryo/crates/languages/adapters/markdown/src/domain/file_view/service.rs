@@ -66,7 +66,7 @@ impl<
         &self,
         syntax: &MarkdownSyntax<'f, I>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f, I, C, T> {
+    ) -> impl Iterator<Item = Position> + use<'f, I, C, T, D> {
         syntax.table.children_of(at).iter().copied()
     }
 
