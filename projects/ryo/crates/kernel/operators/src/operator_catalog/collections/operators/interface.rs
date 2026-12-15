@@ -760,6 +760,13 @@ pub trait OperatorShape<Call> {
 
 /// Bind a typed operator through the collection chosen by the worker.
 pub(crate) trait OperatorRecipe<Call> {
+    /// Materialize the selected item's exact output with this worker's dictionary.
+    fn bind_selected(
+        &self,
+        selection: crate::operator_catalog::types::SelectedRecipe,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>;
+
     /// Compile the recipe for an ordinary catalog call.
     fn bind_item(
         &self,
