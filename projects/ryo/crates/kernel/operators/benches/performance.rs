@@ -104,12 +104,16 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {
         let catalog = ryo_relations::factory::new(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
-        (kit, words, catalog)
+        prepare::planner(kit, catalog, words)
     })?;
     suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, |kit| {
         let catalog = ryo_relations::factory::new(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
-        (kit, words, catalog)
+        prepare::planner(
+            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
+            catalog,
+            words,
+        )
     })?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;

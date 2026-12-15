@@ -14,7 +14,7 @@ use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, Demand, FunctionItems, KernelsService, LogicalNode, NodeTable, OperatorCall,
     OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PartitionSubgraphSnapshot,
-    PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService, PreparedProgram,
+    PlanInput, PlanInputList, PlanNodeId, Prepare, PrepareService, PreparedProgram,
     PreparedSnapshot, ProjectArguments, SnapshotServicePort, StepScope,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
@@ -173,18 +173,25 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     });
 }
 
+/// Bind the planner before restoring either union replay.
+pub(crate) fn planner(
+    kit: impl Instruments,
+    catalog: impl CatalogServicePort + Sync + 'static,
+    dictionaries: impl InternServicePort,
+) -> (impl Prepare, Dictionary) {
+    let dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
+    (
+        PrepareService::new(kernels, dictionaries, catalog, kit),
+        dictionary,
+    )
+}
+
 /// Bind the two original input layouts and check the union output independently.
 pub(crate) struct PrepareReplay;
-impl<Words: InternServicePort, I: Instruments, C: CatalogServicePort + Sync + 'static>
-    ReplayCase<I, (I, Words, C)> for PrepareReplay
-{
+impl<P: Prepare + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for PrepareReplay {
     const OPERATION: OperationId = OperationId::new("prepare-union");
-    type Prepared = (
-        PrepareService<KernelsService<CompareService<I>, I, Words>, I, Words, C>,
-        OperatorCall,
-        Vec<Shape>,
-        Dictionary,
-    );
+    type Prepared = (P, OperatorCall, Vec<Shape>, Dictionary);
     type Expected = Oracle;
     type Output<'a>
         = Result<Shape, OperatorFault>
@@ -192,15 +199,12 @@ impl<Words: InternServicePort, I: Instruments, C: CatalogServicePort + Sync + 's
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, C),
+        kit: (P, Dictionary),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, catalog) = kit;
         union_inputs(
-            catalog,
-            dictionaries.clone(),
-            capture,
             kit,
-            <Self as ReplayCase<I, (I, Words, C)>>::OPERATION,
+            capture,
+            <Self as ReplayCase<RecordingKit, (P, Dictionary)>>::OPERATION,
         )
     }
     fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
@@ -235,29 +239,18 @@ impl<Words: InternServicePort, I: Instruments, C: CatalogServicePort + Sync + 's
 }
 
 /// Plan and row oracle bound to a single replay kit.
-type UnionSetup<I, Words, C> =
-    Preparation<<PrepareReplay as ReplayCase<I, (I, Words, C)>>::Prepared, Oracle>;
+type UnionSetup<P> =
+    Preparation<<PrepareReplay as ReplayCase<RecordingKit, (P, Dictionary)>>::Prepared, Oracle>;
 /// Restore the same two union schemas for shape and demand checks.
-fn union_inputs<I, Words, C>(
-    catalog: C,
-    dictionaries: Words,
+fn union_inputs<P>(
+    (service, dictionary): (P, Dictionary),
     capture: &Capture,
-    kit: I,
     operation: OperationId,
-) -> Result<UnionSetup<I, Words, C>, ReplayError>
+) -> Result<UnionSetup<P>, ReplayError>
 where
-    I: Instruments,
-    Words: InternServicePort,
-    C: CatalogServicePort + Sync + 'static,
+    P: Prepare + 'static,
 {
     let data = crate::fixtures::invocation(capture, false, operation)?;
-    let dictionary = dictionaries.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(
-        crate::builder::kernels(dictionaries.clone(), kit.clone()),
-        dictionaries,
-        catalog,
-        kit,
-    );
     Ok(Preparation {
         prepared: (service, data.call, data.shapes, dictionary),
         expected: data.oracle,
@@ -266,25 +259,23 @@ where
 
 /// Demand all physical columns in the original two union operands.
 pub(crate) struct DemandReplay;
-impl<Words: InternServicePort, C: CatalogServicePort + Sync + 'static>
-    ReplayCase<RecordingKit, (RecordingKit, Words, C)> for DemandReplay
-{
+impl<P: Prepare + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for DemandReplay {
     const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
-    type Prepared = <PrepareReplay as ReplayCase<ComponentKit, (ComponentKit, Words, C)>>::Prepared;
+    type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, Dictionary)>>::Prepared;
     type Expected = Oracle;
-    type Output<'a> = Result<(PreparedProgram, PlanNodeId), OperatorFault>;
+    type Output<'a>
+        = Result<(PreparedProgram, PlanNodeId), OperatorFault>
+    where
+        Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: (RecordingKit, Words, C),
+        kit: (P, Dictionary),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, catalog) = kit;
         union_inputs(
-            catalog,
-            dictionaries.clone(),
+            kit,
             capture,
-            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, C)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (P, Dictionary)>>::OPERATION,
         )
     }
     fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
