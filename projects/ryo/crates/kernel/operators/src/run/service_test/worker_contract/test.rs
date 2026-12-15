@@ -132,26 +132,27 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
     Ok(())
 }
 
+#[derive(Default)]
+struct ThreadRecordingFactory(Mutex<Vec<ThreadId>>);
+impl TablesServicePort for ThreadRecordingFactory {
+    type Store = Store;
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredReadServicePort + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        packed.reader()
+    }
+    fn worker(&self, share: WorkerShare) -> Store {
+        assert_eq!(usize::from(share.0), 1);
+        self.0.lock().unwrap().push(std::thread::current().id());
+        Store::<false>::default()
+    }
+}
+
 /// The creating thread owns the only store, and dropping its buffers releases the last table handle.
 #[test]
 fn file_buffers_keep_their_tables_on_the_worker() {
-    #[derive(Default)]
-    struct Factory(Mutex<Vec<ThreadId>>);
-    impl TablesServicePort for Factory {
-        type Store = Store;
-        fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredReadServicePort + 'a + use<'a>
-        where
-            Self: 'a,
-        {
-            packed.reader()
-        }
-        fn worker(&self, share: WorkerShare) -> Store {
-            assert_eq!(usize::from(share.0), 1);
-            self.0.lock().unwrap().push(std::thread::current().id());
-            Store::<false>::default()
-        }
-    }
-    let factory = Factory::default();
+    let factory = ThreadRecordingFactory::default();
     let caller = std::thread::scope(|scope| {
         scope
             .spawn(|| {

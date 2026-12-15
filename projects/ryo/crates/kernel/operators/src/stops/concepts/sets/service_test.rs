@@ -3,6 +3,7 @@ use super::interface::SetsServicePort as _;
 use super::service::{physical_column, symbol_set_contains};
 use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, SymbolSetBlock};
 use crate::run::interface::RunServicePort as _;
+use crate::stops::service::StopsService;
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{
@@ -96,7 +97,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
     let kit = Recorder::default();
-    let stops = crate::stops::service::StopsService::new(
+    let stops = StopsService::new(
         FunctionItems,
         crate::builder::prefix(kit.clone(), &work.input.tree),
         crate::builder::globs(&kit),
