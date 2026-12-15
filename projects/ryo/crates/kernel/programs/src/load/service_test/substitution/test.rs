@@ -212,7 +212,9 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
         let report = load_pack(&loader, &["selected"], &[rule], &[]);
         assert_eq!(report.refused.len(), 1);
         assert_eq!(report.refused[0].rule, rule);
-        assert!(matches!(&report.refused[0].refusal,RuleRefusal::Operator(found) if *found==fault));
+        assert!(
+            matches!(&report.refused[0].refusal, RuleRefusal::Operator(found) if *found == fault)
+        );
         assert_eq!(next.calls.load(Ordering::Relaxed), delegated);
     }
 
