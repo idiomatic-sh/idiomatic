@@ -114,6 +114,22 @@ type RecordedSpan = (PointName, Vec<MeasurementCount>);
 #[derive(Clone, Default)]
 pub(crate) struct SpanProbe(Arc<Mutex<Option<RecordedSpan>>>);
 
+// Identify the shared recording destination even before a single span is emitted.
+impl PartialEq for SpanProbe {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for SpanProbe {}
+
+impl std::fmt::Debug for SpanProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SpanProbe")
+            .field(&Arc::as_ptr(&self.0))
+            .finish()
+    }
+}
+
 impl SpanProbe {
     /// Inspect exact count names, amounts, and originating point.
     pub(crate) fn last(&self) -> Option<RecordedSpan> {
