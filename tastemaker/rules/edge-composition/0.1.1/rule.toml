@@ -14,7 +14,9 @@ let shared = select l.id as id, l.file as file, l.name as name from production a
 let counts = group-count(from=shared, keys=["file","name"], count="total", distinct="id");
 let unique = select l.id as id, l.file as file, l.name as name from shared as l join counts as r on l.file = r.file and l.name = r.name where r.total = 1;
 let named = select file, id from functions where glob_any(name, "{build,build_*,compose}");
-let exposed = select file, id from visible;
+let public = select file, id from visible where vis = "pub";
+let conditional = select file, id from production;
+let exposed = union(left=public,right=conditional);
 let reserved = union(left=named,right=exposed);
 let extra = antijoin(left=reserved,right=unique,left-on=["id"],right-on=["id"]);
 let returns = select id from nodes where kind = "ret-type";
@@ -938,3 +940,35 @@ pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
 fn prepare<U>(supplied: U) -> U { supplied }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "test-projection"
+scenario = "A test-only data projection is not a second production selector."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+#[cfg(test)]
+pub(super) fn read(v: V) -> V { v }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "production-projection"
+scenario = "A helper visible outside the module in production remains a second entry."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+#[cfg(not(test))]
+pub(super) fn read(v: V) -> V { v }
+'''
+then.findings = [{ path = "src/resources/query/run/composition.rs", line = 8 }]
