@@ -50,7 +50,28 @@ let direct = select owner as id from used where glob_any(target, "*::run");
 let dispatched = select u.owner as id from used as u join runs as r on u.owner = r.related where glob_any(u.target, "*Dispatcher::new");
 let complete = union(left=direct, right=dispatched);
 let missed = antijoin(left=roots, right=complete, left-on=["id"], right-on=["id"]);
-let runners = select id, file, span from "defines" where kind = "struct" and ((name = "CliRunner" and glob_any(file, "**/resources.rs")) or (name = "CliRunnerService" and glob_any(file, "**/resources/service.rs")));
+let runners = select id, file, span from "defines" where kind = "struct" and name = "CliRunner" and glob_any(file, "**/resources.rs");
+let services = select id, file, span from "defines" where kind = "struct" and name = "CliRunnerService" and glob_any(file, "**/resources/service.rs");
+let call-exprs = select id from "syntax-tree" where kind = "method-call-expr";
+let method-names = select m.id as id, e.child as token from call-exprs as m join "syntax-child" as e on m.id=e.parent where e.field="name-ref";
+let method-ids = select n.id as id, e.child as token from method-names as n join "syntax-child" as e on n.token=e.parent;
+let methods-called = select n.id as id,t.text as name from method-ids as n join "syntax-tree" as t on n.token=t.id where glob_any(t.text,"{dispatch,measure}");
+let containing = axis(from=methods-called, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let enclosing = select c.id as id,c.related as owner,m.name as name from containing as c join methods-called as m on c.id=m.id;
+let receivables = select c.id as call,e.child as id from enclosing as c join "syntax-child" as e on c.id=e.parent where c.name="dispatch" and e.ordinal=0;
+let plain-receivers = select r.call as call,r.id as id from receivables as r join "syntax-tree" as t on r.id=t.id where t.kind="path-expr";
+let self-tokens = select id from "syntax-tree" where text="self";
+let receiver-tokens = axis(from=self-tokens, relation="syntax-child", direction=nearest-ancestor, domain=plain-receivers);
+let local-dispatch = select p.call as id from receiver-tokens as t join plain-receivers as p on t.related=p.id;
+let forwarding = select c.owner as id from enclosing as c join local-dispatch as d on c.id=d.id;
+let routes = select f.file as file,f.name as name from functions as f join forwarding as d on f.id=d.id where f.kind="method";
+let console = select file from routes where name="run";
+let capture = select file from routes where name="run_captured";
+let paired = select l.file as file from console as l join capture as r on l.file=r.file;
+let measuring = select f.id as id,f.file as file from functions as f join enclosing as c on f.id=c.owner where c.name="measure" and f.name="dispatch" and f.kind="method";
+let measured = select m.file as file from measuring as m join complete as c on m.id=c.id;
+let connected = select p.file as file from paired as p join measured as m on p.file=m.file;
+let bypass = antijoin(left=services, right=connected, left-on=["file"], right-on=["file"]);
 let handlers = select f.file as file from functions as f join complete as c on f.id = c.id where f.kind = "method";
 let entrypoints = select file from functions where kind = "method" and name = "run";
 let routed = select h.file as file from handlers as h join entrypoints as e on h.file = e.file;
@@ -62,7 +83,9 @@ let disconnected = antijoin(left=front, right=forwards, left-on=["id"], right-on
 let invoke = extend(from=disconnected, values={action: "Forward process arguments, startup directory and build from run to run_from."});
 let startup = extend(from=missing, values={action: "Read the process directory and call the library factory::new and run the resulting CLI runner."});
 let dispatch = extend(from=skipped, values={action: "Construct the command Edge and pass it to the selected resource runner or dispatcher."});
-let outside = union(left=startup, right=invoke);
+let destination = extend(from=bypass, values={action: "Route run and run_captured through self.dispatch and measure the dispatch that supplies the command Edge."});
+let outer = union(left=startup, right=invoke);
+let outside = union(left=outer, right=destination);
 let found = union(left=outside, right=dispatch);
 let violations = union(left=found, right=extra);
 emit violations subject file key(span);
@@ -155,12 +178,119 @@ then.findings = [{ path = "src/main.rs", line = 1 }]
 
 [[scenarios]]
 id = "component-runner"
-scenario = "The private service supplies the command edge to the resource dispatcher."
-given.files.'src/resources/service.rs' = 'struct CliRunnerService; impl CliRunnerServicePort for CliRunnerService { fn run(&self) { let edge = Edge::new(self.start); lamp::LampDispatcher::new(&edge).run(command) } }'
+scenario = "Both destinations reach the measured command dispatcher."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
 
 [[scenarios]]
 id = "unused-runner-edge"
-scenario = "A dispatch in the parent module cannot excuse an unused service edge."
-given.files.'src/resources.rs' = 'fn run_from() { let edge = Edge::new(start); lamp::run(command, &edge) }'
-given.files.'src/resources/service.rs' = 'struct CliRunnerService; impl CliRunnerServicePort for CliRunnerService { fn run(&self) { let edge = Edge::new(self.start); } }'
+scenario = "A service must dispatch the edge it constructs."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&other).run(command)
+        });
+    }
+}
+'''
+then.findings = [{path = "src/resources/service.rs", line = 1}]
+
+[[scenarios]]
+id = "console-bypass"
+scenario = "Console output cannot bypass shared dispatch."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { drop(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{path = "src/resources/service.rs", line = 1}]
+
+[[scenarios]]
+id = "captured-bypass"
+scenario = "Captured output cannot skip the dispatcher."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { drop(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{path = "src/resources/service.rs", line = 1}]
+
+[[scenarios]]
+id = "captured-other"
+scenario = "A dispatch on another runner does not prove the shared path."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { other.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{path = "src/resources/service.rs", line = 1}]
+
+[[scenarios]]
+id = "unmeasured"
+scenario = "Both destinations need the measured runner boundary."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.skip(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
 then.findings = [{path = "src/resources/service.rs", line = 1}]

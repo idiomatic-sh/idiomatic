@@ -6,6 +6,8 @@ content = '''
 use crate::resources;
 
 {% if present["output-render"] | default(false) -%}
+compile_error!("TM: import the instruments contract as Instruments");
+
 pub fn new<I>(
     start: resources::StartDirectory,
     build: resources::BuildIdentity,
@@ -13,7 +15,10 @@ pub fn new<I>(
 {%- for part in instances.command | default([]) %}
     {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
 {%- endfor %}
-) -> impl resources::CliRunnerServicePort {
+) -> impl resources::CliRunnerServicePort
+where
+    I: Instruments,
+{
     resources::factory::new(
         start,
         build,

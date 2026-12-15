@@ -23,6 +23,11 @@ struct Cli {
     root: Option<String>,
     #[command(flatten)]
     output: crate::output::FormatSwitch,
+{%- if writes != "[]" %}
+    /// Report planned changes without writing them.
+    #[arg(short = 'n', long, global = true)]
+    dry_run: bool,
+{%- endif %}
     #[command(subcommand)]
     resource: Resource,
 {% else %}    arguments: compile_error!("TM: declare global options and resource arguments"),
@@ -138,6 +143,11 @@ struct Cli {
     root: Option<String>,
     #[command(flatten)]
     output: crate::output::FormatSwitch,
+{%- if writes != "[]" %}
+    /// Report planned changes without writing them.
+    #[arg(short = 'n', long, global = true)]
+    dry_run: bool,
+{%- endif %}
     #[command(subcommand)]
     resource: Resource,
 }
@@ -165,7 +175,6 @@ pub trait CliRunnerServicePort {
     fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>);
 }
 
-/// Runner receiving the caller's instruments.
 pub(crate) mod factory;
 mod service;
 #[cfg(test)]

@@ -1,6 +1,8 @@
 description = "Bind the CLI runner through the private component factory."
 why = "The runner binds the caller's choices once and sends both output destinations through the same command tree."
 content = '''
+compile_error!("TM: import the instruments contract as Instruments");
+
 pub(crate) fn new<I>(
     start: super::StartDirectory,
     build: super::BuildIdentity,
@@ -8,7 +10,10 @@ pub(crate) fn new<I>(
 {%- for part in instances.command | default([]) %}
     {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
 {%- endfor %}
-) -> impl super::CliRunnerServicePort {
+) -> impl super::CliRunnerServicePort
+where
+    I: Instruments,
+{
     super::service::CliRunnerService::new(
         kit,
         start,
