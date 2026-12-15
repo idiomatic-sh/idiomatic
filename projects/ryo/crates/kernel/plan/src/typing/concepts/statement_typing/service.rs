@@ -101,7 +101,7 @@ impl<I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksService
     StatementTypingServicePort for StatementTypingService<'_, I, S, C, H>
 {
     fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
-        let point = concat!(module_path!(), stringify!(::run_typing)).into();
+        let point = concat!(module_path!(), stringify!(::), stringify!(run_typing)).into();
         self.instruments.measure(point, || {
             let mut state = TypingState {
                 query: prepared.query,
