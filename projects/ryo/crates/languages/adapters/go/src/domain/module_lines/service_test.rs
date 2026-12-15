@@ -1,14 +1,15 @@
 //! Confirm token spelling, ownership and requirement order on a real module tree.
 use super::interface::ModuleLinesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::literals::types::Unquoted;
 use crate::domain::modfile::interface::ModfileServicePort as _;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::modules::types::{ModuleMapping, RequiredLine};
-use crate::domain::syntax::types::{Kind, kind_bits, kinds};
+use crate::domain::syntax::types::{self, Kind};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, Integer, MappingKind, Position};
+use ryo_language::{ByteSlice, Count, FileTrees, Integer, MappingKind, Position, TreeRead};
+use ryo_replay::PointProbe;
 
 type Input = &'static [u8];
 type Value = usize;
@@ -28,18 +29,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 /// Keep the real module parser and its whitespace tokens in every case.
-fn parsed(source: ByteSlice<'_>) -> impl ryo_language::TreeRead + use<> {
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+fn parsed(source: ByteSlice<'_>) -> impl TreeRead + use<> {
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
     crate::domain::modfile::factory::new(QuietKit).read(source, &mut out);
-    let built = ryo_language::TreeRead::finished(builder);
+    let built = TreeRead::finished(builder);
     assert_eq!(
-        ryo_language::TreeRead::kind_of(built, Position::from(0_u32)),
-        kind_bits(Kind::Extra(Extra::ModFile))
+        TreeRead::kind_of(built, Position::from(0_u32)),
+        types::kind_bits(Kind::Extra(Extra::ModFile))
     );
     table
 }
@@ -73,22 +73,21 @@ fn check(service: &impl ModuleLinesServicePort) {
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |bytes| Ok(subject(bytes)));
+    cases::run(CASES, Word::Succeeds, |bytes| Ok(subject(bytes)));
     check(&super::factory::new(
         QuietKit,
         crate::domain::literals::factory::new(QuietKit),
     ));
+    each_requirement_closes_its_clock_before_returning_to_the_consumer();
 }
 
 /// The iterator stays alive across the assertions so a span tied to its lifetime fails.
-#[test]
 fn each_requirement_closes_its_clock_before_returning_to_the_consumer() {
     let source = b"require example.com/a v1.2.3\nexclude example.com/b v1.0.0\n".as_slice();
     let table = parsed(ByteSlice::from(source));
     let tree = crate::fixtures::reading::walked(table.as_ref(), source);
-    let probe = ryo_replay::PointProbe::new(
-        "ryo_go::domain::module_lines::service::ModuleLinesService.requirements",
-    );
+    let probe =
+        PointProbe::new("ryo_go::domain::module_lines::service::ModuleLinesService.requirements");
     let service = super::factory::new(
         probe.worker(),
         crate::domain::literals::factory::new(probe.worker()),

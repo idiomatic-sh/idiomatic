@@ -10,7 +10,7 @@ use crate::domain::modules::{
 };
 use crate::domain::syntax::service::{children, kind, parent, written};
 use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::{Integer, MappingKind, Position};
+use ryo_language::{Instruments, Integer, MappingKind, PointName, Position};
 use std::borrow::Cow;
 /// Per-worker interpretation of go.mod words.
 #[derive(Clone)]
@@ -25,7 +25,7 @@ fn words<'a>(tree: &'a WalkedTree<'_>, at: Position) -> impl Iterator<Item = Pos
     children(tree, at).filter(move |each| kind(tree, *each) == Kind::Extra(Extra::ModWord))
 }
 
-impl<I: ryo_language::Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
+impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
     /// Retain the caller's decoder for every manifest in this worker.
     pub(super) const fn new(instruments: I, literals: L) -> Self {
         Self {
@@ -77,25 +77,22 @@ impl<I: ryo_language::Instruments, L: LiteralTextServicePort> ModuleLinesService
         })
     }
 }
-impl<I: ryo_language::Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
+impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
     for ModuleLinesService<I, L>
 {
     fn requirements<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = RequiredLine> + 'a {
-        let point = ryo_language::PointName::from(concat!(
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ModuleLinesService.requirements)
         ));
-        let mut lines = tree.table[kind_bits(Kind::Extra(Extra::ModLine))].iter();
-        // Close each pull before the consumer interns symbols or writes a row.
-        std::iter::from_fn(move || {
-            self.instruments
-                .measure(point, || lines.find_map(|at| self.required_at(tree, *at)))
-        })
-        .fuse()
+        let lines = tree.table[kind_bits(Kind::Extra(Extra::ModLine))]
+            .iter()
+            .filter_map(move |at| self.required_at(tree, *at));
+        self.instruments.measure_pulls(point, lines)
     }
     fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
         let spelled = written(tree, at).0;
