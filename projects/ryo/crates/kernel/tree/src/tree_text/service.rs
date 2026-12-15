@@ -7,6 +7,7 @@ use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 use ryo_table::table::types::Position;
 /// A worker-local measured column operation.
+#[derive(Clone)]
 pub(super) struct TreeTextService<I> {
     /// Selected measurement kit.
     instruments: I,

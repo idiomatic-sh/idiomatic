@@ -96,14 +96,22 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
 fn unlocated_and_implied_nodes_retain_distinct_spans() {
     use ryo_table::table::interface::TableServicePort as _;
     check(&mut super::super::super::factory::new(
-        instrumentation::Off,
         ryo_table::factory::new(
             instrumentation::Off,
             ryo_table::row_lookup::types::IndexSpare::default(),
         )
         .row_lookup(),
         crate::numbering::factory::new(instrumentation::Off),
-        crate::tree_text::factory::new(instrumentation::Off),
+        crate::tree_lookup::factory::new(
+            instrumentation::Off,
+            ryo_table::factory::new(
+                instrumentation::Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )
+            .row_lookup(),
+            crate::numbering::factory::new(instrumentation::Off),
+            crate::tree_text::factory::new(instrumentation::Off),
+        ),
         crate::tree_write::factory::new(instrumentation::Off),
     ));
 }

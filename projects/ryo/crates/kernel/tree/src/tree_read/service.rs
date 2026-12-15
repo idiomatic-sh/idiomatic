@@ -1,13 +1,9 @@
 //! Traverse finished columns and lazily build offset indexes.
 
-use super::schema::AttachedChild;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
-use instrumentation::Instruments;
-use ryo_table::row_lookup::{
-    interface::RowLookupServicePort,
-    types::{ColumnIndex, IndexKey},
-};
+
+use ryo_table::row_lookup::{interface::RowLookupServicePort, types::ColumnIndex};
 
 /// Retire the lazy indexes before editing the published tree.
 fn clear_probes(columns: &mut FileColumns) -> [Option<ColumnIndex>; 2] {
@@ -56,19 +52,18 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
-impl<I: Instruments, L, N, T, P> TreeReadService<I, L, N, T, P> {
+impl<L, N, T, P> TreeReadService<L, N, T, P> {
     /// Bind index storage to this tree and initialize empty staging buffers.
-    pub(super) fn new(instruments: I, indexes: L, numbering: N, text: T, publication: P) -> Self
+    pub(super) fn new(indexes: L, numbering: N, lookup: T, publication: P) -> Self
     where
         L: RowLookupServicePort,
     {
         Self {
             columns: FileColumns::default(),
-            instruments,
+
             publication,
             numbering,
-            text,
-            builder: std::sync::Mutex::new(indexes.clone()),
+            lookup,
             indexes,
             staging: Staging {
                 kinds: Count::default(),
@@ -86,58 +81,21 @@ impl<I: Instruments, L, N, T, P> TreeReadService<I, L, N, T, P> {
     }
 
     /// Recycle released posting buffers without locking an ordinary warm probe.
-    fn recycle(&self, stale: [Option<ColumnIndex>; 2])
+    fn recycle(&mut self, stale: [Option<ColumnIndex>; 2])
     where
         L: RowLookupServicePort,
     {
         if stale.iter().all(Option::is_none) {
             return;
         }
-        let mut builder = self
-            .builder
-            .lock()
+        let buffers = self
+            .columns
+            .postings
+            .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for index in stale.into_iter().flatten() {
-            let _retained = builder.give_back(index);
+            let _retained = self.indexes.recycle_in(buffers, index);
         }
-    }
-    /// Build a previously unrequested offset index, reusing this tree's spare capacity.
-    fn offset_index(&self, side: Boundary) -> ColumnIndex
-    where
-        I: Instruments,
-        L: RowLookupServicePort,
-    {
-        let build = || {
-            let topology = &self.columns.topology;
-            let mut builder = self
-                .builder
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            builder.build(topology.span.iter().map(|span| {
-                IndexKey::from(u64::from(u32::from(match side {
-                    Boundary::Start => span.start,
-                    Boundary::End => span.end,
-                })))
-            }))
-        };
-        self.instruments
-            .measure(FileTreePoint::OffsetIndex.into(), build)
-    }
-
-    /// Borrow matching element positions from an initialized offset index.
-    fn positions_at<'a>(
-        &self,
-        index: &'a ColumnIndex,
-        at: Offset,
-    ) -> impl Iterator<Item = Position> + 'a
-    where
-        L: RowLookupServicePort,
-    {
-        self.indexes
-            .get(index, IndexKey::from(u64::from(u32::from(at))))
-            .0
-            .iter()
-            .map(|row| Position::from(u32::from(*row)))
     }
 }
 /// The parser records inferred positions in ascending order.
@@ -152,13 +110,16 @@ fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied
 }
 
 impl<
-    I: Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
-    T: TreeTextServicePort,
+    T: TreeLookupServicePort,
     P: crate::tree_write::interface::TreeWriteServicePort,
-> TreeReadServicePort for TreeReadService<I, L, N, T, P>
+> TreeReadServicePort for TreeReadService<L, N, T, P>
 {
+    type Lookup = T;
+    fn lookup(&self) -> &Self::Lookup {
+        &self.lookup
+    }
     fn clear(&mut self) {
         let oversized_tree = self.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
         let stale = clear_probes(&mut self.columns);
@@ -166,10 +127,11 @@ impl<
         self.numbering.reset(&mut self.columns);
         let columns = &mut self.columns;
         if oversized_tree {
-            *self
-                .builder
+            *columns
+                .postings
                 .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = self.indexes.clone();
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                ryo_table::row_lookup::types::IndexSpare::default();
         }
         self.numbering.trim(&mut self.staging, columns);
     }
@@ -248,10 +210,10 @@ impl<
         self.columns.field = fields;
     }
     fn kinds(&self) -> impl Iterator<Item = KindBits> + '_ {
-        self.numbering.kinds(&self.columns.present)
+        self.lookup.kinds(&self.columns)
     }
     fn presence_of(&self, kind: KindBits) -> Presence {
-        self.numbering.presence_of(&self.columns.present, kind)
+        self.lookup.presence_of(&self.columns, kind)
     }
     fn intersects(&self, clause: &KindsPresent) -> Presence {
         self.numbering.intersects(&self.columns.present, clause)
@@ -286,21 +248,7 @@ impl<
         implied(&self.columns.topology.implied, at)
     }
     fn form_of(&self, at: Position) -> ElementForm {
-        let columns = &self.columns;
-        let segment = columns.segments.partition_point(|seg| seg.end <= at);
-        if let Some(seg) = columns.segments.get(segment)
-            && at >= seg.root
-        {
-            if at >= seg.tokens {
-                ElementForm::Token
-            } else {
-                ElementForm::Node
-            }
-        } else if slot(at) >= usize::from(columns.topology.nodes) && slot(at) < columns.kind.len() {
-            ElementForm::Token
-        } else {
-            ElementForm::Node
-        }
+        self.lookup.form_of(&self.columns, at)
     }
     fn subtree_end_of(&self, at: Position) -> Position {
         Element::from((&self.columns, at)).subtree_end
@@ -309,32 +257,7 @@ impl<
         Element::from((&self.columns, at)).children
     }
     fn child_rows(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
-        let columns = &self.columns;
-        let attached = columns.topology.attached.get_or_init(|| {
-            let mut roots: Vec<_> = columns
-                .segments
-                .iter()
-                .map(|segment| AttachedChild {
-                    host: segment.host,
-                    root: segment.root,
-                })
-                .collect();
-            roots.sort_unstable();
-            roots
-        });
-        let first = attached.partition_point(|child| child.host < at);
-        self.children_of(at)
-            .iter()
-            .copied()
-            .chain(
-                attached
-                    .get(first..)
-                    .unwrap_or_default()
-                    .iter()
-                    .take_while(move |child| child.host == at)
-                    .map(|child| child.root),
-            )
-            .filter(move |child| *child != at && self.parent_of(*child) == at)
+        self.lookup.child_rows(&self.columns, at)
     }
     fn attached_roots(&self) -> &[AttachedRoot] {
         let columns = &self.columns;
@@ -361,20 +284,10 @@ impl<
         &self.columns[field]
     }
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let index = self
-            .columns
-            .topology
-            .by_start
-            .get_or_init(|| self.offset_index(Boundary::Start));
-        self.positions_at(index, at)
+        self.lookup.starting_at(&self.columns, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let index = self
-            .columns
-            .topology
-            .by_end
-            .get_or_init(|| self.offset_index(Boundary::End));
-        self.positions_at(index, at)
+        self.lookup.ending_at(&self.columns, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
         &self.columns.present
@@ -390,7 +303,7 @@ impl<
     }
 }
 
-impl<I, L, N, T, P> fmt::Debug for TreeReadService<I, L, N, T, P> {
+impl<L, N, T, P> fmt::Debug for TreeReadService<L, N, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
@@ -424,62 +337,37 @@ use super::types::{
 };
 use crate::numbering::interface::NumberingServicePort;
 use crate::tree_events::interface::TreeEventsServicePort;
+use crate::tree_lookup::interface::TreeLookupServicePort;
 use crate::tree_reports::interface::TreeReportsServicePort;
-use crate::tree_text::interface::TreeTextServicePort;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
 
-/// One lazy lookup boundary.
-#[derive(Clone, Copy)]
-enum Boundary {
-    /// First byte.
-    Start,
-    /// Exclusive upper bound.
-    End,
-}
 /// A reusable, measured tree shared by its read and write projections.
-pub(super) struct TreeReadService<I, L, N, T, P> {
+pub(super) struct TreeReadService<L, N, T, P> {
     /// Reusable storage and derived indexes for one file.
     columns: FileColumns,
-    /// Worker kit shared with the offset index builder.
-    instruments: I,
+
     /// Worker numbering and posting publication.
     numbering: N,
     /// Publish the completed grammar summary.
     publication: P,
-    /// Worker text observations.
-    text: T,
+    /// Borrowed column queries bound when the worker is created.
+    lookup: T,
     /// The index service chosen when the worker is composed.
     indexes: L,
-    /// Shared posting buffers for both lazily built offset indexes.
-    builder: std::sync::Mutex<L>,
+
     /// Parser state retained while lending the tree to a writer.
     staging: Staging,
 }
 
-impl<
-    I: Instruments,
-    L,
-    N,
-    T: TreeTextServicePort,
-    P: crate::tree_write::interface::TreeWriteServicePort,
-> TreeReportsServicePort for TreeReadService<I, L, N, T, P>
+impl<L, N, T: TreeLookupServicePort, P: crate::tree_write::interface::TreeWriteServicePort>
+    TreeReportsServicePort for TreeReadService<L, N, T, P>
 {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
-        let columns = &self.columns;
-        let records = &columns.decoded.ready;
-        let Ok(index) = records.binary_search_by_key(&at, |entry| entry.key) else {
-            return TokenText::AsWritten;
-        };
-        records
-            .get(index)
-            .and_then(|entry| columns.texts.get(entry.text.clone()))
-            .map_or(TokenText::AsWritten, |text| {
-                TokenText::Decoded(NameText::from(text))
-            })
+        self.lookup.decoded_of(&self.columns, at)
     }
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
-        self.text.property_of(&self.columns, at, property)
+        self.lookup.property_of(&self.columns, at, property)
     }
     fn diagnostics(&self) -> impl ExactSizeIterator<Item = Diagnostic<'_>> + '_ {
         DiagnosticRows::from(&self.columns)
@@ -520,12 +408,11 @@ fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> std::ops::Range<Byt
 }
 
 impl<
-    I: Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
-    T: TreeTextServicePort,
+    T: TreeLookupServicePort,
     P: crate::tree_write::interface::TreeWriteServicePort,
-> TreeEventsServicePort for TreeReadService<I, L, N, T, P>
+> TreeEventsServicePort for TreeReadService<L, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
         if self.staging.state == Completion::Finished {
@@ -721,7 +608,7 @@ impl fmt::Debug for Staging {
     }
 }
 
-impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
+impl<L, N, T, P> AsRef<FileColumns> for TreeReadService<L, N, T, P> {
     fn as_ref(&self) -> &FileColumns {
         &self.columns
     }

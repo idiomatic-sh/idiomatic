@@ -6,6 +6,7 @@ mod cases;
 pub mod factory;
 pub mod locate;
 pub mod tree_events;
+pub mod tree_lookup;
 pub mod tree_read;
 pub mod tree_reports;
 pub mod tree_text;

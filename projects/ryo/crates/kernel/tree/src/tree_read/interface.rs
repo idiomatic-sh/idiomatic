@@ -16,6 +16,10 @@ pub trait TreeReadServicePort:
     + std::fmt::Debug
     + 'static
 {
+    /// Reader bound with this worker.
+    type Lookup: crate::tree_lookup::interface::TreeLookupServicePort;
+    /// Lend the file query worker without its writer.
+    fn lookup(&self) -> &Self::Lookup;
     /// Yield populated grammar kinds in numeric order.
     fn kinds(&self) -> impl Iterator<Item = KindBits> + '_;
     /// Check whether the grammar kind was written.

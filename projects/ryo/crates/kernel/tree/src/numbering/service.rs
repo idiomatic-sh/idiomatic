@@ -17,6 +17,7 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::Position;
 use ryo_table::table::types::{ByteSpan, Offset};
 /// A worker-local measured column operation.
+#[derive(Clone)]
 pub(super) struct NumberingService<I> {
     /// Selected measurement kit.
     instruments: I,
