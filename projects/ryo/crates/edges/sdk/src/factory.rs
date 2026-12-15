@@ -60,12 +60,9 @@ use ryo_operators::{
     CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
     PrepareService, RunService, StopsService,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::selection::types::{BindParts, LoadParts, SnapshotParts};
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
@@ -270,17 +267,20 @@ where
             instruments: kit.clone(),
         },
         expand: {
-            let arguments = ArgumentsService::new(kit.clone());
-            let parsers = ParsersService::new(arguments.clone(), kit.clone());
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(kit.clone()).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), kit.clone())).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit.clone()))
+                .text_ops();
+            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, kit.clone()))
+                .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 operators.clone(),
                 arguments,
                 calls,
                 kit.clone(),
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(CatalogService, compare, kit.clone()),
         typing: ryo_plan::factory::new((

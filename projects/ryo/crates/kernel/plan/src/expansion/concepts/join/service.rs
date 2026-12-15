@@ -1,8 +1,8 @@
 //! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
-use crate::expansion::concepts::filters::service as filters;
-use crate::expansion::concepts::state::types::{
-    AliasText, ArgKeyRef, ColumnText, OperatorSpelling, ProgramScope,
-};
+use super::interface::JoinServicePort;
+use crate::arguments::types::{ArgKeyRef, OperatorSpelling};
+use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
+use crate::expansion::concepts::state::types::{AliasText, ColumnText, ProgramScope};
 use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::constants::{
     ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
@@ -11,55 +11,29 @@ use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
 use ryo_operators::{
-    AliasName, Comparator, CountMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
-    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, StepNumber,
+    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, OperatorCall, PlanConstant,
+    PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
+    SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_ryoql::Argument;
 use ryo_table::table::types::ColumnName;
 
 /// Translate named join arguments into two-source select expressions.
 #[derive(Debug)]
-pub(crate) struct JoinSelects<I> {
+pub(super) struct JoinService<I, C> {
     /// Shared with the expansion service.
     instruments: I,
+    /// Resolve constants with the same parameter policy as selects.
+    conditions: C,
 }
 
-impl<I: Instruments> JoinSelects<I> {
+impl<I: Instruments, C: SelectConditionsServicePort> JoinService<I, C> {
     /// Bind this operation to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-
-    /// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
-    pub(crate) fn lower_join_select(
-        &self,
-        join_word: OperatorSpelling<'_>,
-        left: StepNumber,
-        right: StepNumber,
-        arguments: &[Argument],
-        scope: &ProgramScope<'_>,
-    ) -> Result<OperatorCall, ExpandedFailure> {
-        let point = concat!(module_path!(), stringify!(::lower_join_select)).into();
-        self.instruments.measure(point, || {
-            let left_on = filters::lower_constant(
-                statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
-                &scope.parameters,
-            )
-            .map_err(ExpandedFailure::Lowering)?;
-            let right_on = filters::lower_constant(
-                statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
-                &scope.parameters,
-            )
-            .map_err(ExpandedFailure::Lowering)?;
-            let output = filters::lower_constant(
-                statements::require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
-                &scope.parameters,
-            )
-            .map_err(ExpandedFailure::Lowering)?;
-            build_join_select(join_word, left, right, &left_on, &right_on, &output)
-                .map_err(ExpandedFailure::Lowering)
-        })
+    pub(super) const fn new(instruments: I, conditions: C) -> Self {
+        Self {
+            instruments,
+            conditions,
+        }
     }
 }
 
@@ -83,16 +57,22 @@ fn build_join_select(
     if left_keys.len() != right_keys.len() {
         return Err(join_err(ArgKeyRef(ARG_RIGHT_ON)));
     }
-    let condition = filters::fold_expressions(
-        left_keys.iter().zip(&right_keys).map(|(&l_col, &r_col)| {
+    let condition = left_keys
+        .iter()
+        .zip(&right_keys)
+        .map(|(&l_col, &r_col)| {
             PlanExpression::Compare(RowComparison {
                 comparator: Comparator::Equal,
-                left: Box::new(filters::aliased_col(l_col, AliasText(JOIN_LEFT_ALIAS))),
-                right: Box::new(filters::aliased_col(r_col, AliasText(JOIN_RIGHT_ALIAS))),
+                left: Box::new(aliased_col(l_col, AliasText(JOIN_LEFT_ALIAS))),
+                right: Box::new(aliased_col(r_col, AliasText(JOIN_RIGHT_ALIAS))),
             })
-        }),
-        PlanExpression::And,
-    );
+        })
+        .reduce(|first, second| {
+            PlanExpression::And(ExpressionPair {
+                left: Box::new(first),
+                right: Box::new(second),
+            })
+        });
     let PlanConstant::Map(entries) = output else {
         return Err(join_err(ArgKeyRef(ARG_OUTPUT)));
     };
@@ -111,7 +91,7 @@ fn build_join_select(
         };
         items.push(SelectItem {
             name: ColumnName::from(entry.key.as_ref().to_owned()),
-            value: filters::aliased_col(ColumnText(col.as_ref()), alias),
+            value: aliased_col(ColumnText(col.as_ref()), alias),
         });
     }
     Ok(OperatorCall::Select(SelectArguments {
@@ -149,4 +129,50 @@ fn constant_string_list(constant: &PlanConstant) -> Option<Vec<ColumnText<'_>>> 
             | PlanConstant::Absent => None,
         })
         .collect()
+}
+
+impl<I: Instruments, C: SelectConditionsServicePort> JoinServicePort for JoinService<I, C> {
+    fn lower_join_select(
+        &self,
+        join_word: OperatorSpelling<'_>,
+        left: StepNumber,
+        right: StepNumber,
+        arguments: &[Argument],
+        scope: &ProgramScope<'_>,
+    ) -> Result<OperatorCall, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::lower_join_select)).into();
+        self.instruments.measure(point, || {
+            let left_on = self
+                .conditions
+                .lower_constant(
+                    statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+                    &scope.parameters,
+                )
+                .map_err(ExpandedFailure::Lowering)?;
+            let right_on = self
+                .conditions
+                .lower_constant(
+                    statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+                    &scope.parameters,
+                )
+                .map_err(ExpandedFailure::Lowering)?;
+            let output = self
+                .conditions
+                .lower_constant(
+                    statements::require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+                    &scope.parameters,
+                )
+                .map_err(ExpandedFailure::Lowering)?;
+            build_join_select(join_word, left, right, &left_on, &right_on, &output)
+                .map_err(ExpandedFailure::Lowering)
+        })
+    }
+}
+
+/// Construct an aliased column expression for `join` lowering.
+fn aliased_col(column: ColumnText<'_>, alias: AliasText<'_>) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        column: ColumnName::from(column.0.to_owned()),
+        alias: SourceAlias::Written(AliasName::from(alias.0.to_owned())),
+    })
 }

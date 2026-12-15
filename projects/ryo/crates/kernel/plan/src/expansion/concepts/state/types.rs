@@ -25,18 +25,6 @@ pub(crate) struct FragmentAlias<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StepBinding<'a>(pub &'a str);
 
-/// Owned call argument name stored in a lowered argument bag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ArgKey(pub String);
-
-/// Borrowed call argument name looked up in an argument bag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ArgKeyRef<'a>(pub &'a str);
-
-/// Borrowed operator spelling for refusal diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OperatorSpelling<'a>(pub &'a str);
-
 /// Borrowed relation name being resolved against context, catalog, or host tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RelationKeyRef<'a>(pub &'a str);
@@ -70,15 +58,6 @@ pub(crate) enum ObservationVisibility {
     Open,
 }
 
-/// Whether an argument name is present in a [`GivenArgs`] bag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GivenArgPresence {
-    /// Argument is present.
-    Present,
-    /// Argument is absent.
-    Absent,
-}
-
 /// Key identifying a memoized fragment instantiation within one pack.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FragmentInstance {
@@ -100,7 +79,7 @@ pub(crate) struct ObservedOutputKey {
 }
 
 /// Local scope of a root rule or inlined fragment during expansion.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub(crate) struct ProgramScope<'p> {
     /// Imported alias -> module id mapping.
     pub imports: HashMap<FragmentAlias<'p>, ModuleRef<'p>>,
@@ -108,39 +87,6 @@ pub(crate) struct ProgramScope<'p> {
     pub steps: HashMap<StepBinding<'p>, StepNumber>,
     /// Parameter name -> bound constant value.
     pub parameters: HashMap<ParameterName, PlanConstant>,
-}
-
-/// One lowered call argument before operator parsing.
-#[derive(Debug)]
-pub struct LoweredArg {
-    /// Written argument name.
-    pub name: ArgKey,
-    /// Either a lowered relation step or a constant value.
-    pub value: LoweredArgValue,
-}
-
-/// Payload of a lowered call argument.
-#[derive(Debug)]
-pub enum LoweredArgValue {
-    /// A step input.
-    Step(StepNumber),
-    /// A constant value.
-    Constant(PlanConstant),
-}
-
-/// Mutable operator argument bag shared with the selected readers and parsers.
-///
-/// Readers remove each consumed value from `arguments`. Preserve `operator` for
-/// diagnostics and `written_inputs` for operators whose input order matters.
-/// The builder rejects any arguments left over after constructing a call.
-#[derive(Debug)]
-pub struct GivenArgs<'a> {
-    /// Operator name for refusal diagnostics.
-    pub operator: OperatorSpelling<'a>,
-    /// Remaining unconsumed arguments in written order.
-    pub arguments: Vec<LoweredArg>,
-    /// Relation input steps in written order.
-    pub written_inputs: Vec<StepNumber>,
 }
 
 /// Catalog, declared, hosted, or bound observation descriptor resolved for a base name.
@@ -154,6 +100,7 @@ pub(crate) struct RelationDescriptor {
 }
 
 /// Resolved relation input index paired with its base provenance and admitted shape.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedRelation {
     /// Dense relation ordinal inside `PackExpander::relations`.
     pub input: RelationInput,

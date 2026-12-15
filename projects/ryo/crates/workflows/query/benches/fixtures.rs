@@ -6,12 +6,9 @@ use ryo_operators::{
     CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
     PrepareService, SnapshotServicePort,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::selection::types::LoadParts;
@@ -112,17 +109,20 @@ pub(crate) fn real_loader() -> impl LoadServicePort {
                 instruments: InnerOff,
             },
             expand: {
-                let arguments = ArgumentsService::new(InnerOff);
-                let parsers = ParsersService::new(arguments.clone(), InnerOff);
-                let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
-                let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-                ExpansionService::new(
+                let arguments = ryo_plan::factory::new(InnerOff).arguments();
+                let parsers = ryo_plan::factory::new((arguments.clone(), InnerOff)).parsers();
+                let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), InnerOff))
+                    .text_ops();
+                let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, InnerOff))
+                    .operator_calls();
+                ryo_plan::factory::new((
                     CatalogService,
                     OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                     arguments,
                     calls,
                     InnerOff,
-                )
+                ))
+                .expansion()
             },
             kind_check: KindCheckService::new(
                 CatalogService,

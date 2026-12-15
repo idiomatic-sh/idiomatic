@@ -1,5 +1,5 @@
 //! Plan lowering, logical program merging, and query judgment service.
-use crate::expansion::interface::{Expand, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort};
 use crate::expansion::service as expansion;
 use crate::expansion::types::{ExpandedPack, StepsInner};
 use crate::kind_check::interface::KindCheck;
@@ -43,7 +43,7 @@ pub(super) trait LowerEnv: Send + Sync {
     /// Selected query checker.
     type Typing: TypingServicePort;
     /// Pack expansion seam.
-    type Expand: Expand;
+    type ExpansionServicePort: ExpansionServicePort;
     /// Syntax kind check seam.
     type KindCheck: KindCheck;
     /// Marking passes run over expanded steps.
@@ -59,7 +59,7 @@ pub(super) trait LowerEnv: Send + Sync {
 impl<S, X, K, T, P, R, I, F> LowerEnv for (LowerParts<S, X, K, T, P, R, I>, F)
 where
     S: MergeSessionsServicePort,
-    X: Expand,
+    X: ExpansionServicePort,
     K: KindCheck,
     T: TypingServicePort,
     P: PassesServicePort,
@@ -68,7 +68,7 @@ where
     I: Instruments,
 {
     type Sessions = S;
-    type Expand = X;
+    type ExpansionServicePort = X;
     type KindCheck = K;
     type Typing = T;
     type Passes = P;
@@ -88,7 +88,7 @@ pub(super) struct CutPolicies<R, F> {
 /// The same collaborator bundle projected through the service's environment.
 type BoundParts<E> = LowerParts<
     <E as LowerEnv>::Sessions,
-    <E as LowerEnv>::Expand,
+    <E as LowerEnv>::ExpansionServicePort,
     <E as LowerEnv>::KindCheck,
     <E as LowerEnv>::Typing,
     <E as LowerEnv>::Passes,
@@ -143,7 +143,7 @@ impl<E: LowerEnv> LowerService<E> {
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
     pub(super) fn new(
         sessions: E::Sessions,
-        expand: E::Expand,
+        expand: E::ExpansionServicePort,
         kind_check: E::KindCheck,
         typing: E::Typing,
         passes: E::Passes,

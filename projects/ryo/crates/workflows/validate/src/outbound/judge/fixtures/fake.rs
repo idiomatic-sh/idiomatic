@@ -6,14 +6,11 @@ use ryo_operators::{
     CompareService, FunctionItems, NoColumnNamedFault, OperatorCatalogService, OperatorFault,
     OperatorItems, StepCount, StepNumber,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     JudgedQuery, LowerParts, PlanLoweringError, UnknownKind, WrittenText,
-};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
 };
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
@@ -69,17 +66,21 @@ pub(crate) fn real_lower_service() -> impl LowerServicePort {
             instruments: NoopInstruments,
         },
         expand: {
-            let arguments = ArgumentsService::new(NoopInstruments);
-            let parsers = ParsersService::new(arguments.clone(), NoopInstruments);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), NoopInstruments);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, NoopInstruments);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(NoopInstruments).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), NoopInstruments)).parsers();
+            let text =
+                ryo_plan::factory::new((arguments.clone(), parsers.clone(), NoopInstruments))
+                    .text_ops();
+            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, NoopInstruments))
+                .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), NoopInstruments),
                 arguments,
                 calls,
                 NoopInstruments,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

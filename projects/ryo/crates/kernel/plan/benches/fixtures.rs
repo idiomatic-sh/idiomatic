@@ -6,14 +6,19 @@ use ryo_operators::{
     LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, OperatorLookup, OperatorName,
     OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
+use ryo_plan::KindCheckService;
+use ryo_plan::arguments::interface::ArgumentsServicePort;
+use ryo_plan::arguments::types::{
+    ArgKey, ArgKeyRef, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
+};
+use ryo_plan::captures::interface::CapturesServicePort;
+use ryo_plan::deduplication::interface::DeduplicationServicePort;
+use ryo_plan::expansion::interface::ExpansionServicePort;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{LowerParts, PlanLoweringError};
-use ryo_plan::{
-    ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
-    DeduplicateArguments as _, ExpansionService, GivenArgs, KindCheckService, LoweredArg,
-    LoweredArgValue, OperatorSpelling, OperatorsService, ParseArguments as _, ParseCaptures as _,
-    ParsersService, ReadArguments as _, TextOpsService,
-};
+use ryo_plan::operators::interface::OperatorsServicePort;
+use ryo_plan::parsers::interface::ParsersServicePort;
+use ryo_plan::text_ops::interface::TextOpsServicePort;
 use ryo_relations::CatalogService;
 use ryo_replay::{RecordingKit, ReplayError};
 use ryo_ryoql::Argument;
@@ -70,30 +75,11 @@ pub(crate) fn change_merged_nodes(rows: &mut [String]) -> Result<(), ReplayError
 }
 
 // Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-/// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
-
-/// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = OperatorsService<
-    ArgumentsService<I>,
-    FixtureParsers<I>,
-    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
-    I,
->;
-
-/// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ExpansionService<
-    CatalogService,
-    OperatorCatalogService<Off>,
-    ArgumentsService<I>,
-    FixtureCalls<I>,
-    I,
->;
 
 /// The pack, both roots, and their linked modules are prepared before timing.
-pub(crate) struct PackInput<I: Instruments> {
+pub(crate) struct PackInput<X> {
     /// Public expansion service with the selected recorder.
-    pub(crate) expander: FixtureExpansion<I>,
+    pub(crate) expander: X,
     /// Corpus declarations and compiled modules.
     pub(crate) inputs: CorpusInputs,
 }
@@ -158,13 +144,16 @@ where
 }
 
 /// Wire the row parser and text builder to the same argument policy.
-fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+fn operator_calls<I>(
+    arguments: impl ArgumentsServicePort + Clone,
+    kit: I,
+) -> impl OperatorsServicePort
 where
     I: Instruments,
 {
-    let parsers = ParsersService::new(arguments.clone(), kit.clone());
-    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-    OperatorsService::new(arguments, parsers, text, kit)
+    let parsers = ryo_plan::factory::new((arguments.clone(), kit.clone())).parsers();
+    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
+    ryo_plan::factory::new((arguments, parsers, text, kit)).operator_calls()
 }
 
 /// Build the fixture expander with the selected instruments.
@@ -172,30 +161,35 @@ pub(crate) fn build_expansion<I>(
     catalog: CatalogService,
     operators: OperatorCatalogService<Off>,
     kit: I,
-) -> FixtureExpansion<I>
+) -> impl ExpansionServicePort
 where
     I: Instruments,
 {
-    let arguments = ArgumentsService::new(kit.clone());
+    let arguments = ryo_plan::factory::new(kit.clone()).arguments();
     let calls = operator_calls(arguments.clone(), kit.clone());
-    ExpansionService::new(catalog, operators, arguments, calls, kit)
+    ryo_plan::factory::new((catalog, operators, arguments, calls, kit)).expansion()
 }
 
 /// Replay the same policies used by the expander, with direct access to each contract.
-pub(crate) struct DecodingInput {
+pub(crate) struct DecodingInput<A, P, T, B> {
     /// Projection with repeated arguments from the corpus control query.
     projection: Vec<Argument>,
     /// Syntax kind used for literal, map and table values.
     kind: String,
-    /// Resolve names and consume typed values.
-    reader: ArgumentsService<RecordingKit>,
-    /// Parse graph, ordering and table arguments.
-    parser: FixtureParsers<RecordingKit>,
-    /// Build the span projection.
-    text:
-        TextOpsService<ArgumentsService<RecordingKit>, FixtureParsers<RecordingKit>, RecordingKit>,
-    /// Build the column projection.
-    calls: FixtureCalls<RecordingKit>,
+    /// Production components bound before preparation.
+    selected: Decoders<A, P, T, B>,
+}
+
+/// Typed argument policy and selected builders.
+pub(crate) struct Decoders<A, P, T, B> {
+    /// Primitive argument reads.
+    reader: A,
+    /// Structured values.
+    parser: P,
+    /// Text operators.
+    text: T,
+    /// General operator calls.
+    calls: B,
 }
 
 /// Supply a constant under the name used by the operator.
@@ -260,27 +254,52 @@ where
         .join(",")
 }
 
-impl DecodingInput {
-    /// Share the selected parser and text builder across direct requests and operator calls.
-    pub(crate) fn new(projection: Vec<Argument>, kind: String, kit: RecordingKit) -> Self {
-        let reader = ArgumentsService::new(kit.clone());
-        let parser = ParsersService::new(reader.clone(), kit.clone());
-        let text_builder = TextOpsService::new(reader.clone(), parser.clone(), kit.clone());
-        let calls =
-            OperatorsService::new(reader.clone(), parser.clone(), text_builder.clone(), kit);
+/// Select the same primitive reader, parsers and text builder for every decoder.
+pub(crate) fn decoders(
+    kit: RecordingKit,
+) -> Decoders<
+    impl ArgumentsServicePort + DeduplicationServicePort,
+    impl ParsersServicePort + CapturesServicePort,
+    impl TextOpsServicePort,
+    impl OperatorsServicePort,
+> {
+    let reader = ryo_plan::factory::new(kit.clone()).arguments();
+    let parser = ryo_plan::factory::new((reader.clone(), kit.clone())).parsers();
+    let text_builder =
+        ryo_plan::factory::new((reader.clone(), parser.clone(), kit.clone())).text_ops();
+    let calls = ryo_plan::factory::new((reader.clone(), parser.clone(), text_builder.clone(), kit))
+        .operator_calls();
+    Decoders {
+        reader,
+        parser,
+        text: text_builder,
+        calls,
+    }
+}
+
+impl<A, P, T, B> DecodingInput<A, P, T, B>
+where
+    A: ArgumentsServicePort + DeduplicationServicePort,
+    P: ParsersServicePort + CapturesServicePort,
+    T: TextOpsServicePort,
+    B: OperatorsServicePort,
+{
+    /// Pair the capture with the already selected decoding policy.
+    pub(crate) fn new(
+        projection: Vec<Argument>,
+        kind: String,
+        selected: Decoders<A, P, T, B>,
+    ) -> Self {
         Self {
             projection,
             kind,
-            reader,
-            parser,
-            text: text_builder,
-            calls,
+            selected,
         }
     }
 
     /// Compare selected positions, value types and diagnostics for missing values.
     pub(crate) fn primitives(&self) -> Result<String, PlanLoweringError> {
-        let selected = self.reader.deduplicate_args(&self.projection);
+        let selected = self.selected.reader.deduplicate_args(&self.projection);
         let positions = selected
             .iter()
             .map(|arg| {
@@ -301,19 +320,36 @@ impl DecodingInput {
                 named("separator", literal("/")),
             ],
         );
-        let from = self.reader.take_step(&mut args, ArgKeyRef("from"))?;
-        let path = self.reader.take_column(&mut args, ArgKeyRef("path"))?;
-        let pattern = self.reader.take_text(&mut args, ArgKeyRef("pattern"))?;
-        let captures = self.reader.take_columns(&mut args, ArgKeyRef("captures"))?;
+        let from = self
+            .selected
+            .reader
+            .take_step(&mut args, ArgKeyRef("from"))?;
+        let path = self
+            .selected
+            .reader
+            .take_column(&mut args, ArgKeyRef("path"))?;
+        let pattern = self
+            .selected
+            .reader
+            .take_text(&mut args, ArgKeyRef("pattern"))?;
+        let captures = self
+            .selected
+            .reader
+            .take_columns(&mut args, ArgKeyRef("captures"))?;
         let CaptureSeparator::Written(separator) = self
+            .selected
             .reader
             .take_capture_separator(&mut args, ArgKeyRef("separator"))?
         else {
             return Ok(String::from("missing separator"));
         };
-        let absent = self.reader.has_arg(&args, ArgKeyRef("path"));
-        let missing = self.reader.arg_err(&args, ArgKeyRef("path"));
-        let Err(refusal) = self.reader.take_column(&mut args, ArgKeyRef("path")) else {
+        let absent = self.selected.reader.has_arg(&args, ArgKeyRef("path"));
+        let missing = self.selected.reader.arg_err(&args, ArgKeyRef("path"));
+        let Err(refusal) = self
+            .selected
+            .reader
+            .take_column(&mut args, ArgKeyRef("path"))
+        else {
             return Ok(String::from("consumed argument accepted twice"));
         };
         let PlanLoweringError::OperatorArgument { operator, argument } = &refusal else {
@@ -348,20 +384,35 @@ impl DecodingInput {
                 ),
             ],
         );
-        let value = self.reader.take_constant(&mut args, ArgKeyRef("kind"))?;
-        let kind = self.reader.require_text(&args, ArgKeyRef("kind"), value)?;
-        let labels = self.reader.take_texts(&mut args, ArgKeyRef("labels"))?;
-        let width = self.reader.take_whole(&mut args, ArgKeyRef("width"))?;
+        let value = self
+            .selected
+            .reader
+            .take_constant(&mut args, ArgKeyRef("kind"))?;
+        let kind = self
+            .selected
+            .reader
+            .require_text(&args, ArgKeyRef("kind"), value)?;
+        let labels = self
+            .selected
+            .reader
+            .take_texts(&mut args, ArgKeyRef("labels"))?;
+        let width = self
+            .selected
+            .reader
+            .take_whole(&mut args, ArgKeyRef("width"))?;
         let OptionalColumn::Written(output) = self
+            .selected
             .reader
             .take_optional_column(&mut args, ArgKeyRef("output"))?
         else {
             return Ok(String::from("missing optional output"));
         };
         let omitted = self
+            .selected
             .reader
             .take_optional_column(&mut args, ArgKeyRef("base-line"))?;
         let separator = self
+            .selected
             .reader
             .take_capture_separator(&mut args, ArgKeyRef("separator"))?;
         Ok(format!(
@@ -375,7 +426,7 @@ impl DecodingInput {
 
     /// Decode both sides of a graph edge and an ordered join.
     pub(crate) fn graph(&self) -> Result<String, PlanLoweringError> {
-        let direction = self.parser.take_direction(&mut given(
+        let direction = self.selected.parser.take_direction(&mut given(
             "axis",
             vec![named("direction", literal("ancestor"))],
         ))?;
@@ -386,12 +437,12 @@ impl DecodingInput {
                 named("output", mapping("hit", list(&["right", "span"]))),
             ],
         );
-        let bound = self.parser.take_bound(&mut join)?;
-        let outputs = self.parser.take_output_columns(&mut join)?;
+        let bound = self.selected.parser.take_bound(&mut join)?;
+        let outputs = self.selected.parser.take_output_columns(&mut join)?;
         let [column] = outputs.as_slice() else {
             return Ok(String::from("wrong join arity"));
         };
-        let edge = self.parser.take_edges(&mut given(
+        let edge = self.selected.parser.take_edges(&mut given(
             "closure",
             vec![
                 step("edges", 5),
@@ -417,7 +468,7 @@ impl DecodingInput {
 
     /// Decode ordering, columns and comparison direction.
     pub(crate) fn ordering(&self) -> Result<String, PlanLoweringError> {
-        let group = self.parser.take_group_order(&mut given(
+        let group = self.selected.parser.take_group_order(&mut given(
             "group-min",
             vec![
                 step("from", 2),
@@ -425,7 +476,7 @@ impl DecodingInput {
                 named("order", literal("line")),
             ],
         ))?;
-        let by = self.parser.take_order_by(&mut given(
+        let by = self.selected.parser.take_order_by(&mut given(
             "order",
             vec![named(
                 "by",
@@ -454,7 +505,7 @@ impl DecodingInput {
             ColumnName::from("word".to_owned()),
             ColumnName::from("key".to_owned()),
         ];
-        let rows = self.parser.take_constant_rows(
+        let rows = self.selected.parser.take_constant_rows(
             &mut given(
                 "rows",
                 vec![named(
@@ -472,11 +523,11 @@ impl DecodingInput {
             .map(|row| names(&row.cells))
             .collect::<Vec<_>>()
             .join("|");
-        let values = self.parser.take_extended_values(&mut given(
+        let values = self.selected.parser.take_extended_values(&mut given(
             "extend",
             vec![named("values", mapping("kind", literal(&self.kind)))],
         ))?;
-        let captures = self.parser.take_capture_texts(&mut given(
+        let captures = self.selected.parser.take_capture_texts(&mut given(
             "source-matches",
             vec![named("capture-texts", mapping("group", literal("matched")))],
         ))?;
@@ -501,7 +552,7 @@ impl DecodingInput {
             "project",
             vec![step("from", 1), named("columns", list(&["span", "file"]))],
         );
-        let project = self.calls.build_operator_call(
+        let project = self.selected.calls.build_operator_call(
             OperatorLookup::Named(OperatorName::Project),
             query.operator,
             query.arguments,
@@ -517,6 +568,7 @@ impl DecodingInput {
             ],
         );
         let span = self
+            .selected
             .text
             .build_text_and_tree_call(&mut args, OperatorName::SpanBounds)?;
         let (OperatorCall::Project(project), OperatorCall::SpanBounds(bounds)) = (project, span)
@@ -534,4 +586,13 @@ impl DecodingInput {
             args.arguments.len()
         ))
     }
+}
+
+/// Bind the production graph to the replay's clock before preparation.
+pub(crate) fn pack_expansion(kit: impl Instruments) -> impl ExpansionServicePort {
+    build_expansion(
+        CatalogService,
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        kit,
+    )
 }

@@ -1,17 +1,20 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
+use super::concepts::{join, pack, relations, select_conditions, state, statements};
+use super::interface::ExpansionParts;
+use crate::arguments::interface::ArgumentsServicePort;
+use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
+use crate::captures::interface::CapturesServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort};
 use crate::expansion::service as expansion;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::types::{DeclaredShape, PlanRelation, RelationSource};
 use crate::lower::types::{
     LowerRequest, PackPrograms, PlanLoweringError, RuleContext, RuleId, WrittenText,
 };
-use crate::{
-    ArgKeyRef, ArgumentsService, ExpansionService, GivenArgPresence, GivenArgs, OperatorsService,
-    ParseArguments, ParseCaptures, ParsersService, ReadArguments, TextOpsService, cases,
-    lower_fixture,
-};
+use crate::parsers::interface::ParsersServicePort;
+use crate::{cases, lower_fixture};
 use instrumentation::{Instruments as _, Off};
 use ryo_operators::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantEntry, ConstantEntryKey, ConstantRow,
@@ -20,7 +23,9 @@ use ryo_operators::{
     ParameterName, PlanConstant, StepNumber, WholeNumber,
 };
 use ryo_relations::CatalogService;
-use ryo_table::table::types::ColumnName;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use std::collections::BTreeMap;
 
 fn pack_with_param(
@@ -345,7 +350,7 @@ struct Observed<T> {
     log: TestEventLog,
 }
 
-impl<T: ReadArguments> ReadArguments for Observed<T> {
+impl<T: ArgumentsServicePort> ArgumentsServicePort for Observed<T> {
     fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
         self.inner.arg_err(given, name)
     }
@@ -431,7 +436,7 @@ impl<T: ReadArguments> ReadArguments for Observed<T> {
     }
 }
 
-impl<T: ParseArguments> ParseArguments for Observed<T> {
+impl<T: ParsersServicePort> ParsersServicePort for Observed<T> {
     fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
         self.inner.take_direction(given)
     }
@@ -476,7 +481,7 @@ impl<T: ParseArguments> ParseArguments for Observed<T> {
     }
 }
 
-impl<T: ParseCaptures> ParseCaptures for Observed<T> {
+impl<T: CapturesServicePort> CapturesServicePort for Observed<T> {
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,
@@ -496,23 +501,26 @@ let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="h
 emit sm subject "file" key("span");"#,
     );
     let log = TestEventLog::default();
-    let arguments = ArgumentsService::new(log.clone());
-    let parsers = ParsersService::new(arguments.clone(), log.clone());
+    let arguments = crate::factory::new(log.clone()).arguments();
+    let parsers = crate::factory::new((arguments.clone(), log.clone())).parsers();
     let captures = Observed {
         inner: parsers.clone(),
         log: log.clone(),
     };
-    let text = TextOpsService::new(
+    let text = crate::factory::new((
         Observed {
             inner: arguments.clone(),
             log: log.clone(),
         },
         captures,
         log.clone(),
-    );
-    let builders = OperatorsService::new(arguments.clone(), parsers, text, log.clone());
+    ))
+    .text_ops();
+    let builders =
+        crate::factory::new((arguments.clone(), parsers, text, log.clone())).operator_calls();
     let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
-    let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
+    let service = crate::factory::new((CatalogService, catalog, arguments, builders, log.clone()))
+        .expansion();
     let expanded = service.expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -543,20 +551,21 @@ emit sm subject "file" key("span");"#,
 #[test]
 fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
     let log = TestEventLog::default();
-    let arguments = ArgumentsService::new(log.clone());
+    let arguments = crate::factory::new(log.clone()).arguments();
     let reader = Observed {
         inner: arguments.clone(),
         log: log.clone(),
     };
-    let parsers = ParsersService::new(reader.clone(), log.clone());
-    let text = TextOpsService::new(reader.clone(), parsers.clone(), log.clone());
+    let parsers = crate::factory::new((reader.clone(), log.clone())).parsers();
+    let text = crate::factory::new((reader.clone(), parsers.clone(), log.clone())).text_ops();
     let structured = Observed {
         inner: parsers,
         log: log.clone(),
     };
-    let builders = OperatorsService::new(reader, structured, text, log.clone());
+    let builders = crate::factory::new((reader, structured, text, log.clone())).operator_calls();
     let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
-    let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
+    let service = crate::factory::new((CatalogService, catalog, arguments, builders, log.clone()))
+        .expansion();
     let pack = PackPrograms {
         rules: vec![
             lower_fixture::pack_rule(
@@ -613,4 +622,70 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
         assert_eq!(count_enters(&log.events(), point), 2, "{point}");
         assert_eq!(count_leaves(&log.events(), point), 2, "{point}");
     }
+}
+
+#[test]
+fn expansion_separates_planned_rules_from_refused_ones() {
+    let arguments = crate::factory::new(Off).arguments();
+    let calls = lower_fixture::operator_calls(arguments.clone(), Off);
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let conditions = select_conditions::factory::new(Off);
+    let parts = ExpansionParts {
+        relations: relations::factory::new(CatalogService, Off),
+        outputs: pack::factory::new(Off),
+        fragments: statements::factory::new(Off, conditions.clone()),
+        joins: join::factory::new(Off, conditions.clone()),
+        conditions,
+        scopes: state::factory::new(Off),
+    };
+    check(&super::factory::new(
+        parts, operators, arguments, calls, Off,
+    ));
+}
+fn check(service: &impl ExpansionServicePort) {
+    let pack = lower_fixture::single_pack("admitted", ALPHA_ROOT_QUERY);
+    let request = ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(request).rules.len(), 1);
+    let declared = lower_fixture::single_pack(
+        "declared",
+        r#"let n = select id from "known-source"; emit n subject id key(id);"#,
+    );
+    let source = DeclaredShape {
+        name: RelationName::from(String::from("known-source")),
+        shape: Shape::from(vec![ShapeColumn {
+            name: ColumnName::from(String::from("id")),
+            kind: CellKind::Node,
+        }]),
+    };
+    let expected = vec![PlanRelation {
+        name: RelationName::from(String::from("known-source")),
+        source: RelationSource::Declared,
+        shape: Shape::from(vec![ShapeColumn {
+            name: ColumnName::from(String::from("id")),
+            kind: CellKind::Node,
+        }]),
+    }];
+    let accepted = ExpandRequest {
+        pack: &declared,
+        hosted: &[],
+        declared: &[source],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(accepted).relations, expected);
+    let invalid = lower_fixture::single_pack(
+        "refused",
+        r#"let n = select id from "unknown-source"; emit n subject id key(id);"#,
+    );
+    let rejected = ExpandRequest {
+        pack: &invalid,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(rejected).unplanned.len(), 1);
 }

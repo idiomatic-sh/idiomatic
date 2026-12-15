@@ -1,9 +1,9 @@
 //! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
-use crate::expansion::concepts::filters::service as filters;
+use super::interface::StatementsServicePort;
+use crate::arguments::types::ArgKeyRef;
+use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::service as state;
-use crate::expansion::concepts::state::types::{
-    ArgKeyRef, FragmentInstance, ModuleRef, ProgramScope,
-};
+use crate::expansion::concepts::state::types::{FragmentInstance, ModuleRef, ProgramScope};
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use hashbrown::HashMap;
@@ -21,7 +21,7 @@ pub(crate) fn find_named_arg<'a>(
     arguments
         .iter()
         .rev()
-        .find(|arg| state::arg_key_ref(ryo_ql_syntax::argument_name_text(&arg.name)) == arg_name)
+        .find(|arg| ArgKeyRef(ryo_ql_syntax::argument_name_text(&arg.name).into()) == arg_name)
         .map(|arg| &arg.value)
 }
 
@@ -35,26 +35,6 @@ pub(crate) fn require_named_arg<'a>(
             arg_name.0.to_owned(),
         )))
     })
-}
-
-/// Lower every declared parameter argument of a fragment invocation against `caller`.
-pub(crate) fn lower_fragment_parameters(
-    fragment: &FragmentProgram,
-    arguments: &[Argument],
-    caller: &ProgramScope<'_>,
-) -> Result<Vec<PlanConstant>, ExpandedFailure> {
-    let mut values = Vec::with_capacity(fragment.parameters.len());
-    for declared in &fragment.parameters {
-        let param_name =
-            state::arg_key_ref(ryo_ql_syntax::written_parameter_text(&declared.parameter));
-        let value = match find_named_arg(arguments, param_name) {
-            Some(arg) => filters::lower_constant(arg, &caller.parameters)
-                .map_err(ExpandedFailure::Lowering)?,
-            None => PlanConstant::Absent,
-        };
-        values.push(value);
-    }
-    Ok(values)
 }
 
 /// Resolve an imported fragment by exact module id or final path stem.
@@ -79,19 +59,49 @@ pub(crate) fn lookup_fragment<'f>(
 
 /// Bind a fragment instance's imports, step inputs and parameter values.
 #[derive(Debug)]
-pub(crate) struct FragmentScopes<I> {
+pub(super) struct StatementsService<I, C> {
     /// Shared with the expansion service.
     instruments: I,
+    /// Resolve constants with the same parameter policy as selects.
+    conditions: C,
 }
 
-impl<I: Instruments> FragmentScopes<I> {
+impl<I: Instruments, C: SelectConditionsServicePort> StatementsService<I, C> {
     /// Bind scope construction to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, conditions: C) -> Self {
+        Self {
+            instruments,
+            conditions,
+        }
+    }
+}
+
+impl<I: Instruments, C: SelectConditionsServicePort> StatementsServicePort
+    for StatementsService<I, C>
+{
+    fn lower_fragment_parameters(
+        &self,
+        fragment: &FragmentProgram,
+        arguments: &[Argument],
+        caller: &ProgramScope<'_>,
+    ) -> Result<Vec<PlanConstant>, ExpandedFailure> {
+        let mut values = Vec::with_capacity(fragment.parameters.len());
+        for declared in &fragment.parameters {
+            let param_name =
+                ArgKeyRef(ryo_ql_syntax::written_parameter_text(&declared.parameter).into());
+            let value = match find_named_arg(arguments, param_name) {
+                Some(arg) => self
+                    .conditions
+                    .lower_constant(arg, &caller.parameters)
+                    .map_err(ExpandedFailure::Lowering)?,
+                None => PlanConstant::Absent,
+            };
+            values.push(value);
+        }
+        Ok(values)
     }
 
-    /// Build the inner [`ProgramScope`] for an instantiated fragment.
-    pub(crate) fn build_fragment_scope<'p>(
+    fn build_fragment_scope<'p>(
         &self,
         fragment: &'p FragmentProgram,
         instance: &FragmentInstance,

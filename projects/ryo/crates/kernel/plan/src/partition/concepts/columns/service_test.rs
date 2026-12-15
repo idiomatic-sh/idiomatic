@@ -1,6 +1,6 @@
 //! Unit tests for partition column lookup and shape matching helpers.
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::lower_fixture;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 use crate::partition::concepts::columns::service::{

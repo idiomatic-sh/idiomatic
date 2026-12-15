@@ -1,7 +1,7 @@
 //! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
 use super::interface::SelectMarksServicePort;
 use crate::cases::{LogEvent, TestEventLog};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
 use crate::passes::concepts::expressions::interface::ExpressionsServicePort as _;

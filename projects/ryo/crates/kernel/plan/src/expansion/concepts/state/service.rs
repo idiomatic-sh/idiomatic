@@ -1,7 +1,7 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
+use super::interface::StateServicePort;
 use crate::expansion::concepts::state::types::{
-    ArgKeyRef, FragmentAlias, ModuleRef, OperatorSpelling, PackExpander, ProgramScope,
-    RelationKeyRef, ShapeSlot, StepBinding,
+    FragmentAlias, ModuleRef, PackExpander, ProgramScope, RelationKeyRef, ShapeSlot, StepBinding,
 };
 use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
 use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
@@ -63,16 +63,6 @@ pub(crate) fn parameter_name(view: QueryView<'_>) -> ParameterName {
 /// Convert a [`QueryView`] into a borrowed [`StepBinding`].
 pub(crate) fn step_binding(view: QueryView<'_>) -> StepBinding<'_> {
     StepBinding(view.into())
-}
-
-/// Convert a [`QueryView`] into a borrowed [`ArgKeyRef`].
-pub(crate) fn arg_key_ref(view: QueryView<'_>) -> ArgKeyRef<'_> {
-    ArgKeyRef(view.into())
-}
-
-/// Convert a [`QueryView`] into a borrowed [`OperatorSpelling`].
-pub(crate) fn operator_spelling(view: QueryView<'_>) -> OperatorSpelling<'_> {
-    OperatorSpelling(view.into())
 }
 
 /// Convert a [`QueryView`] into a borrowed [`RelationKeyRef`].
@@ -272,17 +262,19 @@ pub(crate) fn remap_call(
 
 /// Construct the import and parameter bindings for each rule.
 #[derive(Debug)]
-pub(crate) struct RuleScopes<I> {
+pub(super) struct StateService<I> {
     /// Shared with the expansion service.
     instruments: I,
 }
-impl<I: Instruments> RuleScopes<I> {
+impl<I: Instruments> StateService<I> {
     /// Bind rule scope construction to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-    /// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
-    pub(crate) fn prepare_rule_scope<'p>(
+}
+
+impl<I: Instruments> StateServicePort for StateService<I> {
+    fn prepare_rule_scope<'p>(
         &self,
         rule: &PackRule,
         program: &'p WrittenProgram,

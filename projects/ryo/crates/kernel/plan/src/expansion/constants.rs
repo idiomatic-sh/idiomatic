@@ -260,3 +260,23 @@ pub(crate) const ORDER_NATURAL_FOLDED: &str = "natural-folded";
 pub(crate) const SORT_ASC: &str = "asc";
 /// `desc` sort direction.
 pub(crate) const SORT_DESC: &str = "desc";
+
+/// Stable point for the recorded `deduplicate_args` workload.
+pub(crate) const POINT_DEDUPLICATE_ARGS: &str =
+    "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
+
+/// Stable point for the recorded `take_constant_rows` workload.
+pub(crate) const POINT_TAKE_CONSTANT_ROWS: &str =
+    "ryo_plan::expansion::concepts::parsers::service::take_constant_rows";
+
+/// Stable point for the recorded `build_operator_call` workload.
+pub(crate) const POINT_BUILD_OPERATOR_CALL: &str =
+    "ryo_plan::expansion::concepts::operators::service::build_operator_call";
+
+/// Stable point for the recorded `build_text_and_tree_call` workload.
+pub(crate) const POINT_BUILD_TEXT_AND_TREE_CALL: &str =
+    "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call";
+
+/// Stable point for the recorded `lower_select_condition` workload.
+pub(crate) const POINT_LOWER_SELECT_CONDITION: &str =
+    "ryo_plan::expansion::concepts::filters::service::lower_select_condition";

@@ -3,6 +3,8 @@
 use dhat::{Alloc, HeapStats};
 use std::io::Write;
 use std::process::Command;
+#[path = "support/expansion/builder.rs"]
+mod builder;
 #[path = "suites/allocations.rs"]
 mod suites;
 #[global_allocator]

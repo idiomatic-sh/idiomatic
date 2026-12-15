@@ -1,4 +1,5 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
+use super::interface::PackServicePort;
 use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
@@ -114,19 +115,20 @@ pub(crate) fn record_rule(
 
 /// Resolve written observations and the rule's emit after expanding its statements.
 #[derive(Debug)]
-pub(crate) struct PackOutputs<I> {
+pub(super) struct PackService<I> {
     /// Shared with the expansion service.
     instruments: I,
 }
 
-impl<I: Instruments> PackOutputs<I> {
+impl<I: Instruments> PackService<I> {
     /// Bind output resolution to the expansion service's instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
-    pub(crate) fn finish_written_program(
+impl<I: Instruments> PackServicePort for PackService<I> {
+    fn finish_written_program(
         &self,
         expander: &mut PackExpander<'_>,
         scope: &ProgramScope<'_>,

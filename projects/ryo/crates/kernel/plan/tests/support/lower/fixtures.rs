@@ -1,5 +1,7 @@
 //! Construct the lowering graph for the crate’s unit tests.
+use crate::arguments::interface::ArgumentsServicePort;
 use crate::cases::{TestEventLog, TestSyntaxEnv};
+use crate::expansion::interface::ExpansionServicePort;
 use crate::kind_check::interface::KindCheck;
 use crate::lower::interface::{
     CanonicalServicePort, LowerServicePort, MergeServicePort, MergeSessionsServicePort,
@@ -7,14 +9,12 @@ use crate::lower::interface::{
 use crate::lower::types::{
     LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
 };
+use crate::operators::interface::OperatorsServicePort;
 use crate::partition::interface::PartitionServicePort;
 use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypingState};
-use crate::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService, cases,
-};
+use crate::{KindCheckService, cases};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
     CompareService, FunctionItems, OperatorCatalogService, OperatorItems, RuleOrdinal, StepScope,
@@ -88,7 +88,7 @@ pub(crate) fn lower_parts<I, N, P, R>(
     partition: R,
 ) -> LowerParts<
     impl MergeSessionsServicePort,
-    FixtureExpansion<I>,
+    impl ExpansionServicePort,
     impl KindCheck,
     impl TypingServicePort,
     P,
@@ -322,34 +322,18 @@ pub(crate) fn single_pack(id: &str, source: &str) -> PackPrograms {
 }
 
 // Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-/// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
-
-/// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = OperatorsService<
-    ArgumentsService<I>,
-    FixtureParsers<I>,
-    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
-    I,
->;
-
-/// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ExpansionService<
-    CatalogService,
-    OperatorCatalogService<Off>,
-    ArgumentsService<I>,
-    FixtureCalls<I>,
-    I,
->;
 
 /// Wire the row parser and text builder to the same argument policy.
-pub(crate) fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+pub(crate) fn operator_calls<I>(
+    arguments: impl ArgumentsServicePort + Clone,
+    kit: I,
+) -> impl OperatorsServicePort
 where
     I: Instruments,
 {
-    let parsers = ParsersService::new(arguments.clone(), kit.clone());
-    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-    OperatorsService::new(arguments, parsers, text, kit)
+    let parsers = crate::factory::new((arguments.clone(), kit.clone())).parsers();
+    let text = crate::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
+    crate::factory::new((arguments, parsers, text, kit)).operator_calls()
 }
 
 /// Build the fixture expander with the selected instruments.
@@ -357,11 +341,11 @@ pub(crate) fn expansion<I>(
     catalog: CatalogService,
     operators: OperatorCatalogService<Off>,
     kit: I,
-) -> FixtureExpansion<I>
+) -> impl ExpansionServicePort
 where
     I: Instruments,
 {
-    let arguments = ArgumentsService::new(kit.clone());
+    let arguments = crate::factory::new(kit.clone()).arguments();
     let calls = operator_calls(arguments.clone(), kit.clone());
-    ExpansionService::new(catalog, operators, arguments, calls, kit)
+    crate::factory::new((catalog, operators, arguments, calls, kit)).expansion()
 }

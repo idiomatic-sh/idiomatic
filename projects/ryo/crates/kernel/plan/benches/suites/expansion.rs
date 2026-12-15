@@ -1,24 +1,29 @@
 //! Replay for pack expansion step and relation counts.
 use crate::builder;
-use crate::fixtures::{DecodingInput, PackInput};
+use crate::fixtures::{Decoders, DecodingInput, PackInput};
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
-use instrumentation::{Instruments, Off};
+use instrumentation::Instruments;
 use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
-    Comparator, LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, ParameterName,
-    PlanConstant, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
+    Comparator, LiteralText, OperatorCall, ParameterName, PlanConstant, PlanExpression,
+    RowCondition, SelectedColumns, SourceAlias,
 };
-use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+use ryo_plan::arguments::interface::ArgumentsServicePort;
+use ryo_plan::captures::interface::CapturesServicePort;
+use ryo_plan::deduplication::interface::DeduplicationServicePort;
+use ryo_plan::expansion::interface::{ExpandRequest, ExpansionServicePort};
 use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::ExpandedPack;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit};
-use ryo_relations::CatalogService;
+use ryo_plan::operators::interface::OperatorsServicePort;
+use ryo_plan::parsers::interface::ParsersServicePort;
+use ryo_plan::text_ops::interface::TextOpsServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
 use ryo_ryoql::{Expression, RuleProgram};
 use ryo_table::table::schema::Shape;
@@ -111,15 +116,15 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackExpected {
     }
 }
 
-impl ReplayCase<RecordingKit> for ExpandPackReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for ExpandPackReplay {
     const OPERATION: OperationId = OperationId::new("plan.expand-pack");
-    type Prepared = PackInput<RecordingKit>;
+    type Prepared = PackInput<X>;
     type Expected = PackExpected;
     type Output<'a> = ExpandedPack;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = kind_check::load_inputs(capture)?;
         let headings = kind_check::expected_lines(capture, "JUDGE\t")?
@@ -139,11 +144,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                 rule_ids: inputs.rule_ids.clone(),
             },
             prepared: PackInput {
-                expander: crate::fixtures::build_expansion(
-                    CatalogService,
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    kit,
-                ),
+                expander: kit,
                 inputs,
             },
         })
@@ -202,9 +203,9 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
 }
 
 /// Run the real expansion service with the recorder selected during preparation.
-fn expand_pack<I>(state: &PackInput<I>) -> ExpandedPack
+pub(super) fn expand_pack<X>(state: &PackInput<X>) -> ExpandedPack
 where
-    I: Instruments,
+    X: ExpansionServicePort,
 {
     state.expander.expand(ExpandRequest {
         pack: &state.inputs.pack,
@@ -217,25 +218,19 @@ where
 /// Resolve a non-leading subject and key for the direct syntax scan.
 pub(crate) struct PackOutputsReplay;
 
-impl ReplayCase<RecordingKit> for PackOutputsReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for PackOutputsReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.outputs");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: PackInput {
                 inputs: kind_check::control_inputs(capture, "controls/direct.ryoql")?,
-                expander: crate::fixtures::build_expansion(
-                    CatalogService,
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    kit.at_point(
-                        "ryo_plan::expansion::concepts::pack::service::finish_written_program",
-                    ),
-                ),
+                expander: kit,
             },
             expected: kind_check::expected_lines(capture, "EMIT\t")?,
         })
@@ -272,14 +267,14 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
 /// Resolve a supplied parameter through the direct scan's predicate.
 pub(crate) struct RuleScopesReplay;
 
-impl ReplayCase<RecordingKit> for RuleScopesReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for RuleScopesReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.rule-scope");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let mut inputs = kind_check::control_inputs(capture, "controls/parameter.ryoql")?;
         let [rule] = inputs.pack.rules.as_mut_slice() else {
@@ -298,13 +293,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs,
-                expander: crate::fixtures::build_expansion(
-                    CatalogService,
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    kit.at_point(
-                        "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
-                    ),
-                ),
+                expander: kit,
             },
             expected: kind_check::expected_lines(capture, "DIRECT-INPUT\t")?,
         })
@@ -325,124 +314,34 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
 }
 
 /// Expand a single control query with the chosen production clock.
-fn prepare_control(
+pub(super) fn prepare_control<X>(
     capture: &Capture,
     path: &str,
     prefix: &str,
-    kit: ComponentKit,
-) -> Result<Preparation<PackInput<ComponentKit>, Vec<String>>, ReplayError> {
+    kit: X,
+) -> Result<Preparation<PackInput<X>, Vec<String>>, ReplayError> {
     Ok(Preparation {
         prepared: PackInput {
             inputs: kind_check::control_inputs(capture, path)?,
-            expander: crate::fixtures::build_expansion(
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), Off),
-                kit,
-            ),
+            expander: kit,
         },
         expected: kind_check::expected_lines(capture, prefix)?,
     })
 }
 
-/// Resolve an ordered projection with a source index other than zero.
-pub(crate) struct OperatorCallsReplay;
-
-impl ReplayCase<RecordingKit> for OperatorCallsReplay {
-    const OPERATION: OperationId = OperationId::new("plan.expansion.operator-call");
-    type Prepared = PackInput<ComponentKit>;
-    type Expected = Vec<String>;
-    type Output<'a> = ExpandedPack;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/project.ryoql",
-            "PROJECT\t",
-            kit.at_point("ryo_plan::expansion::concepts::operators::service::build_operator_call"),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        expand_pack(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let mut found = Vec::new();
-        if let ([rule], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
-            && let RuleEmit::Written(emit) = &rule.emit
-            && let [
-                OperatorCall::Base(_),
-                OperatorCall::Select(_),
-                OperatorCall::Project(project),
-            ] = expansion::calls(&actual.steps)
-        {
-            let columns = project
-                .columns
-                .iter()
-                .map(AsRef::as_ref)
-                .collect::<Vec<_>>()
-                .join(",");
-            found.push(format!(
-                "PROJECT\tfrom={}\tcolumns={columns}\temit={}",
-                usize::from(project.from),
-                usize::from(emit.step)
-            ));
-        }
-        builder::matches_rows(checks, "ordered-projection", expected, &found);
-    }
-}
-
-/// The repeated columns must resolve to the same call as the single final value.
-pub(crate) struct CallArgumentsReplay;
-
-impl ReplayCase<RecordingKit> for CallArgumentsReplay {
-    const OPERATION: OperationId = OperationId::new("plan.expansion.call-arguments");
-    type Prepared = PackInput<ComponentKit>;
-    type Expected = Vec<String>;
-    type Output<'a> = ExpandedPack;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/repeated.ryoql",
-            "PROJECT\t",
-            kit.at_point("ryo_plan::expansion::concepts::arguments::service::deduplicate_args"),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        expand_pack(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        OperatorCallsReplay::verify(expected, actual, checks);
-    }
-}
-
 /// Verify the catalog base identity and its full ordered shape before projection.
 pub(crate) struct RelationInputsReplay;
 
-impl ReplayCase<RecordingKit> for RelationInputsReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for RelationInputsReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.relation-input");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/direct.ryoql",
-            "CATALOG-INPUT\t",
-            kit.at_point("ryo_plan::expansion::concepts::relations::service::resolve_relation"),
-        )
+        prepare_control(capture, "controls/direct.ryoql", "CATALOG-INPUT\t", kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         expand_pack(state)
@@ -478,21 +377,16 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
 /// Lower join keys and scalar filters into a single row condition.
 pub(crate) struct SelectConditionsReplay;
 
-impl ReplayCase<RecordingKit> for SelectConditionsReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for SelectConditionsReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.select-condition");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/direct.ryoql",
-            "DIRECT-INPUT\t",
-            kit.at_point("ryo_plan::expansion::concepts::filters::service::lower_select_condition"),
-        )
+        prepare_control(capture, "controls/direct.ryoql", "DIRECT-INPUT\t", kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         expand_pack(state)
@@ -512,21 +406,16 @@ impl ReplayCase<RecordingKit> for SelectConditionsReplay {
 /// Translate named join arguments into two-source select expressions.
 pub(crate) struct JoinSelectsReplay;
 
-impl ReplayCase<RecordingKit> for JoinSelectsReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for JoinSelectsReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.join-call");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/join.ryoql",
-            "JOIN-CALL\t",
-            kit.at_point("ryo_plan::expansion::concepts::join::service::lower_join_select"),
-        )
+        prepare_control(capture, "controls/join.ryoql", "JOIN-CALL\t", kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         expand_pack(state)
@@ -586,127 +475,22 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
     }
 }
 
-/// Resolve span, text and tree transformations.
-pub(crate) struct TextCallsReplay;
-
-impl ReplayCase<RecordingKit> for TextCallsReplay {
-    const OPERATION: OperationId = OperationId::new("plan.expansion.text-call");
-    type Prepared = PackInput<ComponentKit>;
-    type Expected = Vec<String>;
-    type Output<'a> = ExpandedPack;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/bounds.ryoql",
-            "BOUNDS\t",
-            kit.at_point(
-                "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
-            ),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        expand_pack(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let mut found = Vec::new();
-        if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
-            && let [
-                OperatorCall::Base(_),
-                OperatorCall::Select(_),
-                OperatorCall::SpanBounds(bounds),
-            ] = expansion::calls(&actual.steps)
-        {
-            found.push(format!(
-                "BOUNDS\tfrom={}\tspan={}\tstart={}\tend={}",
-                usize::from(bounds.from),
-                bounds.span.as_ref(),
-                bounds.start_output.as_ref(),
-                bounds.end_output.as_ref()
-            ));
-        }
-        builder::matches_rows(checks, "span-outputs", expected, &found);
-    }
-}
-
-/// Decode named and positional rows in the requested column order.
-pub(crate) struct ConstantRowsReplay;
-
-impl ReplayCase<RecordingKit> for ConstantRowsReplay {
-    const OPERATION: OperationId = OperationId::new("plan.expansion.constant-rows");
-    type Prepared = PackInput<ComponentKit>;
-    type Expected = Vec<String>;
-    type Output<'a> = ExpandedPack;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_control(
-            capture,
-            "controls/rows.ryoql",
-            "CONSTANT-ROW\t",
-            kit.at_point("ryo_plan::expansion::concepts::parsers::service::take_constant_rows"),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        expand_pack(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let mut found = Vec::new();
-        if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
-            && let [OperatorCall::Rows(rows)] = expansion::calls(&actual.steps)
-        {
-            let args = ryo_operators::operator_catalog::service::arguments(rows);
-            let columns = args
-                .columns
-                .iter()
-                .map(AsRef::as_ref)
-                .collect::<Vec<_>>()
-                .join(",");
-            for row in &args.rows {
-                let cells = row
-                    .cells
-                    .iter()
-                    .map(AsRef::as_ref)
-                    .collect::<Vec<_>>()
-                    .join(",");
-                found.push(format!("CONSTANT-ROW\tcolumns={columns}\tcells={cells}"));
-            }
-        }
-        builder::matches_rows(checks, "ordered-cells", expected, &found);
-    }
-}
-
 /// Binding the input and parameter must reproduce the direct scan.
 pub(crate) struct FragmentScopesReplay;
 
-impl ReplayCase<RecordingKit> for FragmentScopesReplay {
+impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for FragmentScopesReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.fragment-scope");
-    type Prepared = PackInput<ComponentKit>;
+    type Prepared = PackInput<X>;
     type Expected = Vec<String>;
     type Output<'a> = ExpandedPack;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: X,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: PackInput {
                 inputs: kind_check::fragment_inputs(capture)?,
-                expander: crate::fixtures::build_expansion(
-                    CatalogService,
-                    OperatorCatalogService::new(OperatorItems::all(), Off),
-                    kit.at_point(
-                        "ryo_plan::expansion::concepts::statements::service::build_fragment_scope",
-                    ),
-                ),
+                expander: kit,
             },
             expected: kind_check::expected_lines(capture, "DIRECT-INPUT\t")?,
         })
@@ -729,15 +513,21 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
 /// A batch of primitive, structured and builder requests with a shared recorder.
 pub(crate) struct DecodingReplay;
 
-impl ReplayCase<RecordingKit> for DecodingReplay {
+impl<A, P, T, B> ReplayCase<RecordingKit, Decoders<A, P, T, B>> for DecodingReplay
+where
+    A: ArgumentsServicePort + DeduplicationServicePort + 'static,
+    P: ParsersServicePort + CapturesServicePort + 'static,
+    T: TextOpsServicePort + 'static,
+    B: OperatorsServicePort + 'static,
+{
     const OPERATION: OperationId = OperationId::new("plan.expansion.decode-arguments");
-    type Prepared = DecodingInput;
+    type Prepared = DecodingInput<A, P, T, B>;
     type Expected = Vec<String>;
     type Output<'a> = Result<Vec<String>, PlanLoweringError>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: Decoders<A, P, T, B>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let programs = kind_check::control_programs(capture, &["controls/repeated.ryoql"])?;
         let [RuleProgram::Parsed(root)] = programs.as_slice() else {

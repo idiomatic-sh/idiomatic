@@ -11,12 +11,9 @@ use ryo_language::{
     WalkError, WalkVocabulary,
 };
 use ryo_operators::{CompareService, FunctionItems, OperatorCatalogService, OperatorItems};
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
@@ -150,11 +147,12 @@ pub(crate) fn lower_service() -> impl LowerServicePort {
             instruments: Off,
         },
         expand: {
-            let arguments = ArgumentsService::new(Off);
-            let parsers = ParsersService::new(arguments.clone(), Off);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ExpansionService::new(CatalogService, operators, arguments, calls, Off)
+            let arguments = ryo_plan::factory::new(Off).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
+            let calls =
+                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
+            ryo_plan::factory::new((CatalogService, operators, arguments, calls, Off)).expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

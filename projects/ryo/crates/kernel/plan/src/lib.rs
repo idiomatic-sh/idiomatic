@@ -1,25 +1,17 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
-pub use crate::expansion::concepts::arguments::interface::ReadArguments;
-pub use crate::expansion::concepts::arguments::service::ArgumentsService;
-pub use crate::expansion::concepts::captures::interface::ParseCaptures;
-pub use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
-pub use crate::expansion::concepts::operators::interface::BuildOperatorCall;
-pub use crate::expansion::concepts::operators::service::OperatorsService;
-pub use crate::expansion::concepts::parsers::interface::ParseArguments;
-pub use crate::expansion::concepts::parsers::service::ParsersService;
-pub use crate::expansion::concepts::state::types::{
-    ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-};
-pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
-pub use crate::expansion::concepts::text_ops::service::TextOpsService;
-pub use crate::expansion::service::ExpansionService;
 pub use crate::kind_check::service::KindCheckService;
 #[cfg(test)]
 pub(crate) use cases_test::lower_fixture;
 
+/// Primitive call-argument consumers for pack expansion.
+pub mod arguments;
+/// Parse capture bindings for source matching.
+pub mod captures;
 #[cfg(test)]
 mod cases;
+/// Resolve repeated names before lowering relation or constant arguments.
+pub mod deduplication;
 /// Expanded operator steps and reader adjacency inspected by passes and partition.
 pub mod expansion;
 /// Construct typing, lowering, merge and normalization services with caller-selected inputs.
@@ -28,10 +20,16 @@ pub mod factory;
 pub mod kind_check;
 /// Lowering, logical program merging, and typed query judgment.
 pub mod lower;
+/// Typed operator call builders for relational, graph, and grouping operators.
+pub mod operators;
+/// Structured call-argument parsers for domain operator arguments.
+pub mod parsers;
 /// File-local and cross-file cut analysis.
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
+/// Typed operator call builders for span, text, render, prefix, and subtree-class operators.
+pub mod text_ops;
 /// Typed validation run by `LowerServicePort::judge`.
 pub mod typing;
 /// Select statement sessions and their shared recorder for typed checking.

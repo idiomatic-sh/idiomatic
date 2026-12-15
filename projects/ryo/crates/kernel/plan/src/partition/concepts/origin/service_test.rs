@@ -1,6 +1,6 @@
 //! Unit tests for backward node-origin tracing, join-equivalence origin, and cycle safety.
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::interface::LowerServicePort as _;

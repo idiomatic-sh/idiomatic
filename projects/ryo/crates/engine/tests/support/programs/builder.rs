@@ -7,16 +7,13 @@ use ryo_operators::{
     RelationInput, RowCondition, RuleOrdinal, SelectArguments, SelectSource, SelectedColumns,
     SharedExpression, SourceAlias, StepNumber, StepScope,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
     PlannedRule, RelationSource, RuleEmit, WorkerRule,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::selection::types::BindParts;
@@ -74,18 +71,23 @@ where
             instruments: instruments.clone(),
         },
         expand: {
-            let arguments = ArgumentsService::new(instruments.clone());
-            let parsers = ParsersService::new(arguments.clone(), instruments.clone());
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), instruments.clone());
+            let arguments = ryo_plan::factory::new(instruments.clone()).arguments();
+            let parsers =
+                ryo_plan::factory::new((arguments.clone(), instruments.clone())).parsers();
+            let text =
+                ryo_plan::factory::new((arguments.clone(), parsers.clone(), instruments.clone()))
+                    .text_ops();
             let calls =
-                OperatorsService::new(arguments.clone(), parsers, text, instruments.clone());
-            ExpansionService::new(
+                ryo_plan::factory::new((arguments.clone(), parsers, text, instruments.clone()))
+                    .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 instruments.clone(),
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

@@ -1,6 +1,6 @@
 //! Unit tests for marking passes (`axes`, `counts`, `semijoins`, `joins`, and seam injection).
 use crate::cases::{LogEvent, TestEventLog};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::expansion::service::emitted;
 use crate::expansion::types::Steps;

@@ -1,6 +1,6 @@
 //! Unit tests for local `subtree-class` verification.
 use crate::cases::{LogEvent, TestEventLog, count_enters};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::subtree::interface::SubtreeServicePort;

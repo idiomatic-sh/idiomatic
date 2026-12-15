@@ -12,33 +12,17 @@ use ryo_operators::{
     OperatorItems, PlanInput, PlanInputList, Prepare, PrepareService, PreparedProgram,
     RelationInput, RuleOrdinal, StepScope,
 };
+use ryo_plan::KindCheckService;
+use ryo_plan::expansion::interface::ExpansionServicePort;
 use ryo_plan::lower::interface::{
     CanonicalServicePort, LowerServicePort, MergeServicePort, MergeSessionsServicePort,
 };
 use ryo_plan::lower::types::{LowerParts, Plan, PlanRelation, PlannedRule, WorkerRule};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_ryoql::RyoQlSyntaxService;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::ColumnNumber;
-
-/// Operator expansion selected at setup.
-type FixtureExpansion = ExpansionService<
-    CatalogService,
-    OperatorCatalogService<Off>,
-    ArgumentsService<Off>,
-    OperatorsService<
-        ArgumentsService<Off>,
-        ParsersService<ArgumentsService<Off>, Off>,
-        TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-        Off,
-    >,
-    Off,
->;
 
 /// Merge sessions borrowing the catalog, operators and selected normalization service.
 struct PlannerFixture<N> {
@@ -68,12 +52,12 @@ where
 }
 
 /// Bind expansion once for all tests that lower real programs.
-fn expansion(operators: OperatorCatalogService<Off>, kit: Off) -> FixtureExpansion {
-    let arguments = ArgumentsService::new(kit);
-    let parsers = ParsersService::new(arguments.clone(), kit);
-    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit);
-    let calls = OperatorsService::new(arguments.clone(), parsers, text, kit);
-    ExpansionService::new(CatalogService, operators, arguments, calls, kit)
+fn expansion(operators: OperatorCatalogService<Off>, kit: Off) -> impl ExpansionServicePort {
+    let arguments = ryo_plan::factory::new(kit).arguments();
+    let parsers = ryo_plan::factory::new((arguments.clone(), kit)).parsers();
+    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit)).text_ops();
+    let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, kit)).operator_calls();
+    ryo_plan::factory::new((CatalogService, operators, arguments, calls, kit)).expansion()
 }
 /// Build a [`Programs`] admitting every rule in `rules` via [`LoadServicePort`].
 pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRule>) -> Programs {

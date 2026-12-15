@@ -16,12 +16,9 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_language::{LanguagePort, ProjectFileRows};
 use ryo_operators::{CompareService, FunctionItems, OperatorCatalogService, OperatorItems};
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
@@ -251,17 +248,20 @@ fn build_alloc_lower() -> impl LowerServicePort {
             instruments: AllocOff,
         },
         expand: {
-            let arguments = ArgumentsService::new(AllocOff);
-            let parsers = ParsersService::new(arguments.clone(), AllocOff);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), AllocOff);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, AllocOff);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(AllocOff).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), AllocOff)).parsers();
+            let text =
+                ryo_plan::factory::new((arguments.clone(), parsers.clone(), AllocOff)).text_ops();
+            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, AllocOff))
+                .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                 arguments,
                 calls,
                 AllocOff,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

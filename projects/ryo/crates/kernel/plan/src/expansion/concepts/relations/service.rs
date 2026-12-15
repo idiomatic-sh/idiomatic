@@ -1,4 +1,5 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
+use super::interface::RelationsServicePort;
 use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
@@ -180,31 +181,21 @@ pub(crate) fn producer_select(output: StepNumber, columns: &[ColumnName]) -> Ope
 
 /// Resolve relation inputs against one catalog and the active pack's declarations.
 #[derive(Debug)]
-pub(crate) struct RelationInputs<C, I> {
+pub(super) struct RelationsService<C, I> {
     /// Supplies built-in relation identities, shapes and provenance.
     catalog: C,
     /// Shared with the expansion service.
     instruments: I,
 }
-impl<C: Catalog, I: Instruments> RelationInputs<C, I> {
+impl<C: Catalog, I: Instruments> RelationsService<C, I> {
     /// Bind base resolution to the same catalog as inventory discovery.
-    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+    pub(super) const fn new(catalog: C, instruments: I) -> Self {
         Self {
             catalog,
             instruments,
         }
     }
 
-    /// Return the catalog's file inventory if available.
-    pub(crate) fn file_inventory(&self) -> Option<Relation> {
-        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(
-            crate::partition::constants::FILE_INVENTORY_NAME,
-        )) {
-            Some(rel)
-        } else {
-            None
-        }
-    }
     /// Build the admitted [`Shape`] for a built-in catalog relation.
     fn catalog_relation_shape(&self, relation: Relation) -> Shape {
         let columns: Vec<ShapeColumn> = self
@@ -220,19 +211,6 @@ impl<C: Catalog, I: Instruments> RelationInputs<C, I> {
             })
             .collect();
         Shape::from(columns)
-    }
-
-    /// Resolve a relation name against catalog, declared, hosted, or bound observations.
-    pub(crate) fn resolve_relation(
-        &self,
-        expander: &mut PackExpander<'_>,
-        name: RelationKeyRef<'_>,
-    ) -> Result<ResolvedRelation, ExpandedFailure> {
-        let point = concat!(module_path!(), stringify!(::resolve_relation)).into();
-        self.instruments.measure(point, || {
-            let descriptor = self.describe_relation(expander, name)?;
-            Ok(intern_relation(expander, name, descriptor))
-        })
     }
 
     /// Look up relation provenance and column shape across catalog, declared, hosted, and bound sources.
@@ -291,5 +269,28 @@ impl<C: Catalog, I: Instruments> RelationInputs<C, I> {
             },
             shape: Shape::from(columns),
         }
+    }
+}
+
+impl<C: Catalog + Send + Sync, I: Instruments> RelationsServicePort for RelationsService<C, I> {
+    fn file_inventory(&self) -> Option<Relation> {
+        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(
+            crate::partition::constants::FILE_INVENTORY_NAME,
+        )) {
+            Some(rel)
+        } else {
+            None
+        }
+    }
+    fn resolve_relation(
+        &self,
+        expander: &mut PackExpander<'_>,
+        name: RelationKeyRef<'_>,
+    ) -> Result<ResolvedRelation, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::resolve_relation)).into();
+        self.instruments.measure(point, || {
+            let descriptor = self.describe_relation(expander, name)?;
+            Ok(intern_relation(expander, name, descriptor))
+        })
     }
 }

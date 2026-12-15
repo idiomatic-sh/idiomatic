@@ -5,10 +5,10 @@ use std::io;
 use std::io::{Error, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use suites::arguments::CallArgumentsReplay;
 use suites::expansion::{
-    CallArgumentsReplay, ConstantRowsReplay, DecodingReplay, ExpandPackReplay, ExpansionReplay,
-    FragmentScopesReplay, JoinSelectsReplay, OperatorCallsReplay, PackOutputsReplay,
-    RelationInputsReplay, RuleScopesReplay, SelectConditionsReplay, TextCallsReplay,
+    DecodingReplay, ExpandPackReplay, ExpansionReplay, FragmentScopesReplay, JoinSelectsReplay,
+    PackOutputsReplay, RelationInputsReplay, RuleScopesReplay, SelectConditionsReplay,
 };
 use suites::kind_check::{KindCheckReplay, UnknownKindReplay};
 use suites::lower::{
@@ -16,6 +16,8 @@ use suites::lower::{
     JudgeReplay, JudgeTarget, LogicalReplay, LowerReplay, NormalizeSelectReplay, QueryPack,
     ReachableSteps, StepInternerReplay, WidenReplay, WorkerMergeReplay,
 };
+use suites::operators::OperatorCallsReplay;
+use suites::parsers::ConstantRowsReplay;
 use suites::partition::{
     ClassifyScopesReplay, ConfinedClassReplay, DependencyCutReplay, EscapedClassReplay,
     FilterReplay, KeyedDemandReplay, NodeOriginReplay, PartitionReplay, PartitionRuleReplay,
@@ -24,6 +26,7 @@ use suites::partition::{
 use suites::passes::{
     AxisExistsReplay, FilterExpressionsReplay, PassesReplay, ProbeAnalysisReplay, SemijoinsReplay,
 };
+use suites::text_ops::TextCallsReplay;
 use suites::typing::{
     AxisTypesReplay, BoundsTypesReplay, CallTypesReplay, CheckTypingReplay, ConditionTypesReplay,
     OutputChecksReplay, ReplaceTypesReplay, ReshapeTypesReplay, SelectTypesReplay,
@@ -110,7 +113,7 @@ fn replay_core_plans(suite: &mut Suite, subject_dir: &Path) -> Result<(), Replay
     suite.run_corpus_matrix_with::<JudgeReplay<QueryPack>, _>(subject_dir, |kit| {
         fixtures::service(<QueryPack as JudgeTarget>::kit(kit))
     })?;
-    suite.run_corpus_matrix::<ExpandPackReplay>(subject_dir)?;
+    suite.run_corpus_matrix_with::<ExpandPackReplay, _>(subject_dir, fixtures::pack_expansion)?;
     suite.run_corpus_matrix_with::<PartitionRuleReplay, _>(subject_dir, |kit| {
         fixtures::service(kit.at_point("plan.partition"))
     })?;
@@ -222,19 +225,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
         )
         .passes()
     })?;
-    suite.run_corpus_matrix::<PackOutputsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<RuleScopesReplay>(subject_dir)?;
-    // Keep the decoding oracle independent of the lowering workload fingerprints.
-    let decode_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decode");
-    suite.run_corpus_matrix::<DecodingReplay>(decode_dir)?;
-    suite.run_corpus_matrix::<OperatorCallsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<CallArgumentsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<RelationInputsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<SelectConditionsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<JoinSelectsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<TextCallsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<ConstantRowsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<FragmentScopesReplay>(subject_dir)?;
+    replay_expansion_components(suite, subject_dir)?;
     suite.run_corpus_matrix_with::<StatementSessionReplay, _>(subject_dir, |kit| {
         suites::typing_sessions::observed_checker(&kit)
     })?;
@@ -367,6 +358,68 @@ fn replay_locality(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayEr
             kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
         )
         .partition()
+    })?;
+    Ok(())
+}
+
+/// Replay decoding, input resolution and rule expansion under their captured clocks.
+fn replay_expansion_components(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<PackOutputsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::pack::service::finish_written_program"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<RuleScopesReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::state::service::prepare_rule_scope"),
+        )
+    })?;
+    // Keep the decoding oracle independent of the lowering workload fingerprints.
+    let decode_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decode");
+    suite.run_corpus_matrix_with::<DecodingReplay, _>(decode_dir, fixtures::decoders)?;
+    suite.run_corpus_matrix_with::<OperatorCallsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::operators::service::build_operator_call"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<CallArgumentsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::arguments::service::deduplicate_args"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<RelationInputsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::relations::service::resolve_relation"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<SelectConditionsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::filters::service::lower_select_condition"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<JoinSelectsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::join::service::lower_join_select"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<TextCallsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point(
+                "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
+            ),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<ConstantRowsReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point("ryo_plan::expansion::concepts::parsers::service::take_constant_rows"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<FragmentScopesReplay, _>(subject_dir, |kit| {
+        fixtures::pack_expansion(
+            kit.at_point(
+                "ryo_plan::expansion::concepts::statements::service::build_fragment_scope",
+            ),
+        )
     })?;
     Ok(())
 }

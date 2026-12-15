@@ -1,16 +1,24 @@
 //! Unit tests for lowering `join(...)` sugar calls into two-source `Select` steps.
+use super::interface::JoinServicePort;
+use crate::arguments::types::OperatorSpelling;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::concepts::join::service::JoinSelects;
-use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::concepts::select_conditions;
+use crate::expansion::concepts::state::types::ProgramScope;
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::PlanLoweringError;
+use crate::lower::types::WrittenText;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
+use ryo_operators::{
+    AliasName, CountMark, ExpressionColumn, PlanExpression, ProbeMark, RowCondition,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
+};
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
 use ryo_ryoql::{Argument, Expression, RuleProgram};
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn lower_join_call_lowers_two_relation_inputs_into_select() {
@@ -21,7 +29,7 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
         panic!("expected join call");
     };
     let log = TestEventLog::default();
-    let owner = JoinSelects::new(log.clone());
+    let owner = super::factory::new(log.clone(), select_conditions::factory::new(log.clone()));
     let point = "ryo_plan::expansion::concepts::join::service::lower_join_select";
     assert_eq!(count_enters(&log.events(), point), 0);
     let direct = owner
@@ -68,7 +76,7 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
         panic!("expected join call")
     };
     let log = TestEventLog::default();
-    let owner = JoinSelects::new(log.clone());
+    let owner = super::factory::new(log.clone(), select_conditions::factory::new(log.clone()));
     let lower = |args: &[Argument]| {
         owner.lower_join_select(
             OperatorSpelling("join"),
@@ -87,4 +95,69 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
     let point = "ryo_plan::expansion::concepts::join::service::lower_join_select";
     assert_eq!(count_enters(&log.events(), point), 2);
     assert_eq!(count_leaves(&log.events(), point), 2);
+}
+
+#[test]
+fn unkeyed_join_keeps_the_requested_source_and_requires_key_lists() {
+    check(&super::factory::new(
+        Off,
+        select_conditions::factory::new(Off),
+    ));
+}
+fn check(service: &impl JoinServicePort) {
+    let pack = lower_fixture::single_pack(
+        "pair",
+        r#"let j = join(left="syntax-tree",right="comment",left-on=[],right-on=[],output={id:["left","id"]}); emit j subject id key(id);"#,
+    );
+    let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
+        panic!("parsed join")
+    };
+    let Expression::Call(call) = &parsed.as_ref().steps[0].expression else {
+        panic!("join")
+    };
+    let left = StepNumber::from(0_usize);
+    let right = StepNumber::from(1_usize);
+    let scope = ProgramScope::default();
+    let expected = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: left,
+                alias: SourceAlias::Written(AliasName::from(String::from("l"))),
+            },
+            SelectSource {
+                step: right,
+                alias: SourceAlias::Written(AliasName::from(String::from("r"))),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![SelectItem {
+                name: ColumnName::from(String::from("id")),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from(String::from("id")),
+                    alias: SourceAlias::Written(AliasName::from(String::from("l"))),
+                }),
+            }]
+            .into(),
+        ),
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    assert_eq!(
+        service.lower_join_select(
+            OperatorSpelling("join"),
+            left,
+            right,
+            &call.arguments,
+            &scope
+        ),
+        Ok(expected)
+    );
+    let error = ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
+        String::from("left-on"),
+    )));
+    assert_eq!(
+        service.lower_join_select(OperatorSpelling("join"), left, right, &[], &scope),
+        Err(error)
+    );
 }

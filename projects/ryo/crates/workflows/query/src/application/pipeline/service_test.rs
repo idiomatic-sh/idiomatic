@@ -99,16 +99,13 @@ use ryo_operators::{
     OperatorItems, PlanNodeId, Prepare, PrepareService, PreparedProgram, RelationInput,
     RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
     PlannedRule, RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, ProgramBase, Programs, RuleCoverage,
@@ -781,17 +778,21 @@ impl LoadOutboundPort for MatrixLoad {
                 instruments: rec.clone(),
             },
             expand: {
-                let arguments = ArgumentsService::new(rec.clone());
-                let parsers = ParsersService::new(arguments.clone(), rec.clone());
-                let text = TextOpsService::new(arguments.clone(), parsers.clone(), rec.clone());
-                let calls = OperatorsService::new(arguments.clone(), parsers, text, rec.clone());
-                ExpansionService::new(
+                let arguments = ryo_plan::factory::new(rec.clone()).arguments();
+                let parsers = ryo_plan::factory::new((arguments.clone(), rec.clone())).parsers();
+                let text =
+                    ryo_plan::factory::new((arguments.clone(), parsers.clone(), rec.clone()))
+                        .text_ops();
+                let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, rec.clone()))
+                    .operator_calls();
+                ryo_plan::factory::new((
                     CatalogService,
                     OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
                     arguments,
                     calls,
                     rec.clone(),
-                )
+                ))
+                .expansion()
             },
             kind_check: KindCheckService::new(
                 CatalogService,

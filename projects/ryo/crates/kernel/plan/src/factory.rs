@@ -1,5 +1,13 @@
 //! Compose typing and lowering sessions borrowing the caller's recorder.
-use crate::expansion::interface::Expand;
+use crate::arguments::interface::ArgumentsServicePort;
+use crate::captures::interface::CapturesServicePort;
+use crate::deduplication::interface::DeduplicationServicePort;
+use crate::expansion::concepts as expansion;
+use crate::expansion::interface::{ExpansionParts, ExpansionServicePort};
+use crate::operators::interface::OperatorsServicePort;
+use crate::parsers::interface::ParsersServicePort;
+use crate::text_ops::interface::TextOpsServicePort;
+
 use crate::kind_check::interface::KindCheck;
 use crate::lower::concepts::{canonical, merge};
 use crate::lower::interface::{
@@ -56,7 +64,7 @@ where
 impl<S, X, K, T, P, R, I> Planner<LowerParts<S, X, K, T, P, R, I>>
 where
     S: MergeSessionsServicePort,
-    X: Expand,
+    X: ExpansionServicePort,
     K: KindCheck,
     T: TypingServicePort,
     P: PassesServicePort,
@@ -95,6 +103,12 @@ where
 }
 
 impl<I: Instruments> Planner<I> {
+    /// Select primitive argument reading and duplicate resolution.
+    #[must_use = "Supply the reader to the chosen parser and expansion graph."]
+    pub fn arguments(self) -> impl ArgumentsServicePort + DeduplicationServicePort + Clone {
+        crate::arguments::factory::new(self.inputs)
+    }
+
     /// Bind all marking passes to the same recorder and analysis services.
     #[must_use = "Pass the marking graph to the lowerer."]
     pub fn passes(self) -> impl PassesServicePort {
@@ -184,4 +198,57 @@ pub(crate) fn locality(instruments: impl Instruments) -> impl LocalityServicePor
 /// Wire the pushdown policy and its direct collaborators.
 pub(crate) fn pushdown(instruments: impl Instruments) -> impl PushdownServicePort {
     crate::partition::concepts::pushdown::factory::new(instruments.clone(), locality(instruments))
+}
+
+impl<A: ArgumentsServicePort + Clone, I: Instruments> Planner<(A, I)> {
+    /// Bind structured and capture parsing to the selected primitive reader.
+    #[must_use = "Supply these parsers when constructing the operator builder."]
+    pub fn parsers(self) -> impl ParsersServicePort + CapturesServicePort + Clone {
+        let (arguments, kit) = self.inputs;
+        crate::parsers::factory::new(arguments, kit)
+    }
+}
+impl<A: ArgumentsServicePort + Clone, P: CapturesServicePort + Clone, I: Instruments>
+    Planner<(A, P, I)>
+{
+    /// Bind text operators to the selected capture policy.
+    #[must_use = "Supply this builder to operator construction."]
+    pub fn text_ops(self) -> impl TextOpsServicePort + Clone {
+        let (arguments, parsers, kit) = self.inputs;
+        crate::text_ops::factory::new(arguments, parsers, kit)
+    }
+}
+impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: Instruments>
+    Planner<(A, P, T, I)>
+{
+    /// Bind operation decoding to the selected readers and text builder.
+    #[must_use = "Supply this builder to pack expansion."]
+    pub fn operator_calls(self) -> impl OperatorsServicePort {
+        let (arguments, parsers, text, kit) = self.inputs;
+        crate::operators::factory::new(arguments, parsers, text, kit)
+    }
+}
+impl<C, O, A, B, I> Planner<(C, O, A, B, I)>
+where
+    C: Catalog + Send + Sync,
+    O: OperatorCatalog + Send + Sync,
+    A: DeduplicationServicePort,
+    B: OperatorsServicePort,
+    I: Instruments,
+{
+    /// Bind the pack expander to the selected catalogs, argument policy, operator builder and recorder.
+    #[must_use = "Supply this expansion graph to the lowerer."]
+    pub fn expansion(self) -> impl ExpansionServicePort {
+        let (catalog, operators, arguments, calls, kit) = self.inputs;
+        let conditions = expansion::select_conditions::factory::new(kit.clone());
+        let parts = ExpansionParts {
+            relations: expansion::relations::factory::new(catalog, kit.clone()),
+            outputs: expansion::pack::factory::new(kit.clone()),
+            fragments: expansion::statements::factory::new(kit.clone(), conditions.clone()),
+            conditions: conditions.clone(),
+            joins: expansion::join::factory::new(kit.clone(), conditions),
+            scopes: expansion::state::factory::new(kit.clone()),
+        };
+        crate::expansion::factory::new(parts, operators, arguments, calls, kit)
+    }
 }

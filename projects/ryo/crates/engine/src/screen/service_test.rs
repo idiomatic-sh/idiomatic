@@ -50,16 +50,13 @@ use ryo_operators::{
     RunService, SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
     StepNumber, StepScope, StopsService, TextCarriage, WholeNumber, WithheldInput,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
     PlannedRule, RelationSource, RuleEmit, StepNodes, WorkerRule,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::selection::types::BindParts;
@@ -725,17 +722,20 @@ fn lower_service(instruments: Off) -> impl LowerServicePort {
             instruments,
         },
         expand: {
-            let arguments = ArgumentsService::new(instruments);
-            let parsers = ParsersService::new(arguments.clone(), instruments);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), instruments);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, instruments);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(instruments).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), instruments)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), instruments))
+                .text_ops();
+            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, instruments))
+                .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 crate::scan::service_test::test_catalog(),
                 arguments,
                 calls,
                 instruments,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

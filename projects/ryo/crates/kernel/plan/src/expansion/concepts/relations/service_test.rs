@@ -1,14 +1,24 @@
 //! Unit tests for relation resolution, base steps, and context tables during expansion.
+use super::interface::RelationsServicePort;
+use crate::cases::ALPHA_ROOT_QUERY;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::pack::service as pack;
 use crate::expansion::concepts::relations::service as relations;
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::concepts::state::types::{RelationKeyRef, ResolvedRelation};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{DeclaredShape, WrittenText};
 use crate::lower::types::{PlanLoweringError, RelationSource};
 use crate::lower_fixture;
+use crate::partition::types::BaseUse;
 use instrumentation::Off;
+use ryo_operators::RelationInput;
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
 #[test]
@@ -70,4 +80,41 @@ fn missing_relation_closes_resolution_without_interning_an_input() {
     assert_eq!(expanded.relations.len(), 0);
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+#[test]
+fn declared_sources_are_interned_and_unknown_sources_refused() {
+    check(&super::factory::new(CatalogService, Off));
+}
+fn check(service: &impl RelationsServicePort) {
+    assert_eq!(service.file_inventory(), Some(Relation::FilesystemFile));
+    let pack = lower_fixture::single_pack("declared", ALPHA_ROOT_QUERY);
+    let declared = DeclaredShape {
+        name: RelationName::from(String::from("declared")),
+        shape: Shape::from(Vec::new()),
+    };
+    let request = ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[declared],
+        bound_observations: &[],
+    };
+    let mut graph = pack::new_expander(&request, None);
+    let expected = ResolvedRelation {
+        input: RelationInput::from(0_u32),
+        base_use: BaseUse::Declared(RelationName::from(String::from("declared"))),
+        shape: Shape::from(Vec::new()),
+    };
+    assert_eq!(
+        service.resolve_relation(&mut graph, RelationKeyRef("declared")),
+        Ok(expected)
+    );
+    let error = ExpandedFailure::Lowering(PlanLoweringError::RelationArgument(WrittenText::from(
+        String::from("missing"),
+    )));
+    assert_eq!(
+        service.resolve_relation(&mut graph, RelationKeyRef("missing")),
+        Err(error)
+    );
+    assert_eq!(graph.relations.len(), 1);
 }

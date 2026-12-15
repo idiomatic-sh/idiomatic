@@ -1,6 +1,6 @@
 //! Unit tests for per-rule step splitting and reachability counting.
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower::concepts::split::service as split;
 use crate::lower::concepts::split::service::StepReachability;

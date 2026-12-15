@@ -42,16 +42,13 @@ use ryo_operators::{
     Prepare as _, PrepareService, PreparedProgram, RelationInput, RuleOrdinal, RunService,
     StepNumber, StepScope, StopsService,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
     PlannedRule, RelationSource, RuleEmit, RuleId, StepNodes, WorkerRule, WrittenText,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
@@ -878,17 +875,19 @@ fn build_lower_service() -> impl LowerServicePort {
             instruments: Off,
         },
         expand: {
-            let arguments = ArgumentsService::new(Off);
-            let parsers = ParsersService::new(arguments.clone(), Off);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(Off).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
+            let calls =
+                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 Off,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

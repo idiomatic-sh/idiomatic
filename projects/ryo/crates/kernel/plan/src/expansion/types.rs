@@ -74,7 +74,7 @@ pub struct ExpandedRule {
 }
 
 /// Why one rule failed during pack expansion.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpandedFailure {
     /// Lowering refusal (`NotGiven`, `OperatorArgument`, `UnknownStep`, etc.).
     Lowering(PlanLoweringError),

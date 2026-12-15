@@ -1,7 +1,7 @@
 //! Unit tests for multiplicity blindness and semijoin source analysis.
 use super::interface::ReachabilityServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
 use crate::passes::concepts::expressions;

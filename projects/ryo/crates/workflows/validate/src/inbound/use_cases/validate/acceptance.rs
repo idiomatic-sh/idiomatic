@@ -24,15 +24,12 @@ use ryo_operators::run::types::StepCount;
 use ryo_operators::{
     CompareService, FunctionItems, LogicalProgram, OperatorCatalogService, OperatorItems,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     JudgedQuery, LowerParts, LowerRequest, Plan, PlanLoweringError, StepNodes, UnknownKind,
     WorkerRule,
-};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
 };
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
@@ -163,17 +160,20 @@ fn bdd_lower_service() -> impl LowerServicePort {
             instruments: BddInstruments,
         },
         expand: {
-            let arguments = ArgumentsService::new(BddInstruments);
-            let parsers = ParsersService::new(arguments.clone(), BddInstruments);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), BddInstruments);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, BddInstruments);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(BddInstruments).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), BddInstruments)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), BddInstruments))
+                .text_ops();
+            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, BddInstruments))
+                .operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
                 arguments,
                 calls,
                 BddInstruments,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

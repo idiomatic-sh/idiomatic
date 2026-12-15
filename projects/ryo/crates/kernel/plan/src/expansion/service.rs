@@ -1,34 +1,32 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
-use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
-use crate::expansion::concepts::filters::service as filters;
-use crate::expansion::concepts::filters::service::SelectConditions;
-use crate::expansion::concepts::join::service::JoinSelects;
-use crate::expansion::concepts::operators::interface::BuildOperatorCall;
+use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
+use crate::deduplication::interface::DeduplicationServicePort;
+use crate::expansion::concepts::join::interface::JoinServicePort;
+use crate::expansion::concepts::pack::interface::PackServicePort;
 use crate::expansion::concepts::pack::service as pack;
-use crate::expansion::concepts::pack::service::PackOutputs;
+use crate::expansion::concepts::relations::interface::RelationsServicePort;
 use crate::expansion::concepts::relations::service as relations;
-use crate::expansion::concepts::relations::service::RelationInputs;
+use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
+use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::service as state;
-use crate::expansion::concepts::state::service::RuleScopes;
 use crate::expansion::concepts::state::types::{
-    ArgKey, ArgKeyRef, FragmentAlias, FragmentInstance, LoweredArg, LoweredArgValue, ModuleId,
-    ModuleRef, ObservationVisibility, OperatorSpelling, PackExpander, ProgramScope, RelationKeyRef,
-    RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
+    FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
+    ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
+use crate::expansion::concepts::statements::interface::StatementsServicePort;
 use crate::expansion::concepts::statements::service as statements;
-use crate::expansion::concepts::statements::service::FragmentScopes;
 use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
-use crate::expansion::interface::{Expand, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::lower::types::{PackRule, PlanLoweringError, RuleContext, RuleEmit, WrittenText};
+use crate::operators::interface::OperatorsServicePort;
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{
     CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
     ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_relations::catalog::interface::Catalog;
 use ryo_ryoql::check::service as check;
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
@@ -133,23 +131,13 @@ pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: 
     }
 }
 
-/// Concrete [`Expand`] service backed by injected collaborators and `Instruments`.
+/// Concrete [`ExpansionServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct ExpansionService<C, O, A, B, I> {
-    /// Resolve relation names and build the admitted input shapes.
-    relations: RelationInputs<C, I>,
+pub(super) struct ExpansionService<R, U, F, J, T, S, O, A, B, I> {
+    /// Scoped pack collaborators selected at composition.
+    parts: ExpansionParts<R, U, F, J, T, S>,
     /// Operator catalog.
     operators: O,
-    /// Resolve observations and written output columns.
-    outputs: PackOutputs<I>,
-    /// Build the scope for each uncached fragment.
-    fragments: FragmentScopes<I>,
-    /// Translate named join arguments into two-source select expressions.
-    joins: JoinSelects<I>,
-    /// Lower join keys and scalar filters into a single row condition.
-    conditions: SelectConditions<I>,
-    /// Bind imported modules and rule parameters.
-    scopes: RuleScopes<I>,
     /// Build typed invocations after resolving inputs.
     calls: B,
     /// Select the last value of each named argument.
@@ -158,34 +146,40 @@ pub struct ExpansionService<C, O, A, B, I> {
     instruments: I,
 }
 
-impl<C, O, A, B, I> ExpansionService<C, O, A, B, I>
+impl<R, U, F, J, T, S, O, A, B, I> ExpansionService<R, U, F, J, T, S, O, A, B, I>
 where
-    C: Catalog,
+    R: RelationsServicePort,
+    U: PackServicePort,
+    F: StatementsServicePort,
+    J: JoinServicePort,
+    T: SelectConditionsServicePort,
+    S: StateServicePort,
     O: OperatorCatalog,
-    A: DeduplicateArguments,
-    B: BuildOperatorCall,
+    A: DeduplicationServicePort,
+    B: OperatorsServicePort,
     I: Instruments,
 {
     /// Construct the expansion service with its collaborators and measuring adapter.
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
-    pub fn new(catalog: C, operators: O, arguments: A, calls: B, instruments: I) -> Self {
+    pub(super) fn new(
+        parts: ExpansionParts<R, U, F, J, T, S>,
+        operators: O,
+        arguments: A,
+        calls: B,
+        instruments: I,
+    ) -> Self {
         Self {
-            relations: RelationInputs::new(catalog, instruments.clone()),
-            arguments,
-            calls,
-            scopes: RuleScopes::new(instruments.clone()),
-            conditions: SelectConditions::new(instruments.clone()),
-            joins: JoinSelects::new(instruments.clone()),
-            fragments: FragmentScopes::new(instruments.clone()),
-            outputs: PackOutputs::new(instruments.clone()),
+            parts,
             operators,
+            calls,
+            arguments,
             instruments,
         }
     }
 
     /// Run the two-pass expansion (producers first, then deferred observers) for one pack.
     fn expand_pack_inner(&self, request: &ExpandRequest<'_>) -> ExpandedPack {
-        let file_inventory = self.relations.file_inventory();
+        let file_inventory = self.parts.relations.file_inventory();
         let mut expander = pack::new_expander(request, file_inventory);
         let mut rules = Vec::new();
         let mut unplanned = Vec::new();
@@ -250,7 +244,7 @@ where
         rule: &PackRule,
         program: &WrittenProgram,
     ) -> Result<RuleEmit, ExpandedFailure> {
-        let mut scope = self.scopes.prepare_rule_scope(rule, program)?;
+        let mut scope = self.parts.scopes.prepare_rule_scope(rule, program)?;
         self.lower_lets(
             expander,
             &mut scope,
@@ -258,7 +252,8 @@ where
             &program.steps,
             &program.emit_origin,
         )?;
-        self.outputs
+        self.parts
+            .outputs
             .finish_written_program(expander, &scope, rule, program)
     }
 
@@ -324,7 +319,10 @@ where
                 span,
             );
         }
-        let resolved = self.relations.resolve_relation(expander, relation_name)?;
+        let resolved = self
+            .parts
+            .relations
+            .resolve_relation(expander, relation_name)?;
         self.push_step(
             expander,
             OperatorCall::Base(resolved.input),
@@ -473,7 +471,10 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let columns = filters::lower_selected_columns(&select.columns, &scope.parameters)
+        let columns = self
+            .parts
+            .conditions
+            .lower_selected_columns(&select.columns, &scope.parameters)
             .map_err(ExpandedFailure::Lowering)?;
         let mut sources =
             vec![self.lower_source(expander, scope, context, &select.from, origin)?];
@@ -481,6 +482,7 @@ where
             sources.push(self.lower_source(expander, scope, context, &join.source, origin)?);
         }
         let condition = self
+            .parts
             .conditions
             .lower_select_condition(select, &scope.parameters)
             .map_err(ExpandedFailure::Lowering)?;
@@ -535,7 +537,7 @@ where
         call: &'p Call,
         origin: &Attribution,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let operator = state::operator_spelling(ryo_ql_syntax::operation_name_text(&call.name));
+        let operator = OperatorSpelling(ryo_ql_syntax::operation_name_text(&call.name).into());
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
             let program = statements::lookup_fragment(expander.fragments, fragment_id)?;
             let invocation = FragmentCall {
@@ -563,7 +565,7 @@ where
         let mut lowered_args = Vec::with_capacity(deduped.len());
         let mut written_inputs = Vec::new();
         for arg in deduped {
-            let name = state::arg_key_ref(ryo_ql_syntax::argument_name_text(&arg.name));
+            let name = ArgKeyRef(ryo_ql_syntax::argument_name_text(&arg.name).into());
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
                 let step = self
@@ -571,7 +573,10 @@ where
                 written_inputs.push(step);
                 LoweredArgValue::Step(step)
             } else {
-                let val = filters::lower_constant(&arg.value, &scope.parameters)
+                let val = self
+                    .parts
+                    .conditions
+                    .lower_constant(&arg.value, &scope.parameters)
                     .map_err(ExpandedFailure::Lowering)?;
                 LoweredArgValue::Constant(val)
             };
@@ -615,6 +620,7 @@ where
         )?;
         let join_word = OperatorSpelling(self.operators.word(OperatorName::Join).into());
         let call = self
+            .parts
             .joins
             .lower_join_select(join_word, left, right, arguments, scope)?;
         self.push_step(expander, call, None, None, origin, span)
@@ -631,7 +637,7 @@ where
         let fragment = invocation.fragment;
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
         for input in &fragment.inputs {
-            let input_name = state::arg_key_ref(ryo_ql_syntax::written_name_text(&input.name));
+            let input_name = ArgKeyRef(ryo_ql_syntax::written_name_text(&input.name).into());
             let arg = statements::require_named_arg(invocation.arguments, input_name)?;
             inputs.push(self.lower_relation_arg(
                 expander,
@@ -642,7 +648,11 @@ where
                 invocation.span,
             )?);
         }
-        let values = statements::lower_fragment_parameters(fragment, invocation.arguments, caller)?;
+        let values = self.parts.fragments.lower_fragment_parameters(
+            fragment,
+            invocation.arguments,
+            caller,
+        )?;
         let shareable = context.tables.is_empty() && context.observations.is_empty();
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
@@ -652,7 +662,10 @@ where
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);
         }
-        let mut inner_scope = self.fragments.build_fragment_scope(fragment, &instance);
+        let mut inner_scope = self
+            .parts
+            .fragments
+            .build_fragment_scope(fragment, &instance);
         self.lower_lets(
             expander,
             &mut inner_scope,
@@ -671,12 +684,18 @@ where
     }
 }
 
-impl<C, O, A, B, I> Expand for ExpansionService<C, O, A, B, I>
+impl<R, U, F, J, T, S, O, A, B, I> ExpansionServicePort
+    for ExpansionService<R, U, F, J, T, S, O, A, B, I>
 where
-    C: Catalog + Send + Sync,
+    R: RelationsServicePort,
+    U: PackServicePort,
+    F: StatementsServicePort,
+    J: JoinServicePort,
+    T: SelectConditionsServicePort,
+    S: StateServicePort,
     O: OperatorCatalog + Send + Sync,
-    A: DeduplicateArguments,
-    B: BuildOperatorCall,
+    A: DeduplicationServicePort,
+    B: OperatorsServicePort,
     I: Instruments,
 {
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack {

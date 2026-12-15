@@ -1,7 +1,7 @@
 //! Unit tests for pass expression and column-mention walks.
 use super::interface::ExpressionsServicePort;
 use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower_fixture;

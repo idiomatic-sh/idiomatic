@@ -1,6 +1,6 @@
 //! Unit tests for worker logical graph merging and node deduplication.
 use crate::cases::{ALPHA_ROOT_QUERY, NORMALIZE_SELECT, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::lower::concepts::bases::types::NodeCall;
 use crate::lower::interface::{LowerServicePort as _, MergeServicePort};
 use crate::lower::types::{

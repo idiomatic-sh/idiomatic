@@ -17,12 +17,9 @@ use ryo_operators::{
     CompareService, FrontierPlace, FunctionItems, InputNumber, KernelsService,
     OperatorCatalogService, OperatorItems, PrepareService, RuleOrdinal, RunService, StopsService,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{BindingNumber, LowerParts};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::selection::types::BindParts;
@@ -74,17 +71,19 @@ pub(crate) fn build_lower() -> impl LowerServicePort {
             instruments: Off,
         },
         expand: {
-            let arguments = ArgumentsService::new(Off);
-            let parsers = ParsersService::new(arguments.clone(), Off);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ExpansionService::new(
+            let arguments = ryo_plan::factory::new(Off).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
+            let calls =
+                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
+            ryo_plan::factory::new((
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 Off,
-            )
+            ))
+            .expansion()
         },
         kind_check: KindCheckService::new(
             CatalogService,

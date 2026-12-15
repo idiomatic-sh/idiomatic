@@ -1,6 +1,6 @@
 //! Unit tests for fixed-point step locality classification.
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::lower_fixture;
 use crate::partition::concepts::columns::types::Locality;

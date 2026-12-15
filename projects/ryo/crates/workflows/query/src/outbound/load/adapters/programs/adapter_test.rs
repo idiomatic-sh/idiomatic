@@ -28,12 +28,9 @@ use ryo_operators::{
     PrepareService, PreparedProgram, PreparedRestoreFault, PreparedSnapshot, RuleOrdinal,
     SnapshotServicePort,
 };
+use ryo_plan::KindCheckService;
 use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{LowerParts, RuleId, RuleRole, WrittenText};
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
@@ -174,11 +171,12 @@ fn counting_real_load(
             instruments: Off,
         },
         expand: {
-            let arguments = ArgumentsService::new(Off);
-            let parsers = ParsersService::new(arguments.clone(), Off);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ExpansionService::new(CatalogService, operators, arguments, calls, Off)
+            let arguments = ryo_plan::factory::new(Off).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
+            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
+            let calls =
+                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
+            ryo_plan::factory::new((CatalogService, operators, arguments, calls, Off)).expansion()
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: ryo_plan::factory::new((

@@ -1,15 +1,24 @@
 //! Unit tests for statement and memoized fragment lowering.
+use super::interface::StatementsServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::select_conditions;
 use crate::expansion::concepts::state::types::ModuleRef;
+use crate::expansion::concepts::state::types::{
+    FragmentInstance, ModuleId, ProgramScope, StepBinding,
+};
 use crate::expansion::concepts::statements::service as statements;
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
+use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::PackPrograms;
+use crate::lower::types::{PlanLoweringError, WrittenText};
 use crate::lower_fixture;
 use crate::lower_fixture::pack_rule;
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, OperatorItems};
+use ryo_operators::{ParameterName, PlanConstant, StepNumber};
 use ryo_relations::CatalogService;
+use ryo_ryoql::{Expression, RuleProgram};
 
 #[test]
 fn lowering_inlines_and_memoizes_imported_fragment_calls() {
@@ -50,4 +59,56 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
     assert_eq!(count_leaves(&log.events(), point), 1);
     assert!(expanded.unplanned.is_empty());
     assert!(calls(&expanded.steps).len() >= 3);
+}
+
+#[test]
+fn fragment_scope_distinguishes_missing_and_unbound_arguments() {
+    check(&super::factory::new(
+        Off,
+        select_conditions::factory::new(Off),
+    ));
+}
+fn check(service: &impl StatementsServicePort) {
+    let modules = lower_fixture::parse_modules(&[(
+        "frag",
+        "input src: relation<id: node, file: file, span: span>; param wanted: string; output relation<id: node, file: file, span: span>; let kept = select id, file, span from src; return kept;",
+    )]);
+    let fragment =
+        statements::lookup_fragment(modules.as_ref(), ModuleRef("frag")).expect("fragment");
+    let instance = FragmentInstance {
+        fragment: ModuleId(String::from("frag")),
+        inputs: vec![StepNumber::from(2_usize)],
+        values: vec![PlanConstant::Absent],
+    };
+    let mut expected = ProgramScope::default();
+    let _previous = expected
+        .steps
+        .insert(StepBinding("src"), StepNumber::from(2_usize));
+    let _parameter = expected.parameters.insert(
+        ParameterName::from(String::from("wanted")),
+        PlanConstant::Absent,
+    );
+    assert_eq!(service.build_fragment_scope(fragment, &instance), expected);
+    let caller = ProgramScope::default();
+    assert_eq!(
+        service.lower_fragment_parameters(fragment, &[], &caller),
+        Ok(vec![PlanConstant::Absent])
+    );
+    let pack = lower_fixture::single_pack(
+        "missing",
+        "let j = f(wanted=$absent); emit j subject file key(span);",
+    );
+    let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
+        panic!("parsed call")
+    };
+    let Expression::Call(call) = &parsed.as_ref().steps[0].expression else {
+        panic!("call")
+    };
+    let error = ExpandedFailure::Lowering(PlanLoweringError::UnknownParameter(WrittenText::from(
+        String::from("absent"),
+    )));
+    assert_eq!(
+        service.lower_fragment_parameters(fragment, &call.arguments, &caller),
+        Err(error)
+    );
 }

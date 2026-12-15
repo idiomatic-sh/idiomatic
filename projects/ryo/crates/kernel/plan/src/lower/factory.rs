@@ -1,6 +1,6 @@
 //! Bind the caller's complete lowering graph behind the lowerer contract.
 use super::service::{CutPolicies, LowerService};
-use crate::expansion::interface::Expand;
+use crate::expansion::interface::ExpansionServicePort;
 use crate::kind_check::interface::KindCheck;
 use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
 use crate::lower::types::LowerParts;
@@ -17,7 +17,7 @@ pub(crate) fn new<S, X, K, T, P, R, I>(
 ) -> impl LowerServicePort
 where
     S: MergeSessionsServicePort,
-    X: Expand,
+    X: ExpansionServicePort,
     K: KindCheck,
     T: TypingServicePort,
     P: PassesServicePort,

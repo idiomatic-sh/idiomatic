@@ -1,7 +1,7 @@
 //! Unit tests for downstream column-use reachability and axis exists marking.
 use super::interface::AxisMarksServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
 use crate::passes::concepts::axis_marks::types::ColumnUse;

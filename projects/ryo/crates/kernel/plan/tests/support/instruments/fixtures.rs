@@ -1,11 +1,15 @@
 //! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     CompareService, FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark,
     RuleOrdinal, StepNumber,
 };
-use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+use ryo_plan::KindCheckService;
+use ryo_plan::arguments::interface::ArgumentsServicePort;
+use ryo_plan::expansion::interface::ExpandRequest;
+use ryo_plan::expansion::interface::ExpansionServicePort;
 use ryo_plan::expansion::service as expansion_service;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
@@ -13,12 +17,9 @@ use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
     WorkerRule, WrittenText,
 };
+use ryo_plan::operators::interface::OperatorsServicePort;
 use ryo_plan::typing::interface::TypingServicePort;
 use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
-use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    TextOpsService,
-};
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::parse::interface::ParseServicePort as _;
@@ -266,34 +267,18 @@ const fn grammar() -> <FixtureSyntaxEnv as RyoQlSyntaxEnv>::Documents {
 }
 
 // Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-/// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
-
-/// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = OperatorsService<
-    ArgumentsService<I>,
-    FixtureParsers<I>,
-    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
-    I,
->;
-
-/// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ExpansionService<
-    CatalogService,
-    OperatorCatalogService<Off>,
-    ArgumentsService<I>,
-    FixtureCalls<I>,
-    I,
->;
 
 /// Wire the row parser and text builder to the same argument policy.
-fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+fn operator_calls<I>(
+    arguments: impl ArgumentsServicePort + Clone,
+    kit: I,
+) -> impl OperatorsServicePort
 where
     I: Instruments,
 {
-    let parsers = ParsersService::new(arguments.clone(), kit.clone());
-    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-    OperatorsService::new(arguments, parsers, text, kit)
+    let parsers = ryo_plan::factory::new((arguments.clone(), kit.clone())).parsers();
+    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
+    ryo_plan::factory::new((arguments, parsers, text, kit)).operator_calls()
 }
 
 /// Build the fixture expander with the selected instruments.
@@ -301,13 +286,13 @@ fn expansion<I>(
     catalog: CatalogService,
     operators: OperatorCatalogService<Off>,
     kit: I,
-) -> FixtureExpansion<I>
+) -> impl ExpansionServicePort
 where
     I: Instruments,
 {
-    let arguments = ArgumentsService::new(kit.clone());
+    let arguments = ryo_plan::factory::new(kit.clone()).arguments();
     let calls = operator_calls(arguments.clone(), kit.clone());
-    ExpansionService::new(catalog, operators, arguments, calls, kit)
+    ryo_plan::factory::new((catalog, operators, arguments, calls, kit)).expansion()
 }
 
 /// Attach the selected session owner to the standard query catalog.
@@ -346,4 +331,66 @@ pub(crate) fn unmarked_steps(pack: &PackPrograms) -> Steps {
             bound_observations: &[],
         })
         .steps
+}
+
+/// Build the real expansion graph with the supplied recorder.
+pub(crate) fn pack_expander(log: EventLog) -> impl ExpansionServicePort {
+    expansion(
+        CatalogService,
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        log,
+    )
+}
+
+/// Inspect the projected columns of the first projection in an expanded pack.
+pub(crate) fn projected(steps: &Steps) -> Vec<&str> {
+    expansion_service::calls(steps)
+        .iter()
+        .find_map(|call| {
+            if let OperatorCall::Project(project) = call {
+                Some(project.columns.iter().map(AsRef::as_ref).collect())
+            } else {
+                None
+            }
+        })
+        .expect("project")
+}
+
+/// Inspect the literal cells of the first rows step in output order.
+pub(crate) fn row_cells(steps: &Steps) -> Vec<Vec<&str>> {
+    expansion_service::calls(steps)
+        .iter()
+        .find_map(|call| {
+            if let OperatorCall::Rows(rows) = call {
+                let arguments = operator_catalog::arguments(rows);
+                Some(
+                    arguments
+                        .rows
+                        .iter()
+                        .map(|row| row.cells.iter().map(AsRef::as_ref).collect())
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        })
+        .expect("rows")
+}
+
+/// Inspect the input and output names of a span-bounds call.
+pub(crate) fn bounds(steps: &Steps) -> [&str; 3] {
+    expansion_service::calls(steps)
+        .iter()
+        .find_map(|call| {
+            if let OperatorCall::SpanBounds(bounds) = call {
+                Some([
+                    bounds.span.as_ref(),
+                    bounds.start_output.as_ref(),
+                    bounds.end_output.as_ref(),
+                ])
+            } else {
+                None
+            }
+        })
+        .expect("span-bounds")
 }
