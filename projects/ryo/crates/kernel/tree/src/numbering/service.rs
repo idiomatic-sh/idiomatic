@@ -7,9 +7,9 @@ use crate::tree_read::constants::{
 use crate::tree_read::schema::PostingState;
 use crate::tree_read::schema::{KindPostings, SegmentRange};
 use crate::tree_read::types::{
-    ChildOrdinal, ChildPlace, Completion, ElementSets, EmbeddedMapping, FieldCode, Implied,
-    KindBits, KindsPresent, MaskWord, OpenNode, PendingToken, Presence, Rootedness, Segment,
-    Staging, Structure, SyntaxAcceptance,
+    ChildOrdinal, ChildPlace, Completion, Element, ElementSets, EmbeddedMapping, FieldCode,
+    Implied, KindBits, KindsPresent, MaskWord, OpenNode, PendingToken, Presence, Rootedness,
+    Segment, Staging, Structure, SyntaxAcceptance,
 };
 use crate::tree_read::types::{FileColumns, FileTreePoint};
 use instrumentation::Instruments;
@@ -237,34 +237,6 @@ fn position(index: StorageIndex) -> Position {
     Position::from(u32::try_from(index).unwrap_or(u32::MAX))
 }
 
-/// Borrow the source-order children of one element directly from tree columns.
-fn children_of_columns(columns: &FileColumns, at: Position) -> &[Position] {
-    columns
-        .topology
-        .child_range
-        .get(slot(at))
-        .and_then(|range| {
-            columns
-                .topology
-                .children
-                .get(slot(range.start)..slot(range.end))
-        })
-        .unwrap_or(&[])
-}
-
-/// Borrow the original source byte span of one element directly from tree columns.
-fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
-    columns
-        .topology
-        .span
-        .get(slot(at))
-        .copied()
-        .unwrap_or(ByteSpan {
-            start: Offset::from(0),
-            end: Offset::from(0),
-        })
-}
-
 /// The parser records inferred positions in ascending order.
 fn implied(positions: &crate::tree_read::schema::ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
@@ -338,7 +310,7 @@ fn assign_child(stage: &mut Staging, columns: &mut FileColumns, id: Position) ->
             ChildPlace {
                 parent: host,
                 ordinal: ChildOrdinal::from(
-                    u32::try_from(children_of_columns(columns, host).len() + previous)
+                    u32::try_from(Element::from((&*columns, host)).children.len() + previous)
                         .unwrap_or(u32::MAX),
                 ),
             }
@@ -357,7 +329,7 @@ fn map_span(stage: &Staging, columns: &FileColumns, start: Offset, end: Offset) 
                 end: translate(end),
             }
         }
-        Segment::Embedded(host, EmbeddedMapping::WholeHost) => span_of_columns(columns, host),
+        Segment::Embedded(host, EmbeddedMapping::WholeHost) => Element::from((columns, host)).span,
     }
 }
 /// Record preorder and structural summaries.

@@ -644,3 +644,54 @@ fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
         crate::tree_write::factory::new(instrumentation::Off),
     ));
 }
+
+#[test]
+fn abandoned_field_classification_cannot_finish_and_does_not_poison_reuse() {
+    let mut tree = trees(instrumentation::Off).empty();
+    let sink = small(&mut tree);
+    let fields = sink.take_fields();
+    let finish = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _stale = sink.finished();
+    }))
+    .expect_err("unpaired field operation");
+    assert_eq!(
+        finish.downcast_ref::<&str>(),
+        Some(&"return classified fields before finishing")
+    );
+    let take = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _second = sink.take_fields();
+    }))
+    .expect_err("unpaired field operation");
+    assert_eq!(
+        take.downcast_ref::<&str>(),
+        Some(&"field column already taken")
+    );
+    drop(fields);
+    let fresh = tree.writer(2.into());
+    fresh.enter_node(1.into(), 3.into(), 0.into());
+    fresh.leave_node(1.into());
+    let read = fresh.finished();
+    assert_eq!(read.ids_of_field(3.into()), [0.into()]);
+    assert_eq!(read.element_count(), 1.into());
+}
+
+#[test]
+fn publishing_an_unpaired_column_cannot_duplicate_postings() {
+    let mut tree = trees(instrumentation::Off).empty();
+    let sink = small(&mut tree);
+    let mut fields = sink.take_fields();
+    fields.fill(3.into());
+    sink.publish_fields(fields.clone());
+    let publish = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sink.publish_fields(fields);
+    }))
+    .expect_err("unpaired field operation");
+    assert_eq!(
+        publish.downcast_ref::<&str>(),
+        Some(&"take fields before publishing")
+    );
+    assert_eq!(
+        sink.finished().ids_of_field(3.into()),
+        [0, 1, 2, 3, 4].map(Into::into)
+    );
+}

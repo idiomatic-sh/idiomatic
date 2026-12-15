@@ -33,13 +33,22 @@ pub trait TreeReadServicePort:
     /// Record additional structural summaries and nearest enclosing kinds.
     fn structured_writer(&mut self, kinds: Count, sets: &[super::types::KindSet]) -> &mut Self;
     /// Finish and lend the current file without copying its columns.
+    ///
+    /// # Panics
+    /// A classifier must return the field column before finishing the file.
     fn finished(&mut self) -> &Self;
     /// Close the structure and take the field column for in-place classification.
+    /// Read the numbered structure while classifying, then call `publish_fields`
+    /// before finishing, or start a fresh writer to abandon this file.
+    ///
+    /// # Panics
+    /// The field column cannot be taken twice without publishing.
+    #[must_use = "return the classified fields with publish_fields"]
     fn take_fields(&mut self) -> Vec<FieldCode>;
     /// Restore the classified field column and rebuild its posting lists.
     ///
     /// # Panics
-    /// Pass back the same number of fields returned by `take_fields`.
+    /// The writer must have a pending classification and the field count must match.
     fn publish_fields(&mut self, fields: Vec<FieldCode>);
 
     /// Read the compact kind-code column in position order.
