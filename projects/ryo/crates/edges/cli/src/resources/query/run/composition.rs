@@ -62,12 +62,12 @@ type CliProjector<I> = ryo_relations::form::service::FormService<
     I,
 >;
 /// Concrete project population shared between scan and cross-file services.
-type CliProjectPopulation<I> =
-    ProjectPopulation<PackedTable, I, SymbolTableService, CliProjector<I>>;
+type CliProjectPopulation<I, Words> =
+    ProjectPopulation<PackedTable, I, SymbolTableService, CliProjector<I>, Words>;
 /// Concrete operator runner shared by scan and cross-file services.
-type CliRun<I> = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+type CliRun<I, Words> = RunService<KernelsService<CompareService<I>, I, Words>, StopsService<I>, I>;
 /// Concrete operator preparer shared by load and bind services.
-type CliPrepare<I> = PrepareService<KernelsService<CompareService<I>, I>, I>;
+type CliPrepare<I, Words> = PrepareService<KernelsService<CompareService<I>, I, Words>, I, Words>;
 
 /// Composition-time settings for one `query run` invocation, separated from per-execution
 /// [`ryo_query::RunRequest`].
@@ -234,34 +234,41 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for Cl
 
 /// Static [`LoadEnv`] binding parsing, lowering, preparation, terms, and kit `I`.
 #[derive(Debug)]
-struct CliLoad<I>(PhantomData<fn() -> I>);
+struct CliLoad<I, Words>(PhantomData<fn() -> (I, Words)>);
 
-impl<I: Instruments> LoadEnv for CliLoad<I> {
-    type Dictionaries = ryo_language::DictionaryFactory<I>;
+impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> LoadEnv
+    for CliLoad<I, Words>
+{
+    type Dictionaries = Words;
     type Parse = ParseService<SharedSyntax<SyntaxService<CliSyntax<I>>>, I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
-    type Prepare = CliPrepare<I>;
+    type Prepare = CliPrepare<I, Words>;
     type Terms = TermsService;
     type Instruments = I;
 }
 
 /// Static [`BindEnv`] binding lowering, preparation, catalog, and kit `I`.
 #[derive(Debug)]
-pub(crate) struct CliBind<I>(PhantomData<fn() -> I>);
+pub(crate) struct CliBind<I, Words>(PhantomData<fn() -> (I, Words)>);
 
-impl<I: Instruments> BindEnv for CliBind<I> {
-    type Dictionaries = ryo_language::DictionaryFactory<I>;
+impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> BindEnv
+    for CliBind<I, Words>
+{
+    type Dictionaries = Words;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
-    type Prepare = CliPrepare<I>;
+    type Prepare = CliPrepare<I, Words>;
     type Catalog = CatalogService;
     type Instruments = I;
 }
 
 /// Static [`ScreenEnv`] binding pricing, clauses, witness checks, and static catalogs.
 #[derive(Debug)]
-pub(crate) struct CliScreenEnv<I>(PhantomData<fn() -> I>);
+pub(crate) struct CliScreenEnv<I, Words>(PhantomData<fn() -> (I, Words)>);
 
-impl<I: Instruments> ScreenEnv for CliScreenEnv<I> {
+impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> ScreenEnv
+    for CliScreenEnv<I, Words>
+{
+    type Dictionaries = Words;
     type Price = PriceService<I>;
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
@@ -273,30 +280,35 @@ impl<I: Instruments> ScreenEnv for CliScreenEnv<I> {
 
 /// Static [`ScreeningPassEnv`] binding shared screen, symbol table, and kit `I`.
 #[derive(Debug)]
-pub(crate) struct CliPassEnv<I>(PhantomData<fn() -> I>);
+pub(crate) struct CliPassEnv<I, Words>(PhantomData<fn() -> (I, Words)>);
 
-impl<I: Instruments> ScreeningPassEnv for CliPassEnv<I> {
-    type Screen = SharedScreen<ScreenService<CliScreenEnv<I>>>;
+impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> ScreeningPassEnv
+    for CliPassEnv<I, Words>
+{
+    type Dictionaries = Words;
+    type Screen = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
     type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
-pub(crate) struct CliScanEnv<I>(PhantomData<fn() -> I>);
+pub(crate) struct CliScanEnv<I, Words>(PhantomData<fn() -> (I, Words)>);
 
-impl<I: Instruments> ScanEnv for CliScanEnv<I> {
-    type Dictionaries = ryo_language::DictionaryFactory<I>;
+impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> ScanEnv
+    for CliScanEnv<I, Words>
+{
+    type Dictionaries = Words;
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
-    type Project = CliProjectPopulation<I>;
+    type Project = CliProjectPopulation<I, Words>;
     type Stores = CliStores<I>;
     type Locate = LocateService<I>;
     type Openers = CliOpeners<LanguagePortService<I>>;
-    type ScreeningPass = ScreeningPassService<CliPassEnv<I>>;
-    type Run = CliRun<I>;
-    type Bind = BindService<CliBind<I>>;
-    type PrepareScreens = SharedScreen<ScreenService<CliScreenEnv<I>>>;
+    type ScreeningPass = ScreeningPassService<CliPassEnv<I, Words>>;
+    type Run = CliRun<I, Words>;
+    type Bind = BindService<CliBind<I, Words>>;
+    type PrepareScreens = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<I>;
@@ -306,9 +318,9 @@ impl<I: Instruments> ScanEnv for CliScanEnv<I> {
 
 /// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, spread `Sp`, and
 /// missing-contribution corpus `Co`.
-struct CliCrossFileEnv<I, B, Sp, Co> {
+struct CliCrossFileEnv<I, Words, B, Sp, Co> {
     /// Measuring kit marker.
-    kit: PhantomData<fn() -> I>,
+    kit: PhantomData<fn() -> (I, Words)>,
     /// Per-rule resident budget marker.
     budget: PhantomData<fn() -> B>,
     /// Cross-file spread marker.
@@ -317,9 +329,10 @@ struct CliCrossFileEnv<I, B, Sp, Co> {
     corpus: PhantomData<fn() -> Co>,
 }
 
-impl<I, B, Sp, Co> CrossFileEnv for CliCrossFileEnv<I, B, Sp, Co>
+impl<I, Words, B, Sp, Co> CrossFileEnv for CliCrossFileEnv<I, Words, B, Sp, Co>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
     B: RuleBudget,
     Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
     Co: CorpusOutboundPort,
@@ -336,7 +349,7 @@ where
             Self::Dictionaries,
         >,
     >;
-    type Dictionaries = ryo_language::DictionaryFactory<I>;
+    type Dictionaries = Words;
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<I>>;
@@ -346,7 +359,7 @@ where
     type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
     type Projector = CliProjector<Self::Instruments>;
-    type Run = CliRun<I>;
+    type Run = CliRun<I, Words>;
     type Locate = LocateService<I>;
     type Spread = Sp;
     type Budget = B;
@@ -355,9 +368,9 @@ where
 }
 
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
-struct CliRowsEnv<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
+struct CliRowsEnv<I, Words, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit marker.
-    kit: PhantomData<fn() -> I>,
+    kit: PhantomData<fn() -> (I, Words)>,
     /// Rule budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
@@ -380,10 +393,11 @@ struct CliRowsEnv<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
     memory: PhantomData<fn() -> Mem>,
 }
 
-impl<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> RowsEnv
-    for CliRowsEnv<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
+impl<I, Words, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> RowsEnv
+    for CliRowsEnv<I, Words, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
     Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
@@ -395,8 +409,8 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = CrossFileService<CliCrossFileEnv<I, B, Sp, Co>>;
-    type Scan = ScanService<CliScanEnv<I>>;
+    type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, B, Sp, Co>>;
+    type Scan = ScanService<CliScanEnv<I, Words>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
     type Corpus = Co;
@@ -443,18 +457,19 @@ fn collect_named_declarations(
 }
 
 /// Shared inputs passed to [`build_scan`].
-struct ScanBuildInputs<I>
+struct ScanBuildInputs<I, Words>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     /// Language port shared by openers and cross-file execution.
     port: Arc<LanguagePortService<I>>,
     /// Shared plan lowerer.
     lower: SharedLower<LowerService<CliLower<I>>>,
     /// Prepared operator builder.
-    prepare: CliPrepare<I>,
+    prepare: CliPrepare<I, Words>,
     /// Operator runner.
-    run: CliRun<I>,
+    run: CliRun<I, Words>,
     /// Table store factory.
     stores: CliStores<I>,
     /// Value comparator.
@@ -466,23 +481,25 @@ where
 }
 
 /// Composes the per-file [`ScanService`] from shared lower, prepare, compare, and operator tools.
-fn build_scan<I>(
-    inputs: ScanBuildInputs<I>,
-    registered: &crate::languages::Registered<I>,
-) -> ScanService<CliScanEnv<I>>
+fn build_scan<I, Words>(
+    inputs: ScanBuildInputs<I, Words>,
+    registered: &crate::languages::Registered<I, Words>,
+) -> ScanService<CliScanEnv<I, Words>>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     let kit = &registered.kit;
-    let bind = BindService::<CliBind<I>>::new(
+    let bind = BindService::<CliBind<I, Words>>::new(
         inputs.lower,
         inputs.prepare,
         CatalogService,
         registered.dictionaries.clone(),
         kit.clone(),
     );
-    let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I>>::new(
+    let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I, Words>>::new(
         ScreenParts {
+            dictionaries: registered.dictionaries.clone(),
             price: PriceService::new(kit.clone()),
             clauses: ClausesService::new(kit.clone()),
             witness_run: WitnessRunService::new(kit.clone()),
@@ -492,9 +509,13 @@ where
             instruments: kit.clone(),
         },
     )));
-    let pass =
-        ScreeningPassService::<CliPassEnv<I>>::new(screen.clone(), SymbolTableService, kit.clone());
-    ScanService::<CliScanEnv<I>>::new(ScanParts {
+    let pass = ScreeningPassService::<CliPassEnv<I, Words>>::new(
+        screen.clone(),
+        SymbolTableService,
+        registered.dictionaries.clone(),
+        kit.clone(),
+    );
+    ScanService::<CliScanEnv<I, Words>>::new(ScanParts {
         pass,
         run: inputs.run,
         stores: inputs.stores,
@@ -515,9 +536,10 @@ where
 }
 
 /// Shared compiler/operator tools reused by `load`, `validate`, `headings`, `scan`, and `cross_file`.
-struct QueryTools<I>
+struct QueryTools<I, Words>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     /// Shared RyoQL syntax service.
     syntax: SharedSyntax<SyntaxService<CliSyntax<I>>>,
@@ -530,9 +552,9 @@ where
     /// Operator catalog.
     operators: OperatorCatalogService<I>,
     /// Operator runner.
-    run: CliRun<I>,
+    run: CliRun<I, Words>,
     /// Prepared operator builder.
-    prepare: CliPrepare<I>,
+    prepare: CliPrepare<I, Words>,
 }
 
 /// Bind the run command's document reader to its recorder.
@@ -558,22 +580,28 @@ where
 }
 
 /// Composes the shared RyoQL/plan/operator tools once per run.
-fn build_query_tools<I>(kit: &I) -> QueryTools<I>
+fn build_query_tools<I, Words>(kit: &I, dictionaries: &Words) -> QueryTools<I, Words>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
     let operator_items = ryo_operators::OperatorItems::all();
     let function_items = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(function_items.clone(), kit.clone());
     let operators = OperatorCatalogService::new(operator_items, kit.clone());
-    let kernels = KernelsService::new(&operators, compare.clone(), kit.clone());
+    let kernels = KernelsService::new(
+        &operators,
+        compare.clone(),
+        dictionaries.clone(),
+        kit.clone(),
+    );
     let run = RunService::new(
         kernels.clone(),
         StopsService::new(function_items, kit.clone()),
         kit.clone(),
     );
-    let prepare = PrepareService::new(kernels, kit.clone());
+    let prepare = PrepareService::new(kernels, dictionaries.clone(), kit.clone());
     let lower = SharedLower(Arc::new(
         ryo_plan::factory::new(LowerParts {
             sessions: CliLower {
@@ -641,16 +669,17 @@ where
 ///
 /// Returns [`RowsError::Query`] if linked languages declare conflicting named relations, or
 /// [`RowsError::Io`] if probing the host memory budget fails.
-pub(crate) fn build_ports<I, S>(
+pub(crate) fn build_ports<I, Words, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered<I>,
+    registered: &crate::languages::Registered<I, Words>,
     pool: Pool<S>,
 ) -> Result<
-    RowsPorts<impl RowsEnv<Instruments = I, Scheduler = SharedScheduler<S>> + use<I, S>>,
+    RowsPorts<impl RowsEnv<Instruments = I, Scheduler = SharedScheduler<S>> + use<I, Words, S>>,
     RowsError,
 >
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
     S: SchedulerOutboundPort + 'static,
 {
     let kit = registered.kit.clone();
@@ -669,9 +698,9 @@ where
 
     let languages = registered.languages.clone();
     let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
-    let tools = build_query_tools(&kit);
+    let tools = build_query_tools(&kit, &registered.dictionaries);
 
-    let loader = LoadService::<CliLoad<I>>::new(
+    let loader = LoadService::<CliLoad<I, Words>>::new(
         ParseService::new(tools.syntax, kit.clone()),
         tools.lower.clone(),
         tools.prepare.clone(),
@@ -710,7 +739,7 @@ where
     );
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
-    let cross_file = CrossFileService::<CliCrossFileEnv<I, _, _, _>>::new(CrossFileParts {
+    let cross_file = CrossFileService::<CliCrossFileEnv<I, Words, _, _, _>>::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         language: language.clone(),
         stores,
@@ -739,25 +768,27 @@ where
         instruments: kit.clone(),
     });
 
-    Ok(RowsPorts::<CliRowsEnv<I, _, S, _, _, _, _, _, _, _, _>> {
-        scan,
-        cross_file,
-        language,
-        load,
-        corpus: ryo_query::outbound::corpus::factory::ignore(
-            settings.start.clone(),
-            Vec::new(),
-            settings.skipped.clone(),
-            kit.clone(),
-        ),
-        path_globs: ryo_query::outbound::path_globs::factory::globset(kit.clone()),
-        cache: ryo_query::outbound::cache::factory::discard(kit.clone()),
-        session_report: ryo_query::outbound::session_report::factory::off(kit),
-        refusal: CliRefusal::new(validator),
-        scheduler: shared_scheduler,
-        memory: fixed_memory,
-        headings,
-    })
+    Ok(
+        RowsPorts::<CliRowsEnv<I, Words, _, S, _, _, _, _, _, _, _, _>> {
+            scan,
+            cross_file,
+            language,
+            load,
+            corpus: ryo_query::outbound::corpus::factory::ignore(
+                settings.start.clone(),
+                Vec::new(),
+                settings.skipped.clone(),
+                kit.clone(),
+            ),
+            path_globs: ryo_query::outbound::path_globs::factory::globset(kit.clone()),
+            cache: ryo_query::outbound::cache::factory::discard(kit.clone()),
+            session_report: ryo_query::outbound::session_report::factory::off(kit),
+            refusal: CliRefusal::new(validator),
+            scheduler: shared_scheduler,
+            memory: fixed_memory,
+            headings,
+        },
+    )
 }
 
 /// Composes one [`RowsUseCase`] for a single `query run` invocation over `pool`.
@@ -766,13 +797,14 @@ where
 ///
 /// Returns [`RowsError`] if named relation schemas conflict or the host memory budget cannot be
 /// probed.
-pub(crate) fn build<I, S>(
+pub(crate) fn build<I, Words, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered<I>,
+    registered: &crate::languages::Registered<I, Words>,
     pool: Pool<S>,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
     S: SchedulerOutboundPort + 'static,
 {
     let ports = build_ports(settings, registered, pool)?;
@@ -785,12 +817,13 @@ where
 ///
 /// Returns [`RowsError`] if named relation schemas conflict or the host memory budget cannot be
 /// probed.
-pub(crate) fn build_rows<I>(
+pub(crate) fn build_rows<I, Words>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered<I>,
+    registered: &crate::languages::Registered<I, Words>,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     let worker_pool = build_pool(settings.machine, registered.kit.clone());
     build(settings, registered, worker_pool)

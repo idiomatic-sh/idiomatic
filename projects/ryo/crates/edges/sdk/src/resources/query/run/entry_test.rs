@@ -19,13 +19,13 @@ use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, GivenProjectInventory,
-    Intern as _, KindBits, LanguageBuild, LanguageName, ManifestName, NO_FIELD, NameText,
-    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
-    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, GivenProjectInventory, KindBits,
+    LanguageBuild, LanguageName, ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
+    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
+    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
+    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerParts;
@@ -972,7 +972,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkA,
-            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            ryo_symbols::factory::new(InstrumentsOff),
             || ryo_language::SymbolTableService,
             InstrumentsOff,
         ))
@@ -984,7 +984,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkB,
-            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            ryo_symbols::factory::new(InstrumentsOff),
             || ryo_language::SymbolTableService,
             InstrumentsOff,
         ))
@@ -1008,7 +1008,7 @@ fn check_worker_pool_over() -> RunVerdict {
     fs::write(dir.path().join("hello.txt"), "hello").expect("write file");
     let sched_a = CountingScheduler::default();
     let linter_a = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::over(sched_a.clone(), WorkerCount::from(2_u32)),
         crate::resources::query::cache::entry::off(),
     );
@@ -1022,7 +1022,7 @@ fn check_worker_pool_over() -> RunVerdict {
     let sched_b = CountingScheduler::default();
     let shared_pool = WorkerPool::over(sched_b.clone(), WorkerCount::from(2_u32));
     let linter_b = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         shared_pool,
         crate::resources::query::cache::entry::off(),
     );
@@ -1038,9 +1038,10 @@ fn check_worker_pool_over() -> RunVerdict {
 /// Minimal real `WalkProviderServicePort` recognizing `.mini` files and emitting one `FunctionRow` per
 /// whitespace-delimited token.
 #[derive(Clone, Copy, Default)]
-struct MiniWalk<K>(
+struct MiniWalk<K, Words>(
     /// Instrument type shared with the runner and worker dictionaries.
     K,
+    Words,
 );
 
 /// Per-file state lent to `MiniWalk`'s fillers.
@@ -1054,12 +1055,25 @@ struct MiniFileState<'f, K> {
 }
 
 /// Filler writing `FunctionRow`s from every token of kind `2`.
-struct MiniFunctionItem<'a, K> {
+struct MiniFunctionItem<'a, K, Words> {
     instruments: &'a K,
+    dictionaries: &'a Words,
 }
 
-ryo_language::fills! {
-    MiniFunctionItem<'_, K> => Function, file<'f>(<MiniWalk<K> as Fillers>::File<'f>) |file, words, rows| {
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ryo_language::FillItem
+    for MiniFunctionItem<'_, K, Words>
+{
+    type Instruments = K;
+    type Relation = Function;
+    type File<'f> = <MiniWalk<K, Words> as Fillers>::File<'f>;
+
+    ryo_language::fills! {
+        method MiniFunctionItem, self, instruments = self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<FunctionRow>,
+        ) {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -1069,7 +1083,7 @@ ryo_language::fills! {
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(text))));
+                let sym = Symbol::from(u32::from(self.dictionaries.intern(words, TextBytes::from(text))));
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: sym,
@@ -1077,6 +1091,7 @@ ryo_language::fills! {
                     span,
                 });
             }
+        }
         }
     }
 }
@@ -1094,7 +1109,9 @@ macro_rules! all_but_mini {
     };
 }
 
-impl<K: Instruments> Fillers for MiniWalk<K> {
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
+    for MiniWalk<K, Words>
+{
     type Instruments = K;
     fn instruments(&self) -> &Self::Instruments {
         &self.0
@@ -1112,6 +1129,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
     ) -> Fill {
         ryo_language::FillDispatch::filled(
             &MiniFunctionItem {
+                dictionaries: &self.1,
                 instruments: &self.0,
             },
             file,
@@ -1188,7 +1206,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<K: Instruments> WalkProviderServicePort for MiniWalk<K> {
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkProviderServicePort
+    for MiniWalk<K, Words>
+{
     type Scratch = ();
     type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
@@ -1243,8 +1263,17 @@ impl<K: Instruments> WalkProviderServicePort for MiniWalk<K> {
     }
 }
 
-impl<K: Instruments, V: ryo_language::ParsedVisitServicePort<MiniWalk<K>>> WalkUseCase
-    for WalkUseCaseImpl<(&MiniWalk<K>, &mut FileTreeWriter<'_, K>, &mut (), &mut V)>
+impl<
+    K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
+    V: ryo_language::ParsedVisitServicePort<MiniWalk<K, Words>>,
+> WalkUseCase
+    for WalkUseCaseImpl<(
+        &MiniWalk<K, Words>,
+        &mut FileTreeWriter<'_, K>,
+        &mut (),
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
@@ -1482,7 +1511,9 @@ impl ProjectEngine for MiniProjectEngine {
 }
 
 /// Registers the disk fixture with the caller's measurement kit.
-fn mini_languages<K>(kit: K) -> LanguageRegistrations<K>
+fn mini_languages<K>(
+    kit: K,
+) -> LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>
 where
     K: Instruments,
 {
@@ -1493,7 +1524,8 @@ where
                 let numbered = NumberedWalk::try_from((
                     {
                         let selected = worker.clone();
-                        move || MiniWalk(selected.clone())
+                        let words = dictionaries.clone();
+                        move || MiniWalk(selected.clone(), words.clone())
                     },
                     dictionaries,
                     || ryo_language::LanguageRegistration::<K>::symbol_table(&*registrar),
@@ -1594,7 +1626,7 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
     let pool = WorkerPool::current_thread(InstrumentsOff);
     let runner = build_runner_with_memory(
         connect(),
-        LanguageRegistrations::<InstrumentsOff>::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         pool,
         memory_double,
     );
@@ -1636,7 +1668,7 @@ fn check_registration_capacity() {
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     #[cfg(target_pointer_width = "64")]
     check_registration_capacity();
-    let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
+    let mut bundle = LanguageRegistrations::instrumented(instrumentation::Off);
     let invalid = ryo_language::FixedNamesError::Empty {
         place: ryo_language::FixedWord::from(0_u32),
     };
@@ -1647,7 +1679,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let first = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        |_| || NamedWalkA,
+        |_, _| || NamedWalkA,
         |_| MiniProjectEngine,
     );
     assert!(
@@ -1658,7 +1690,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let duplicate = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
-        |_| || NamedWalkA,
+        |_, _| || NamedWalkA,
         |_| MiniProjectEngine,
     );
     let duplicate_rejected = matches!(
@@ -1669,7 +1701,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let conflict = bundle.register_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        |_| || NamedWalkB,
+        |_, _| || NamedWalkB,
         |_| MiniProjectEngine,
     );
     let conflict_rejected = matches!(
@@ -1702,7 +1734,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
             let dir = tempfile::tempdir().expect("tempdir");
             let pool = WorkerPool::current_thread(InstrumentsOff);
             let runner = Runner::new(
-                LanguageRegistrations::<InstrumentsOff>::default(),
+                LanguageRegistrations::instrumented(instrumentation::Off),
                 pool,
                 MemoryBudget::Unbounded,
             );
@@ -1724,7 +1756,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
             .expect("non-blank");
             let pool = WorkerPool::current_thread(InstrumentsOff);
             let runner = Runner::new(
-                LanguageRegistrations::<InstrumentsOff>::default(),
+                LanguageRegistrations::instrumented(instrumentation::Off),
                 pool,
                 MemoryBudget::Unbounded,
             );

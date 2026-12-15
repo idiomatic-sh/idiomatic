@@ -10,7 +10,7 @@ use ryo_engine::{
     Screens, Verdict, WholeFileOpeners,
 };
 use ryo_language::{
-    FilePath, Intern, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedNames,
+    FilePath, Dictionary, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedNames,
     ManifestReading, NumberedConsumer, NumberedReader, ProjectAnswer, ProjectEntries,
     ProjectToRead, RootPath, Symbols, ToolMessage, TypedReader, UnknownReasons, VisitRequest,
     WalkError,
@@ -165,7 +165,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut impl Intern,
+        words: &mut Dictionary,
     ) -> Screens {
         self.0
             .prepare_screens(programs, requirements, bound, admitted, target, words)

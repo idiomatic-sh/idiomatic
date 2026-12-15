@@ -12,7 +12,7 @@ use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Local kit verifying `validate_with` and `&LanguageRegistrations<K>` instrumentation forwarding.
+/// Local kit verifying `validate_with` and `&LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>` instrumentation forwarding.
 #[derive(Clone, Default)]
 struct ValidateKit {
     /// Completed point names.
@@ -116,7 +116,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ValidateVerdict::Valid { steps: 2_u64 }),
     },
     Case {
-        name: CaseName("validate_with accepts an instrumented LanguageRegistrations<K> bundle"),
+        name: CaseName(
+            "validate_with accepts an instrumented LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>> bundle",
+        ),
         word: Word::Succeeds,
         input: || {
             ValidateInput::InstrumentedQuery(
@@ -180,7 +182,8 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 &catalog,
             )
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let validator = Validator::new(LanguageRegistrations::default());
+            let validator =
+                Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
             validator
                 .validate(ValidateRequest {
                     text: bundled,
@@ -194,7 +197,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))
         }
         ValidateInput::Query(text) => {
-            let languages: LanguageRegistrations = LanguageRegistrations::default();
+            let languages = LanguageRegistrations::instrumented(instrumentation::Off);
             let query =
                 RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
             let request = ValidateRequest {
