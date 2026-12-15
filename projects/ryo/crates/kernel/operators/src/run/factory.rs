@@ -1,26 +1,20 @@
-//! Bind the evaluator, kernels, and stop policy before opening a run.
-use super::concepts::run_driver;
+//! Bind the worker to the caller's recursive driver, table store and recorder.
+use super::concepts::run_driver::interface::RunDriverServicePort;
 use super::interface::RunServicePort;
 use super::service::RunService;
-use crate::compare::collections::functions::interface::ScalarFamily;
-use crate::kernels::interface::KernelsServicePort;
-use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Bind a worker-local store to the selected kernel, stop policy, and recorder.
-pub fn new<S, K, T, I>(
-    kernels: K,
-    stops: T,
+/// Open one worker with the selected producer policy and worker-local store.
+pub fn new<S, D, I>(
+    driver: D,
     store: S,
     instruments: I,
-) -> impl RunServicePort<S, Prefix = T::Prefix>
+) -> impl RunServicePort<S, Prefix = D::Prefix>
 where
     S: Tables,
-    K: KernelsServicePort<S> + ScalarFamily,
-    T: Stops<S> + ScalarFamily<Selection = K::Selection>,
+    D: RunDriverServicePort<S>,
     I: Instruments,
 {
-    let driver = run_driver::factory::new(kernels, stops, instruments);
-    RunService::new(driver, store)
+    RunService::new(driver, store, instruments)
 }

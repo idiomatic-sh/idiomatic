@@ -18,6 +18,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), work.worker.prefix().clone(), Off),
+        crate::run::concepts::evaluate::factory::new(Off),
         Off,
     );
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);

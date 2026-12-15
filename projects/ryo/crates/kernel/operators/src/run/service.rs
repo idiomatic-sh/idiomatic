@@ -33,6 +33,7 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::stops::types::StopAnswer;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
@@ -476,27 +477,30 @@ impl<S: Tables> FrameOwner<S> for FileBuffers<S> {
 }
 
 /// One worker owns the store, its frame state and the immutable producer policy.
-pub(super) struct RunService<D, S: Tables> {
+pub(super) struct RunService<D, S: Tables, I> {
     /// Shared producer evaluation logic.
     driver: D,
+    /// External requests are measured separately from recursive node demands.
+    instruments: I,
     /// Frame and table handles for this worker only.
     frame: FileBuffers<S>,
 }
-impl<D, S: Tables> RunService<D, S> {
+impl<D, S: Tables, I: Instruments> RunService<D, S, I> {
     /// Install all dependencies before accepting any program.
-    pub(super) fn new(driver: D, store: S) -> Self {
+    pub(super) fn new(driver: D, store: S, instruments: I) -> Self {
         Self {
             driver,
+            instruments,
             frame: FileBuffers::from(store),
         }
     }
 }
-impl<D, S: Tables> AsRef<S> for RunService<D, S> {
+impl<D, S: Tables, I> AsRef<S> for RunService<D, S, I> {
     fn as_ref(&self) -> &S {
         self.frame.as_ref()
     }
 }
-impl<D, S: Tables> FrameOwner<S> for RunService<D, S> {
+impl<D, S: Tables, I> FrameOwner<S> for RunService<D, S, I> {
     fn inspect(worker: FrameLoan<&Self>) -> &FileBuffers<S> {
         &worker.0.frame
     }
@@ -504,7 +508,7 @@ impl<D, S: Tables> FrameOwner<S> for RunService<D, S> {
         &mut worker.0.frame
     }
 }
-impl<D, S> RunOwner<S> for RunService<D, S>
+impl<D, S, I> RunOwner<S> for RunService<D, S, I>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
@@ -515,7 +519,7 @@ where
         (&worker.0.driver, &mut worker.0.frame)
     }
 }
-impl<D, S> RunServicePort<S> for RunService<D, S>
+impl<D, S, I: Instruments> RunServicePort<S> for RunService<D, S, I>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
@@ -531,8 +535,13 @@ where
         inputs: &mut impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
+        let start = self
+            .instruments
+            .enter(crate::run::types::OperatorsPoint::WorkerRun.into());
         let (driver, frame) = self.split_frame();
-        driver.run(program, node, frame, inputs, resources)
+        let answer = driver.run(program, node, frame, inputs, resources);
+        self.instruments.leave(start, &[]);
+        answer
     }
     fn as_of_excluding(
         &mut self,

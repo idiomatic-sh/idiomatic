@@ -26,6 +26,13 @@ select = 1
 
 [[points]]
 operation = "select"
+# A single join request recursively demands the filter. Both nodes enter operators.run.
+point = "operators.worker.run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "select"
 point = "operators.run"
 calls = 2
 counts = { rows_out = 48 }

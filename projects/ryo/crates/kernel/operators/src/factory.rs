@@ -286,7 +286,9 @@ where
         let resolver = crate::run::concepts::inputs::factory::new(kit);
         let native = crate::run::concepts::native_keyed::factory::new(kit);
         let order = crate::kernels::concepts::select_order::factory::new(kit);
-        crate::kernels::concepts::execution_binding::factory::new(self, evaluator, resolver, native, order, run)
+        crate::kernels::concepts::execution_binding::factory::new(
+            self, evaluator, resolver, native, order, run,
+        )
     }
 }
 

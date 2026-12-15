@@ -844,10 +844,14 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     drop(check);
     work.worker.ended();
     let mut wrapped = ryo_operators::run::factory::new(
-        DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
-        StopsService::new(
-            FunctionItems::all(),
-            builder::prefix(Off, &work.input.tree),
+        ryo_operators::run::concepts::run_driver::factory::new(
+            DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
+            StopsService::new(
+                FunctionItems::all(),
+                builder::prefix(Off, &work.input.tree),
+                Off,
+            ),
+            ryo_operators::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
         Store::<false>::default(),
@@ -937,6 +941,7 @@ physical_operation!(
     "run.resolve-input",
     "ryo_operators::run::concepts::inputs::service::resolve_input"
 );
+physical_operation!(Driver, ProjectReplay, "run.driver", "operators.run");
 physical_operation!(
     Install,
     ProjectReplay,

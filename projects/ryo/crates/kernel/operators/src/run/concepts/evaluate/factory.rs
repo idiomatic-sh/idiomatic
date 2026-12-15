@@ -4,7 +4,7 @@ use super::service::EvaluateService;
 use instrumentation::Instruments;
 
 /// Record installations with the worker's observer.
-pub(crate) fn new<I>(instruments: I) -> impl EvaluateServicePort + Sync
+pub fn new<I>(instruments: I) -> impl EvaluateServicePort + Sync
 where
     I: Instruments,
 {

@@ -143,8 +143,12 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     let _root = writer.finished();
     let prefix = builder::prefix(Off, &tree);
     let mut worker = ops::run::factory::new(
-        builder::kernels(context.dictionaries.clone(), Off),
-        StopsService::new(FunctionItems::all(), prefix, Off),
+        ops::run::concepts::run_driver::factory::new(
+            builder::kernels(context.dictionaries.clone(), Off),
+            StopsService::new(FunctionItems::all(), prefix, Off),
+            ops::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
         Store::<false>::default(),
         Off,
     );

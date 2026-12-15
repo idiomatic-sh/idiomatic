@@ -3,6 +3,7 @@ use super::concepts::inputs::service as inputs;
 use super::types::{NodeTable, TableHandle};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::Publication;
 use crate::test_tables::{Store, TestTable};
 use crate::{FileBuffers, StepScope, test_dispatch};
 use instrumentation::recording::Recorder;
@@ -21,15 +22,25 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     driver.install(
         &mut worker,
         node,
-        NodeTable::Materialized(TableHandle::Owned(constant)),
+        Publication(NodeTable::Materialized(TableHandle::Owned(constant))),
         StepScope::CrossFile,
     );
-    driver.install(&mut worker, node, NodeTable::Empty, StepScope::PerFile);
+    driver.install(
+        &mut worker,
+        node,
+        Publication(NodeTable::Empty),
+        StepScope::PerFile,
+    );
     assert!(matches!(
         inputs::stored(&worker.scratch, node),
         NodeTable::Empty
     ));
-    driver.install(&mut worker, node, NodeTable::Empty, StepScope::PerFile);
+    driver.install(
+        &mut worker,
+        node,
+        Publication(NodeTable::Empty),
+        StepScope::PerFile,
+    );
     let snapshot = kit.snapshot().expect("both scopes closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let measured = &points["ryo_operators::run::service::install"];

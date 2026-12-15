@@ -24,6 +24,12 @@ capture = 1
 
 [[points]]
 operation = "capture"
+point = "operators.worker.run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "capture"
 point = "operators.run"
 calls = 1
 counts = { rows_out = 60 }

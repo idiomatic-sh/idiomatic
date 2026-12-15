@@ -13,12 +13,11 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
-    ExpressionColumn, FunctionCall, FunctionItems, LogicalNode, NodeTable,
-    OperatorBindings, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems,
-    OperatorName, PlanConstant, PlanExpression, PlanInput, PlanInputList, PrepareService,
-    ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition, RowsArguments,
-    ScalarSelectionServicePort, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    StepInputs, StepScope,
+    ExpressionColumn, FunctionCall, FunctionItems, LogicalNode, NodeTable, OperatorBindings,
+    OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanConstant,
+    PlanExpression, PlanInput, PlanInputList, PrepareService, ProbeMark, RenderSyntaxArguments,
+    RowComparison, RowCondition, RowsArguments, ScalarSelectionServicePort, SelectArguments,
+    SelectSource, SelectedColumns, SourceAlias, StepInputs, StepScope,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -274,6 +273,7 @@ fn run_enters_its_points() {
     assert_eq!(result.rows_as_words(), [vec![11, 11, 17], vec![11, 11, 19]]);
     let snapshot = recorded.snapshot().expect("all spans closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.worker.run"].calls, 1);
     assert_eq!(points["operators.run"].calls, 1);
     assert_eq!(points["operators.stop"].calls, 1);
     assert_eq!(points["operators.kernel.select"].calls, 1);

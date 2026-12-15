@@ -338,7 +338,16 @@ where
 {
     let kernels = builder::kernels(dictionaries, kit.clone());
     let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
-    let worker = op::run::factory::new(kernels.clone(), stops, Store::<false>::default(), kit);
+    let worker = op::run::factory::new(
+        op::run::concepts::run_driver::factory::new(
+            kernels.clone(),
+            stops,
+            op::run::concepts::evaluate::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        Store::<false>::default(),
+        kit,
+    );
     Services { kernels, worker }
 }
 

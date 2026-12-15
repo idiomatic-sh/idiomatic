@@ -38,6 +38,12 @@ band = 1
 
 [[points]]
 operation = "band"
+point = "operators.worker.run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
 point = "operators.run"
 calls = 1
 counts = { rows_out = 58 }

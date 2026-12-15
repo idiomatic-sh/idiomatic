@@ -28,10 +28,14 @@ fn reads_lent_relation_inputs_for_union() {
     );
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let mut driver = crate::run::factory::new(
-        kernels,
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
+        crate::run::concepts::run_driver::factory::new(
+            kernels,
+            StopsService::new(
+                FunctionItems::all(),
+                crate::builder::prefix(Off, &work.input.tree),
+                Off,
+            ),
+            crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
         Store::<false>::default(),

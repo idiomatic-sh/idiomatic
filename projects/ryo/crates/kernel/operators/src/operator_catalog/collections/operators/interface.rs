@@ -12,7 +12,7 @@ use ryo_table::table::schema::Shape;
 /// implements inside the crate. A kernel must supply its execution step, including when it delegates
 /// preparation to another kernel.
 ///
-/// ```compile_fail,E0046
+/// ```compile_fail,E0277
 /// # use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 /// # use ryo_operators::kernels::interface::KernelsServicePort;
 /// # use ryo_operators::{OperatorFault, PlanNodeId, PreparedProgram, PreparedStep};
@@ -29,6 +29,14 @@ use ryo_table::table::schema::Shape;
 /// #     }
 /// # }
 /// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> {}
+/// ```
+///
+/// An active kernel factory must actually bind a scoped execution.
+///
+/// ```compile_fail,E0046
+/// use ryo_operators::kernels::concepts::active_kernel::interface::ActiveKernelFactory;
+/// struct MissingExecution;
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ActiveKernelFactory<S> for MissingExecution {}
 /// ```
 ///
 /// The preparation port requires a recipe even for an operator that never sees input rows.

@@ -491,8 +491,12 @@ fn assert_multihop_parity_with_instruments(
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
     let mut buf_on = crate::run::factory::new(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
+        crate::run::concepts::run_driver::factory::new(
+            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
+            crate::run::concepts::evaluate::factory::new(instruments.clone()),
+            instruments.clone(),
+        ),
         Store::<false>::default(),
         instruments,
     );
@@ -550,8 +554,12 @@ fn assert_multihop_parity_with_instruments(
         filled_edges: run.filled_edges.clone(),
     };
     let mut buf_off = crate::run::factory::new(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
+        crate::run::concepts::run_driver::factory::new(
+            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
+            crate::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
         Store::<false>::default(),
         Off,
     );

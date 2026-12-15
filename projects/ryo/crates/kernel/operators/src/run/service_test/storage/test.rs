@@ -272,8 +272,12 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let mut worker = test_dispatch::traced(&work.worker, Off);
             let _previous = PORTS.replace(Some(Vec::new()));
             let mut alternate = crate::run::factory::new(
-                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-                Proceed(builder::prefix(Off, &builder::empty_tree())),
+                crate::run::concepts::run_driver::factory::new(
+                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                    Proceed(builder::prefix(Off, &builder::empty_tree())),
+                    crate::run::concepts::evaluate::factory::new(Off),
+                    Off,
+                ),
                 Store::<true>::default(),
                 Off,
             );

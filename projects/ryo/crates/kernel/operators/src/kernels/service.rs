@@ -38,6 +38,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::types::Publication;
 use instrumentation::MeasurementCount;
 
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
@@ -1375,7 +1376,7 @@ where
                 self.evaluator.install(
                     self.run.buffers,
                     entry.entry_id,
-                    NodeTable::Empty,
+                    Publication(NodeTable::Empty),
                     StepScope::PerFile,
                 );
                 self.run.buffers.counted(entry.entry_id);
@@ -1402,7 +1403,7 @@ where
         self.evaluator.install(
             self.run.buffers,
             entry.entry_id,
-            installed,
+            Publication(installed),
             StepScope::PerFile,
         );
         self.run.buffers.counted(entry.entry_id);

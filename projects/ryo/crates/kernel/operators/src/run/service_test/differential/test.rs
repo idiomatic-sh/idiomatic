@@ -1299,8 +1299,12 @@ fn run_real_plan(
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
     let mut worker = crate::run::factory::new(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+        crate::run::concepts::run_driver::factory::new(
+            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+            crate::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
         Store::<false>::default(),
         Off,
     );

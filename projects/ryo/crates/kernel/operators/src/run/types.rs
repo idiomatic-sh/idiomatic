@@ -29,6 +29,17 @@ pub struct RunCounts {
     pub nodes_made: StepCount,
 }
 
+/// A completed result that an installer may forward without changing table ownership.
+///
+/// Only the producer can distinguish a borrowed table from a releasable one.
+///
+/// ```compile_fail,E0423
+/// use ryo_operators::run::types::{NodeTable, Publication};
+/// let _ = Publication::<()>(NodeTable::Empty);
+/// ```
+#[derive(Debug)]
+pub struct Publication<T>(pub(crate) NodeTable<TableHandle<T>>);
+
 /// Storage responsibility of a materialized result in the worker.
 #[derive(Debug)]
 pub(crate) enum TableHandle<T> {
@@ -339,6 +350,8 @@ pub(crate) enum OperatorsPoint {
     Bind(Function),
     /// Deriving an operator's output shape.
     Shape,
+    /// One external request, including its recursive producers.
+    WorkerRun,
     /// Around a node asked of `run`.
     Run,
     /// Publish a finished table into its frame or request scope.

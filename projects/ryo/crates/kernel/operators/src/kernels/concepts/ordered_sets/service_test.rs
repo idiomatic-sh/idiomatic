@@ -123,10 +123,14 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let left = work.input.tables[0].clone();
         let expected = left.rows_as_words();
         let mut paired = crate::run::factory::new(
-            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-            StopsService::new(
-                FunctionItems::all(),
-                crate::builder::prefix(Off, &work.input.tree),
+            crate::run::concepts::run_driver::factory::new(
+                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                StopsService::new(
+                    FunctionItems::all(),
+                    crate::builder::prefix(Off, &work.input.tree),
+                    Off,
+                ),
+                crate::run::concepts::evaluate::factory::new(Off),
                 Off,
             ),
             Store::<true>::default(),

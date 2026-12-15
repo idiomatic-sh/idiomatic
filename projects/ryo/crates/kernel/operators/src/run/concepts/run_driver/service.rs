@@ -16,6 +16,7 @@ use crate::run::concepts::inputs::service::{
 };
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{FrameAccountingServicePort as _, PlanInputs, Resources};
+use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
@@ -183,7 +184,7 @@ macro_rules! evaluate_demanded {
             {
                 $self
                     .evaluator
-                    .install($buffers, $node, NodeTable::Empty, lifetime);
+                    .install($buffers, $node, Publication(NodeTable::Empty), lifetime);
                 return Ok(());
             }
             if excluded.is_none()
@@ -199,62 +200,69 @@ macro_rules! evaluate_demanded {
                     NodeTable::Empty => NodeTable::Empty,
                     NodeTable::Absent => NodeTable::Absent,
                 };
-                $self.evaluator.install($buffers, $node, output, lifetime);
+                $self
+                    .evaluator
+                    .install($buffers, $node, Publication(output), lifetime);
                 $buffers.counted($node);
                 return Ok(());
             }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
-            let primary_reader = if let Some(producer) =
-                crate::stops::service::frame_gate($program, $node)
-            {
-                let reader = if let Some(source) =
-                    lent_relation($program, producer, &$buffers.scratch, &$inputs.phase())
-                {
-                    if $buffers.scratch.fills.contains(&source.relation) {
-                        read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
+            let primary_reader =
+                if let Some(producer) = crate::stops::service::frame_gate($program, $node) {
+                    let reader = if let Some(source) =
+                        lent_relation($program, producer, &$buffers.scratch, &$inputs.phase())
+                    {
+                        if $buffers.scratch.fills.contains(&source.relation) {
+                            read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
+                        } else {
+                            let fill = $self.instruments.enter(crate::run::constants::FILL.into());
+                            let filled = fill_and_read_fact(
+                                $buffers,
+                                $inputs,
+                                $resources,
+                                source,
+                                &frame_slots[0],
+                            );
+                            let rows_filled = filled.as_ref().map_or(
+                                RowCount::from(0),
+                                ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                            );
+                            $self.instruments.leave(fill, &rows_out_count(rows_filled));
+                            filled?
+                        }
                     } else {
-                        let fill = $self.instruments.enter(crate::run::constants::FILL.into());
-                        let filled = fill_and_read_fact(
+                        $self.run($program, producer, $buffers, $inputs, $resources)?;
+                        match $buffers.table(producer) {
+                            NodeTable::Empty => {
+                                $self.evaluator.install(
+                                    $buffers,
+                                    $node,
+                                    Publication(NodeTable::Empty),
+                                    lifetime,
+                                );
+                                $buffers.counted($node);
+                                return Ok(());
+                            }
+                            NodeTable::Absent => return Err(OperatorFault::NotRun),
+                            NodeTable::Materialized(tbl) => {
+                                read_held(&$buffers.store, &frame_slots[0], tbl)?
+                            }
+                        }
+                    };
+                    if usize::from(reader.rows()) == 0 {
+                        $self.evaluator.install(
                             $buffers,
-                            $inputs,
-                            $resources,
-                            source,
-                            &frame_slots[0],
+                            $node,
+                            Publication(NodeTable::Empty),
+                            lifetime,
                         );
-                        let rows_filled = filled.as_ref().map_or(
-                            RowCount::from(0),
-                            ryo_table::stored_read::interface::StoredReadServicePort::rows,
-                        );
-                        $self.instruments.leave(fill, &rows_out_count(rows_filled));
-                        filled?
+                        $buffers.counted($node);
+                        return Ok(());
                     }
+                    Some(reader)
                 } else {
-                    $self.run($program, producer, $buffers, $inputs, $resources)?;
-                    match $buffers.table(producer) {
-                        NodeTable::Empty => {
-                            $self
-                                .evaluator
-                                .install($buffers, $node, NodeTable::Empty, lifetime);
-                            $buffers.counted($node);
-                            return Ok(());
-                        }
-                        NodeTable::Absent => return Err(OperatorFault::NotRun),
-                        NodeTable::Materialized(tbl) => {
-                            read_held(&$buffers.store, &frame_slots[0], tbl)?
-                        }
-                    }
+                    None
                 };
-                if usize::from(reader.rows()) == 0 {
-                    $self
-                        .evaluator
-                        .install($buffers, $node, NodeTable::Empty, lifetime);
-                    $buffers.counted($node);
-                    return Ok(());
-                }
-                Some(reader)
-            } else {
-                None
-            };
             let step = if let Some(found) =
                 $buffers
                     .store
@@ -305,7 +313,7 @@ macro_rules! evaluate_demanded {
             }
             $self
                 .evaluator
-                .install($buffers, $node, result.output, lifetime);
+                .install($buffers, $node, Publication(result.output), lifetime);
             $buffers.counted($node);
             Ok(())
         })();

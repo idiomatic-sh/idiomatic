@@ -7,6 +7,7 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::Publication;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
@@ -514,7 +515,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
-        NodeTable::Empty,
+        Publication(NodeTable::Empty),
         StepScope::PerFile,
     );
     assert!(matches!(
@@ -535,13 +536,13 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
-        NodeTable::Materialized(TableHandle::Owned(table_b)),
+        Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(2_u32),
-        NodeTable::Materialized(TableHandle::Owned(table_a)),
+        Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
         StepScope::PerFile,
     );
     assert_eq!(buffers.scratch.frame.len(), 2_usize);
@@ -591,14 +592,18 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
-        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[11]]))),
+        Publication(NodeTable::Materialized(TableHandle::Owned(
+            TestTable::from_rows(&shape, &[&[11]]),
+        ))),
         StepScope::PerFile,
     );
     buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
-        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[22]]))),
+        Publication(NodeTable::Materialized(TableHandle::Owned(
+            TestTable::from_rows(&shape, &[&[22]]),
+        ))),
         StepScope::PerFile,
     );
     let NodeTable::Materialized(n0) = buffers.table(PlanNodeId::from(0_u32)) else {
@@ -622,14 +627,18 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
-        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[33]]))),
+        Publication(NodeTable::Materialized(TableHandle::Owned(
+            TestTable::from_rows(&shape, &[&[33]]),
+        ))),
         StepScope::PerFile,
     );
     buffers.protect(&[PlanNodeId::from(1_u32)]);
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
-        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[44]]))),
+        Publication(NodeTable::Materialized(TableHandle::Owned(
+            TestTable::from_rows(&shape, &[&[44]]),
+        ))),
         StepScope::PerFile,
     );
     let NodeTable::Materialized(n1_after) = buffers.table(PlanNodeId::from(1_u32)) else {
@@ -738,8 +747,12 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off);
     check_run(&mut super::factory::new(
-        kernels,
-        stops,
+        super::concepts::run_driver::factory::new(
+            kernels,
+            stops,
+            super::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
         Store::<false>::default(),
         Off,
     ));

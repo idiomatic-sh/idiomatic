@@ -148,10 +148,14 @@ fn work_from_prepared(
     let tree = crate::builder::empty_tree();
     Work {
         worker: crate::run::factory::new(
-            kernels,
-            StopsService::new(
-                FunctionItems::all(),
-                crate::builder::prefix(Off, &tree),
+            crate::run::concepts::run_driver::factory::new(
+                kernels,
+                StopsService::new(
+                    FunctionItems::all(),
+                    crate::builder::prefix(Off, &tree),
+                    Off,
+                ),
+                crate::run::concepts::evaluate::factory::new(Off),
                 Off,
             ),
             Store::<false>::default(),

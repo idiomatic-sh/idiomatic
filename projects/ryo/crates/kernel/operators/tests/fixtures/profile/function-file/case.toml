@@ -57,6 +57,12 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "function-file"
+point = "operators.worker.run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "function-file"
 point = "operators.run"
 calls = 1
 counts = { rows_out = 1 }

@@ -115,10 +115,14 @@ fn graph_specific_shared_recipes() {
         );
         for _worker in 0_i32..6_i32 {
             let mut worker = crate::run::factory::new(
-                test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
-                StopsService::new(
-                    FunctionItems::all(),
-                    test_worker::prefix(recorder.clone(), &work.input.tree),
+                crate::run::concepts::run_driver::factory::new(
+                    test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        test_worker::prefix(recorder.clone(), &work.input.tree),
+                        recorder.clone(),
+                    ),
+                    crate::run::concepts::evaluate::factory::new(recorder.clone()),
                     recorder.clone(),
                 ),
                 Store::<false>::default(),

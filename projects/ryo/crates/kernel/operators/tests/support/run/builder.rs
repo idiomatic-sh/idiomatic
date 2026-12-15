@@ -387,8 +387,12 @@ where
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
     );
     let driver = ops::run::factory::new(
-        kernels.clone(),
-        StopsService::new(items, prefix, kit.clone()),
+        ops::run::concepts::run_driver::factory::new(
+            kernels.clone(),
+            StopsService::new(items, prefix, kit.clone()),
+            ops::run::concepts::evaluate::factory::new(kit.clone()),
+            kit.clone(),
+        ),
         Store::<false>::default(),
         kit.clone(),
     );

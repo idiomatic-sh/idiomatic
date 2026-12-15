@@ -262,5 +262,14 @@ where
         worker.prefix().clone(),
         kit.clone(),
     );
-    crate::run::factory::new(kernels, stops, Store::<true>::default(), kit)
+    crate::run::factory::new(
+        crate::run::concepts::run_driver::factory::new(
+            kernels,
+            stops,
+            crate::run::concepts::evaluate::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        Store::<true>::default(),
+        kit,
+    )
 }

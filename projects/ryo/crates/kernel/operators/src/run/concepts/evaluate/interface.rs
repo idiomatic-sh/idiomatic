@@ -11,14 +11,14 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
 /// Store a worker result in its request or file frame.
-pub(crate) trait EvaluateServicePort {
+pub trait EvaluateServicePort {
     /// Keep the node result in its declared scope.
     /// Overwriting an already-populated slot (e.g. a worklist re-seed) advances `known_epoch` in O(1).
     fn install<S>(
         &self,
         buffers: &mut FileBuffers<S>,
         node: PlanNodeId,
-        value: NodeTable<TableHandle<S::Table>>,
+        publication: crate::run::types::Publication<S::Table>,
         scope: StepScope,
     ) where
         S: Tables;

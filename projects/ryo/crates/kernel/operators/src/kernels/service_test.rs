@@ -230,10 +230,14 @@ fn swapped_kernel_answers_its_operator() {
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
     let mut driver = crate::run::factory::new(
-        swapped,
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
+        crate::run::concepts::run_driver::factory::new(
+            swapped,
+            StopsService::new(
+                FunctionItems::all(),
+                crate::builder::prefix(Off, &work.input.tree),
+                Off,
+            ),
+            crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
         Store::<false>::default(),
@@ -274,10 +278,14 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Off,
     );
     let mut driver = crate::run::factory::new(
-        selected,
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
+        crate::run::concepts::run_driver::factory::new(
+            selected,
+            StopsService::new(
+                FunctionItems::all(),
+                crate::builder::prefix(Off, &work.input.tree),
+                Off,
+            ),
+            crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
         Store::<false>::default(),

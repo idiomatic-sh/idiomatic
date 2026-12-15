@@ -336,8 +336,12 @@ fn build_declared_work<'plan>(
     let tree = builder::empty_tree();
     Work {
         worker: ryo_operators::run::factory::new(
-            kernels,
-            StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+            ryo_operators::run::concepts::run_driver::factory::new(
+                kernels,
+                StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+                ryo_operators::run::concepts::evaluate::factory::new(Off),
+                Off,
+            ),
             Store::<false>::default(),
             Off,
         ),

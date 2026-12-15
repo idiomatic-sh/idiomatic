@@ -6,6 +6,7 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::FrameAccountingServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{FrameAccess as _, RunServicePort};
+use crate::run::types::Publication;
 use crate::run::types::TableHandle;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -464,7 +465,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         work.worker.frame_mut(),
         0.into(),
-        NodeTable::Materialized(TableHandle::Owned(empty_seed)),
+        Publication(NodeTable::Materialized(TableHandle::Owned(empty_seed))),
         StepScope::PerFile,
     );
     assert_eq!(
@@ -477,7 +478,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     crate::run::concepts::evaluate::factory::new(Off).install(
         work.worker.frame_mut(),
         0.into(),
-        NodeTable::Materialized(TableHandle::Owned(populated_seed)),
+        Publication(NodeTable::Materialized(TableHandle::Owned(populated_seed))),
         StepScope::PerFile,
     );
     assert_eq!(

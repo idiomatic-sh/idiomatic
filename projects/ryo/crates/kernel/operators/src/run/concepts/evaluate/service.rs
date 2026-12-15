@@ -34,11 +34,12 @@ impl<I: Instruments> EvaluateServicePort for EvaluateService<I> {
         &self,
         buffers: &mut FileBuffers<S>,
         node: PlanNodeId,
-        value: NodeTable<TableHandle<S::Table>>,
+        publication: crate::run::types::Publication<S::Table>,
         scope: StepScope,
     ) where
         S: Tables,
     {
+        let value = publication.0;
         let kit = &self.instruments;
         let point = OperatorsPoint::Install.into();
         let start = kit.enter(point);

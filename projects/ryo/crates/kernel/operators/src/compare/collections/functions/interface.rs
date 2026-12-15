@@ -70,7 +70,9 @@ pub(crate) enum FunctionKind {
 /// struct OtherSelection;
 /// fn mismatched<Store: WorkerTablesServicePort, K: KernelsServicePort<Store> + ScalarFamily<Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
 ///     let stops = StopsService::new(FunctionItems::all(),prefix, Off);
-///     let _ = ryo_operators::run::factory::new::<Store,Store,_,_,_>(kernels, stops, Off);
+///     let _ = ryo_operators::run::concepts::run_driver::factory::new::<Store,_,_,_,_>(
+///         kernels, stops, ryo_operators::run::concepts::evaluate::factory::new(Off), Off,
+///     );
 /// }
 /// ```
 pub trait ScalarFamily {
