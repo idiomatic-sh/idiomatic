@@ -6,8 +6,6 @@ use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators::operator_catalog::types::{
     OperatorCall, OperatorLookup, OperatorName, SetArguments,
 };
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn difference_keeps_the_left_schema_when_the_right_source_is_written_first() {
@@ -19,14 +17,8 @@ fn difference_keeps_the_left_schema_when_the_right_source_is_written_first() {
         right,
         written_inputs: StepInputs(vec![right, left]),
     });
-    let column = |name: &str| {
-        Shape::from(vec![ShapeColumn {
-            name: name.to_owned().into(),
-            kind: CellKind::Node,
-        }])
-    };
-    let retained = column("retained");
-    let removed = column("removed");
+    let retained = crate::operator_catalog::node_shape("retained");
+    let removed = crate::operator_catalog::node_shape("removed");
     assert_eq!(
         catalog.find("difference".into()),
         OperatorLookup::Named(OperatorName::Difference)

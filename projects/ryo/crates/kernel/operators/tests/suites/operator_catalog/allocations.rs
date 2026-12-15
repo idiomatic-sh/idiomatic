@@ -3,7 +3,6 @@ use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators::operator_catalog::types::OperatorLookup;
-use std::hint::black_box;
 
 #[test]
 fn vocabulary_lookups_borrow_static_spellings() {
@@ -18,12 +17,12 @@ fn vocabulary_lookups_borrow_static_spellings() {
     assert_ne!(catalog.operators(), []);
     let before = HeapStats::get();
     for _ in 0_u32..64 {
-        for &name in black_box(catalog.operators()) {
-            let word = black_box(catalog.word(name));
+        for &name in std::hint::black_box(catalog.operators()) {
+            let word = std::hint::black_box(catalog.word(name));
             assert_eq!(catalog.find(word), OperatorLookup::Named(name));
         }
         assert_eq!(
-            catalog.find(black_box("unknown_operator".into())),
+            catalog.find(std::hint::black_box("unknown_operator".into())),
             OperatorLookup::Unknown
         );
     }

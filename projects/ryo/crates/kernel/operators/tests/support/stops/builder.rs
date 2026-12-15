@@ -18,7 +18,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 
 /// Probe a single-file catalog relation before or after the file stream closes.
-pub(super) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> {
+pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> {
     let tree = builder::empty_tree();
     let stops = factory::new(FunctionItems, builder::prefix(Off, &tree), Off);
     let mut buffers = FileBuffers::from(Store::<false>::default());
