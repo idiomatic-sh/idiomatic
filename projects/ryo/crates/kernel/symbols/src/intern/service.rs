@@ -55,16 +55,6 @@ impl<
             lookup,
         }
     }
-    /// Start a writable suffix after its readable prefix.
-    fn writable(&self, base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary {
-        let next = self.count(<&FrozenDictionary>::from((&base, &prefix)));
-        Dictionary {
-            base,
-            prefix,
-            next,
-            own: None,
-        }
-    }
     /// Return the one existing observable snapshot for this suffix.
     fn published(&self, prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
         let mut first = None;
@@ -95,7 +85,7 @@ impl<
                 );
             }
             SymbolSnapshot::Packed(seed) if OrdinaryCount::from(&own.ordinary).0 > 1 => {
-                let count = TextCount::from(own.as_ref());
+                let count = TextCount::from(VisibleSlots::from(own.as_ref()).0);
                 return FrozenDictionary(
                     Arc::new(SymbolSnapshot::Paired {
                         first: Arc::clone(seed),
@@ -178,13 +168,20 @@ impl<
 {
     type Instruments = I;
     fn layer(&self, base: &FrozenDictionary) -> Dictionary {
-        self.writable(base.clone(), ReadPrefix::Base)
+        Dictionary {
+            base: base.clone(),
+            prefix: ReadPrefix::Base,
+            next: self.count(base),
+            own: None,
+        }
     }
     fn seeded(&self, words: &FrozenDictionary) -> Dictionary {
-        self.writable(
-            FrozenDictionary::default(),
-            ReadPrefix::Frozen(words.clone()),
-        )
+        Dictionary {
+            base: FrozenDictionary::default(),
+            prefix: ReadPrefix::Frozen(words.clone()),
+            next: self.count(words),
+            own: None,
+        }
     }
     fn base<'a>(&self, words: &'a Dictionary) -> &'a FrozenDictionary {
         &words.base
@@ -231,7 +228,7 @@ impl<
 
     /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
     fn share(&self, words: &Dictionary) -> FrozenDictionary {
-        let prefix = <&FrozenDictionary>::from((&words.base, &words.prefix));
+        let prefix = DictionaryView::from(words).prefix;
         match &words.own {
             Some(own) if BoundaryCount::from(&own.boundaries).0 > 1 => self.published(prefix, own),
             _ => prefix.clone(),
@@ -240,8 +237,9 @@ impl<
 
     /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
     fn freeze(&self, mut words: Dictionary) -> FrozenDictionary {
-        let prefix = <&FrozenDictionary>::from((&words.base, &words.prefix));
-        match words.own.take() {
+        let own = words.own.take();
+        let prefix = DictionaryView::from(&words).prefix;
+        match own {
             None => prefix.clone(),
             Some(slots) => take_published(&slots).unwrap_or_else(|| self.snapshot(prefix, slots)),
         }
@@ -452,12 +450,12 @@ fn widen(
 ) -> hashbrown::HashTable<OrdinaryEntry> {
     let mut wider = hashbrown::HashTable::with_capacity(compact.len() + 1);
     for previous in compact {
-        let word = TextBytes::from((bytes, *previous));
+        let word = TextBytes::from(&bytes[*previous]);
         let location = SpellingOffset(usize::from(previous.offset.0));
         let _inserted = wider.insert_unique(
             SpellingHash::from(word).0,
             wide_entry(TextId::from(u32::from(previous.slot.0)), location, word),
-            |stored| SpellingHash::from(TextBytes::from((bytes, boundaries, stored.slot))).0,
+            |stored| SpellingHash::from(TextBytes::from(&bytes[(boundaries, stored.slot)])).0,
         );
     }
     wider
@@ -500,7 +498,7 @@ fn insert_ordinary(
                     length: CompactLength(length),
                     offset: CompactOffset(offset),
                 },
-                |other| SpellingHash::from(TextBytes::from((&*bytes, *other))).0,
+                |other| SpellingHash::from(TextBytes::from(&bytes[*other])).0,
             );
             return;
         }
@@ -510,7 +508,7 @@ fn insert_ordinary(
         let _inserted = wide.insert_unique(
             fingerprint.0,
             wide_entry(slot, SpellingOffset(offset), text),
-            |old| SpellingHash::from(TextBytes::from((&*bytes, &*boundaries, old.slot))).0,
+            |old| SpellingHash::from(TextBytes::from(&bytes[(&*boundaries, old.slot)])).0,
         );
     }
 }
@@ -556,7 +554,7 @@ fn persistent(
     history: FragmentHistory,
     tail: Arc<SymbolSlots>,
 ) -> FrozenDictionary {
-    let count = TextCount::from(tail.as_ref());
+    let count = TextCount::from(VisibleSlots::from(tail.as_ref()).0);
     FrozenDictionary(
         Arc::new(SymbolSnapshot::Persistent {
             publication: if OrdinaryCount::from(&tail.ordinary).0 > 1 {
@@ -660,7 +658,7 @@ fn build_compact_index(
         }
         if compact
             .find(fingerprint.0, |entry| {
-                TextBytes::from((packed, *entry)) == text
+                TextBytes::from(&packed[*entry]) == text
             })
             .is_some()
         {
@@ -680,7 +678,7 @@ fn build_compact_index(
                 length: CompactLength(length),
                 offset: CompactOffset(offset),
             },
-            |other| SpellingHash::from(TextBytes::from((packed, *other))).0,
+            |other| SpellingHash::from(TextBytes::from(&packed[*other])).0,
         );
         start = end;
     }
@@ -725,7 +723,7 @@ fn build_wide_index(
         }
         if wide
             .find(fingerprint.0, |entry| {
-                TextBytes::from((packed, boundaries, entry.slot)) == text
+                TextBytes::from(&packed[(boundaries, entry.slot)]) == text
             })
             .is_some()
         {
@@ -734,7 +732,7 @@ fn build_wide_index(
         let _inserted = wide.insert_unique(
             fingerprint.0,
             wide_entry(id, SpellingOffset(start), text),
-            |old| SpellingHash::from(TextBytes::from((packed, boundaries, old.slot))).0,
+            |old| SpellingHash::from(TextBytes::from(&packed[(boundaries, old.slot)])).0,
         );
         start = end;
     }

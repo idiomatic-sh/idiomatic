@@ -87,7 +87,10 @@ impl<'a> From<&'a FrozenDictionary> for DictionaryView<'a> {
 impl<'a> From<&'a Dictionary> for DictionaryView<'a> {
     fn from(words: &'a Dictionary) -> Self {
         Self {
-            prefix: <&FrozenDictionary>::from((&words.base, &words.prefix)),
+            prefix: match &words.prefix {
+                ReadPrefix::Base => &words.base,
+                ReadPrefix::Frozen(view) => view,
+            },
             own: words.own.as_deref(),
             next: Some(words.next),
         }
@@ -128,41 +131,42 @@ impl Clone for PublishedView {
 }
 
 /// Read the original bytes directly when rehashing compact membership.
-impl<'a> From<(&'a PackedSpellings, CompactEntry)> for TextBytes<'a> {
+impl std::ops::Index<CompactEntry> for PackedSpellings {
+    type Output = [u8];
     #[inline]
-    fn from((bytes, entry): (&'a PackedSpellings, CompactEntry)) -> Self {
-        let start = usize::from(entry.offset.0);
-        let end = start + usize::from(entry.length.0);
-        TextBytes::from(bytes.0.split_at(end).0.split_at(start).1)
+    fn index(&self, index: CompactEntry) -> &Self::Output {
+        let start = usize::from(index.offset.0);
+        let end = start + usize::from(index.length.0);
+        self.0.split_at(end).0.split_at(start).1
     }
 }
 /// Borrow a byte range within one packed segment.
 fn spelling(words: &SymbolSlots, slot: TextId) -> TextBytes<'_> {
-    TextBytes::from((&words.bytes, &words.boundaries, slot))
+    TextBytes::from(&words.bytes[(&words.boundaries, slot)])
 }
 
 /// Borrow an addressable spelling from the packed bytes and their slot ranges.
-impl<'a> From<(&'a PackedSpellings, &'a SlotBounds, TextId)> for TextBytes<'a> {
-    fn from((bytes, boundaries, slot): (&'a PackedSpellings, &'a SlotBounds, TextId)) -> Self {
+impl std::ops::Index<(&SlotBounds, TextId)> for PackedSpellings {
+    type Output = [u8];
+    fn index(&self, (boundaries, slot): (&SlotBounds, TextId)) -> &Self::Output {
         let index = usize::try_from(u32::from(slot)).unwrap_or(usize::MAX);
         let pair = index..index.saturating_add(2);
         let (start, end) = match boundaries {
             SlotBounds::Small(small) => {
                 let Some(&[left, right]) = small.get(pair) else {
-                    return TextBytes::from(&[][..]);
+                    return &[];
                 };
                 (usize::from(left.0), usize::from(right.0))
             }
             SlotBounds::Full(full) => {
                 let Some([left, right]) = full.get(pair) else {
-                    return TextBytes::from(&[][..]);
+                    return &[];
                 };
                 (left.0, right.0)
             }
         };
-        let (through_end, _) = bytes.0.split_at(end);
-        let (_, spelling) = through_end.split_at(start);
-        TextBytes::from(spelling)
+        let (through_end, _) = self.0.split_at(end);
+        through_end.split_at(start).1
     }
 }
 /// Store up to three bytes directly or cover four to eight bytes with two overlapping ends.
@@ -265,15 +269,6 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
     .map(|entry| entry.slot)
 }
 
-/// Resolve the worker's current read prefix without duplicating an unchanged base handle.
-impl<'a> From<(&'a FrozenDictionary, &'a ReadPrefix)> for &'a FrozenDictionary {
-    fn from((base, prefix): (&'a FrozenDictionary, &'a ReadPrefix)) -> Self {
-        match prefix {
-            ReadPrefix::Base => base,
-            ReadPrefix::Frozen(view) => view,
-        }
-    }
-}
 impl<I: Instruments, H: HistoryServicePort<Instruments = I>> ProbeServicePort
     for LookupService<I, H>
 {
@@ -328,12 +323,10 @@ impl From<&SlotBounds> for BoundaryCount {
 }
 
 /// Count the visible prefix and all slots in the newly published segment.
-impl From<&SymbolSlots> for TextCount {
+impl From<&SymbolSlots> for VisibleSlots {
     fn from(slots: &SymbolSlots) -> Self {
         let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
-        TextCount::from(
-            u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX),
-        )
+        Self(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
     }
 }
 
@@ -401,7 +394,7 @@ impl From<DictionaryView<'_>> for TextCount {
         }
         match view.prefix.0.as_ref() {
             SymbolSnapshot::Empty => TextCount::from(0),
-            SymbolSnapshot::Packed(slots) => TextCount::from(slots.as_ref()),
+            SymbolSnapshot::Packed(slots) => TextCount::from(VisibleSlots::from(slots.as_ref()).0),
             SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
                 *count
             }
