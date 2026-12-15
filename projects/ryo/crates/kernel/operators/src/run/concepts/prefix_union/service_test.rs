@@ -110,7 +110,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             needs_span: Presence::Absent,
         },
     }]);
-    let scratch = work.worker.as_mut().prefix_mut();
+    let scratch = work.worker.scratch.prefix_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -149,12 +149,12 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         run(&mut work.worker, &mut work.context, 0),
         Ok(Some(NodeTable::Empty))
     ));
-    work.worker.as_mut().prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker.scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         run(&mut work.worker, &mut work.context, 1),
         Err(OperatorFault::ShapeMismatch)
     ));
-    assert_eq!(work.worker.as_mut().prefix_mut().hit_positions, [1.into()]);
+    assert_eq!(work.worker.scratch.prefix_mut().hit_positions, [1.into()]);
     let Ok(Some(NodeTable::Materialized(crate::run::types::TableHandle::Owned(table)))) =
         run(&mut work.worker, &mut work.context, 0)
     else {

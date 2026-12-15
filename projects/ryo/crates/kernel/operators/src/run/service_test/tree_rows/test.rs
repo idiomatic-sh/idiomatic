@@ -81,7 +81,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         };
         assert_eq!(native.rows_as_words(), expected, "{form:?}");
         assert_eq!(
-            work.worker.as_ref().lines.is_empty(),
+            work.worker.scratch.lines.is_empty(),
             form != TreeForm::Places
         );
         ended(&mut work.worker);

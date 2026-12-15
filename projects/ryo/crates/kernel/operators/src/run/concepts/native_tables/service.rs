@@ -433,10 +433,10 @@ where
     }
     let table = out.finish();
     if let Err(fault) = written {
-        buffers.as_mut().store.release(table);
+        buffers.store.release(table);
         return Err(fault);
     }
-    buffers.as_mut().temporaries.push(table.clone());
+    buffers.scratch.temporaries.push(table.clone());
     Ok(table)
 }
 
@@ -488,9 +488,9 @@ where
                         ) else {
                             return Err(OperatorFault::InvalidSpan);
                         };
-                        buffers.as_mut().spelling.0.clear();
-                        buffers.as_mut().spelling.0.extend_from_slice(bytes);
-                        symbol(resources, buffers.as_ref().spelling.0.as_slice().into())
+                        buffers.scratch.spelling.0.clear();
+                        buffers.scratch.spelling.0.extend_from_slice(bytes);
+                        symbol(resources, buffers.scratch.spelling.0.as_slice().into())
                     }
                 }
             } else {
@@ -529,7 +529,7 @@ where
             } else {
                 range.end
             };
-            let place = location(&mut buffers.as_mut().lines, resources.source(), offset)?;
+            let place = location(&mut buffers.scratch.lines, resources.source(), offset)?;
             u64::try_from(usize::from(if physical < 7 {
                 place.line
             } else {

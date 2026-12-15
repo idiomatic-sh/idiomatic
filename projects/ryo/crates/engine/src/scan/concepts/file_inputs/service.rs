@@ -179,7 +179,7 @@ impl<S: Tables> FileFactCache<S> {
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         for cell in &mut self.slots {
             if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
-                ryo_operators::run::service::release(buffers, table);
+                buffers.as_mut().release(table);
             }
         }
         self.partial_relations.borrow_mut().clear();
@@ -197,8 +197,10 @@ fn store_absent_slot<S>(
 ) where
     S: Tables,
 {
-    let empty =
-        ryo_operators::run::service::write(buffers, prepared, RowCount::from(0_usize)).finish();
+    let empty = buffers
+        .as_mut()
+        .write(prepared, RowCount::from(0_usize))
+        .finish();
     let _set = slot_cell.set(RelationSlot::Absent(empty));
 }
 
@@ -544,7 +546,7 @@ impl<
             }
             let empty_shape = Shape::from(Vec::new());
             let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
-            let prepared = ryo_operators::run::service::prepare(buffers, shape);
+            let prepared = buffers.as_mut().prepare(shape);
             store_absent_slot(buffers, &prepared, slot_cell);
             return Ok(());
         };
@@ -788,15 +790,16 @@ impl<
             let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
             Err(refusal)
         };
-        let validated = match ryo_operators::run::service::filled(buffers, filler) {
-            Ok(slot) => slot,
-            Err(error) => {
-                return fail(FileRefusal::Fill {
-                    relation: rel_name,
-                    error,
-                });
-            }
-        };
+        let validated =
+            match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
+                Ok(slot) => slot,
+                Err(error) => {
+                    return fail(FileRefusal::Fill {
+                        relation: rel_name,
+                        error,
+                    });
+                }
+            };
         let file_words = req.provider.file_words.borrow();
         let mut word_cache = req.provider.word_cache.borrow_mut();
         let meta = CatalogFillMeta {
@@ -852,8 +855,8 @@ impl<
         }
         let empty_shape = Shape::from(Vec::new());
         let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-        let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
+        let prepared = buffers.as_mut().prepare(shape);
+        let mut filler = buffers.as_mut().write_filled(&prepared);
         let safe = safe_whole_demand(req.catalog, req.relation, req.demand);
         let answer = req.provider.facts.borrow_mut().fill(
             req.relation,

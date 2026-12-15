@@ -169,7 +169,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         "paired operator should evaluate selective source 1 before unfilled semantic source 0"
     );
 
-    assert!(work.worker.as_mut().fills.insert(0.into()));
+    assert!(work.worker.scratch.fills.insert(0.into()));
     assert_eq!(
         usize::from(choose_pair_partner(
             &work.plan,

@@ -230,13 +230,13 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                 reader: &source.reader,
             })
             .collect();
-        let state = run.buffers.as_mut();
+        let state = &mut run.buffers.scratch;
         let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
         let result = self.append_union(
-            &mut state.store,
+            &mut run.buffers.store,
             prepared,
             width,
             &borrowed,
@@ -287,7 +287,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                 right_shape,
                 &arguments.right_on,
             ) {
-            let store = &run.buffers.as_ref().store;
+            let store = &run.buffers.store;
             ords.into_iter().map(|col| store.reach(tbl, col)).collect()
         } else {
             Vec::new()

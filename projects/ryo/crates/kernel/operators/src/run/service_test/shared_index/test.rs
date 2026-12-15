@@ -9,6 +9,7 @@ use ryo_table::table::{
     schema::Shape,
     types::{CellKind, ShapeColumn},
 };
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 /// A projected text and a worker-local, prepared regex predicate.
 fn matching_select(pattern: &str) -> crate::SelectArguments {
@@ -131,21 +132,21 @@ fn binds_once_per_worker_at_first_ask() {
     use std::sync::Arc;
     let mut work = matching_files("ash$", instrumentation::recording::Recorder::default());
     let shared = Arc::clone(work.plan.as_ref().nodes[0].binding.as_ref().unwrap());
-    assert!(work.worker.as_ref().steps.is_empty());
+    assert!(work.worker.scratch.steps.is_empty());
     drop(builder::execute(&mut work).unwrap());
-    let local = Arc::clone(work.worker.as_ref().steps[0].as_ref().unwrap());
+    let local = Arc::clone(work.worker.scratch.steps[0].as_ref().unwrap());
     assert!(!Arc::ptr_eq(&shared, &local));
     ended(&mut work.worker);
     drop(builder::execute(&mut work).unwrap());
     assert!(Arc::ptr_eq(
         &local,
-        work.worker.as_ref().steps[0].as_ref().unwrap()
+        work.worker.scratch.steps[0].as_ref().unwrap()
     ));
     work.worker = crate::FileBuffers::from(tables::Store::<false>::default());
     drop(builder::execute(&mut work).unwrap());
     assert!(!Arc::ptr_eq(
         &local,
-        work.worker.as_ref().steps[0].as_ref().unwrap()
+        work.worker.scratch.steps[0].as_ref().unwrap()
     ));
 }
 
@@ -261,7 +262,7 @@ fn three_probes_share_their_right_table() {
                 else {
                     panic!("missing first probe")
                 };
-                crate::run::service::release(&mut sharing.worker, prior);
+                sharing.worker.store.release(prior);
                 assert_eq!(populated(&sharing), 1);
             }
         }

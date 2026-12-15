@@ -262,7 +262,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         assert!(calls.iter().any(|call| {
             matches!(call, PortCall::Release(address) if calls.contains(&PortCall::Read(*address)) && *address != std::sync::Arc::as_ptr(right.as_ref()).addr())
         }));
-        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        assert_eq!(worker.store.pooled_tables(), 1);
         drop(result);
         crate::run::service::ended(&mut worker);
     }
@@ -338,6 +338,6 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
             .count(),
         1
     );
-    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+    assert_eq!(worker.store.pooled_tables(), 1);
     Ok(())
 }

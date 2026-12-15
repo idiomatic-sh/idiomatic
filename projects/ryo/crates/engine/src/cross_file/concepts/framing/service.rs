@@ -61,11 +61,11 @@ where
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         let host_tables = std::mem::take(&mut self.host_tables);
         for (_key, table) in host_tables {
-            ryo_operators::run::service::release(buffers, table);
+            buffers.as_mut().release(table);
         }
         let project_tables = std::mem::take(&mut self.project_tables);
         for (_key, table) in project_tables {
-            ryo_operators::run::service::release(buffers, table);
+            buffers.as_mut().release(table);
         }
         self.inventory_numbers.clear();
         self.cached_cells = Count::from(0_usize);
@@ -169,9 +169,9 @@ where
     if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
         return Ok(raw_table);
     }
-    let mut remapped_filler = ryo_operators::run::service::write_filled(buffers, prepared);
+    let mut remapped_filler = buffers.as_mut().write_filled(prepared);
     {
-        let reader = ryo_operators::run::service::read(buffers, &raw_table);
+        let reader = buffers.as_ref().read(&raw_table);
         let rc = usize::from(reader.rows());
         for (col_idx, col) in cols.iter().enumerate() {
             let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
@@ -194,13 +194,11 @@ where
             remapped_filler.column(out_col);
         }
     }
-    ryo_operators::run::service::release(buffers, raw_table);
-    let remapped_validated = ryo_operators::run::service::filled(buffers, remapped_filler)
-        .map_err(FileRefusal::Table)?;
-    Ok(ryo_operators::run::service::bound(
-        buffers,
-        &remapped_validated,
-    ))
+    buffers.as_mut().release(raw_table);
+    let remapped_validated =
+        ryo_table::fill_writer::interface::FillWriterServicePort::filled(remapped_filler)
+            .map_err(FileRefusal::Table)?;
+    Ok(buffers.as_ref().bound(&remapped_validated))
 }
 
 /// Extracts absent file IDs and source descriptors from accepted request files.
@@ -529,8 +527,8 @@ where
                     ryo_operators::OperatorFault::MissingInput,
                 ));
             };
-            let prepared = ryo_operators::run::service::prepare(buffers, shape);
-            let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
+            let prepared = buffers.as_mut().prepare(shape);
+            let mut filler = buffers.as_mut().write_filled(&prepared);
             if let Err(err) = self
                 .hosts
                 .fill_host(host.columns(source.table), words, &mut filler)
@@ -538,14 +536,15 @@ where
                 self.instruments.leave(start, &[]);
                 return Err(err);
             }
-            let validated = match ryo_operators::run::service::filled(buffers, filler) {
-                Ok(filled_table) => filled_table,
-                Err(err) => {
-                    self.instruments.leave(start, &[]);
-                    return Err(FileRefusal::Table(err));
-                }
-            };
-            let raw_table = ryo_operators::run::service::bound(buffers, &validated);
+            let validated =
+                match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
+                    Ok(filled_table) => filled_table,
+                    Err(err) => {
+                        self.instruments.leave(start, &[]);
+                        return Err(FileRefusal::Table(err));
+                    }
+                };
+            let raw_table = buffers.as_ref().bound(&validated);
             let table = match remap_host_file_columns(
                 shape,
                 &prepared,
@@ -560,7 +559,7 @@ where
                 }
             };
             let table_cells = {
-                let reader = ryo_operators::run::service::read(buffers, &table);
+                let reader = buffers.as_ref().read(&table);
                 Count::from(
                     usize::from(reader.rows())
                         .saturating_mul(usize::from(reader.width()).max(1_usize)),
@@ -638,7 +637,8 @@ where
                         buffers,
                     )?;
                     let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
-                        buffers, packed,
+                        buffers.as_ref(),
+                        packed,
                     );
                     let cells = Count::from(
                         usize::from(packed.rows())

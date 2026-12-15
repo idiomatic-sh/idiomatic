@@ -54,7 +54,7 @@ pub(crate) fn cached_recipe<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
     let found = if let Some(shared) = &node.binding
         && shared.as_ref().as_ref().scope
@@ -69,8 +69,12 @@ where
             .map(Arc::clone)
     };
     if found.is_some() {
-        let _slot =
-            crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
+        let _slot = crate::run::concepts::writers::service::ensure_shape(
+            &mut buffers.store,
+            state,
+            crate::run::types::WriterSlot::Output(id),
+            &node.shape,
+        );
     }
     found
 }
@@ -85,7 +89,7 @@ pub(crate) fn store_recipe<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
     if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
         &mut step.as_mut().data
@@ -103,7 +107,12 @@ where
     };
     let bound = Arc::new(step);
     *slot = Some(Arc::clone(&bound));
-    let _slot = crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
+    let _slot = crate::run::concepts::writers::service::ensure_shape(
+        &mut buffers.store,
+        state,
+        crate::run::types::WriterSlot::Output(id),
+        &node.shape,
+    );
     Ok(bound)
 }
 
@@ -116,7 +125,7 @@ where
     S: Tables,
 {
     match output {
-        NodeTable::Materialized(value) => buffers.as_ref().store.read(value.as_ref()).rows(),
+        NodeTable::Materialized(value) => buffers.store.read(value.as_ref()).rows(),
         NodeTable::Absent | NodeTable::Empty => 0.into(),
     }
 }
@@ -126,9 +135,9 @@ pub(crate) fn release_temporaries<S>(buffers: &mut FileBuffers<S>, mark: Count)
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     for owned in state.temporaries.drain(usize::from(mark)..) {
-        state.store.release(owned);
+        buffers.store.release(owned);
     }
 }
 
@@ -188,7 +197,7 @@ fn release_single_consumers<S>(
         return;
     };
     let cross_file = matches!(phase, RunPhase::AfterLastFile(_));
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     for &input in &bound.inputs {
         if input == node || state.protected.contains(&input) {
             continue;
@@ -203,7 +212,7 @@ fn release_single_consumers<S>(
         if cross_file {
             let should_release = match state.constants.get(&input) {
                 Some(NodeTable::Materialized(TableHandle::Owned(table))) => {
-                    let reader = state.store.read(table);
+                    let reader = buffers.store.read(table);
                     usize::from(reader.rows()).saturating_mul(usize::from(reader.width()).max(1))
                         > CROSS_FILE_RELEASE_MIN_CELLS
                 }
@@ -213,7 +222,7 @@ fn release_single_consumers<S>(
                 && let Some(NodeTable::Materialized(TableHandle::Owned(table))) =
                     state.constants.remove(&input)
             {
-                state.store.release(table);
+                buffers.store.release(table);
             }
             continue;
         }
@@ -237,7 +246,7 @@ fn release_single_consumers<S>(
         {
             entry.owner = PlanNodeId::from(u32::MAX);
             if let TableHandle::Owned(table) = handle {
-                state.store.release(table);
+                buffers.store.release(table);
             }
         }
     }
@@ -263,7 +272,7 @@ macro_rules! evaluate_demanded {
     ($self:expr, $program:expr, $node:expr, $buffers:expr, $inputs:expr, $resources:expr, $excluded:expr) => {{
         let excluded: Option<&[CellWord]> = $excluded;
         let start = instruments_of($self).enter(crate::run::constants::RUN.into());
-        let mark = Count::from($buffers.as_ref().temporaries.len());
+        let mark = Count::from($buffers.scratch.temporaries.len());
         let mut evaluated = false;
         let outcome = (|| -> Result<(), OperatorFault> {
             if excluded.is_none() && !matches!(stored($buffers, $node), NodeTable::Absent) {
@@ -296,7 +305,7 @@ macro_rules! evaluate_demanded {
                 let reader = if let Some(source) =
                     lent_relation($program, producer, $buffers, &$inputs.phase())
                 {
-                    if $buffers.as_ref().fills.contains(&source.relation) {
+                    if $buffers.scratch.fills.contains(&source.relation) {
                         read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
                     } else {
                         let fill = instruments_of($self).enter(crate::run::constants::FILL.into());
@@ -324,7 +333,7 @@ macro_rules! evaluate_demanded {
                         }
                         NodeTable::Absent => return Err(OperatorFault::NotRun),
                         NodeTable::Materialized(tbl) => {
-                            read_held(&$buffers.as_ref().store, &frame_slots[0], tbl)?
+                            read_held(&$buffers.store, &frame_slots[0], tbl)?
                         }
                     }
                 };

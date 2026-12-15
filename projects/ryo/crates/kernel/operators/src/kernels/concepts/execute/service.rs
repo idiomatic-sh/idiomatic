@@ -48,7 +48,7 @@ where
     if step.as_ref().name != identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
-    if !buffers.as_ref().prepared.contains_key(&node_id) {
+    if !buffers.scratch.prepared.contains_key(&node_id) {
         return Err(OperatorFault::NotRun);
     }
     Ok(node)
@@ -577,13 +577,13 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                     return Ok(());
                 }
                 let result = {
-                    let state = run.buffers.as_mut();
+                    let state = &mut run.buffers.scratch;
                     let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
                     let mut out = lazy_writer_from(
-                        &mut state.store,
+                        &mut run.buffers.store,
                         prepared,
                         unary::lazy_room(&node.call, source.rows()),
                     );

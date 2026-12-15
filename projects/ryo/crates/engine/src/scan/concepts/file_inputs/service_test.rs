@@ -659,7 +659,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
 
     match ryo_operators::run::service::table(&buffers, base_node) {
         NodeTable::Materialized(tbl) => {
-            let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+            let reader = buffers.as_ref().read(&tbl);
             assert_eq!(reader.rows(), RowCount::from(2_usize));
         }
         other @ (NodeTable::Absent | NodeTable::Empty) => {
@@ -835,7 +835,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     else {
         panic!("expected 4 materialized SemanticSyntax rows");
     };
-    let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+    let reader = buffers.as_ref().read(&tbl);
     assert_eq!(reader.rows(), RowCount::from(4_usize));
 }
 
@@ -1008,7 +1008,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         panic!("expected cached table");
     };
     assert_eq!(
-        ryo_operators::run::service::read(&mut buffers, &table).rows(),
+        buffers.as_ref().read(&table).rows(),
         RowCount::from(3_usize),
         "lazy OnceCell fill must use whole-relation demand, never caching key-narrowed rows"
     );
@@ -1323,7 +1323,7 @@ fn fill_two_rules_with_incoming(
     let FactRows::Lent(table) = PlanInputs::facts(&inputs, 1_u32.into()) else {
         panic!("expected cached table");
     };
-    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let reader = buffers.as_ref().read(&table);
     let r0 = RowNumber::from(0_u32);
     let width = usize::from(reader.width());
     let mut row0 = [0_u64; 16];

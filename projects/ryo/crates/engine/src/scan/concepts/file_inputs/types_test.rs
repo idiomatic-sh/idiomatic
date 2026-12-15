@@ -5,6 +5,7 @@ use crate::scan::service_test::fake_store::Store;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     table::{
         schema::Shape,
@@ -28,10 +29,11 @@ fn word_slice_and_fact_cache_lifecycle() {
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut cache = FileFactCache::<TestStore>::new(Count::from(CatalogService.all().len()));
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &Shape::from(Vec::new()));
-    let empty =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(0_usize))
-            .finish();
+    let prepared = buffers.as_mut().prepare(&Shape::from(Vec::new()));
+    let empty = buffers
+        .as_mut()
+        .write(&prepared, RowCount::from(0_usize))
+        .finish();
     let _set = cache
         .slot(Count::from(0_usize))
         .expect("slot 0")

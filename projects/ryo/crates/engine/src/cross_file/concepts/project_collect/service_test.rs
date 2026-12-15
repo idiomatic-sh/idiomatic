@@ -139,8 +139,8 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
 
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
+    let buf_prep = buffers.as_mut().prepare(&shape);
+    let mut filler = buffers.as_mut().write_filled(&buf_prep);
     let dst_dict_service = ryo_symbols::factory::new(Off);
     let mut dst_dict = dst_dict_service.layer(&FrozenDictionary::default());
     let rows =
@@ -154,9 +154,10 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
                 &mut filler,
             );
     assert_eq!(rows, Count::from(1_usize));
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("filled");
-    let out_table = ryo_operators::run::service::bound(&buffers, &validated);
-    let reader = ryo_operators::run::service::read(&mut buffers, &out_table);
+    let validated =
+        ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler).expect("filled");
+    let out_table = buffers.as_ref().bound(&validated);
+    let reader = buffers.as_ref().read(&out_table);
     assert_eq!(
         reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
         CellWord::from(9_u64)

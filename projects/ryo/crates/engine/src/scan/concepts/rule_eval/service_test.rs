@@ -36,6 +36,7 @@ use ryo_relations::{
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table::{
@@ -88,9 +89,8 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
             kind: CellKind::Node,
         },
     ]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.as_mut().prepare(&shape);
+    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 4_u64),
         CellWord::from(0_u64),
@@ -343,20 +343,18 @@ fn with_antijoin(
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, &shape);
-    let mut left_w = ryo_operators::run::service::write(
-        &mut worker_group.buffers,
-        &prepared,
-        RowCount::from(1_usize),
-    );
+    let prepared = worker_group.buffers.as_mut().prepare(&shape);
+    let mut left_w = worker_group
+        .buffers
+        .as_mut()
+        .write(&prepared, RowCount::from(1_usize));
     left_w.row(&[CellWord::from(0_u64)]);
     let left_tbl = left_w.finish();
-    let right_tbl = ryo_operators::run::service::write(
-        &mut worker_group.buffers,
-        &prepared,
-        RowCount::from(0_usize),
-    )
-    .finish();
+    let right_tbl = worker_group
+        .buffers
+        .as_mut()
+        .write(&prepared, RowCount::from(0_usize))
+        .finish();
 
     let named_tables = vec![
         NamedEntry {
@@ -515,7 +513,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 panic!("complete antijoin table lost when leaving the restricted frame");
             };
             assert_eq!(
-                ryo_operators::run::service::read(&mut worker_group.buffers, &original).rows(),
+                worker_group.buffers.as_ref().read(&original).rows(),
                 RowCount::from(1_usize)
             );
 

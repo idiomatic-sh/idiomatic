@@ -265,8 +265,8 @@ fn seed_empty_node<S>(buffers: &mut FileBuffers<S>, shape: &Shape, node: PlanNod
 where
     S: Tables,
 {
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let writer = ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
+    let prepared = buffers.as_mut().prepare(shape);
+    let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
     let empty = writer.finish();
     ryo_operators::run::service::seed(buffers, node, empty);
 }
@@ -303,7 +303,7 @@ fn filter_uncertain_output<S>(
         return;
     };
     let kept_rows = {
-        let reader = ryo_operators::run::service::read(buffers, &handle);
+        let reader = buffers.as_ref().read(&handle);
         let row_count = usize::from(reader.rows());
         let key_cursor = reader.column(key_col);
         let mut kept = Vec::with_capacity(row_count);
@@ -327,11 +327,12 @@ fn filter_uncertain_output<S>(
     let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer =
-        ryo_operators::run::service::write(buffers, &prepared, RowCount::from(kept_rows.len()));
+    let prepared = buffers.as_mut().prepare(shape);
+    let mut writer = buffers
+        .as_mut()
+        .write(&prepared, RowCount::from(kept_rows.len()));
     {
-        let reader = ryo_operators::run::service::read(buffers, &handle);
+        let reader = buffers.as_ref().read(&handle);
         writer.gather(
             all_cols
                 .iter()

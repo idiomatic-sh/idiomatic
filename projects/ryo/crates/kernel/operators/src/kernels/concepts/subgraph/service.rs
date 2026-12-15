@@ -20,7 +20,7 @@ pub(crate) fn subgraph_slots_availability<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_ref();
+    let state = &buffers.scratch;
     for &node in nodes {
         let slot = crate::run::concepts::inputs::service::frame_slot_of(
             &state.coloring,
@@ -63,7 +63,7 @@ where
     {
         return None;
     }
-    let state = buffers.as_ref();
+    let state = &buffers.scratch;
     for &id in &static_entry.subgraph_nodes {
         if state.protected.contains(&id)
             || !matches!(crate::run::service::rows(buffers, id), NodeRows::Absent)
@@ -131,9 +131,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 keys,
                 policy,
             )?;
-            selected_rows = usize::from(buffers.as_ref().store.read(&selected).rows());
+            selected_rows = usize::from(buffers.store.read(&selected).rows());
             if selected_rows == 0 {
-                buffers.as_mut().store.release(selected);
+                buffers.store.release(selected);
                 return Ok(NodeTable::Empty);
             }
             Ok(NodeTable::Materialized(selected))

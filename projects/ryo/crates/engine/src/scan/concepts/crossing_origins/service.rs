@@ -183,7 +183,7 @@ where
     pub(crate) fn release_owned(self, buffers: &mut ryo_operators::FileBuffers<S>) {
         for item in self.staged {
             if item.ownership == CarryTableOwnership::Owned {
-                ryo_operators::run::service::release(buffers, item.table);
+                buffers.as_mut().release(item.table);
             }
         }
     }
@@ -220,7 +220,7 @@ pub(crate) fn table_row_count<S>(
 where
     S: Tables,
 {
-    let reader = ryo_operators::run::service::read(buffers, table);
+    let reader = buffers.as_ref().read(table);
     reader.rows()
 }
 
@@ -398,9 +398,10 @@ where
     let all_cols: Vec<ColumnNumber> = (0_usize..width)
         .filter_map(|idx| column_number_from_index(Count::from(idx)))
         .collect();
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer =
-        ryo_operators::run::service::write(buffers, &prepared, RowCount::from(matching.len()));
+    let prepared = buffers.as_mut().prepare(shape);
+    let mut writer = buffers
+        .as_mut()
+        .write(&prepared, RowCount::from(matching.len()));
     writer.gather(
         all_cols
             .iter()

@@ -346,7 +346,7 @@ fn empty_with_partial<S>(
 where
     S: Tables,
 {
-    let writer = ryo_operators::run::service::write(buffers, prepared, RowCount::from(0_usize));
+    let writer = buffers.as_mut().write(prepared, RowCount::from(0_usize));
     let partial = PartialRead::catalog(
         relation,
         PartialCause::from(reason.as_ref().to_owned()),
@@ -528,16 +528,15 @@ impl<
             let result = match suppliers.get(supplier_idx) {
                 Some(host) => match host.shapes().get(table_idx) {
                     Some(shape) => {
-                        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-                        let mut filler =
-                            ryo_operators::run::service::write_filled(buffers, &prepared);
+                        let prepared = buffers.as_mut().prepare(shape);
+                        let mut filler = buffers.as_mut().write_filled(&prepared);
                         match self
                             .hosts
                             .fill_host(host.columns(source.table), words, &mut filler)
                         {
-                            Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
+                            Ok(()) => match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
-                                    Ok(ryo_operators::run::service::bound(buffers, &validated))
+                                    Ok(buffers.as_ref().bound(&validated))
                                 }
                                 Err(table_err) => Err(FileRefusal::Table(table_err)),
                             },
@@ -662,9 +661,10 @@ impl<
         let reader = copy.reader_store.read(copy.src_table);
         let row_count = usize::from(reader.rows());
         let columns = Shape::as_ref(copy.shape);
-        let prepared = ryo_operators::run::service::prepare(dst_buffers, copy.shape);
-        let mut writer =
-            ryo_operators::run::service::write(dst_buffers, &prepared, RowCount::from(row_count));
+        let prepared = dst_buffers.as_mut().prepare(copy.shape);
+        let mut writer = dst_buffers
+            .as_mut()
+            .write(&prepared, RowCount::from(row_count));
         if row_count == 0_usize {
             return writer.finish();
         }
@@ -705,14 +705,14 @@ impl<
         S: Tables,
     {
         let Some(info) = catalog.info(meta.relation) else {
-            return Ok(ryo_operators::run::service::bound(buffers, slot));
+            return Ok(buffers.as_ref().bound(slot));
         };
         let mut words_bound = false;
         for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
         {
             let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let (is_nonempty, fault) = {
-                let raw_reader = ryo_operators::run::service::raw(buffers, slot);
+                let raw_reader = buffers.as_ref().raw(slot);
                 let nonempty = usize::from(raw_reader.rows()) > 0_usize;
                 let fault = check_column_extent(kind, col_name, &raw_reader, col_num, meta.bounds);
                 (nonempty, fault)
@@ -735,7 +735,7 @@ impl<
                 });
             }
         }
-        Ok(ryo_operators::run::service::bound(buffers, slot))
+        Ok(buffers.as_ref().bound(slot))
     }
     /// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
     fn fill_lines_table<S>(
@@ -751,8 +751,7 @@ impl<
     {
         let raw: &[u8] = bytes.into();
         let line_count = usize::from(count_lines(bytes));
-        let mut writer =
-            ryo_operators::run::service::write(buffers, prepared, RowCount::from(line_count));
+        let mut writer = buffers.as_mut().write(prepared, RowCount::from(line_count));
         let mut push_line = |line_num: Count, start: Count, end: Count| {
             let start_idx = usize::from(start);
             let end_idx = usize::from(end);
@@ -816,16 +815,12 @@ impl<
     {
         let empty_shape = Shape::from(Vec::new());
         let shape = catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
+        let prepared = buffers.as_mut().prepare(shape);
         let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
         match req.kind {
             EngineRelationKind::File => match req.read {
                 FileRead::Available { .. } | FileRead::Unreadable(_) => {
-                    let mut writer = ryo_operators::run::service::write(
-                        buffers,
-                        &prepared,
-                        RowCount::from(1_usize),
-                    );
+                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -839,11 +834,7 @@ impl<
             EngineRelationKind::Executable => match req.executable {
                 Ok(perm) => {
                     let flag = u64::from(perm == ExecutablePermission::Executable);
-                    let mut writer = ryo_operators::run::service::write(
-                        buffers,
-                        &prepared,
-                        RowCount::from(1_usize),
-                    );
+                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(flag)]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -864,11 +855,7 @@ impl<
             EngineRelationKind::LineCount => match req.read {
                 FileRead::Available { bytes, .. } => {
                     let lines = u64::try_from(usize::from(count_lines(bytes))).unwrap_or(u64::MAX);
-                    let mut writer = ryo_operators::run::service::write(
-                        buffers,
-                        &prepared,
-                        RowCount::from(1_usize),
-                    );
+                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(lines)]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -881,11 +868,7 @@ impl<
             },
             EngineRelationKind::ReadFailure => match req.read {
                 FileRead::Available { .. } => {
-                    let writer = ryo_operators::run::service::write(
-                        buffers,
-                        &prepared,
-                        RowCount::from(0_usize),
-                    );
+                    let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
                     EngineFillResult {
                         table: writer.finish(),
                         partial: None,
@@ -895,11 +878,7 @@ impl<
                     let sym = self
                         .dictionaries
                         .intern(run_words, TextBytes::from(reason.as_ref().as_bytes()));
-                    let mut writer = ryo_operators::run::service::write(
-                        buffers,
-                        &prepared,
-                        RowCount::from(1_usize),
-                    );
+                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[
                         file_word,
                         CellWord::from(u64::from(u32::from(sym))),
@@ -926,18 +905,16 @@ impl<
         S: Tables,
     {
         let buffers = &mut *state.buffers;
-        let validated =
-            ryo_operators::run::service::filled(buffers, filler).map_err(|table_err| {
-                FileRefusal::Fill {
-                    relation: rel_name.clone(),
-                    error: table_err,
-                }
+        let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
+            .map_err(|table_err| FileRefusal::Fill {
+                relation: rel_name.clone(),
+                error: table_err,
             })?;
         let mut words_bound = false;
         for (idx, col) in schema.columns.iter().enumerate() {
             let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let (nonempty, fault) = {
-                let raw_reader = ryo_operators::run::service::raw(buffers, &validated);
+                let raw_reader = buffers.as_ref().raw(&validated);
                 let nonempty = usize::from(raw_reader.rows()) > 0_usize;
                 let fault =
                     check_column_extent(col.kind, col.name, &raw_reader, col_num, ctx.bounds);
@@ -961,7 +938,7 @@ impl<
                 });
             }
         }
-        Ok(ryo_operators::run::service::bound(buffers, &validated))
+        Ok(buffers.as_ref().bound(&validated))
     }
     /// Reads all surviving language-declared named relations once in name order, retaining separate
     /// results, errors, and partials per schema.
@@ -982,11 +959,8 @@ impl<
         let mut fillers = Vec::with_capacity(ctx.schemas.len());
         for schema in ctx.schemas {
             let shape = named_shape(schema);
-            let prepared = ryo_operators::run::service::prepare(state.buffers, &shape);
-            fillers.push(ryo_operators::run::service::write_filled(
-                state.buffers,
-                &prepared,
-            ));
+            let prepared = state.buffers.as_mut().prepare(&shape);
+            fillers.push(state.buffers.as_mut().write_filled(&prepared));
         }
         let request = NamedRequest {
             relations: ctx.schemas,

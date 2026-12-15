@@ -13,7 +13,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
     let mut buffers = crate::FileBuffers::from(Store::<false>::default());
-    buffers.as_mut().prefix_mut().suspended_depth = PrefixSuspendDepth(1);
+    buffers.scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
     let inputs = builder::Inputs {
         tables: Vec::new(),

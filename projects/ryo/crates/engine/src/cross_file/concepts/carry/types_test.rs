@@ -18,6 +18,7 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
@@ -116,8 +117,8 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
             kind: CellKind::Symbol,
         },
     ]);
-    let prep = ryo_operators::run::service::prepare(&mut buf, &shape);
-    let mut wr = ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(1_usize));
+    let prep = buf.as_mut().prepare(&shape);
+    let mut wr = buf.as_mut().write(&prep, RowCount::from(1_usize));
     wr.row(&[CellWord::from(0_u64), CellWord::from(0_u64)]);
     let table = wr.finish();
     let paths = [SourcePath::from("only.txt")];

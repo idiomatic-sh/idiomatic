@@ -14,6 +14,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
@@ -116,7 +117,7 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     )
     .expect("ok");
     {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+        let reader = buffers.as_ref().read(&table);
         assert_eq!(usize::from(reader.rows()), 2_usize);
         assert_eq!(
             reader.cell(
@@ -133,7 +134,7 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
             CellWord::from(2_u64)
         );
     }
-    ryo_operators::run::service::release(&mut buffers, table);
+    buffers.as_mut().release(table);
 
     let err = build_inventory_table(
         &[],

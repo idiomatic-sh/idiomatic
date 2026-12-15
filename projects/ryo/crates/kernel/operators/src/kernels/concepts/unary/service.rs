@@ -112,7 +112,7 @@ pub(crate) fn open<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     if matches!(
         operation,
         Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_)
@@ -121,7 +121,7 @@ where
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let mut out = state
+        let mut out = buffers
             .store
             .write_prefix(prepared, source.width(), source.rows());
         RowWrite::append(&mut out, source);
