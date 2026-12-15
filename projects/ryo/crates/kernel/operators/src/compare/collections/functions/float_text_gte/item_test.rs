@@ -12,7 +12,7 @@ use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (label, left, right, expected) in [
         (
             "numbers_written_as_text_compare_as_numbers",
@@ -52,7 +52,7 @@ fn function_contract() {
     assert_eq!(output.0, b"unchanged");
     crate::cases::check_function(
         &item,
-        &crate::compare::factory::new(FunctionItems, kit.clone()),
+        &crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
         &kit,
         Function::FloatTextGreaterOrEqual,
         &ScalarCase::Predicate {

@@ -76,7 +76,8 @@ pub(crate) fn operations_observed() {
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
-    let service = ryo_operators::compare::factory::new(FunctionItems, kit.clone());
+    let service =
+        ryo_operators::compare::factory::new(FunctionItems, builder::globs(&kit), kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),

@@ -508,7 +508,12 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_on = crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems, prefix.clone(), instruments.clone()),
+            crate::stops::factory::new(
+                FunctionItems,
+                prefix.clone(),
+                builder::globs(&instruments),
+                instruments.clone(),
+            ),
             crate::run::concepts::evaluate::factory::new(instruments.clone()),
             instruments.clone(),
         ),
@@ -571,7 +576,12 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_off = crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems, builder::prefix(Off, run.tree), Off),
+            crate::stops::factory::new(
+                FunctionItems,
+                builder::prefix(Off, run.tree),
+                builder::globs(&Off),
+                Off,
+            ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

@@ -24,7 +24,7 @@ fn projection_requires_its_source_schema() {
         _,
     >(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
         crate::kernels::concepts::select::factory::new(Off),

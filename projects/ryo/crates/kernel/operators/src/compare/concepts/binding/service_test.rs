@@ -50,7 +50,7 @@ fn binds_columns_literals_and_patterns() {
     });
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("valid pattern binds");
@@ -69,7 +69,7 @@ fn binds_columns_literals_and_patterns() {
     });
     let deferred = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
     )
     .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("invalid regex is deferred to reached rows");
@@ -119,7 +119,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
 
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("28-leaf Or binds");
@@ -194,7 +194,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("And of NotEqual binds");
@@ -218,7 +218,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         rendered: BTreeMap::new(),
         bytes: Vec::new(),
     };
-    let worker = crate::compare::factory::new(FunctionItems, Off);
+    let worker = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     let mut res = worker.evaluation(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(

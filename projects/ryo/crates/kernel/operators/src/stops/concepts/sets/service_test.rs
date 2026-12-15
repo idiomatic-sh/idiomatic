@@ -99,6 +99,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     let stops = crate::stops::service::StopsService::new(
         FunctionItems,
         crate::builder::prefix(kit.clone(), &work.input.tree),
+        crate::builder::globs(&kit),
         kit.clone(),
     );
     let node = Index::index(work.plan.as_ref(), work.node);

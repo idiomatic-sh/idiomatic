@@ -10,6 +10,15 @@ use instrumentation::Instruments;
 use regex::bytes::RegexSet;
 use ryo_symbols::lookup::types::TextBytes;
 
+impl<M: GlobMatchingServicePort> GlobMatchingServicePort for &M {
+    fn compile_globs<'a>(
+        &self,
+        patterns: impl IntoIterator<Item = GlobText<'a>>,
+    ) -> TextGlobProgram {
+        (**self).compile_globs(patterns)
+    }
+}
+
 /// Translate a complete ASCII glob when its semantics can be represented by the set.
 fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     let pattern = pattern.0;
@@ -67,28 +76,29 @@ fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
 }
 
 /// Bind the worker's observer to glob preparation.
-pub(super) struct GlobMatchingService<'a, I, P> {
+#[derive(Clone)]
+pub(super) struct GlobMatchingService<I, P> {
     /// Worker-selected operation recorder.
-    kit: &'a I,
+    kit: I,
     /// Compiler for patterns outside the regex subset.
     patterns: P,
 }
 
-impl<'a, I: Instruments, P: GlobPatternServicePort> GlobMatchingService<'a, I, P> {
+impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingService<I, P> {
     /// Keep the selected collaborators for the lifetime of this compiler.
-    pub(super) const fn new(kit: &'a I, patterns: P) -> Self {
+    pub(super) const fn new(kit: I, patterns: P) -> Self {
         Self { kit, patterns }
     }
 }
 
 impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingServicePort
-    for GlobMatchingService<'_, I, P>
+    for GlobMatchingService<I, P>
 {
     fn compile_globs<'a>(
         &self,
         patterns: impl IntoIterator<Item = GlobText<'a>>,
     ) -> TextGlobProgram {
-        let kit = self.kit;
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::compile_globs)).into();
         let start = kit.enter(point);
 

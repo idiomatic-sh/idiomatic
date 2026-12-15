@@ -136,6 +136,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                 crate::stops::factory::new(
                     FunctionItems,
                     crate::builder::prefix(Off, &work.input.tree),
+                    crate::builder::globs(&Off),
                     Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),

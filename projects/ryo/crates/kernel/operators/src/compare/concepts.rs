@@ -2,7 +2,7 @@ pub(crate) mod binding;
 pub(crate) mod binding_words;
 pub(crate) mod evaluation_binding;
 pub(crate) mod expression_binding;
-pub(crate) mod glob_compiler;
+pub mod glob_compiler;
 pub mod glob_matching;
 /// Pattern data for prepared comparisons.
 pub mod glob_pattern;

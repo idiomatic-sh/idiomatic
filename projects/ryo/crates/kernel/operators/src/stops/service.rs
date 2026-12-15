@@ -1,6 +1,8 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
@@ -64,30 +66,41 @@ struct FactProbe<'a> {
 
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
-pub(super) struct StopsService<I, Prefix, Fns> {
+pub(super) struct StopsService<I, Prefix, Fns, G> {
     /// Observer supplied by the composition root.
     instruments: I,
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
+    /// Compiler selected for single and list patterns.
+    globs: G,
     /// Shared matcher for this worker.
     prefix: Prefix,
 }
-impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
-    ObservationServicePort for StopsService<I, Prefix, Fns>
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Fns: ScalarSelectionServicePort,
+    G: GlobMatchingServicePort,
+> ObservationServicePort for StopsService<I, Prefix, Fns, G>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
-    StopsService<I, Prefix, Fns>
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Fns: ScalarSelectionServicePort,
+    G: GlobMatchingServicePort,
+> StopsService<I, Prefix, Fns, G>
 {
     /// Observe each stop decision through the same worker recorder.
-    pub(super) fn new(items: Fns, prefix: Prefix, instruments: I) -> Self {
+    pub(super) fn new(items: Fns, prefix: Prefix, globs: G, instruments: I) -> Self {
         Self {
             instruments,
             items,
+            globs,
             prefix,
         }
     }
@@ -636,7 +649,8 @@ impl<
     I: Instruments,
     Prefix: PrefixServicePort,
     Fns: ScalarSelectionServicePort + Send + Sync,
-> StopsServicePort<S> for StopsService<I, Prefix, Fns>
+    G: GlobMatchingServicePort + Send + Sync,
+> StopsServicePort<S> for StopsService<I, Prefix, Fns, G>
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Prefix = Prefix;
@@ -746,15 +760,27 @@ fn condition(bound: &BoundNode) -> Option<&Scalar> {
     }
 }
 
-impl<I, Prefix, Fns> ScalarBindingsServicePort for StopsService<I, Prefix, Fns> {
+impl<I, Prefix, Fns, G: GlobMatchingServicePort> GlobCompilerServicePort
+    for StopsService<I, Prefix, Fns, G>
+{
+    fn glob_compiler(&self) -> &impl GlobMatchingServicePort {
+        &self.globs
+    }
+}
+
+impl<I, Prefix, Fns, G> ScalarBindingsServicePort for StopsService<I, Prefix, Fns, G> {
     type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
         &self.items
     }
 }
 
-impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
-    ExpressionBindingServicePort for StopsService<I, Prefix, Fns>
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Fns: ScalarSelectionServicePort,
+    G: GlobMatchingServicePort,
+> ExpressionBindingServicePort for StopsService<I, Prefix, Fns, G>
 {
     fn bind_expression(
         &self,

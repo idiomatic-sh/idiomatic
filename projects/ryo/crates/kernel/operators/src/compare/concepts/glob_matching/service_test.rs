@@ -188,8 +188,8 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 fn domain_globbing_service_test_rows() {
     let kit = Recorder::default();
     let functions = super::factory::new(
-        &kit,
-        crate::compare::concepts::glob_pattern::factory::new(&kit),
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
     );
     for &(label, left, right, expected) in CASES {
         let bound = functions.compile_globs([GlobText(right)]);
@@ -213,8 +213,8 @@ fn domain_globbing_service_test_rows() {
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
     let kit = Recorder::default();
     let functions = super::factory::new(
-        &kit,
-        crate::compare::concepts::glob_pattern::factory::new(&kit),
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
     );
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
     let compiled = functions.compile_globs([GlobText(nested.as_str())]);
@@ -232,7 +232,8 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 #[test]
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
     let kit = Recorder::default();
-    let compare = crate::compare::factory::new(FunctionItems, kit.clone());
+    let compare =
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),
@@ -261,8 +262,8 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
 fn compiled_glob_contract() {
     let kit = Recorder::default();
     check(&super::factory::new(
-        &kit,
-        crate::compare::concepts::glob_pattern::factory::new(&kit),
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
     ));
 }
 
@@ -303,13 +304,14 @@ fn check(service: &impl GlobMatchingServicePort) {
 #[test]
 fn a_prepared_interpreter_pattern_binds_without_recompilation() {
     let kit = Recorder::default();
-    let patterns = crate::compare::concepts::glob_pattern::factory::new(&kit);
+    let patterns = crate::compare::concepts::glob_pattern::factory::new(kit.clone());
     let pattern = patterns.prepare_pattern(GlobText("a?c"));
     let program = TextGlobProgram::from(pattern);
     assert!(program.compiled.is_empty());
     assert_eq!(program.interpreted.len(), 1);
     let bound = BoundComparison::from(program);
-    let worker = crate::compare::factory::new(FunctionItems, kit.clone());
+    let worker =
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone());
     assert_eq!(
         worker.holds(&bound, "aéc".as_bytes().into()),
         PredicateOutcome::Holds

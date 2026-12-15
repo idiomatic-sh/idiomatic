@@ -39,7 +39,7 @@ fn interprets_wildcards_classes_braces_and_escapes() {
 #[test]
 fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
     let kit = Recorder::default();
-    let owner = super::factory::new(&kit);
+    let owner = super::factory::new(kit.clone());
     for (text, expected) in [
         ("a?c", "a"),
         ("[ab]*tail?x", "tail"),
@@ -119,7 +119,7 @@ fn star_retries_only_at_character_boundaries_and_respects_escapes() {
 
 #[test]
 fn prepared_glob_contract() {
-    check(&super::factory::new(&Recorder::default()));
+    check(&super::factory::new(Recorder::default()));
 }
 
 fn check(service: &impl GlobPatternServicePort) {

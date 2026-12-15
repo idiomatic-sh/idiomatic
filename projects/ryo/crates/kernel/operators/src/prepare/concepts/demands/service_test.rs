@@ -27,7 +27,11 @@ fn collects_empty_demands_for_empty_program() {
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
     let recorder = Recorder::default();
-    let observation = crate::compare::factory::new(FunctionItems, recorder.clone());
+    let observation = crate::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&recorder),
+        recorder.clone(),
+    );
     observation
         .collect_demands(&mut prepared, &logical, &faults)
         .expect("empty program collects");

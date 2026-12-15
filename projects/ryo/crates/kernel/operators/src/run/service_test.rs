@@ -747,7 +747,12 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
 fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let stops = crate::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off);
+    let stops = crate::stops::factory::new(
+        FunctionItems,
+        builder::prefix(Off, &tree),
+        builder::globs(&Off),
+        Off,
+    );
     check_run(&mut super::factory::new(
         crate::run_driver::factory::new(
             kernels,

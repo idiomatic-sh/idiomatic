@@ -50,6 +50,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let stops = ryo_operators::stops::factory::new(
         FunctionItems,
         builder::prefix(Off, &builder::empty_tree()),
+        builder::globs(&Off),
         Off,
     );
     bencher

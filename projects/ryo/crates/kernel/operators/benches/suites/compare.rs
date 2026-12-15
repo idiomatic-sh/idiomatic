@@ -5,8 +5,8 @@ use crate::projection::ProjectionKit;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
-use glob_matching::interface::GlobMatchingServicePort as _;
-use glob_pattern::interface::GlobPatternServicePort as _;
+use glob_matching::interface::GlobMatchingServicePort;
+use glob_pattern::interface::GlobPatternServicePort;
 use glob_pattern::types::{GlobText, TextGlobProgram};
 use instrumentation::Off;
 use op::compare::concepts::{glob_matching, glob_pattern};
@@ -26,8 +26,8 @@ use ryo_operators::{
     prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError, Suite,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError, Suite,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -44,13 +44,13 @@ use std::path::Path;
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            op::compare::factory::new(FunctionItems, hint::black_box(Off))
+            op::compare::factory::new(FunctionItems, builder::globs(&Off), hint::black_box(Off))
         });
     });
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, Off);
+    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
             fixtures::checked(
@@ -65,7 +65,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, Off);
+    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -81,7 +81,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, Off);
+    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -255,16 +255,20 @@ struct PredicateInput {
 
 /// Bind once with the selected kit. Evaluate the resulting predicate on independent subject spellings.
 struct PredicateReplay<T>(PhantomData<T>);
-impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, (C, ComponentKit)>
-    for PredicateReplay<T>
+impl<
+    T: ScalarCase,
+    C: CompareServicePort + 'static,
+    P: GlobPatternServicePort + 'static,
+    M: GlobMatchingServicePort + 'static,
+> ReplayCase<RecordingKit, (C, P, M)> for PredicateReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (C, ComponentKit, PredicateInput);
+    type Prepared = (C, P, M, PredicateInput);
     type Expected = Vec<bool>;
     type Output<'a> = Result<Vec<bool>, OperatorFault>;
     fn prepare(
         capture: &Capture,
-        (service, observer): (C, ComponentKit),
+        (service, patterns, compiler): (C, P, M),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input: PredicateInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -276,21 +280,18 @@ impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, (C
             ));
         }
         Ok(Preparation {
-            prepared: (service, observer, input),
+            prepared: (service, patterns, compiler, input),
             expected,
         })
     }
-    fn run((service, observer, input): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((service, patterns, compiler, input): &mut Self::Prepared) -> Self::Output<'_> {
         let bound = match T::BINDING {
             Binding::Scalar => service.bind(T::FUNCTION, input.right.as_bytes().into())?,
             Binding::Interpreted => {
-                let pattern =
-                    glob_pattern::factory::new(observer).prepare_pattern(GlobText(&input.right));
+                let pattern = patterns.prepare_pattern(GlobText(&input.right));
                 BoundComparison::from(TextGlobProgram::from(pattern))
             }
             Binding::Compiled => {
-                let patterns = glob_pattern::factory::new(observer);
-                let compiler = glob_matching::factory::new(observer, patterns);
                 BoundComparison::from(compiler.compile_globs([GlobText(&input.right)]))
             }
         };
@@ -451,7 +452,13 @@ impl<
 }
 
 /// Bind the public comparison port with the measured scalar or its selected compiler.
-fn predicate<T>(kit: &RecordingKit) -> (impl CompareServicePort + use<T>, ComponentKit)
+fn predicate<T>(
+    kit: &RecordingKit,
+) -> (
+    impl CompareServicePort + use<T>,
+    impl GlobPatternServicePort + use<T>,
+    impl GlobMatchingServicePort + use<T>,
+)
 where
     T: ScalarCase,
 {
@@ -464,10 +471,10 @@ where
             kit.at_point("ryo_operators::compare::concepts::glob_matching::service::compile_globs")
         }
     };
-    (
-        op::compare::factory::new(FunctionItems, observer.clone()),
-        observer,
-    )
+    let patterns = glob_pattern::factory::new(observer.clone());
+    let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
+    let service = op::compare::factory::new(FunctionItems, compiler.clone(), observer);
+    (service, patterns, compiler)
 }
 
 /// Each selected operation has a distinct typed case and digest-pinned input/output.
@@ -500,7 +507,7 @@ macro_rules! scalar_cases {
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
                 );
-                (op::compare::factory::new(FunctionItems, observer), words)
+                (op::compare::factory::new(FunctionItems, builder::globs(&observer), observer), words)
             })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;

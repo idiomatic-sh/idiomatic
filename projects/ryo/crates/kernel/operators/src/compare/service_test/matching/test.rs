@@ -15,7 +15,7 @@ const FEATURE: &str =
 
 #[test]
 fn matching_contract_cases() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (label, patterns, subject, expected) in [
         (
             "text_set_uses_interpreter_for_whole_set",
@@ -64,7 +64,7 @@ fn matching_contract_cases() {
 
 #[test]
 fn matching_examples() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (name, function, pattern, subject, answer) in [
         ("regex-positive", Function::Matches, "^ok$", "ok", true),
         (
@@ -116,7 +116,7 @@ fn matching_examples() {
 #[test]
 fn a_set_of_authored_globs_keeps_its_polarity() {
     const GLOB: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/glob/item_test.rs";
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (name, patterns, subject, negated) in [
         (
             "a_double_star_crosses_directories",
@@ -144,7 +144,7 @@ fn a_set_of_authored_globs_keeps_its_polarity() {
 
 #[test]
 fn invalid_regex_keeps_the_original_pattern_and_compiler_reason() {
-    let refusal = crate::compare::factory::new(FunctionItems, Off)
+    let refusal = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off)
         .bind(Function::Matches, b"[".as_slice().into())
         .expect_err("unclosed class");
     let display = refusal.to_string();

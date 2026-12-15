@@ -121,7 +121,12 @@ fn word_keys() -> Result<(), OperatorFault> {
     );
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
-    let raised = PureComparison(crate::compare::factory::new(FunctionItems, Off)).projected_pure(
+    let raised = PureComparison(crate::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&Off),
+        Off,
+    ))
+    .projected_pure(
         &equal,
         &[vec![extended.column(0.into())]],
         &[0.into()],

@@ -2,6 +2,7 @@
 use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput,
 };
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::service;
 use crate::compare::service_test::registration::test::{self, ScalarCase};
@@ -326,7 +327,7 @@ pub(crate) fn check_function<T, C>(
     case: &ScalarCase<'_>,
 ) where
     T: FunctionsItem,
-    C: ScalarDispatchServicePort,
+    C: ScalarDispatchServicePort + GlobCompilerServicePort,
 {
     let registered = functions.scalar_function(name).expect("valid registration");
     assert_eq!(registered, name);

@@ -360,6 +360,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
             crate::stops::factory::new(
                 crate::compare::types::FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
+                crate::builder::globs(&Off),
                 Off
             )
             .stopped(

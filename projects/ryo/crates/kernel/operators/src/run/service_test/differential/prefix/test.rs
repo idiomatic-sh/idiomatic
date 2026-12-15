@@ -604,7 +604,7 @@ fn assert_prefix_parity(
     let mut buf_on = crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
+            crate::stops::factory::new(FunctionItems, prefix.clone(), builder::globs(&Off), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -656,7 +656,7 @@ fn assert_prefix_parity(
     let mut buf_off = crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
+            crate::stops::factory::new(FunctionItems, prefix.clone(), builder::globs(&Off), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -1382,7 +1382,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
+            crate::stops::factory::new(FunctionItems, prefix.clone(), builder::globs(&Off), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

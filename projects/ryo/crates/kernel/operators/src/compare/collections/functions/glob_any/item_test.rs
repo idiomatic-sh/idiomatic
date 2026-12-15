@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_star_crosses_separator",
@@ -111,7 +111,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_glob_crosses_separator",
@@ -147,7 +147,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn domain_comparing_collections_comparisons_glob_item_test_rows() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (label, left, right, expected) in [
         (
             "a_star_crosses_directories_as_today",
@@ -248,11 +248,11 @@ fn function_contract() {
         &super::factory::new(
             kit.clone(),
             crate::compare::concepts::glob_matching::factory::new(
-                &kit,
-                crate::compare::concepts::glob_pattern::factory::new(&kit),
+                kit.clone(),
+                crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
             ),
         ),
-        &crate::compare::factory::new(FunctionItems, kit.clone()),
+        &crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
         &kit,
         Function::GlobAny,
         &ScalarCase::Predicate {
@@ -265,7 +265,7 @@ fn function_contract() {
 
 #[test]
 fn bound_glob_reuses_unicode_classes_across_subjects() {
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     let bound = compare
         .bind(Function::GlobAny, "*a[è-ê][!😀-😂]".as_bytes().into())
         .expect("Unicode class pattern binds");

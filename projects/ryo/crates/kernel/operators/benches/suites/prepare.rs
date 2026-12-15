@@ -57,7 +57,8 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let compare = ryo_operators::compare::factory::new(FunctionItems, Off);
+    let compare =
+        ryo_operators::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     let select = ops::kernels::concepts::select::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {

@@ -16,7 +16,8 @@ use super::types::{
     NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet, SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
@@ -74,20 +75,28 @@ where
     T::NAME
 }
 
+/// Row writers have no predicate compiler. Reject glob writes before borrowing one.
+macro_rules! apply_item {
+    (write, $owner:expr, $selected:expr, $input:expr, $module:ident, glob_compiler) => {
+        Err(OperatorFault::WrongBinding)
+    };
+    ($mode:ident, $owner:expr, $selected:expr, $input:expr, $module:ident $(, $dependency:ident)?) => {{
+        let owner = $owner;
+        let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
+        if item_name(&item) != $selected {
+            return Err(OperatorFault::WrongBinding);
+        }
+        item.apply($input)
+    }};
+}
+
 /// Match the typed vocabulary exhaustively for planning and execution.
 macro_rules! scalar_items {
     ($( $name:ident => $module:ident $( ( $dependency:ident ) )?, $kind:ident, $mode:ident; )+) => {
         macro_rules! dispatch {
-            ($owner:expr, $selected:expr, $input:expr) => {
+            ($action:ident, $owner:expr, $selected:expr, $input:expr) => {
                 match $selected {
-                    $(Function::$name => {
-                        let owner = $owner;
-                        let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
-                        if item_name(&item) != $selected {
-                            return Err(OperatorFault::WrongBinding);
-                        }
-                        item.apply($input)
-                    },)+
+                    $(Function::$name => apply_item!($action, $owner, $selected, $input, $module $(, $dependency)?),)+
                 }
             };
         }
@@ -135,8 +144,11 @@ where
         &self,
         selected: Function,
         input: FunctionInput<'_>,
-    ) -> Result<FunctionResult, OperatorFault> {
-        dispatch!(self, selected, input)
+    ) -> Result<FunctionResult, OperatorFault>
+    where
+        Self: GlobCompilerServicePort,
+    {
+        dispatch!(bind, self, selected, input)
     }
     /// Check the selected function against the authored calling convention.
     fn scalar_function(&self, function: Function) -> Result<Function, OperatorFault> {
@@ -158,7 +170,10 @@ where
         &self,
         function: Function,
         bytes: TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault> {
+    ) -> Result<BoundComparison, OperatorFault>
+    where
+        Self: GlobCompilerServicePort,
+    {
         self.prepare_predicate(
             self.scalar_function(function)?,
             PredicateInput::Single(bytes),
@@ -169,7 +184,10 @@ where
         &self,
         selected: Function,
         input: PredicateInput<'_>,
-    ) -> Result<BoundComparison, OperatorFault> {
+    ) -> Result<BoundComparison, OperatorFault>
+    where
+        Self: GlobCompilerServicePort,
+    {
         match self.apply(selected, FunctionInput::Bind(input))? {
             FunctionResult::Bound(comparison) => Ok(comparison),
             FunctionResult::Written => Err(OperatorFault::WrongTest),
@@ -182,7 +200,12 @@ where
         values: &[TextBytes<'_>],
     ) -> Result<MadeText, OperatorFault> {
         let mut text = MadeText::default();
-        match self.apply(selected, FunctionInput::Write(values, &mut text))? {
+        match dispatch!(
+            write,
+            self,
+            selected,
+            FunctionInput::Write(values, &mut text)
+        )? {
             FunctionResult::Written => Ok(text),
             FunctionResult::Bound(_) => Err(OperatorFault::WrongBinding),
         }
@@ -190,33 +213,47 @@ where
 }
 /// Bind comparisons with a compiled literal side.
 #[derive(Clone, Debug)]
-pub(super) struct CompareService<I, Fns> {
+pub(super) struct CompareService<I, Fns, G> {
     /// Root-selected scalar bindings and instrumentation.
     instruments: I,
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
+    /// Compiler selected for single and list patterns.
+    globs: G,
 }
-impl<I: Instruments, Fns> ObservationServicePort for CompareService<I, Fns> {
+impl<I: Instruments, Fns, G> ObservationServicePort for CompareService<I, Fns, G> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
 
-impl<I, Fns> ScalarBindingsServicePort for CompareService<I, Fns> {
+impl<I, Fns, G: GlobMatchingServicePort> GlobCompilerServicePort for CompareService<I, Fns, G> {
+    fn glob_compiler(&self) -> &impl GlobMatchingServicePort {
+        &self.globs
+    }
+}
+
+impl<I, Fns, G> ScalarBindingsServicePort for CompareService<I, Fns, G> {
     type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
         &self.items
     }
 }
-impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
+impl<I: Instruments, Fns: ScalarSelectionServicePort, G: GlobMatchingServicePort>
+    CompareService<I, Fns, G>
+{
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
-    pub(super) const fn new(items: Fns, instruments: I) -> Self {
-        Self { instruments, items }
+    pub(super) const fn new(items: Fns, globs: G, instruments: I) -> Self {
+        Self {
+            instruments,
+            items,
+            globs,
+        }
     }
 }
-impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
-    for CompareService<I, F>
+impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
+    MatchBindingServicePort for CompareService<I, F, G>
 {
     fn matcher<'a>(
         &'a self,
@@ -226,8 +263,8 @@ impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
     }
 }
 
-impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareServicePort
-    for CompareService<I, Fns>
+impl<I: Instruments, Fns: ScalarSelectionServicePort, G: GlobMatchingServicePort> CompareServicePort
+    for CompareService<I, Fns, G>
 {
     fn bind(
         &self,

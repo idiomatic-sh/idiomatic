@@ -6,8 +6,8 @@ use instrumentation::Instruments;
 
 /// Construct a compiler sharing the supplied recorder.
 pub fn new(
-    kit: &impl Instruments,
-    patterns: impl GlobPatternServicePort,
-) -> impl GlobMatchingServicePort {
+    kit: impl Instruments,
+    patterns: impl GlobPatternServicePort + Clone,
+) -> impl GlobMatchingServicePort + Clone {
     GlobMatchingService::new(kit, patterns)
 }

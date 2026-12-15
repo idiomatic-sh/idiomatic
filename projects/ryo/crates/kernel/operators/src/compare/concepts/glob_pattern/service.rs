@@ -409,21 +409,22 @@ fn required_literal(pattern: GlobText<'_>) -> Range<GlobIndex> {
 }
 
 /// Bind the worker's observer to glob preparation.
-pub(super) struct GlobPatternService<'a, I> {
+#[derive(Clone)]
+pub(super) struct GlobPatternService<I> {
     /// Worker-selected operation recorder.
-    kit: &'a I,
+    kit: I,
 }
 
-impl<'a, I: Instruments> GlobPatternService<'a, I> {
+impl<I: Instruments> GlobPatternService<I> {
     /// Keep the selected collaborators for the lifetime of this compiler.
-    pub(super) const fn new(kit: &'a I) -> Self {
+    pub(super) const fn new(kit: I) -> Self {
         Self { kit }
     }
 }
 
-impl<I: Instruments> GlobPatternServicePort for GlobPatternService<'_, I> {
+impl<I: Instruments> GlobPatternServicePort for GlobPatternService<I> {
     fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
-        let kit = self.kit;
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::prepare_pattern)).into();
         let start = kit.enter(point);
         let required = required_literal(pattern);

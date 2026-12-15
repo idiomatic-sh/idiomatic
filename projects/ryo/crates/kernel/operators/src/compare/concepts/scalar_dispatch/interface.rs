@@ -2,6 +2,7 @@
 use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionResult, PredicateInput,
 };
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::types::{BoundComparison, Function, MadeText};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
@@ -15,19 +16,25 @@ pub(crate) trait ScalarDispatchServicePort {
         &self,
         selected: Function,
         input: FunctionInput<'_>,
-    ) -> Result<FunctionResult, OperatorFault>;
+    ) -> Result<FunctionResult, OperatorFault>
+    where
+        Self: GlobCompilerServicePort;
     /// Select and bind one literal predicate.
     fn bind_literal(
         &self,
         function: Function,
         bytes: TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault>;
+    ) -> Result<BoundComparison, OperatorFault>
+    where
+        Self: GlobCompilerServicePort;
     /// Compile an operand for the selected predicate.
     fn prepare_predicate(
         &self,
         selected: Function,
         input: PredicateInput<'_>,
-    ) -> Result<BoundComparison, OperatorFault>;
+    ) -> Result<BoundComparison, OperatorFault>
+    where
+        Self: GlobCompilerServicePort;
     /// Render operands using the selected text maker.
     fn write(
         &self,

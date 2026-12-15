@@ -1,5 +1,12 @@
 //! The selected predicate policy must reach real literal and alternative binding.
 use instrumentation::Off;
+use ryo_operators::compare::concepts::{
+    glob_matching,
+    glob_matching::interface::GlobMatchingServicePort,
+    glob_pattern,
+    glob_pattern::interface::GlobPatternServicePort,
+    glob_pattern::types::{GlobText, OwnedGlobText, TextGlobProgram},
+};
 use ryo_operators::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort, compare::types::Function,
@@ -21,8 +28,9 @@ impl ScalarSelectionServicePort for Suffix {
 
 #[test]
 fn independent_workers_keep_their_selection_across_failed_binding() {
-    let prefix = ryo_operators::compare::factory::new(FunctionItems, Off);
-    let suffix = ryo_operators::compare::factory::new(Suffix, Off);
+    let prefix =
+        ryo_operators::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
+    let suffix = ryo_operators::compare::factory::new(Suffix, crate::builder::globs(&Off), Off);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
     check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
@@ -56,6 +64,72 @@ fn check(service: &impl CompareServicePort, first: PredicateOutcome, last: Predi
     );
     assert_eq!(
         service.holds(&globs, b"case4".as_slice().into()),
+        PredicateOutcome::Fails
+    );
+}
+
+/// Resolve the project alias before compiling the remaining alternatives.
+#[derive(Clone)]
+struct Aliases<M>(M);
+
+impl<M: GlobMatchingServicePort> GlobMatchingServicePort for Aliases<M> {
+    fn compile_globs<'a>(
+        &self,
+        patterns: impl IntoIterator<Item = GlobText<'a>>,
+    ) -> TextGlobProgram {
+        self.0
+            .compile_globs(patterns.into_iter().map(|pattern| match pattern.0 {
+                "project" => GlobText("src/?"),
+                _ => pattern,
+            }))
+    }
+}
+
+/// Use a fixture-specific interpretation of a single-character path.
+#[derive(Clone)]
+struct Paths<P>(P);
+
+impl<P: GlobPatternServicePort> GlobPatternServicePort for Paths<P> {
+    fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
+        self.0.prepare_pattern(match pattern.0 {
+            "src/?" => GlobText("src/[ab]"),
+            _ => pattern,
+        })
+    }
+}
+
+#[test]
+fn single_and_list_bindings_use_both_selected_glob_services() {
+    let paths = Paths(glob_pattern::factory::new(Off));
+    let aliases = Aliases(glob_matching::factory::new(Off, paths));
+    let worker = ryo_operators::compare::factory::new(FunctionItems, aliases, Off);
+    let single = worker
+        .bind(Function::GlobAny, b"project".as_slice().into())
+        .expect("alias");
+    let list = worker
+        .clone()
+        .bind_globs(&["project".to_owned().into(), "tests/*".to_owned().into()])
+        .expect("alternatives");
+    for bound in [&single, &list] {
+        assert_eq!(
+            worker.holds(bound, b"src/a".as_slice().into()),
+            PredicateOutcome::Holds
+        );
+        assert_eq!(
+            worker.holds(bound, b"src/c".as_slice().into()),
+            PredicateOutcome::Fails
+        );
+        assert_eq!(
+            worker.holds(bound, b"project".as_slice().into()),
+            PredicateOutcome::Fails
+        );
+    }
+    assert_eq!(
+        worker.holds(&list, b"tests/example".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        worker.holds(&single, b"tests/example".as_slice().into()),
         PredicateOutcome::Fails
     );
 }

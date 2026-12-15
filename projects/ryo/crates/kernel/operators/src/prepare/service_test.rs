@@ -130,6 +130,7 @@ fn graph_specific_shared_recipes() {
                     crate::stops::factory::new(
                         FunctionItems,
                         test_worker::prefix(recorder.clone(), &work.input.tree),
+                        crate::builder::globs(&recorder),
                         recorder.clone(),
                     ),
                     crate::run::concepts::evaluate::factory::new(recorder.clone()),

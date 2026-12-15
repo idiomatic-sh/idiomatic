@@ -125,7 +125,12 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
-            crate::stops::factory::new(FunctionItems, crate::builder::prefix(Off, &tree), Off),
+            crate::stops::factory::new(
+                FunctionItems,
+                crate::builder::prefix(Off, &tree),
+                crate::builder::globs(&Off),
+                Off,
+            ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -241,7 +246,12 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
-            crate::stops::factory::new(FunctionItems, crate::builder::prefix(Off, &tree), Off),
+            crate::stops::factory::new(
+                FunctionItems,
+                crate::builder::prefix(Off, &tree),
+                crate::builder::globs(&Off),
+                Off,
+            ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

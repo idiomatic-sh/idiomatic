@@ -890,6 +890,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
             ryo_operators::stops::factory::new(
                 FunctionItems,
                 builder::prefix(Off, &work.input.tree),
+                builder::globs(&Off),
                 Off,
             ),
             ryo_operators::run::concepts::evaluate::factory::new(Off),

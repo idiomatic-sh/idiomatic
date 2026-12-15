@@ -1,6 +1,7 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
@@ -88,7 +89,9 @@ impl<Words: InternServicePort> FileResourcesServicePort for Worker<Words> {
 
 /// Reference evaluator for the unit tests, using the configured scalar bindings.
 pub(crate) struct PureComparison<B>(pub(crate) B);
-impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort> PureComparison<B> {
+impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort + GlobCompilerServicePort>
+    PureComparison<B>
+{
     /// Evaluate one bound expression against row cursors using pure literal binding (for unit tests).
     fn evaluate_row_pure<C>(
         &self,

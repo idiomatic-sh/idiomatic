@@ -3,13 +3,10 @@ use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::compare::concepts::{glob_matching, glob_pattern};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -70,15 +67,6 @@ where
     F: PrefixServicePort,
 {
     crate::worker::factory::new(recorder, codec, prefix)
-}
-
-impl<Owner: ObservationServicePort> GlobCompilerServicePort for Owner {
-    /// Borrow this worker's observer for both glob compilation stages.
-    fn glob_compiler(&self) -> impl GlobMatchingServicePort {
-        let kit = self.operation_observer();
-        let patterns = glob_pattern::factory::new(kit);
-        glob_matching::factory::new(kit, patterns)
-    }
 }
 
 impl<

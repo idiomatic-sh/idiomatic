@@ -25,7 +25,11 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     }
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
-    let compare = ryo_operators::compare::factory::new(FunctionItems, kit.clone());
+    let compare = ryo_operators::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&kit),
+        kit.clone(),
+    );
     let program = compare
         .bind_globs(&["src/*.rs".to_owned().into(), "case[1-3]".to_owned().into()])
         .expect("valid alternatives");
@@ -69,7 +73,11 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     }
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
-    let compare = ryo_operators::compare::factory::new(FunctionItems, kit.clone());
+    let compare = ryo_operators::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&kit),
+        kit.clone(),
+    );
     let predicate = compare
         .bind(Function::StartsWith, b"data/".as_slice().into())
         .expect("prefix");

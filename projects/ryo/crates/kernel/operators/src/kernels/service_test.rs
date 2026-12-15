@@ -70,7 +70,7 @@ where
 {
     KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
-        crate::compare::factory::new(FunctionItems, kit.clone()),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
         dictionaries,
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),
@@ -250,6 +250,7 @@ fn swapped_kernel_answers_its_operator() {
             crate::stops::factory::new(
                 FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
+                crate::builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
@@ -291,6 +292,7 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
                 crate::stops::factory::new(
                     FunctionItems,
                     crate::builder::prefix(Off, &work.input.tree),
+                    crate::builder::globs(&Off),
                     Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
@@ -334,6 +336,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
             crate::stops::factory::new(
                 FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
+                crate::builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),

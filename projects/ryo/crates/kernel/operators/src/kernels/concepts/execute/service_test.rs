@@ -20,7 +20,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
     let kernels = crate::kernels::service::KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
         crate::kernels::concepts::select::factory::new(Off),

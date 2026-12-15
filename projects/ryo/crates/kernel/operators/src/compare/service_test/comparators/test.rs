@@ -41,9 +41,13 @@ pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker<impl InternServicePort
     }
 }
 pub(super) fn verdict(expr: &Scalar, worker: &mut Worker<impl InternServicePort>) -> bool {
-    PureComparison(crate::compare::factory::new(FunctionItems, Off))
-        .selected_pure::<Unread>(expr, &[], &[], worker)
-        .expect("valid scalar operands")
+    PureComparison(crate::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&Off),
+        Off,
+    ))
+    .selected_pure::<Unread>(expr, &[], &[], worker)
+    .expect("valid scalar operands")
         == PredicateOutcome::Holds
 }
 
@@ -241,9 +245,13 @@ fn compares_with_the_current_rows_pattern() {
     let patterns = [glob_m, glob_o];
     let rows = [vec![Words(&names), Words(&patterns)]];
     let verdicts = [0_u32, 1].map(|row| {
-        PureComparison(crate::compare::factory::new(FunctionItems, Off))
-            .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
-            .expect("valid glob")
+        PureComparison(crate::compare::factory::new(
+            FunctionItems,
+            crate::builder::globs(&Off),
+            Off,
+        ))
+        .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
+        .expect("valid glob")
             == PredicateOutcome::Holds
     });
     crate::cases::check(
@@ -255,7 +263,12 @@ fn compares_with_the_current_rows_pattern() {
     let invalid = Scalar::Call(Function::Matches, vec![column(0), column(0)]);
     let invalid_column = [bracket];
     let refused = matches!(
-        PureComparison(crate::compare::factory::new(FunctionItems, Off)).selected_pure(
+        PureComparison(crate::compare::factory::new(
+            FunctionItems,
+            crate::builder::globs(&Off),
+            Off
+        ))
+        .selected_pure(
             &invalid,
             &[vec![Words(&invalid_column)]],
             &[0.into()],
@@ -290,9 +303,13 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         );
         (0..3_u32)
             .filter(|row| {
-                PureComparison(crate::compare::factory::new(FunctionItems, Off))
-                    .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
-                    .expect("valid name row")
+                PureComparison(crate::compare::factory::new(
+                    FunctionItems,
+                    crate::builder::globs(&Off),
+                    Off,
+                ))
+                .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
+                .expect("valid name row")
                     == PredicateOutcome::Holds
             })
             .count()
@@ -311,7 +328,7 @@ fn a_number_the_query_wrote_is_that_number() {
     let authored = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into())));
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(FunctionItems, Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
     )
     .bind_pure(
         &authored,
@@ -321,9 +338,13 @@ fn a_number_the_query_wrote_is_that_number() {
         &mut None,
     )
     .expect("literal number binds");
-    let value = PureComparison(crate::compare::factory::new(FunctionItems, Off))
-        .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
-        .expect("literal number projects");
+    let value = PureComparison(crate::compare::factory::new(
+        FunctionItems,
+        crate::builder::globs(&Off),
+        Off,
+    ))
+    .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
+    .expect("literal number projects");
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/operands/service_test.rs",
         "a_number_the_query_wrote_is_that_number",
@@ -336,7 +357,7 @@ fn a_number_the_query_wrote_is_that_number() {
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
-    let compare = crate::compare::factory::new(FunctionItems, Off);
+    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),
         (Whole(2), Text("1"), false),

@@ -21,7 +21,12 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        crate::stops::factory::new(FunctionItems, work.worker.prefix().clone(), Off),
+        crate::stops::factory::new(
+            FunctionItems,
+            work.worker.prefix().clone(),
+            crate::builder::globs(&Off),
+            Off,
+        ),
         crate::run::concepts::evaluate::factory::new(Off),
         Off,
     );
