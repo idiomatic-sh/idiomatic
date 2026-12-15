@@ -1,3 +1,7 @@
+# idiomatic-rust 0.3.10
+
+Distinguish adapters implementing their own outbound port from duplicate records. A name alone does not establish behavior.
+
 # idiomatic-rust 0.3.9
 
 Distinguish a resolved local data enum from a same-named foreign collaborator. Keep gated, unresolved and collaborator-bearing arguments subject to the injection check.

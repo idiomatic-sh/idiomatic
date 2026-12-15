@@ -1,3 +1,7 @@
+## 0.2.2
+
+Distinguish adapters implementing their own outbound port from duplicate records. A name alone does not establish behavior.
+
 # mirrored-types 0.2.1
 
 Exclude Form B constructor `*Parts` structs (alongside `*UseCaseImpl` and `*Ports`) when comparing field sets within a crate: a `*Parts<E>` constructor struct mirrors its `<Service><E>` collaborator fields by design.

@@ -1,3 +1,7 @@
+## 0.3.28
+
+Distinguish adapters implementing their own outbound port from duplicate records. A name alone does not establish behavior.
+
 ## 0.3.27
 
 Distinguish a resolved local data enum from a same-named foreign collaborator. Keep gated, unresolved and collaborator-bearing arguments subject to the injection check.
