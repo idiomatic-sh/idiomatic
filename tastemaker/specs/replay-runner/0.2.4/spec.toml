@@ -12,6 +12,8 @@ templates = [
   { alias = "instrumentation-replay", template = "role", file = "benches/instrumentation.rs", description = "Run the production Off adapter with the frozen Django span.", params = { declaration = "struct SpanReplay;" } },
   { alias = "arguments", template = "role", file = "src/arguments.rs", description = "Decode the package bench command line into workload selection and sampling controls.", params = { declaration = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}" } },
   { alias = "artifacts", file = "src/artifacts.rs", template = "role", description = "Represent verified captures and independently recorded counts.", params = { declaration = "pub(crate) struct RecordedOperation(pub String);" } },
+  { alias = "allocation-runner", template = "role", file = "src/allocations.rs", description = "Isolate process-wide allocation measurements and validate case selection.", params = { declaration = "pub fn run_allocations(groups: &[Group<'_>]) -> io::Result<()> {}" } },
+  { alias = "allocation-proof", template = "role", file = "src/allocations_test.rs", description = "Exercise failed dispatch through a real subprocess.", params = { declaration = "#[test] fn a_nonzero_subprocess_status_propagates_the_case_failure() {}" } },
   { alias = "answer-audit", template = "role", file = "src/audit.rs", description = "Challenge the verifier with a changed answer after restoring the recorded reference.", params = { declaration = "pub(crate) fn challenge<C, Input>(capture: &Capture, baseline: &C::Expected, bind: &impl Fn(RecordingKit) -> Input,) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit, Input>, {}" } },
   { alias = "answer-audit-proof", template = "role", file = "src/audit_test.rs", description = "Reject a verifier that only checks the number of values.", params = { declaration = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}" } },
   { alias = "capture", template = "role", file = "src/capture.rs", description = "Read-only handle to the verified capture.", params = { declaration = "pub struct Capture(Artifacts);" } },
@@ -67,6 +69,8 @@ given.files."runner/benches/archive/process.rs" = "pub(super) fn claim(path: &Pa
 given.files."runner/benches/instrumentation.rs" = "struct SpanReplay;"
 given.files."runner/src/arguments.rs" = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}"
 given.files."runner/src/artifacts.rs" = "pub(crate) struct RecordedOperation(pub String);"
+given.files."runner/src/allocations.rs" = "pub fn run_allocations(groups: &[Group<'_>]) -> io::Result<()> {}"
+given.files."runner/src/allocations_test.rs" = "#[test] fn a_nonzero_subprocess_status_propagates_the_case_failure() {}"
 given.files."runner/src/audit.rs" = "pub(crate) fn challenge<C, Input>(capture: &Capture, baseline: &C::Expected, bind: &impl Fn(RecordingKit) -> Input,) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit, Input>, {}"
 given.files."runner/src/audit_test.rs" = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}"
 given.files."runner/src/capture.rs" = "pub struct Capture(Artifacts);"
@@ -157,4 +161,15 @@ given.files."runner/tests/stock_worker/provider.rs" = "#[divan::bench(args = [\"
 then.only = ["idiomatic.arch/replay-runner/role(mixed-registrations)#template"]
 then.findings = [
   { rule = "idiomatic.arch/replay-runner/role(mixed-registrations)#template", path = "runner/tests/stock_worker/provider.rs" },
+]
+
+[[scenarios]]
+id = "wrong-allocation-roles"
+scenario = "A placeholder cannot stand in for the isolated runner or its subprocess test."
+given.files.'runner/src/allocations.rs' = 'pub fn unrelated() {}'
+given.files.'runner/src/allocations_test.rs' = '#[test] fn unrelated() {}'
+then.only = ["idiomatic.arch/replay-runner/role(allocation-runner)#template", "idiomatic.arch/replay-runner/role(allocation-proof)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(allocation-runner)#template", path = "runner/src/allocations.rs" },
+  { rule = "idiomatic.arch/replay-runner/role(allocation-proof)#template", path = "runner/src/allocations_test.rs" },
 ]
