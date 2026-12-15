@@ -19,6 +19,7 @@ use ryo_language::{
     FilePath, FileProject, LanguagePortService, Languages, RootPath, SymbolTableService,
     ToolMessage,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -95,12 +96,13 @@ type PipelineEnvMarker<L, C, G, K, R, F, S, I> =
     PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
 
 /// Concrete `PipelineEnv` wiring replay doubles and real adapters.
-struct ReplayPipelineEnv<B, Trees, D, L, C, G, K, R, F, S, I>(
+struct ReplayPipelineEnv<Prefix, B, Trees, D, L, C, G, K, R, F, S, I>(
     PipelineEnvMarker<L, C, G, K, R, F, S, I>,
-    PhantomData<(B, Trees, D)>,
+    PhantomData<(Prefix, B, Trees, D)>,
 );
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: Dictionaries<Instruments = I>,
@@ -112,7 +114,7 @@ impl<
     F,
     S,
     I,
-> PipelineEnv for ReplayPipelineEnv<B, Trees, D, L, C, G, K, R, F, S, I>
+> PipelineEnv for ReplayPipelineEnv<Prefix, B, Trees, D, L, C, G, K, R, F, S, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -124,7 +126,7 @@ where
     I: Instruments,
 {
     type Scan = ReplayScan<Trees, I, D>;
-    type CrossFile = ReplayCrossFile<B, Trees, I, D>;
+    type CrossFile = ReplayCrossFile<Prefix, B, Trees, I, D>;
     type Language = LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
@@ -181,9 +183,9 @@ where
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let root_str = state.repo_dir.path().to_string_lossy().into_owned();
         let service = ryo_query::factory::new((
-            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
                 scan: ReplayScan::default(),
-                cross_file: ReplayCrossFile::new(
+                cross_file: replay_cross_file(
                     ryo_engine::factory::new(state.kit.clone()),
                     state.kit.clone(),
                     ryo_symbols::factory::new(state.kit.clone()),
@@ -340,17 +342,18 @@ impl MissingContribution for ReplayMissing {
 }
 
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
-struct CfEnv<B, Trees, I, D>(PhantomData<(B, Trees, I, D)>);
+struct CfEnv<Prefix, B, Trees, I, D>(PhantomData<(Prefix, B, Trees, I, D)>);
 
 /// Keep the replay and its backend on the same row representation.
 type ReplayProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     I: Instruments,
     D: Dictionaries<Instruments = I>,
-> CrossFileEnv for CfEnv<B, Trees, I, D>
+> CrossFileEnv for CfEnv<Prefix, B, Trees, I, D>
 {
     type Trees = Trees;
     type Dictionaries = D;
@@ -374,7 +377,7 @@ impl<
     >;
     type Symbols = SymbolTableService;
     type Projector = ReplayProjector<I>;
-    type Run = RunService<KernelsService<CompareService<I>, I, D>, StopsService<I>, I>;
+    type Run = RunService<KernelsService<CompareService<I>, I, D>, StopsService<I, Prefix>, I>;
     type Locate = Trees::Locate;
     type Spread = SerialSpread<I>;
     type Budget = B;
@@ -384,60 +387,69 @@ impl<
 
 /// Fake `CrossFile` returning one cross-file answer per closed rule.
 pub(crate) struct ReplayCrossFile<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     I: Instruments,
     D: Dictionaries<Instruments = I>,
->(CrossFileService<CfEnv<B, Trees, I, D>>);
+>(CrossFileService<CfEnv<Prefix, B, Trees, I, D>>);
 
-impl<
+/// Bind the population and handover worker to the selected tree lookup.
+pub(crate) fn replay_cross_file<B, Trees, I, D>(
+    budget: B,
+    kit: I,
+    dictionaries: D,
+    trees: Trees,
+) -> ReplayCrossFile<impl PrefixServicePort, B, Trees, I, D>
+where
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     I: Instruments,
     D: Dictionaries<Instruments = I>,
-> ReplayCrossFile<B, Trees, I, D>
 {
-    /// Uses the same worker factories for population and handover.
-    pub(crate) fn new(budget: B, kit: I, dictionaries: D, trees: Trees) -> Self {
-        let items = ryo_operators::OperatorItems::all();
-        let functions = ryo_operators::FunctionItems::all();
-        let compare = CompareService::new(functions.clone(), kit.clone());
-        let operators = OperatorCatalogService::new(items, kit.clone());
-        let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
-        let stops = StopsService::new(functions, kit.clone());
-        Self(CrossFileService::new(CrossFileParts::<
-            CfEnv<B, Trees, I, D>,
-        > {
-            language: LanguagePortService::new(Languages::default(), kit.clone()),
-            stores: ReplayStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators,
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            symbols: SymbolTableService,
-            run: RunService::new(kernels, stops, kit.clone()),
-            locate: trees.locate(),
-            spread: SerialSpread::new(kit.clone()),
-            budget,
-            missing: ReplayMissing,
-            projector: FormService::new(
-                RowEncoder::new(kit.clone()),
-                RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
-            trees,
-            dictionaries,
-            instruments: kit,
-        }))
-    }
+    let items = ryo_operators::OperatorItems::all();
+    let functions = ryo_operators::FunctionItems::all();
+    let compare = CompareService::new(functions.clone(), kit.clone());
+    let operators = OperatorCatalogService::new(items, kit.clone());
+    let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
+    let stops = StopsService::new(
+        functions,
+        ryo_operators::factory::new(kit.clone()).prefix(trees.lookup().clone()),
+        kit.clone(),
+    );
+    ReplayCrossFile(CrossFileService::new(CrossFileParts::<
+        CfEnv<_, B, Trees, I, D>,
+    > {
+        language: LanguagePortService::new(Languages::default(), kit.clone()),
+        stores: ReplayStore,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators,
+        populations: ryo_engine::ProjectPopulationFactory::default(),
+        symbols: SymbolTableService,
+        run: RunService::new(kernels, stops, kit.clone()),
+        locate: trees.locate(),
+        spread: SerialSpread::new(kit.clone()),
+        budget,
+        missing: ReplayMissing,
+        projector: FormService::new(
+            RowEncoder::new(kit.clone()),
+            RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+        trees,
+        dictionaries,
+        instruments: kit,
+    }))
 }
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     I: Instruments,
     D: Dictionaries<Instruments = I>,
-> CrossFile for ReplayCrossFile<B, Trees, I, D>
+> CrossFile for ReplayCrossFile<Prefix, B, Trees, I, D>
 {
     type Stores = ReplayStore;
     type Dictionaries = D;
@@ -772,9 +784,9 @@ where
 {
     let cache = Arc::new(memory_cache(kit.clone()));
     let service = ryo_query::factory::new((
-        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile::new(
+            cross_file: replay_cross_file(
                 ryo_engine::factory::new(kit.clone()),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),

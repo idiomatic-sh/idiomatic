@@ -16,6 +16,7 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -255,14 +256,15 @@ impl ryo_engine::CrossFileSource for ReplayEmptyProject {
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread.
-struct ReplaySpreadEnv<B, S, D, Trees>(PhantomData<(B, S, D, Trees)>);
+struct ReplaySpreadEnv<Prefix, B, S, D, Trees>(PhantomData<(Prefix, B, S, D, Trees)>);
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     S,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = InnerOff>,
-> CrossFileEnv for ReplaySpreadEnv<B, S, D, Trees>
+> CrossFileEnv for ReplaySpreadEnv<Prefix, B, S, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
 {
@@ -294,7 +296,7 @@ where
     >;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff, D>,
-        StopsService<InnerOff>,
+        StopsService<InnerOff, Prefix>,
         InnerOff,
     >;
     type Locate = Trees::Locate;
@@ -422,7 +424,8 @@ where
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _>> {
+        let prefix = ryo_operators::factory::new(InnerOff).prefix(trees.lookup().clone());
+        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
@@ -437,7 +440,7 @@ where
             symbols: SymbolTableService,
             run: RunService::new(
                 build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
-                StopsService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                StopsService::new(ryo_operators::FunctionItems::all(), prefix, InnerOff),
                 InnerOff,
             ),
             locate: trees.locate(),

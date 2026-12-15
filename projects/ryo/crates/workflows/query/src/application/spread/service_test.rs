@@ -22,6 +22,7 @@ use ryo_language::{
     ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath, SymbolTableService,
     ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -159,10 +160,15 @@ impl RuleBudgetServicePort for FailOnNthRuleBudget {
 }
 
 /// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudgetServicePort`.
-struct SpreadTestEnv<S, B, D, Trees>(core::marker::PhantomData<(S, B, D, Trees)>);
+struct SpreadTestEnv<Prefix, S, B, D, Trees>(core::marker::PhantomData<(Prefix, S, B, D, Trees)>);
 
-impl<S, B, Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> CrossFileEnv
-    for SpreadTestEnv<S, B, D, Trees>
+impl<
+    Prefix: PrefixServicePort + 'static,
+    S,
+    B,
+    Trees: FileTrees,
+    D: ryo_language::Dictionaries<Instruments = Off>,
+> CrossFileEnv for SpreadTestEnv<Prefix, S, B, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudgetServicePort + 'static,
@@ -191,7 +197,8 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
+    type Run =
+        RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
     type Locate = Trees::Locate;
     type Spread = S;
     type Budget = B;
@@ -206,12 +213,19 @@ fn build_service_with_budget<S, B>(
     spread: S,
     budget: B,
 ) -> CrossFileService<
-    SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>, impl FileTrees>,
+    SpreadTestEnv<
+        impl PrefixServicePort + 'static,
+        S,
+        B,
+        impl ryo_language::Dictionaries<Instruments = Off>,
+        impl FileTrees,
+    >,
 >
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudgetServicePort + 'static,
 {
+    let trees = ryo_language::testing::trees::factory::new(Off);
     let run = RunService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -219,10 +233,13 @@ where
             ryo_symbols::factory::new(Off),
             Off,
         ),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        StopsService::new(
+            ryo_operators::FunctionItems::all(),
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            Off,
+        ),
         Off,
     );
-    let trees = ryo_language::testing::trees::factory::new(Off);
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
@@ -253,6 +270,7 @@ fn build_service<S>(
     recorder: Recorder,
 ) -> CrossFileService<
     SpreadTestEnv<
+        impl PrefixServicePort,
         impl ryo_engine::CrossFileSpread<MinimalStore>,
         impl RuleBudgetServicePort,
         impl ryo_language::Dictionaries<Instruments = Off>,
@@ -472,7 +490,13 @@ fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) 
 /// Runs a non-empty two-group cross-file batch through `service`.
 fn run_two_groups<S, B>(
     service: &CrossFileService<
-        SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>, impl FileTrees>,
+        SpreadTestEnv<
+            impl PrefixServicePort + 'static,
+            S,
+            B,
+            impl ryo_language::Dictionaries<Instruments = Off>,
+            impl FileTrees,
+        >,
     >,
     loaded: &Programs,
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>

@@ -28,6 +28,7 @@ use ryo_language::{
     TextBytes, TextCarriage, ToolMessage, TreeRead, UnknownName, UnknownReasons, WalkError,
     WalkKinds, WalkRequest, WalkVocabulary,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
     OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
@@ -783,7 +784,8 @@ type FullProjectPopulation<D> = ProjectPopulation<
     >,
     D,
 >;
-type FullRun<D> = RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
+type FullRun<Prefix, D> =
+    RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
 
 pub(crate) struct FullOpeners<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> {
     walk: Arc<NumberedWalk<ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>>,
@@ -818,10 +820,16 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> WholeFi
     }
 }
 
-pub(crate) struct FullScanEnv<D, Trees, Tab>(std::marker::PhantomData<(D, Trees, Tab)>);
+pub(crate) struct FullScanEnv<Prefix, D, Trees, Tab>(
+    std::marker::PhantomData<(Prefix, D, Trees, Tab)>,
+);
 
-impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Instruments = Off>>
-    ScanEnv for FullScanEnv<D, Trees, Tab>
+impl<
+    Prefix: PrefixServicePort + 'static,
+    Trees: FileTrees,
+    Tab: TableServicePort,
+    D: ryo_language::Dictionaries<Instruments = Off>,
+> ScanEnv for FullScanEnv<Prefix, D, Trees, Tab>
 {
     type Table = Tab;
     type Host = RequestHosts;
@@ -830,7 +838,7 @@ impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Inst
     type Locate = Trees::Locate;
     type Openers = FullOpeners<Trees, D>;
     type ScreeningPass = ScreeningPassService<FullPassEnv<D, Trees, Tab>>;
-    type Run = FullRun<D>;
+    type Run = FullRun<Prefix, D>;
     type Bind = FullBind<D>;
     type PrepareScreens = ScreenService<FullScreenEnv<D>>;
     type Catalog = CatalogService;
@@ -842,13 +850,14 @@ impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Inst
     type Instruments = Off;
 }
 
-pub(crate) struct FullCfEnv<B, D, Trees>(std::marker::PhantomData<(B, D, Trees)>);
+pub(crate) struct FullCfEnv<Prefix, B, D, Trees>(std::marker::PhantomData<(Prefix, B, D, Trees)>);
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> CrossFileEnv for FullCfEnv<B, D, Trees>
+> CrossFileEnv for FullCfEnv<Prefix, B, D, Trees>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -874,7 +883,7 @@ impl<
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = FullRun<D>;
+    type Run = FullRun<Prefix, D>;
     type Locate = Trees::Locate;
     type Spread = SerialSpread<Off>;
     type Budget = B;
@@ -945,10 +954,11 @@ fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
 
 pub(crate) fn build_scan_service<D>(
     dictionaries: D,
-) -> ScanService<FullScanEnv<D, impl FileTrees, impl TableServicePort>>
+) -> ScanService<FullScanEnv<impl PrefixServicePort, D, impl FileTrees, impl TableServicePort>>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
+    let trees = ryo_language::testing::trees::factory::new(Off);
     let run = RunService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -956,10 +966,13 @@ where
             dictionaries.clone(),
             Off,
         ),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        StopsService::new(
+            ryo_operators::FunctionItems::all(),
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            Off,
+        ),
         Off,
     );
-    let trees = ryo_language::testing::trees::factory::new(Off);
     let table = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
     ScanService::new(ScanParts {
         table: table.clone(),
@@ -998,7 +1011,9 @@ where
 
 pub(crate) fn build_cross_file_service<D>(
     dictionaries: D,
-) -> CrossFileService<FullCfEnv<impl RuleBudgetServicePort, D, impl FileTrees>>
+) -> CrossFileService<
+    FullCfEnv<impl PrefixServicePort, impl RuleBudgetServicePort, D, impl FileTrees>,
+>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
@@ -1020,7 +1035,11 @@ where
                 dictionaries,
                 Off,
             ),
-            StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                Off,
+            ),
             Off,
         ),
         locate: trees.locate(),

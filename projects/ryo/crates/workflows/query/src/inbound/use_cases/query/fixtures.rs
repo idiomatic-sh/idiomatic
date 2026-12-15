@@ -42,6 +42,7 @@ use ryo_language::{
     LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead,
     SymbolTableService, UnknownReasons,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, PrepareService,
     RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -219,23 +220,25 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
 
 /// Self-contained fake [`CrossFile`] emitting scripted cross-file answers when called.
 pub(crate) struct FakeCrossFile<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
 > {
-    backend: ryo_engine::CrossFileService<FakeCrossFileEnv<B, Trees, D>>,
+    backend: ryo_engine::CrossFileService<FakeCrossFileEnv<Prefix, B, Trees, D>>,
     /// Total cross-file calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
     /// Optional row value emitted for each cross-file rule.
     pub(crate) emit_word: Option<CellWord>,
 }
 
-struct FakeCrossFileEnv<B, Trees, D>(std::marker::PhantomData<(B, Trees, D)>);
+struct FakeCrossFileEnv<Prefix, B, Trees, D>(std::marker::PhantomData<(Prefix, B, Trees, D)>);
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
-> ryo_engine::CrossFileEnv for FakeCrossFileEnv<B, Trees, D>
+> ryo_engine::CrossFileEnv for FakeCrossFileEnv<Prefix, B, Trees, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -261,7 +264,7 @@ impl<
     type Projector = FixtureProjector<Recorder>;
     type Run = RunService<
         KernelsService<CompareService<Recorder>, Recorder, D>,
-        StopsService<Recorder>,
+        StopsService<Recorder, Prefix>,
         Recorder,
     >;
     type Locate = Trees::Locate;
@@ -271,62 +274,68 @@ impl<
     type Instruments = Recorder;
 }
 
-impl<
+/// Bind the population and handover worker to the selected tree lookup.
+pub(crate) fn fake_cross_file<B, Trees, D>(
+    budget: B,
+    rec: Recorder,
+    dictionaries: D,
+    trees: Trees,
+) -> FakeCrossFile<impl PrefixServicePort, B, Trees, D>
+where
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
-> FakeCrossFile<B, Trees, D>
 {
-    pub(crate) fn new(budget: B, rec: Recorder, dictionaries: D, trees: Trees) -> Self {
-        let backend = ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<
-            FakeCrossFileEnv<_, _, _>,
-        > {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: FakeLanguage,
-            stores: FakeStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
+    let backend = ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<
+        FakeCrossFileEnv<_, _, _, _>,
+    > {
+        populations: ryo_engine::ProjectPopulationFactory::default(),
+        language: FakeLanguage,
+        stores: FakeStore,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+        symbols: SymbolTableService,
+        run: RunService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                dictionaries.clone(),
                 rec.clone(),
             ),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-                    CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
-                    dictionaries.clone(),
-                    rec.clone(),
-                ),
-                StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::factory::new(rec.clone()).prefix(trees.lookup().clone()),
                 rec.clone(),
             ),
-            locate: trees.locate(),
-            spread: ryo_engine::SerialSpread::new(rec.clone()),
-            budget,
-            missing: DummyMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-                rec.clone(),
-            ),
-            dictionaries,
-            trees,
-            instruments: rec,
-        });
-        Self {
-            backend,
-            calls: Arc::default(),
-            emit_word: None,
-        }
+            rec.clone(),
+        ),
+        locate: trees.locate(),
+        spread: ryo_engine::SerialSpread::new(rec.clone()),
+        budget,
+        missing: DummyMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(rec.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
+            rec.clone(),
+        ),
+        dictionaries,
+        trees,
+        instruments: rec,
+    });
+    FakeCrossFile {
+        backend,
+        calls: Arc::default(),
+        emit_word: None,
     }
 }
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
-> CrossFile for FakeCrossFile<B, Trees, D>
+> CrossFile for FakeCrossFile<Prefix, B, Trees, D>
 {
     type Stores = FakeStore;
     type Dictionaries = D;
@@ -700,15 +709,18 @@ impl LoadOutboundPort for CountingKernelLoad {
 }
 
 /// Static test environment for `QueryUseCase`.
-pub(crate) struct TestQueryEnv<B, Trees, D>(core::marker::PhantomData<(B, Trees, D)>);
+pub(crate) struct TestQueryEnv<Prefix, B, Trees, D>(
+    core::marker::PhantomData<(Prefix, B, Trees, D)>,
+);
 
 impl<
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
-> PipelineEnv for TestQueryEnv<B, Trees, D>
+> PipelineEnv for TestQueryEnv<Prefix, B, Trees, D>
 {
-    type CrossFile = FakeCrossFile<B, Trees, D>;
+    type CrossFile = FakeCrossFile<Prefix, B, Trees, D>;
     type Scan = FakeScan<Trees, D>;
     type Language = FakeLanguage;
     type Load = CountingKernelLoad;
@@ -792,9 +804,9 @@ pub(crate) fn build_use_case(
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
     let rec = Recorder::default();
-    let use_case = crate::factory::new(PipelineParts::<TestQueryEnv<_, _, _>> {
+    let use_case = crate::factory::new(PipelineParts::<TestQueryEnv<_, _, _, _>> {
         scan,
-        cross_file: FakeCrossFile::new(
+        cross_file: fake_cross_file(
             ryo_engine::factory::new(rec.clone()),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
