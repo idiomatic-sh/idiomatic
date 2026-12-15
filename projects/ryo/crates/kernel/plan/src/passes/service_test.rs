@@ -298,7 +298,7 @@ fn check(service: &impl PassesServicePort, trace: &SelectTrace) {
         bound_observations: &[],
     });
     let expected = ["unions", "semijoins", "counts"];
-    assert!(trace.events().is_empty());
+    assert_eq!(trace.events(), Vec::<&'static str>::new());
     assert_ne!(trace.events(), expected);
     service.mark(&mut expanded.steps);
     assert_eq!(trace.events(), expected);

@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Verified workspace baseline on [#1112](https://github.com/idiomatic-sh/idiomatic/pull/1112).** TM at [9ba864839](https://github.com/idiomatic-sh/idiomatic/commit/9ba864839) reported **7,301 findings, zero import findings and 28 suppressions**. Comparing path, rule and message against b9a864f28 shows 152 removals and zero additions. This includes the final #1111 follow-up and provider changes. It excludes the planner work below. A separate strict Clippy invocation rejected two new empty trace assertions in the planner tests. Both now compare the entire trace to an empty vector. Strict package Clippy and all 151 planner unit tests passed on the correction.
+
 **Planner marking passes above [#1112](https://github.com/idiomatic-sh/idiomatic/pull/1112).** [bb52c9b0e](https://github.com/idiomatic-sh/idiomatic/commit/bb52c9b0e) binds expressions, reachability, axis selection and select marking at construction. The public caller now uses `ryo_plan::factory::new(kit).passes()` and `PassesServicePort`. The concrete `PassesService` and old `Passes` API are gone. All in-tree consumers migrated.
 
 **Local verification.** Matched planner checks moved from 459 to 388, with 71 removals, no additions and no suppressions. Of those removals, 69 also appear in the earlier workspace report. Seven affected packages passed tests and doctests. All 3,902 planner replay checks passed. After Opus review, 158 planner tests passed with stronger initial event and allocation assertions. Asymptote passed formatting, Clippy and 14 allocation budgets. Remote CI is pending. The workspace scan on #1112 excludes this batch.
