@@ -346,7 +346,6 @@ fn project_select_row(
         }
         SelectedColumns::Items(items) => items
             .as_ref()
-            .0
             .iter()
             .map(|item| eval_expr(&item.value, sources, dict).1)
             .collect(),
@@ -374,7 +373,6 @@ fn select_output_shape(args: &SelectArguments, inputs: &[&RefTable]) -> Shape {
         SelectedColumns::Items(items) => {
             let cols = items
                 .as_ref()
-                .0
                 .iter()
                 .map(|item| {
                     let kind = match &item.value {
@@ -517,10 +515,9 @@ fn ref_select(args: &SelectArguments, inputs: &[&RefTable], dict: &mut Dictionar
         [only] => {
             let dedup = match &args.columns {
                 SelectedColumns::Items(items) => {
-                    items.as_ref().0.len() < only.shape.as_ref().len()
+                    items.as_ref().len() < only.shape.as_ref().len()
                         && items
                             .as_ref()
-                            .0
                             .iter()
                             .all(|item| matches!(item.value, PlanExpression::Column(_)))
                 }

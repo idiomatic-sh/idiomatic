@@ -503,10 +503,7 @@ fn origin(
                 .iter()
                 .enumerate()
                 .find_map(|(index, _)| named(index.into(), name)),
-            SelectedColumns::Items(items) => match &crate::operator_catalog::service::items(items)
-                .get(pos)?
-                .value
-            {
+            SelectedColumns::Items(items) => match &items.as_ref().get(pos)?.value {
                 PlanExpression::Column(reference) => source(args, inputs, reference),
                 PlanExpression::And(_)
                 | PlanExpression::Call(_)
@@ -669,7 +666,7 @@ fn failure(call: &Call, inputs: &[&Shape], scope: StepScope) -> RowFailure {
         }
         Call::Select(args)
             if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(test.as_ref()) == PatternBinding::PerRow)
-                || matches!(&args.columns, SelectedColumns::Items(items) if crate::operator_catalog::service::items(items).iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
+                || matches!(&args.columns, SelectedColumns::Items(items) if items.as_ref().iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
         {
             RowFailure::OnRows(all(inputs))
         }

@@ -9,12 +9,12 @@ use crate::test_worker::Inputs;
 use crate::{
     operands::types::ConstantRow, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::RowsArguments,
-    prepare::types::BoundObservationPlace, prepare::types::Demand, prepare::types::FrontierPlace,
-    prepare::types::HostedNumber, prepare::types::InputNumber, prepare::types::PlanInput,
-    run::interface::PlanInputs, run::types::FactRows, run::types::FieldWords,
-    run::types::FileBuffers, run::types::HeldRows, run::types::NativeExtent, run::types::NodeTable,
-    run::types::RunPhase, run::types::TextCarriage, steps::types::RelationInput, test_streams,
-    test_worker,
+    operator_catalog::types::SharedRows, prepare::types::BoundObservationPlace,
+    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
+    prepare::types::InputNumber, prepare::types::PlanInput, run::interface::PlanInputs,
+    run::types::FactRows, run::types::FieldWords, run::types::FileBuffers, run::types::HeldRows,
+    run::types::NativeExtent, run::types::NodeTable, run::types::RunPhase,
+    run::types::TextCarriage, steps::types::RelationInput, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::types::Dictionary;
@@ -197,7 +197,7 @@ fn rows_by_key() {
     // The caller lowers binding maps to the column order required by Rows.
     let keys = ["a", "b"];
     let tables = [[("b", "b"), ("a", "a")], [("b", "b"), ("a", "b")]];
-    let shared = RowsArguments {
+    let shared: SharedRows = RowsArguments {
         columns: keys.map(|key| key.to_owned().into()).to_vec(),
         rows: tables
             .iter()
@@ -218,7 +218,8 @@ fn rows_by_key() {
             .collect(),
     }
     .into();
-    let unchanged = crate::operator_catalog::service::arguments(&shared);
+    let unchanged = shared.as_ref();
+    assert!(std::ptr::eq(unchanged, shared.clone().as_ref()));
     assert_eq!(unchanged.rows.len(), tables.len());
     assert_eq!(
         unchanged

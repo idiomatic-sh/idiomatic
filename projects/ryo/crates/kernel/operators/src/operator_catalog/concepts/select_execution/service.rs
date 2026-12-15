@@ -1036,7 +1036,6 @@ pub(crate) fn projected(
         }
         SelectedColumns::Items(selected) => selected
             .as_ref()
-            .0
             .iter()
             .map(|item| {
                 let kind = match &item.value {

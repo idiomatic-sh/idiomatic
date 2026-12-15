@@ -25,7 +25,7 @@ impl OperatorsItem for RowsItem<'_> {
         StepInputs(Vec::new())
     }
     fn shape(&self, _: &[&Shape]) -> Result<Shape, OperatorFault> {
-        let rows = self.0.as_ref().0.as_ref();
+        let rows = self.0.as_ref();
         Ok(rows
             .columns
             .iter()

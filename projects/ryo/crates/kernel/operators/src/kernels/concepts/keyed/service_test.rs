@@ -3,8 +3,7 @@ use super::interface::KeyedServicePort as _;
 use super::schema::ProbeEligibility;
 use super::service::probe_target;
 use crate::operands::types::{
-    CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
-    SharedItems,
+    CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
 };
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
@@ -83,7 +82,7 @@ fn build_probed_antijoin_calls(probe: ProbeMark) -> (OperatorCall, OperatorCall)
                 step: 1.into(),
             },
         ],
-        columns: SelectedColumns::Items(SharedItems::from(ItemStorage(inner_items))),
+        columns: SelectedColumns::Items(SharedItems::from(inner_items)),
         condition: RowCondition::Tested(
             PlanExpression::Compare(RowComparison {
                 comparator: Comparator::Equal,

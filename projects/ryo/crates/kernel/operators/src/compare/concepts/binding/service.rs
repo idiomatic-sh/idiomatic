@@ -114,7 +114,7 @@ fn start_columns(binder: &mut SelectBinder<'_>, condition: Scalar) {
             };
         }
         SelectedColumns::Items(items) => {
-            let slice = items.as_ref().0.as_ref();
+            let slice = items.as_ref();
             if let Some((first, rest)) = slice.split_first() {
                 binder.pending = Some(&first.value);
                 binder.stage = SelectStage::Values {

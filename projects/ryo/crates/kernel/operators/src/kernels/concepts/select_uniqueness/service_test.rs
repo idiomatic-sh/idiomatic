@@ -5,8 +5,8 @@ use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{
-    CaptureSeparator, CountMark, CountedRows, ItemStorage, ProbeMark, RowCondition, SelectItem,
-    SelectSource, SelectedColumns, SharedItems,
+    CaptureSeparator, CountMark, CountedRows, ProbeMark, RowCondition, SelectItem, SelectSource,
+    SelectedColumns, SharedItems,
 };
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::prepare::interface::PrepareServicePort as _;
@@ -218,7 +218,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
             alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],
-        columns: SelectedColumns::Items(SharedItems::from(ItemStorage(select_items))),
+        columns: SelectedColumns::Items(SharedItems::from(select_items)),
         condition: RowCondition::Every,
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
@@ -323,7 +323,7 @@ fn group_min_pair_calls() -> [OperatorCall; 4] {
                     step: 1.into(),
                 },
             ],
-            columns: SelectedColumns::Items(SharedItems::from(ItemStorage(select_items))),
+            columns: SelectedColumns::Items(SharedItems::from(select_items)),
             condition: RowCondition::Tested(
                 PlanExpression::Compare(RowComparison {
                     comparator: Comparator::Equal,

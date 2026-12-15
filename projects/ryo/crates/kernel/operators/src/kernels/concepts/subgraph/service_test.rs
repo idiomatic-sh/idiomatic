@@ -4,7 +4,7 @@ use super::schema::{PartitionEntry, SlotAvailability};
 use super::service::subgraph_slots_availability;
 use crate::compare::types::ExpressionPair;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
-use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
+use crate::operands::types::{SelectItem, SharedItems};
 use crate::prepare::concepts::subgraph::service as subgraph;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
@@ -73,7 +73,7 @@ fn self_join_operator() -> OperatorCall {
                 step: 1.into(),
             },
         ],
-        columns: SelectedColumns::Items(SharedItems::from(ItemStorage(items))),
+        columns: SelectedColumns::Items(SharedItems::from(items)),
         condition: RowCondition::Tested(
             PlanExpression::And(ExpressionPair {
                 left: Box::new(PlanExpression::Compare(RowComparison {

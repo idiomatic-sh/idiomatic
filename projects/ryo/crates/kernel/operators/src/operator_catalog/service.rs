@@ -1,34 +1,15 @@
-//! Borrow immutable argument storage shared across logical graphs.
+//! Resolve operator names and calculate output schemas with the selected bindings.
 use super::collections::operators;
 use super::collections::operators::interface::OperatorSelection;
 use super::schema::OperatorList;
 use super::types::OperatorItems;
-use crate::operands::types::{ItemStorage, SelectItem, SharedItems, StepInputs};
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalogServicePort;
-use crate::operator_catalog::types::{
-    OperatorCall, OperatorLookup, OperatorName, OperatorWord, RowsArguments, SharedRows,
-};
+use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, OperatorWord};
 use instrumentation::Instruments;
 use operators::interface::{OperatorBindings, OperatorsItem as _};
 use ryo_table::table::schema::Shape;
-
-impl From<Vec<SelectItem>> for SharedItems {
-    fn from(items: Vec<SelectItem>) -> Self {
-        ItemStorage(items.into()).into()
-    }
-}
-
-/// Borrow the selected output expressions in projection order.
-#[must_use = "the projected items retain the authored column order"]
-pub fn items(items: &SharedItems) -> &[SelectItem] {
-    &items.as_ref().0
-}
-/// Borrow the literal row source without cloning its cells.
-#[must_use = "these arguments describe the shared literal rows"]
-pub fn arguments(rows: &SharedRows) -> &RowsArguments {
-    &rows.as_ref().0
-}
 
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]

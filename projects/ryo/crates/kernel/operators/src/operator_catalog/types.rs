@@ -422,21 +422,17 @@ pub struct RowsArguments {
 
 /// Literal rows shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedRows(RowStorage);
+pub struct SharedRows(Arc<RowsArguments>);
 
-/// Literal records shared between plans which read the same authored rows.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RowStorage(pub Arc<RowsArguments>);
-
-impl AsRef<RowStorage> for SharedRows {
-    fn as_ref(&self) -> &RowStorage {
+impl AsRef<RowsArguments> for SharedRows {
+    fn as_ref(&self) -> &RowsArguments {
         &self.0
     }
 }
 
 impl From<RowsArguments> for SharedRows {
     fn from(value: RowsArguments) -> Self {
-        Self(RowStorage(Arc::new(value)))
+        Self(Arc::new(value))
     }
 }
 

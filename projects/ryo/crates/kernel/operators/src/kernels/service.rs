@@ -195,7 +195,7 @@ impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<O
         match selection {
             SelectedRecipe::Ready(step) => Ok(step),
             SelectedRecipe::Rows(shared) => {
-                let arguments = crate::operator_catalog::service::arguments(&shared);
+                let arguments = shared.as_ref();
                 let mut rows = Vec::with_capacity(arguments.rows.len());
                 for row in &arguments.rows {
                     if row.cells.len() != arguments.columns.len() {

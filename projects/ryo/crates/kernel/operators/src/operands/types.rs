@@ -248,21 +248,23 @@ pub enum SelectedColumns {
 
 /// Select expressions shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedItems(ItemStorage);
+pub struct SharedItems(Arc<[SelectItem]>);
 
-/// Immutable projected expressions shared by bound plans.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ItemStorage(pub Arc<[SelectItem]>);
-
-impl AsRef<ItemStorage> for SharedItems {
-    fn as_ref(&self) -> &ItemStorage {
+impl AsRef<[SelectItem]> for SharedItems {
+    fn as_ref(&self) -> &[SelectItem] {
         &self.0
     }
 }
 
-impl From<ItemStorage> for SharedItems {
-    fn from(value: ItemStorage) -> Self {
-        Self(value)
+impl From<Vec<SelectItem>> for SharedItems {
+    fn from(items: Vec<SelectItem>) -> Self {
+        Self(items.into())
+    }
+}
+
+impl From<Arc<[SelectItem]>> for SharedItems {
+    fn from(items: Arc<[SelectItem]>) -> Self {
+        Self(items)
     }
 }
 
