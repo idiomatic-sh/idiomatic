@@ -43,8 +43,8 @@ def recording_contract(capture, operation, outputs):
             (f"outcome.{key}", value)
             for key, value in point.get("outcomes", {}).items()
         )
-        for field, value in quantities.items():
-            stage = f"point.{name}.{field}"
+        for quantity, value in quantities.items():
+            stage = f"point.{name}.{quantity}"
             if stage in receipts:
                 raise ValueError(f"{operation}: ambiguous point check {stage}")
             receipts[stage] = f"expected={value} observed={value}"

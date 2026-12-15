@@ -349,8 +349,8 @@ pub(crate) struct Observations {
     pub extent: SpanExtent,
     /// Clocks of the sole production operation when its enclosing call lends setup state.
     pub component_elapsed: Option<collector::Elapsed>,
-    /// Number of individually clocked calls in an explicitly selected batch.
-    pub batch_calls: Option<u64>,
+    /// Selected production point and number of individually clocked calls.
+    pub batch: Option<(PointName, u64)>,
     /// Counts and timings by point.
     pub points: BTreeMap<RecordedName, ObservedPoint>,
 }
@@ -476,9 +476,11 @@ impl Observations {
             .reference()
             .batch_clocks
             .get(<&str>::from(operation));
-        if batch.is_some() || self.batch_calls.is_some() {
-            let selected = self.batch_calls.is_some()
-                && batch.is_some_and(|name| self.points.contains_key(name));
+        if batch.is_some() || self.batch.is_some() {
+            let selected = self
+                .batch
+                .zip(batch)
+                .is_some_and(|((actual, _), expected)| <&str>::from(actual) == expected.0.as_ref());
             checks.check(
                 "component-batch-clock",
                 if selected {
@@ -492,7 +494,7 @@ impl Observations {
         }
         // A single dispatch can never price a batch, even when its point counts match.
         if self.measured_component(capture, operation).is_some() {
-            let calls = self.batch_calls.unwrap_or(1);
+            let calls = self.batch.map_or(1, |(_, count)| count);
             let result = match capture.operation_count(operation) {
                 Ok(count) if count == calls => Ok(()),
                 Ok(count) => Err(ReplayError::new(format!(
@@ -511,7 +513,7 @@ impl Observations {
             let last = self.extent.last.map(<&str>::from);
             checks.check(
                 "component-clock",
-                if self.batch_calls.is_none() && first == Some(name.0.as_ref()) && last == first {
+                if self.batch.is_none() && first == Some(name.0.as_ref()) && last == first {
                     Ok(())
                 } else {
                     Err(ReplayError::new(format!(
@@ -559,7 +561,9 @@ impl RecordingKit {
 
     /// Sum the inclusive production clocks of sequential calls to this point.
     /// The sample must match both the captured point count and the logical operation count.
-    /// Overlapping calls and mixed clock selections invalidate the sample.
+    /// Declare this operation and point in the capture's `[batch_clocks]` table.
+    /// Overlap invalidates a sample. Selecting a second point invalidates this kit
+    /// across sample resets. Use a new recording kit for a different selection.
     #[must_use]
     pub fn at_batch_point(&self, name: &'static str) -> ComponentKit {
         let point = PointName::from(name);
@@ -689,7 +693,7 @@ impl RecordingKit {
                     "batch replay requires sequential calls to one selected point",
                 ));
             }
-            result.batch_calls = Some(batch.calls);
+            result.batch = batch.point.map(|name| (name, batch.calls));
             result.component_elapsed = Some(collector::Elapsed {
                 wall: point.wall,
                 cpu: point.cpu,
