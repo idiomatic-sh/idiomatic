@@ -10,6 +10,8 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
+use ryo_table::table::interface::TableServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Reuse the batch's full semantic oracle, charging only the selected production dispatch.
 /// The recorder rejects a second call or a mismatched source, even when row counts agree.
@@ -20,7 +22,7 @@ macro_rules! single_dispatch {
             $batch,
             concat!("engine.", $point),
             $point,
-            <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+            <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::prepare
         );
     };
     ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
@@ -32,35 +34,35 @@ macro_rules! single_dispatch {
             ) -> Workers<
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
-                impl Words<Instruments = Off>,
+                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
             > {
                 crate::workers(kit.at_point($point))
             }
         }
-        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>>
-            ReplayCase<RecordingKit, Workers<ComponentKit, D, O>> for $case
+        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static>
+            ReplayCase<RecordingKit, Workers<ComponentKit,D,O,T,A>> for $case
         {
             const OPERATION: OperationId = OperationId::new($op);
             type Prepared =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::Prepared;
+                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Prepared;
             type Expected =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::Expected;
+                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Expected;
             type Output<'a> =
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::Output<'a>;
+                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::Output<'a>;
 
             fn prepare(
                 capture: &Capture,
-                kit: Workers<ComponentKit, D, O>,
+                kit: Workers<ComponentKit,D,O,T,A>,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
                 check_ops(
                     capture,
-                    <Self as ReplayCase<RecordingKit, Workers<ComponentKit, D, O>>>::OPERATION,
+                    <Self as ReplayCase<RecordingKit, Workers<ComponentKit,D,O,T,A>>>::OPERATION,
                     1,
                 )?;
                 ($prepare)(capture, kit)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::run(state)
+                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::run(state)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -69,7 +71,7 @@ macro_rules! single_dispatch {
             ) where
                 Self::Prepared: 'a,
             {
-                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::verify(
+                <$batch as ReplayCase<ComponentKit, Workers<ComponentKit,D,O,T,A>>>::verify(
                     expected, actual, checks,
                 );
             }
@@ -212,14 +214,20 @@ single_dispatch!(
     cross_file::CrossFileReplay<2>,
     "engine.cross_file.admit_evaluation",
     "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation",
-    <cross_file::CrossFileReplay<2> as ReplayCase<ComponentKit,Workers<ComponentKit,D,O>>>::prepare
+    <cross_file::CrossFileReplay<2> as ReplayCase<
+        ComponentKit,
+        Workers<ComponentKit, D, O, T, A>,
+    >>::prepare
 );
 single_dispatch!(
     ProjectTable,
     cross_file::CrossFileReplay<2>,
     "engine.cross_file.materialize",
     "ryo_engine::cross_file::concepts::joined::service::materialize_project_table",
-    <cross_file::CrossFileReplay<2> as ReplayCase<ComponentKit,Workers<ComponentKit,D,O>>>::prepare
+    <cross_file::CrossFileReplay<2> as ReplayCase<
+        ComponentKit,
+        Workers<ComponentKit, D, O, T, A>,
+    >>::prepare
 );
 single_dispatch!(
     BindClauses,
@@ -241,21 +249,21 @@ single_dispatch!(
     scan::ScanReplay,
     "engine.scan.share.catalog",
     "execute.share.catalog",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
 );
 single_dispatch!(
     UpfrontIndex,
     scan::ScanReplay,
     "engine.scan.share.upfront",
     "execute.share.upfront",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
 );
 single_dispatch!(
     RegisterCrossings,
     scan::ScanReplay,
     "engine.scan.share.crossings",
     "execute.share.crossings",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+    <scan::ScanReplay as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
 );
 single_dispatch!(
     GroupEntries,
@@ -297,14 +305,14 @@ single_dispatch!(
     scan::ScanReplay<1>,
     "engine.scan.rule.coverage",
     "execute.rule.coverage",
-    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
 );
 single_dispatch!(
     FillCatalog,
     scan::ScanReplay<1>,
     "engine.scan.facts.fill",
     "execute.facts.fill",
-    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O>>>::prepare
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Workers<ComponentKit, D, O, T, A>>>::prepare
 );
 single_dispatch!(
     FactWords,
