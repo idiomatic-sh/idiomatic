@@ -1,14 +1,12 @@
 //! Unit tests for multiplicity blindness and semijoin source analysis.
+use super::interface::ReachabilityServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
-use crate::passes::concepts::reachability::service as reachability;
-use crate::passes::concepts::reachability::service::{
-    SemijoinAnalysis, multiplicity_view, probed_source, row_behavior,
-};
+use crate::passes::concepts::expressions;
 use crate::passes::concepts::reachability::types::{
-    JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
+    JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked,
 };
 use instrumentation::Off;
 use ryo_operators::{
@@ -18,6 +16,14 @@ use ryo_relations::CatalogService;
 
 #[test]
 fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(log.clone(), expressions::factory::new(log.clone())),
+        &log,
+    );
+}
+
+fn check(owner: &impl ReachabilityServicePort, log: &TestEventLog) {
     let query = "let a = select id, file, span from \"syntax-tree\";\n\
                  let b = select id from \"syntax-tree\";\n\
                  let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.id = b.id;\n\
@@ -45,25 +51,30 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
             }
         })
         .expect("two-source select");
-    let log = TestEventLog::default();
-    let owner = SemijoinAnalysis::new(log.clone());
+
     let point = "ryo_plan::passes::concepts::reachability::service::find_probes";
     assert_eq!(count_enters(&log.events(), point), 0);
-    let probes = owner.find_probes(&expanded.steps);
-    let [probe] = probes.as_slice() else {
-        panic!("one eligible probe")
-    };
-    assert_eq!(probe.step, StepNumber::from(join_idx));
-    assert_eq!(probe.probed, SourceOrdinal::from(1_usize));
+    assert_eq!(
+        owner.find_probes(&expanded.steps),
+        [ProbePatch {
+            step: StepNumber::from(join_idx),
+            probed: SourceOrdinal::from(1_usize)
+        }]
+    );
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
-    let kept = reachability::kept_source(select, JoinTestPolicy::Required).expect("kept source");
-    assert_eq!(kept, KeptSource::First);
-    assert_eq!(probed_source(kept), SourceOrdinal::from(1_usize));
+    assert_eq!(
+        owner.kept_source(select, JoinTestPolicy::Required),
+        Some(KeptSource::First)
+    );
+    assert_eq!(
+        owner.probed_source(KeptSource::First),
+        SourceOrdinal::from(1_usize)
+    );
     let mut memo = vec![Worked::Open; all.len()];
     assert_eq!(
-        multiplicity_view(&expanded.steps, &mut memo, StepNumber::from(join_idx)),
+        owner.multiplicity_view(&expanded.steps, &mut memo, StepNumber::from(join_idx)),
         MultiplicityView::Blind
     );
-    assert_eq!(row_behavior(&all[join_idx]), RowBehavior::Other);
+    assert_eq!(owner.row_behavior(&all[join_idx]), RowBehavior::Other);
 }

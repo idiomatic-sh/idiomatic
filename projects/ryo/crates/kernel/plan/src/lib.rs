@@ -15,7 +15,6 @@ pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 pub use crate::expansion::concepts::text_ops::service::TextOpsService;
 pub use crate::expansion::service::ExpansionService;
 pub use crate::kind_check::service::KindCheckService;
-pub use crate::passes::service::PassesService;
 #[cfg(test)]
 pub(crate) use cases_test::lower_fixture;
 

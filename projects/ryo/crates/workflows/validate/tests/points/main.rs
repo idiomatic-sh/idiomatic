@@ -26,7 +26,7 @@ use ryo_plan::lower::types::{
 };
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
@@ -350,7 +350,7 @@ fn point_lower() -> impl LowerServicePort {
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(InnerOff),
+        passes: ryo_plan::factory::new(InnerOff).passes(),
         partition: ryo_plan::factory::new(InnerOff).partition(),
         instruments: InnerOff,
     })

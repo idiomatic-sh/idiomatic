@@ -2,14 +2,17 @@
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorCatalogService, OperatorItems, RuleOrdinal, StepNumber,
+    CompareService, FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark,
+    RuleOrdinal, StepNumber,
 };
+use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+use ryo_plan::expansion::service as expansion_service;
+use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
     WorkerRule, WrittenText,
 };
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::typing::interface::TypingServicePort;
 use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
 use ryo_plan::{
@@ -128,7 +131,7 @@ where
             log.clone(),
         ),
         typing: typing_checker(ryo_plan::factory::new(log.clone()).sessions()),
-        passes: PassesService::new(log.clone()),
+        passes: ryo_plan::factory::new(log.clone()).passes(),
         partition: ryo_plan::factory::new(log.clone()).partition(),
         instruments: log,
     })
@@ -314,4 +317,33 @@ pub(crate) fn typing_checker(sessions: impl TypingSessionsServicePort) -> impl T
         sessions,
     ))
     .typing()
+}
+
+/// Collect all probe ordinals in step order.
+pub(crate) fn probe_sides(steps: &Steps) -> Vec<usize> {
+    expansion_service::calls(steps)
+        .iter()
+        .filter_map(|call| {
+            if let OperatorCall::Select(select) = call
+                && let ProbeMark::Probed(side) = select.probe
+            {
+                Some(usize::from(side))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Expand both queries without first running any marking passes.
+pub(crate) fn unmarked_steps(pack: &PackPrograms) -> Steps {
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        })
+        .steps
 }

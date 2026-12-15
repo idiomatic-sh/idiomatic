@@ -13,8 +13,7 @@ use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
     BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule,
 };
-use ryo_plan::passes::interface::Passes as _;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::passes::interface::PassesServicePort as _;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -740,7 +739,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NormalizeSel
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = kind_check::control_inputs(capture, "controls/direct.ryoql")?;
         let mut before = crate::suites::passes::capture_steps(&inputs)?.pack;
-        PassesService::new(Off).mark(&mut before);
+        ryo_plan::factory::new(Off).passes().mark(&mut before);
         Ok(Preparation {
             prepared: (
                 LowerInput {

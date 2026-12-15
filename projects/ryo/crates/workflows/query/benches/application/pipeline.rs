@@ -34,7 +34,7 @@ use ryo_plan::lower::types::{
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
@@ -630,7 +630,7 @@ fn admit_replay_rules(
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(InnerOff),
+        passes: ryo_plan::factory::new(InnerOff).passes(),
         partition: ryo_plan::factory::new(InnerOff).partition(),
         instruments: InnerOff,
     })

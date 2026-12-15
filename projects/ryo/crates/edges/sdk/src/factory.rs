@@ -61,7 +61,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -288,7 +287,7 @@ where
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(kit.clone()),
+        passes: ryo_plan::factory::new(kit.clone()).passes(),
         partition: ryo_plan::factory::new(kit.clone()).partition(),
         instruments: kit,
     })

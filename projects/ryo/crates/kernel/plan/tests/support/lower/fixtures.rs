@@ -8,8 +8,7 @@ use crate::lower::types::{
     LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
 };
 use crate::partition::interface::PartitionServicePort;
-use crate::passes::interface::Passes;
-use crate::passes::service::PassesService;
+use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypingState};
 use crate::{
@@ -75,7 +74,7 @@ pub(crate) fn lower_with<I, N, P, R>(
 where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
-    P: Passes,
+    P: PassesServicePort,
     R: PartitionServicePort,
 {
     crate::factory::new(lower_parts(kit, normalization, passes, partition)).lower()
@@ -99,7 +98,7 @@ pub(crate) fn lower_parts<I, N, P, R>(
 where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
-    P: Passes,
+    P: PassesServicePort,
     R: PartitionServicePort,
 {
     let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
@@ -132,7 +131,7 @@ pub(crate) fn lower_service() -> impl LowerServicePort {
     lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         crate::factory::new(Off).partition(),
     )
 }
@@ -142,7 +141,7 @@ pub(crate) fn recording_lower_service(log: &TestEventLog) -> impl LowerServicePo
     lower_with(
         log.clone(),
         crate::factory::new(log).canonical(),
-        PassesService::new(log.clone()),
+        crate::factory::new(log.clone()).passes(),
         crate::factory::new(log.clone()).partition(),
     )
 }

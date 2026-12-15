@@ -19,7 +19,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{BindingNumber, LowerParts};
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -97,7 +96,7 @@ pub(crate) fn build_lower() -> impl LowerServicePort {
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(Off),
+        passes: ryo_plan::factory::new(Off).passes(),
         partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })

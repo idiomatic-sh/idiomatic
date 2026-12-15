@@ -3,9 +3,9 @@
 pub(crate) mod concepts;
 /// Column and counter spellings owned by the marking passes.
 pub(crate) mod constants;
-/// Public [`interface::Passes`] seam.
+pub(crate) mod factory;
+/// The marking contract.
 pub mod interface;
-/// Concrete [`service::PassesService`].
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

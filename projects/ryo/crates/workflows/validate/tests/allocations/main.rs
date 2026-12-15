@@ -20,7 +20,7 @@ use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessio
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
@@ -273,7 +273,7 @@ fn build_alloc_lower() -> impl LowerServicePort {
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(AllocOff),
+        passes: ryo_plan::factory::new(AllocOff).passes(),
         partition: ryo_plan::factory::new(AllocOff).partition(),
         instruments: AllocOff,
     })

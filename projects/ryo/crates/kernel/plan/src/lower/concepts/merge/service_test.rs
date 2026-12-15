@@ -8,7 +8,7 @@ use crate::lower::types::{
     RuleEmit, SharedPlanData,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
-use crate::{PassesService, cases, lower_fixture};
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
     AliasName, Comparator, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall,
@@ -202,13 +202,13 @@ fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
     let left = lower_fixture::lower_with(
         shared.clone(),
         crate::factory::new(&first).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         crate::factory::new(Off).partition(),
     );
     let right = lower_fixture::lower_with(
         shared.clone(),
         crate::factory::new(&second).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         crate::factory::new(Off).partition(),
     );
     for (service, expected) in [(&left, [1, 0]), (&right, [1, 1]), (&left, [2, 1])] {

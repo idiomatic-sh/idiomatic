@@ -81,7 +81,9 @@ fn replay_core_plans(suite: &mut Suite, subject_dir: &Path) -> Result<(), Replay
     suite.run_corpus_matrix_with::<JudgeReplay<FullJudgment>, _>(subject_dir, |kit| {
         fixtures::service(<FullJudgment as JudgeTarget>::kit(kit))
     })?;
-    suite.run_corpus_matrix::<PassesReplay<RecordingKit>>(subject_dir)?;
+    suite.run_corpus_matrix_with::<PassesReplay<RecordingKit>, _>(subject_dir, |kit| {
+        ryo_plan::factory::new(kit).passes()
+    })?;
     suite.run_corpus_matrix_with::<PartitionReplay<RecordingKit>, _>(subject_dir, |kit| {
         ryo_plan::factory::new(kit).partition()
     })?;
@@ -99,7 +101,9 @@ fn replay_core_plans(suite: &mut Suite, subject_dir: &Path) -> Result<(), Replay
     )?;
     suite
         .run_corpus_matrix_with::<TypingReplay<RecordingKit>, _>(subject_dir, fixtures::service)?;
-    suite.run_corpus_matrix::<SemijoinsReplay>(subject_dir)?;
+    suite.run_corpus_matrix_with::<SemijoinsReplay, _>(subject_dir, |kit| {
+        ryo_plan::factory::new(kit.at_point("plan.passes.semijoins")).passes()
+    })?;
     suite.run_corpus_matrix_with::<JudgeReplay<ReachableSteps>, _>(subject_dir, |kit| {
         fixtures::service(<ReachableSteps as JudgeTarget>::kit(kit))
     })?;
@@ -200,9 +204,24 @@ fn replay_partition_and_merge(suite: &mut Suite, subject_dir: &Path) -> Result<(
 
 /// Verify passes and typing across the captured corpora.
 fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix::<ProbeAnalysisReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<AxisExistsReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<FilterExpressionsReplay>(subject_dir)?;
+    suite.run_corpus_matrix_with::<ProbeAnalysisReplay, _>(subject_dir, |kit| {
+        ryo_plan::factory::new(
+            kit.at_point("ryo_plan::passes::concepts::reachability::service::find_probes"),
+        )
+        .passes()
+    })?;
+    suite.run_corpus_matrix_with::<AxisExistsReplay, _>(subject_dir, |kit| {
+        ryo_plan::factory::new(
+            kit.at_point("ryo_plan::passes::concepts::axis_marks::service::mark_axes"),
+        )
+        .passes()
+    })?;
+    suite.run_corpus_matrix_with::<FilterExpressionsReplay, _>(subject_dir, |kit| {
+        ryo_plan::factory::new(
+            kit.at_point("ryo_plan::passes::concepts::expressions::service::mark_pushdowns"),
+        )
+        .passes()
+    })?;
     suite.run_corpus_matrix::<PackOutputsReplay>(subject_dir)?;
     suite.run_corpus_matrix::<RuleScopesReplay>(subject_dir)?;
     // Keep the decoding oracle independent of the lowering workload fingerprints.

@@ -1,16 +1,29 @@
 //! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
+use super::interface::SelectMarksServicePort;
 use crate::cases::{LogEvent, TestEventLog};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
-use crate::passes::concepts::expressions::service::FilterExpressions;
-use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
+use crate::passes::concepts::expressions::interface::ExpressionsServicePort as _;
+use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::{expressions, reachability};
+
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark};
 use ryo_relations::CatalogService;
 
 #[test]
 fn select_marks_marks_semijoin_and_pushdown() {
+    let log = TestEventLog::default();
+    let expressions = expressions::factory::new(log.clone());
+    let analysis = reachability::factory::new(log.clone(), expressions);
+    check(
+        &super::factory::new(TestEventLog::clone(&log), analysis),
+        &log,
+    );
+}
+
+fn check(owner: &impl SelectMarksServicePort, log: &TestEventLog) {
     let query = "let a = select id, file, span from \"syntax-tree\";\n\
                  let b = select id from \"syntax-tree\";\n\
                  let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.id = b.id;\n\
@@ -24,19 +37,21 @@ fn select_marks_marks_semijoin_and_pushdown() {
         declared: &[],
         bound_observations: &[],
     });
-    let log = TestEventLog::default();
-    let marks = SelectMarks::new(log.clone());
+
     assert_eq!(log.events(), Vec::<LogEvent>::new());
-    marks.mark_semijoins(&mut expanded.steps);
-    assert_eq!(log.events(), semijoin_events(1));
-    assert_eq!(mark_counts(&mut expanded.steps).0, 0);
+    assert_eq!(owner.flatten_unions(&mut expanded.steps), MarkCount(0));
+    let expected = semijoin_events(1);
+    assert_ne!(log.events(), expected);
+    owner.mark_semijoins(&mut expanded.steps);
+    assert_eq!(log.events(), expected);
+    assert_eq!(owner.mark_counts(&mut expanded.steps), MarkCount(0));
     assert_eq!(
-        FilterExpressions::new(Off)
+        expressions::factory::new(Off)
             .mark_pushdowns(&mut expanded.steps)
             .0,
         0
     );
-    assert!(crate::expansion::service::calls(&expanded.steps).iter().any(|call| matches!(
+    assert!(expansion::calls(&expanded.steps).iter().any(|call| matches!(
         call,
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(side) if usize::from(side) == 1)
     )));
@@ -59,17 +74,19 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
         bound_observations: &[],
     });
     let log = TestEventLog::default();
-    SelectMarks::new(log.clone()).mark_semijoins(&mut expanded.steps);
+    let expressions = expressions::factory::new(log.clone());
+    let analysis = reachability::factory::new(log.clone(), expressions);
+    super::factory::new(log.clone(), analysis).mark_semijoins(&mut expanded.steps);
     assert_eq!(log.events(), semijoin_events(0));
     let filter_log = TestEventLog::default();
-    let filters = FilterExpressions::new(filter_log.clone());
+    let filters = expressions::factory::new(filter_log.clone());
     let point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns";
     assert_eq!(filter_log.events(), Vec::<LogEvent>::new());
     assert_eq!(filters.mark_pushdowns(&mut expanded.steps).0, 1);
     assert_eq!(crate::cases::count_enters(&filter_log.events(), point), 1);
     assert_eq!(crate::cases::count_leaves(&filter_log.events(), point), 1);
     assert!(
-        crate::expansion::service::calls(&expanded.steps)
+        expansion::calls(&expanded.steps)
             .iter()
             .any(|call| matches!(
                 call,
@@ -95,7 +112,10 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
         declared: &[],
         bound_observations: &[],
     });
-    assert!(flatten_unions(&mut expanded.steps).0 >= 2);
+    let expressions = expressions::factory::new(Off);
+    let analysis = reachability::factory::new(Off, expressions);
+    let marks = super::factory::new(Off, analysis);
+    assert!(marks.flatten_unions(&mut expanded.steps).0 >= 2);
     let top_union = expansion::calls(&expanded.steps)
         .iter()
         .rev()

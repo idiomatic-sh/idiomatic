@@ -30,7 +30,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{LowerParts, RuleId, RuleRole, WrittenText};
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -187,7 +186,7 @@ fn counting_real_load(
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(Off),
+        passes: ryo_plan::factory::new(Off).passes(),
         partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })

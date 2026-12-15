@@ -40,7 +40,7 @@ use ryo_plan::lower::types::{
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
@@ -464,7 +464,7 @@ fn build_alloc_lower() -> impl LowerServicePort {
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(AllocOff),
+        passes: ryo_plan::factory::new(AllocOff).passes(),
         partition: ryo_plan::factory::new(AllocOff).partition(),
         instruments: AllocOff,
     })

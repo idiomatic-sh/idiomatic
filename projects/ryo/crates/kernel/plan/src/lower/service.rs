@@ -23,7 +23,7 @@ use crate::lower::types::{
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
 use crate::partition::types::PartitionedRuleData;
-use crate::passes::interface::Passes;
+use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -47,7 +47,7 @@ pub(super) trait LowerEnv: Send + Sync {
     /// Syntax kind check seam.
     type KindCheck: KindCheck;
     /// Marking passes run over expanded steps.
-    type Passes: Passes;
+    type Passes: PassesServicePort;
     /// Cut analysis run over each planned rule.
     type Partition: PartitionServicePort;
     /// Selected pushdown policy for these cuts.
@@ -62,7 +62,7 @@ where
     X: Expand,
     K: KindCheck,
     T: TypingServicePort,
-    P: Passes,
+    P: PassesServicePort,
     R: PartitionServicePort,
     F: PushdownServicePort,
     I: Instruments,

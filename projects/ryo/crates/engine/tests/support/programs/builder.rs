@@ -13,7 +13,6 @@ use ryo_plan::lower::types::{
     PlannedRule, RelationSource, RuleEmit, WorkerRule,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -98,7 +97,7 @@ where
             ryo_plan::factory::new(instruments.clone()).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(Off),
+        passes: ryo_plan::factory::new(Off).passes(),
         partition: ryo_plan::factory::new(Off).partition(),
         instruments,
     })

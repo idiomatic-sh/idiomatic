@@ -41,7 +41,7 @@ use ryo_plan::lower::types::{
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
@@ -691,7 +691,7 @@ impl LoadOutboundPort for BddLoad {
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),
-            passes: PassesService::new(rec.clone()),
+            passes: ryo_plan::factory::new(rec.clone()).passes(),
             partition: ryo_plan::factory::new(rec.clone()).partition(),
             instruments: rec.clone(),
         })

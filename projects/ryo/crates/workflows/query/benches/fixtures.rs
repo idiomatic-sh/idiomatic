@@ -8,7 +8,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -135,7 +134,7 @@ pub(crate) fn real_loader() -> impl LoadServicePort {
                 ryo_plan::factory::new(InnerOff).sessions(),
             ))
             .typing(),
-            passes: PassesService::new(InnerOff),
+            passes: ryo_plan::factory::new(InnerOff).passes(),
             partition: ryo_plan::factory::new(InnerOff).partition(),
             instruments: InnerOff,
         })

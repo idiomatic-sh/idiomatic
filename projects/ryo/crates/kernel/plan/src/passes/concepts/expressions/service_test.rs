@@ -1,17 +1,26 @@
 //! Unit tests for pass expression and column-mention walks.
-use crate::passes::concepts::expressions::service as expressions;
-use crate::passes::concepts::expressions::service::{
-    aliases_read, conjuncts, constant_alias, read_alias,
-};
-use crate::passes::concepts::expressions::types::{Mention, ReadAlias};
+use super::interface::ExpressionsServicePort;
+use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service as expansion;
+use crate::lower_fixture;
+use hashbrown::HashSet;
+use instrumentation::Off;
 use ryo_operators::{
-    AliasName, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
-    SourceAlias,
+    AliasName, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall, OperatorCatalogService,
+    OperatorItems, PlanConstant, PlanExpression, SourceAlias, SpanBoundsArguments, StepInputs,
+    StepNumber,
 };
+use ryo_relations::CatalogService;
 use ryo_table::table::types::ColumnName;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn expression_walks_collect_aliases_and_conjuncts() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl ExpressionsServicePort) {
     let col_a = PlanExpression::Column(ExpressionColumn {
         alias: SourceAlias::Written(AliasName::from(String::from("l"))),
         column: ColumnName::from(String::from("id")),
@@ -21,22 +30,104 @@ fn expression_walks_collect_aliases_and_conjuncts() {
         column: ColumnName::from(String::from("parent")),
     });
     let both = PlanExpression::And(ExpressionPair {
-        left: Box::new(col_a),
-        right: Box::new(col_b),
+        left: Box::new(col_a.clone()),
+        right: Box::new(col_b.clone()),
     });
-    assert_eq!(conjuncts(&both).len(), 2);
-    assert_eq!(aliases_read(&both).len(), 2);
-    assert_eq!(read_alias(&SourceAlias::Unwritten), ReadAlias::Unaliased);
+    assert_eq!(service.conjuncts(&both), [&col_a, &col_b]);
     assert_eq!(
-        constant_alias(&PlanConstant::Text(LiteralText::from(String::from("l")))),
+        service.aliases_read(&both),
+        HashSet::from([
+            ReadAlias::Named(AliasName::from(String::from("l"))),
+            ReadAlias::Named(AliasName::from(String::from("r")))
+        ])
+    );
+    assert_eq!(
+        ReadAlias::from(&SourceAlias::Unwritten),
+        ReadAlias::Unaliased
+    );
+    assert_eq!(
+        ReadAlias::from(&PlanConstant::Text(LiteralText::from(String::from("l")))),
         ReadAlias::Named(AliasName::from(String::from("l")))
     );
-    let found = expressions::any_column(&both, &|_, name| {
-        if matches!(name, PlanConstant::Text(text) if text.as_ref() == "parent") {
-            Mention::Found
-        } else {
-            Mention::Absent
-        }
+    let right_aliases = [ReadAlias::Named(AliasName::from(String::from("r")))];
+    assert_eq!(
+        service.reads_column(
+            &both,
+            ColumnTarget("parent"),
+            &right_aliases,
+            Presence::Absent
+        ),
+        Mention::Found
+    );
+    assert_eq!(
+        service.reads_column(&both, ColumnTarget("id"), &right_aliases, Presence::Absent),
+        Mention::Absent
+    );
+
+    let legacy = PlanExpression::Literal(PlanConstant::List(vec![
+        PlanConstant::Text(LiteralText::from(String::from("col"))),
+        PlanConstant::Text(LiteralText::from(String::from("parent"))),
+        PlanConstant::Absent,
+    ]));
+    assert_eq!(
+        service.reads_column(
+            &legacy,
+            ColumnTarget("parent"),
+            &right_aliases,
+            Presence::Present
+        ),
+        Mention::Found
+    );
+    assert_eq!(
+        service.reads_column(
+            &legacy,
+            ColumnTarget("parent"),
+            &right_aliases,
+            Presence::Absent
+        ),
+        Mention::Absent
+    );
+
+    let bounds = OperatorCall::SpanBounds(SpanBoundsArguments {
+        from: 0.into(),
+        span: ColumnName::from(String::from("place")),
+        start_output: ColumnName::from(String::from("start")),
+        end_output: ColumnName::from(String::from("end")),
     });
-    assert_eq!(found, Mention::Found);
+    assert_eq!(
+        service.mentions_column(&bounds, ColumnTarget("start")),
+        Mention::Found
+    );
+    assert_eq!(
+        service.mentions_column(&bounds, ColumnTarget("id")),
+        Mention::Absent
+    );
+
+    let query = r#"let a = select id, file, span from "syntax-tree";
+let b = select id, file, kind from "syntax-tree";
+let j = select a.id as id, a.file as file, a.span as span, b.kind as kind from a as a join b as b on a.file = b.file;
+let f = select id, file, span from j where kind = "call";
+emit f subject file key(span);"#;
+    let pack = lower_fixture::single_pack("filter", query);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let selects: Vec<_> = expansion::calls(&expanded.steps)
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| matches!(call, OperatorCall::Select(_)))
+        .map(|(index, _)| StepNumber::from(index))
+        .collect();
+    let [left, right, join, _filter] = selects.as_slice() else {
+        panic!("expected two inputs, a join and a filter")
+    };
+    assert_eq!(
+        service.step_inputs(&expanded.steps, *join),
+        StepInputs(vec![*left, *right])
+    );
+    assert_eq!(service.mark_pushdowns(&mut expanded.steps), MarkCount(1));
 }

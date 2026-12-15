@@ -8,7 +8,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::{LowerParts, PlanLoweringError};
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
     DeduplicateArguments as _, ExpansionService, GivenArgs, KindCheckService, LoweredArg,
@@ -151,7 +150,7 @@ where
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(kit.clone()),
+        passes: ryo_plan::factory::new(kit.clone()).passes(),
         partition: ryo_plan::factory::new(kit.clone()).partition(),
         instruments: kit,
     })

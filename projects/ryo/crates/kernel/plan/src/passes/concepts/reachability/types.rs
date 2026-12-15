@@ -72,6 +72,7 @@ pub(crate) enum KeptSource {
 }
 
 /// Planned probe mark computed before mutating `Steps`.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProbePatch {
     /// Step to mark.
     pub step: StepNumber,

@@ -46,7 +46,6 @@ use ryo_plan::lower::types::{
     PlannedRule, RelationSource, RuleEmit, RuleId, StepNodes, WorkerRule, WrittenText,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -899,7 +898,7 @@ fn build_lower_service() -> impl LowerServicePort {
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(Off),
+        passes: ryo_plan::factory::new(Off).passes(),
         partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })

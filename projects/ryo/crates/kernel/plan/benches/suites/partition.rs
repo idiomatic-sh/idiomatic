@@ -15,7 +15,6 @@ use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessio
 use ryo_plan::lower::types::{LowerParts, LowerRequest, Plan};
 use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut, RuleSlice};
-use ryo_plan::passes::service::PassesService;
 use ryo_relations::CatalogService;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -86,7 +85,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(Off),
+        passes: ryo_plan::factory::new(Off).passes(),
         partition: ReplayPartition {
             queue: Mutex::new(results.into()),
             fallback: ryo_plan::factory::new(Off).partition(),

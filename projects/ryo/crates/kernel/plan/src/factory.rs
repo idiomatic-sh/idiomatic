@@ -11,7 +11,8 @@ use crate::partition::concepts::demand::interface::DemandServicePort;
 use crate::partition::concepts::locality::interface::LocalityServicePort;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
-use crate::passes::interface::Passes;
+use crate::passes::concepts::{axis_marks, expressions, reachability, select_marks};
+use crate::passes::interface::PassesServicePort;
 use crate::typing;
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::select::interface::SelectServicePort;
@@ -58,7 +59,7 @@ where
     X: Expand,
     K: KindCheck,
     T: TypingServicePort,
-    P: Passes,
+    P: PassesServicePort,
     R: PartitionServicePort,
     I: Instruments,
 {
@@ -94,6 +95,17 @@ where
 }
 
 impl<I: Instruments> Planner<I> {
+    /// Bind all marking passes to the same recorder and analysis services.
+    #[must_use = "Pass the marking graph to the lowerer."]
+    pub fn passes(self) -> impl PassesServicePort {
+        let kit = self.inputs;
+        let expressions = expressions::factory::new(kit.clone());
+        let analysis = reachability::factory::new(kit.clone(), expressions.clone());
+        let axes = axis_marks::factory::new(kit.clone(), expressions.clone(), analysis.clone());
+        let selects = select_marks::factory::new(kit.clone(), analysis);
+        crate::passes::factory::new(kit, expressions, axes, selects)
+    }
+
     /// Bind file locality, project requirements and rule cuts to the same recorder.
     #[must_use = "Pass the partitioner to the lowerer."]
     pub fn partition(self) -> impl PartitionServicePort {

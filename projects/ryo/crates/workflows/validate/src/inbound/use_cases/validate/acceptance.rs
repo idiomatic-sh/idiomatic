@@ -32,7 +32,7 @@ use ryo_plan::lower::types::{
 };
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PassesService, TextOpsService,
+    TextOpsService,
 };
 use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
@@ -185,7 +185,7 @@ fn bdd_lower_service() -> impl LowerServicePort {
             ryo_plan::factory::new(BddInstruments).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(BddInstruments),
+        passes: ryo_plan::factory::new(BddInstruments).passes(),
         partition: ryo_plan::factory::new(BddInstruments).partition(),
         instruments: BddInstruments,
     })

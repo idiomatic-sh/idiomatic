@@ -9,7 +9,6 @@ use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::interface::PartitionServicePort;
 use crate::partition::service as partition;
 use crate::partition::types::{BaseUse, CrossingBound, PartitionedRule, RuleCut, RuleSlice};
-use crate::passes::service::PassesService;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
@@ -216,7 +215,7 @@ fn fixture_partition_is_carried() {
     let service = lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         AlwaysFileLocal,
     );
     let hosted = vec![project_hosted("ext-tags")];
@@ -240,7 +239,7 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
     let service = lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         crate::factory::new(log.clone()).partition(),
     );
     let proj_q = "\
@@ -337,7 +336,7 @@ fn cut_provenance_inspects_bases_and_emits() {
     let service = lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
-        PassesService::new(Off),
+        crate::factory::new(Off).passes(),
         ProvenanceCheck,
     );
     let query = "\

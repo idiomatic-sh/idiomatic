@@ -6,7 +6,7 @@ use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
 use crate::lower::types::LowerParts;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
-use crate::passes::interface::Passes;
+use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use instrumentation::Instruments;
 
@@ -20,7 +20,7 @@ where
     X: Expand,
     K: KindCheck,
     T: TypingServicePort,
-    P: Passes,
+    P: PassesServicePort,
     R: PartitionServicePort,
     I: Instruments,
 {

@@ -1,22 +1,29 @@
 //! Unit tests for marking passes (`axes`, `counts`, `semijoins`, `joins`, and seam injection).
 use crate::cases::{LogEvent, TestEventLog};
+use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service as expansion;
 use crate::expansion::service::emitted;
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
-use crate::passes::interface::Passes;
-use crate::passes::service::PassesService;
+use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::select_marks::interface::SelectMarksServicePort;
+use crate::passes::concepts::{axis_marks, expressions, reachability};
+use crate::passes::interface::PassesServicePort;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{CountMark, OperatorCall, ProbeMark, RuleOrdinal, StepNumber};
+use ryo_operators::{
+    CountMark, OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark, RuleOrdinal,
+    StepNumber,
+};
+use ryo_relations::CatalogService;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
-/// No-op [`Passes`] fixture verifying the chosen passes service swaps cleanly.
+/// No-op [`PassesServicePort`] fixture verifying the chosen passes service swaps cleanly.
 struct NoopPasses;
 
-impl Passes for NoopPasses {
+impl PassesServicePort for NoopPasses {
     fn mark(&self, _steps: &mut Steps) {}
 }
 
@@ -27,13 +34,13 @@ struct PassSnapshot {
     readers: usize,
 }
 
-/// Capturing [`Passes`] wrapper that records post-mark invariants on a read emit.
-struct InspectingPasses {
-    inner: PassesService<TestEventLog>,
+/// Capturing [`PassesServicePort`] wrapper that records post-mark invariants on a read emit.
+struct InspectingPasses<P> {
+    inner: P,
     snapshot: Arc<Mutex<Option<PassSnapshot>>>,
 }
 
-impl Passes for InspectingPasses {
+impl<P: PassesServicePort> PassesServicePort for InspectingPasses<P> {
     fn mark(&self, steps: &mut Steps) {
         self.inner.mark(steps);
         let emit_step = match expansion::emit(steps, RuleOrdinal::from(0_u32)) {
@@ -188,7 +195,7 @@ emit filtered subject \"file\" key(\"span\");";
         Off,
         crate::factory::new(&Off).canonical(),
         InspectingPasses {
-            inner: PassesService::new(log.clone()),
+            inner: crate::factory::new(log.clone()).passes(),
             snapshot: Arc::clone(&snapshot),
         },
         crate::factory::new(Off).partition(),
@@ -205,15 +212,15 @@ emit filtered subject \"file\" key(\"span\");";
     assert!(snap.steps > 0);
     assert!(
         snap.is_emitted,
-        "emitted flag must survive PassesService::mark"
+        "emitted flag must survive PassesServicePort::mark"
     );
     assert!(
         snap.has_shape,
-        "output shape must survive PassesService::mark"
+        "output shape must survive PassesServicePort::mark"
     );
     assert!(
         snap.readers >= 1,
-        "reader link on shared emitted step must survive PassesService::mark"
+        "reader link on shared emitted step must survive PassesServicePort::mark"
     );
     let events = log.events();
     for point in [
@@ -229,4 +236,69 @@ emit filtered subject \"file\" key(\"span\");";
             "missing enter event for {point}"
         );
     }
+}
+
+/// Expose only the order in which the injected select policy ran.
+#[derive(Default)]
+struct SelectTrace {
+    phases: Mutex<Vec<&'static str>>,
+}
+
+impl SelectTrace {
+    fn events(&self) -> Vec<&'static str> {
+        self.phases.lock().expect("select trace").clone()
+    }
+}
+
+/// A caller may inspect each phase without rewriting the select.
+struct InspectSelects<'a>(&'a SelectTrace);
+
+impl SelectMarksServicePort for InspectSelects<'_> {
+    fn flatten_unions(&self, _steps: &mut Steps) -> MarkCount {
+        self.0.phases.lock().expect("select trace").push("unions");
+        MarkCount(0)
+    }
+
+    fn mark_semijoins(&self, _steps: &mut Steps) {
+        self.0
+            .phases
+            .lock()
+            .expect("select trace")
+            .push("semijoins");
+    }
+
+    fn mark_counts(&self, _steps: &mut Steps) -> MarkCount {
+        self.0.phases.lock().expect("select trace").push("counts");
+        MarkCount(0)
+    }
+}
+
+#[test]
+fn injected_select_policy_sees_each_phase_in_order() {
+    let expressions = expressions::factory::new(Off);
+    let analysis = reachability::factory::new(Off, expressions.clone());
+    let axes = axis_marks::factory::new(Off, expressions.clone(), analysis);
+    let trace = SelectTrace::default();
+    check(
+        &super::factory::new(Off, expressions, axes, InspectSelects(&trace)),
+        &trace,
+    );
+}
+
+fn check(service: &impl PassesServicePort, trace: &SelectTrace) {
+    let pack = lower_fixture::single_pack(
+        "select",
+        "let n = select id, file, span from \"syntax-tree\"; emit n subject file key(span);",
+    );
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let expected = ["unions", "semijoins", "counts"];
+    assert_ne!(trace.events(), expected);
+    service.mark(&mut expanded.steps);
+    assert_eq!(trace.events(), expected);
 }

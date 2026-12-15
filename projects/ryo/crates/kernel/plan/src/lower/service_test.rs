@@ -7,7 +7,6 @@ use crate::lower::types::{
     PackPrograms, RuleContext, RuleRole, StepNodes,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
-use crate::passes::service::PassesService;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
@@ -26,7 +25,7 @@ fn lower_judge_and_merge_a_single_syntax_selection() {
         lower_fixture::lower_parts(
             Off,
             crate::factory::new(&Off).canonical(),
-            PassesService::new(Off),
+            crate::factory::new(Off).passes(),
             crate::factory::new(Off).partition(),
         ),
         crate::factory::pushdown(Off),

@@ -3,7 +3,7 @@ use crate::builder;
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
+use instrumentation::Off;
 use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     Comparator, CompareService, CountMark, ExistsMark, FunctionItems, OperatorCall,
@@ -19,12 +19,11 @@ use ryo_plan::lower::interface::{
 use ryo_plan::lower::types::{LowerParts, LowerRequest};
 use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::PartitionedRule;
-use ryo_plan::passes::interface::Passes;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::passes::interface::PassesServicePort;
 use ryo_relations::CatalogService;
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
 use std::collections::BTreeSet;
 use std::hint;
@@ -33,21 +32,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
 pub(crate) struct CapturedSteps {
-    /// Unmarked pack steps handed to [`Passes::mark`].
+    /// Unmarked pack steps handed to [`PassesServicePort::mark`].
     pub pack: Steps,
     /// Marked per-rule steps handed to [`PartitionServicePort::cut`] with rule ordinal and name.
     pub rules: Vec<(RuleOrdinal, String, Steps)>,
 }
 
-/// Capturing [`Passes`] adapter recording unmarked pack steps before running passes.
-struct CapturePasses {
+/// Capturing [`PassesServicePort`] adapter recording unmarked pack steps before running passes.
+struct CapturePasses<P> {
     /// Captured unmarked pack steps.
     saved: Arc<Mutex<Option<Steps>>>,
     /// Real marking service executed after cloning.
-    inner: PassesService<Off>,
+    inner: P,
 }
 
-impl Passes for CapturePasses {
+impl<P: PassesServicePort> PassesServicePort for CapturePasses<P> {
     fn mark(&self, steps: &mut Steps) {
         let mut guard = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(steps.clone());
@@ -123,7 +122,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
         .typing(),
         passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
-            inner: PassesService::new(Off),
+            inner: ryo_plan::factory::new(Off).passes(),
         },
         partition: CapturePartition {
             saved: Arc::clone(&saved_rules),
@@ -165,28 +164,28 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     Ok(CapturedSteps { pack, rules })
 }
 
-/// Replay case measuring [`PassesService::mark`] over unmarked pack steps.
+/// Replay case measuring [`PassesServicePort::mark`] over unmarked pack steps.
 pub(crate) struct PassesReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`PassesReplay`] and pass sub-concept replays.
-pub(crate) struct PassesInput<I>
+pub(crate) struct PassesInput<P>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     /// Marking passes service bound to the active recording kit.
-    passes: PassesService<I>,
+    passes: P,
     /// Unmarked expanded pack steps captured during preparation.
     steps: Steps,
 }
 
 /// Prepare unmarked captured steps for a passes replay operation.
-fn prepare_passes<I>(
+fn prepare_passes<P>(
     capture: &Capture,
-    kit: I,
+    passes: P,
     operation: OperationId,
-) -> Result<Preparation<PassesInput<I>, Vec<String>>, ReplayError>
+) -> Result<Preparation<PassesInput<P>, Vec<String>>, ReplayError>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     let inputs = kind_check::load_inputs(capture)?;
     if capture.operation_count(operation)? != 1_u64 {
@@ -196,17 +195,17 @@ where
     let expected = kind_check::expected_lines(capture, "PASSES\t")?;
     Ok(Preparation {
         prepared: PassesInput {
-            passes: PassesService::new(kit),
+            passes,
             steps: captured.pack,
         },
         expected,
     })
 }
 
-/// Run [`PassesService::mark`] over the prepared steps.
-fn run_passes<I>(state: &mut PassesInput<I>) -> &Steps
+/// Run [`PassesServicePort::mark`] over the prepared steps.
+fn run_passes<P>(state: &mut PassesInput<P>) -> &Steps
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     state.passes.mark(&mut state.steps);
     &state.steps
@@ -279,12 +278,12 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
     builder::matches_rows(checks, check_name, expected, &found);
 }
 
-impl<I> ReplayCase<I> for PassesReplay<I>
+impl<P> ReplayCase<RecordingKit, P> for PassesReplay<RecordingKit>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     const OPERATION: OperationId = OperationId::new("plan.passes");
-    type Prepared = PassesInput<I>;
+    type Prepared = PassesInput<P>;
     type Expected = Vec<String>;
     type Output<'a>
         = &'a Steps
@@ -293,9 +292,13 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_passes(capture, kit, Self::OPERATION)
+        prepare_passes(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
+        )
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -310,11 +313,11 @@ where
     }
 }
 
-/// Measure [`PassesService::mark`] on freshly cloned unmarked steps across `size` iterations.
+/// Measure [`PassesServicePort::mark`] on freshly cloned unmarked steps across `size` iterations.
 pub(crate) fn passes_mark(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = kind_check::default_inputs()?;
     let captured = capture_steps(&inputs)?;
-    let passes = PassesService::new(Off);
+    let passes = ryo_plan::factory::new(Off).passes();
     bencher
         .with_inputs(|| vec![captured.pack.clone(); usize::from(size)])
         .bench_local_values(|mut batch| {
@@ -357,20 +360,20 @@ impl<Owner: ?Sized> Counterexample<Owner> for ProbeExpected {
 /// Price only the semijoin analysis within the production pass sequence.
 pub(crate) struct SemijoinsReplay;
 
-impl ReplayCase<RecordingKit> for SemijoinsReplay {
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for SemijoinsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.semijoins");
-    type Prepared = PassesInput<ComponentKit>;
+    type Prepared = PassesInput<P>;
     type Expected = ProbeExpected;
     type Output<'a> = &'a Steps;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         prepare_semijoins(
             capture,
-            kit.at_point("plan.passes.semijoins"),
-            Self::OPERATION,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
         )
     }
 
@@ -483,12 +486,15 @@ fn projected_probes(steps: &Steps) -> Vec<String> {
 }
 
 /// Determine expected probe sides from unmarked steps before executing the pass.
-fn prepare_semijoins(
+fn prepare_semijoins<P>(
     capture: &Capture,
-    kit: ComponentKit,
+    passes: P,
     operation: OperationId,
-) -> Result<Preparation<PassesInput<ComponentKit>, ProbeExpected>, ReplayError> {
-    let Preparation { prepared, expected } = prepare_passes(capture, kit, operation)?;
+) -> Result<Preparation<PassesInput<P>, ProbeExpected>, ReplayError>
+where
+    P: PassesServicePort + 'static,
+{
+    let Preparation { prepared, expected } = prepare_passes(capture, passes, operation)?;
     let probes = projected_probes(&prepared.steps);
     Ok(Preparation {
         prepared,
@@ -501,19 +507,19 @@ fn prepare_semijoins(
 
 /// Measure candidate analysis before semijoin rewrites begin.
 pub(crate) struct ProbeAnalysisReplay;
-impl ReplayCase<RecordingKit> for ProbeAnalysisReplay {
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for ProbeAnalysisReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.probe-analysis");
-    type Prepared = PassesInput<ComponentKit>;
+    type Prepared = PassesInput<P>;
     type Expected = ProbeExpected;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         prepare_semijoins(
             capture,
-            kit.at_point("ryo_plan::passes::concepts::reachability::service::find_probes"),
-            Self::OPERATION,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -523,22 +529,25 @@ impl ReplayCase<RecordingKit> for ProbeAnalysisReplay {
     where
         Self::Prepared: 'a,
     {
-        SemijoinsReplay::verify(expected, actual, checks);
+        <SemijoinsReplay as ReplayCase<RecordingKit, P>>::verify(expected, actual, checks);
     }
 }
 
 /// Restore an unmarked graph from a captured control query.
-fn control_passes(
+fn control_passes<P>(
     capture: &Capture,
     path: &str,
     prefix: &str,
-    kit: ComponentKit,
-) -> Result<Preparation<PassesInput<ComponentKit>, Vec<String>>, ReplayError> {
+    passes: P,
+) -> Result<Preparation<PassesInput<P>, Vec<String>>, ReplayError>
+where
+    P: PassesServicePort + 'static,
+{
     let inputs = kind_check::control_inputs(capture, path)?;
     let captured = capture_steps(&inputs)?;
     Ok(Preparation {
         prepared: PassesInput {
-            passes: PassesService::new(kit),
+            passes,
             steps: captured.pack,
         },
         expected: kind_check::expected_lines(capture, prefix)?,
@@ -547,21 +556,16 @@ fn control_passes(
 
 /// Discarded ancestor identities permit existence tests. Returned descendants require all rows.
 pub(crate) struct AxisExistsReplay;
-impl ReplayCase<RecordingKit> for AxisExistsReplay {
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for AxisExistsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.axis-exists");
-    type Prepared = PassesInput<ComponentKit>;
+    type Prepared = PassesInput<P>;
     type Expected = Vec<String>;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        control_passes(
-            capture,
-            "controls/axes.ryoql",
-            "AXIS\t",
-            kit.at_point("ryo_plan::passes::concepts::axis_marks::service::mark_axes"),
-        )
+        control_passes(capture, "controls/axes.ryoql", "AXIS\t", kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         run_passes(state)
@@ -585,21 +589,16 @@ impl ReplayCase<RecordingKit> for AxisExistsReplay {
 
 /// Check both sides of the translated equality and the scalar predicate on the right source.
 pub(crate) struct FilterExpressionsReplay;
-impl ReplayCase<RecordingKit> for FilterExpressionsReplay {
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for FilterExpressionsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.filter-expressions");
-    type Prepared = PassesInput<ComponentKit>;
+    type Prepared = PassesInput<P>;
     type Expected = Vec<String>;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        control_passes(
-            capture,
-            "controls/filters.ryoql",
-            "JOIN-FILTER\t",
-            kit.at_point("ryo_plan::passes::concepts::expressions::service::mark_pushdowns"),
-        )
+        control_passes(capture, "controls/filters.ryoql", "JOIN-FILTER\t", kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         run_passes(state)

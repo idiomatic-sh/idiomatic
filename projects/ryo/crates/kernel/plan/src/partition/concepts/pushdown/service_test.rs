@@ -7,8 +7,7 @@ use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackProgram
 use crate::lower_fixture::pack_rule;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::types::{RuleCut, RuleSlice};
-use crate::passes::interface::Passes as _;
-use crate::passes::service::PassesService;
+use crate::passes::interface::PassesServicePort as _;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
@@ -284,7 +283,9 @@ emit only_roots subject \"file\" key(\"span\");";
         declared: &[],
         bound_observations: &[],
     });
-    PassesService::new(Off).mark(&mut fp_expanded.steps);
+    crate::factory::new(Off)
+        .passes()
+        .mark(&mut fp_expanded.steps);
     assert!(
         calls(&fp_expanded.steps).iter().any(|call| matches!(
             call,

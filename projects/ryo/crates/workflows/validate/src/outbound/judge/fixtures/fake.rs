@@ -11,7 +11,6 @@ use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessio
 use ryo_plan::lower::types::{
     JudgedQuery, LowerParts, PlanLoweringError, UnknownKind, WrittenText,
 };
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     TextOpsService,
@@ -92,7 +91,7 @@ pub(crate) fn real_lower_service() -> impl LowerServicePort {
             ryo_plan::factory::new(NoopInstruments).sessions(),
         ))
         .typing(),
-        passes: PassesService::new(NoopInstruments),
+        passes: ryo_plan::factory::new(NoopInstruments).passes(),
         partition: ryo_plan::factory::new(NoopInstruments).partition(),
         instruments: NoopInstruments,
     })
