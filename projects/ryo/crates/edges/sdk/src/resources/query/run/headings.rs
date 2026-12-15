@@ -231,12 +231,12 @@ impl<C: Check, L: LowerServicePort> QueryHeadingsOutboundPort for SdkHeadings<C,
 
 /// Shares one [`MemoryOutboundPort`] between the rule budget and `FixedBudgetMemory`.
 #[derive(Debug)]
-pub(super) struct SharedMemory<M>(Arc<M>);
+pub(crate) struct SharedMemory<M>(Arc<M>);
 
 impl<M> SharedMemory<M> {
     /// Wraps `memory` in a shared handle.
     #[must_use = "share the memory probe between rule and row checks"]
-    pub(super) fn new(memory: M) -> Self {
+    pub(crate) fn new(memory: M) -> Self {
         Self(Arc::new(memory))
     }
 }
@@ -261,7 +261,7 @@ impl<M: MemoryOutboundPort> MemoryOutboundPort for SharedMemory<M> {
 /// `resident_bytes()` checks to `inner`, guaranteeing `memory.budget()` is probed exactly once and
 /// row and rule checks enforce the same limit.
 #[derive(Debug)]
-pub(super) struct FixedBudgetMemory<M> {
+pub(crate) struct FixedBudgetMemory<M> {
     /// Underlying live resident-memory probe.
     inner: M,
     /// Captured budget from the single `budget()` probe.
@@ -271,7 +271,7 @@ pub(super) struct FixedBudgetMemory<M> {
 impl<M> FixedBudgetMemory<M> {
     /// Wraps `inner` with its single captured `budget`.
     #[must_use = "pass FixedBudgetMemory into RowsPorts"]
-    pub(super) const fn new(inner: M, captured: MemoryBytes) -> Self {
+    pub(crate) const fn new(inner: M, captured: MemoryBytes) -> Self {
         Self { inner, captured }
     }
 }

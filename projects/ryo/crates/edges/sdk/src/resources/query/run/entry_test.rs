@@ -2,15 +2,15 @@
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
 use super::super::types::LanguageRegistrations;
-use super::composition::{LintEntryService, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::interface::LintEntryServicePort as _;
-use super::types::{Linter, Runner, WorkerPool};
+use super::types::{Runner, WorkerPool};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::wiring::types::{SharedCheck, SharedLower, SharedSyntax};
+use crate::factory::runner_with_memory;
+use crate::query::{LintEntryServicePort as _, Linter};
 use core::num::NonZeroUsize;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
@@ -690,12 +690,12 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
 fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     let calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = RecordingKit::default();
-    let measured = LintEntryService {
-        inner: ScriptedQueryUseCase {
+    let measured = super::super::lint::composition::build(
+        ScriptedQueryUseCase {
             calls: Arc::clone(&calls),
         },
-        kit: kit.clone(),
-    };
+        kit.clone(),
+    );
     assert_eq!(measured.lint(Vec::new()).len(), 0_usize);
     assert_eq!(calls.load(Ordering::Relaxed), 0_usize);
 
@@ -722,10 +722,8 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     };
 
     let panic_kit = RecordingKit::default();
-    let panicking = LintEntryService {
-        inner: PanickingQueryUseCase,
-        kit: panic_kit.clone(),
-    };
+    let panicking =
+        super::super::lint::composition::build(PanickingQueryUseCase, panic_kit.clone());
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drop(panicking.lint(vec![empty_request(
             PathBuf::from("."),
@@ -1567,7 +1565,7 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         resident: 64_u64,
     };
     let pool = WorkerPool::current_thread(InstrumentsOff);
-    let runner = build_runner_with_memory(
+    let runner = runner_with_memory(
         connect(),
         LanguageRegistrations::instrumented(instrumentation::Off),
         pool,

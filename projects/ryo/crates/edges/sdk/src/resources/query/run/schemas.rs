@@ -39,6 +39,9 @@ impl TryFrom<RunRequestSchema> for RunRequest {
 /// Returns [`RowsError::Query`] when no queries were supplied.
 pub(super) fn read(request: RunRequest) -> Result<RunRequest, RowsError> {
     match RunRequest::try_from(RunRequestSchema { request }) {
+        Ok(valid) if valid.root.to_str().is_none() => {
+            Err(RowsError::PathNotText { path: valid.root })
+        }
         Ok(valid) => Ok(valid),
         Err(RunRequestSchemaError::EmptyQueries) => Err(RowsError::Query {
             reason: Message::from(EMPTY_QUERIES_MESSAGE),

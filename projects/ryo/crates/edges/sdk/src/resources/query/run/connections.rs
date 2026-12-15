@@ -4,7 +4,12 @@
 use crate::domain::cache::types::normalize_path_with;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
+use ryo_query::SchedulerError;
+use ryo_query::SchedulerOutboundPort;
 use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
+use ryo_query::outbound::scheduler::types::JobCount;
+use ryo_query::outbound::scheduler::types::JobNumber;
+use ryo_query::outbound::scheduler::types::Spread;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use std::path::Path;
 
@@ -69,7 +74,7 @@ pub(crate) struct QueryRunConnections {
 impl QueryRunConnections {
     /// Returns the observed host logical CPU count.
     #[must_use = "cap closed cross-file worker count to host parallelism"]
-    pub(super) const fn host_workers(self) -> WorkersAsked {
+    pub(crate) const fn host_workers(self) -> WorkersAsked {
         self.host_workers
     }
 }
@@ -127,7 +132,74 @@ pub struct SequentialScheduler<I: Instruments = InstrumentsOff> {
 impl<I: Instruments> SequentialScheduler<I> {
     /// Constructs a sequential inline scheduler instrumented with `kit`.
     #[must_use = "wrap SequentialScheduler in WorkerPool"]
-    pub(super) const fn new(kit: I) -> Self {
+    pub(crate) const fn new(kit: I) -> Self {
         Self { kit }
+    }
+}
+
+impl<I: Instruments> SchedulerOutboundPort for DefaultScheduler<I> {
+    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        J: Send,
+        T: Send,
+        F: Fn(JobNumber, J) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .spread(jobs, work)
+    }
+
+    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
+    where
+        T: Send,
+        F: FnOnce() -> T + Send,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .on_owner(work)
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .spread_workers(limit, work)
+    }
+}
+
+impl<I: Instruments> SchedulerOutboundPort for SequentialScheduler<I> {
+    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        J: Send,
+        T: Send,
+        F: Fn(JobNumber, J) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).spread(jobs, work)
+    }
+
+    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
+    where
+        T: Send,
+        F: FnOnce() -> T + Send,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).on_owner(work)
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone())
+            .spread_workers(limit, work)
     }
 }

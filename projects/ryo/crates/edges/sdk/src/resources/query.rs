@@ -1,6 +1,7 @@
 //! `query`: one module per entry, and the vocabulary types its callers construct and inspect.
 
 pub mod cache;
+pub(crate) mod lint;
 pub mod report;
 pub(crate) mod run;
 mod types;
@@ -12,9 +13,11 @@ pub use cache::interface::CacheEntryServicePort;
 pub use cache::types::CacheAdapter;
 pub use report::interface::ReportEntryServicePort;
 pub use report::types::ReportAdapter;
+pub use lint::interface::LintEntryServicePort;
+pub use lint::types::Linter;
 pub use run::connections::{DefaultScheduler, InstrumentsOff, SequentialScheduler};
-pub use run::interface::{LintEntryServicePort, RunEntryServicePort};
-pub use run::types::{Linter, Runner, WorkerPool};
+pub use run::interface::RunEntryServicePort;
+pub use run::types::{Runner, WorkerPool};
 pub use types::{
     LanguageRegistrations, query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };

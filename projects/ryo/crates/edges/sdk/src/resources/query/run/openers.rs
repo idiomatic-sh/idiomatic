@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// Shareable wrapper around a composed [`Scan`] service so both `PipelineParts` and `RowsPorts`
 /// can borrow the same scan service cleanly.
 #[derive(Debug)]
-pub(super) struct SharedScan<T>(pub(super) Arc<T>);
+pub(crate) struct SharedScan<T>(pub(crate) Arc<T>);
 
 impl<T> Clone for SharedScan<T> {
     fn clone(&self) -> Self {
@@ -76,7 +76,7 @@ impl<T: Scan> Scan for SharedScan<T> {
 
 /// Reader adapter bridging an opened per-worker [`NumberedReader`] onto [`TypedReader`], retained
 /// for the lifetime of the worker across all files it scans.
-pub(super) struct WorkerReader<'s> {
+pub(crate) struct WorkerReader<'s> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by WalkEngine::open
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by WalkEngine::open
@@ -104,7 +104,7 @@ impl TypedReader for WorkerReader<'_> {
 /// Shares the composed language port with the query and cross-file services,
 /// guaranteeing that ordinal indices always agree with registered languages.
 #[derive(Clone, Debug)]
-pub(super) struct RegisteredOpeners<L> {
+pub(crate) struct RegisteredOpeners<L> {
     /// Registered language connections indexed by [`LanguageNumber`].
     registered: Arc<L>,
 }
@@ -112,7 +112,7 @@ pub(super) struct RegisteredOpeners<L> {
 impl<L> RegisteredOpeners<L> {
     /// Builds an opener registry over the shared registered language connections in ordinal order.
     #[must_use = "pass RegisteredOpeners into ScanParts"]
-    pub(super) const fn from_shared(registered: Arc<L>) -> Self {
+    pub(crate) const fn from_shared(registered: Arc<L>) -> Self {
         Self { registered }
     }
 }

@@ -110,7 +110,7 @@ impl WorkerPool {
 /// active session kit `K` so instrumentation points are never dropped in `Linter::instrumented` or
 /// `Runner::instrumented`.
 #[derive(Debug)]
-pub(super) enum PoolScheduler<S, K: Instruments> {
+pub(crate) enum PoolScheduler<S, K: Instruments> {
     /// Caller-supplied or already-instrumented scheduler paired with its pool worker count.
     Direct {
         /// Shared underlying scheduler.
@@ -138,7 +138,7 @@ impl<S, K: Instruments> PoolScheduler<S, K> {
     /// Selects either a kit-rebound Rayon handle (when `pool` was built via uninstrumented
     /// `From<Workers>`) or the pool's direct scheduler by consuming `pool`.
     #[must_use = "pass PoolScheduler into composition"]
-    pub(super) fn from_owned_pool(pool: WorkerPool<S>, kit: K) -> Self {
+    pub(crate) fn from_owned_pool(pool: WorkerPool<S>, kit: K) -> Self {
         match pool.rebindable_connection {
             Some(connection) => Self::Rebound(DefaultScheduler::with_connection(connection, kit)),
             None => Self::Direct {

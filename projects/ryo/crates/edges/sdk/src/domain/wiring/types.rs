@@ -2,12 +2,30 @@
 //! shared wrappers for SDK query composition.
 
 use core::marker::PhantomData;
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
+use ryo_engine::{
+    ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun, Handover,
+    Handovers, ProjectInputs, ProjectPopulation, Screen, ScreenFile, ScreenRequirements,
+    ScreenScratch, ScreenTarget, Screens, Verdict,
 };
-use ryo_relations::description::types::KindVocabularies;
+use ryo_language::{
+    Dictionary, FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort,
+    LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectToRead, Symbols,
+    UnknownReasons,
+};
+use ryo_operators::RuleOrdinal;
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule,
+};
+use ryo_programs::{BoundPrograms, LoadedRules, Programs};
+use ryo_query::outbound::load::types::LoadGroups;
+use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
+use ryo_query::{
+    LoadOutboundPort, PathGlobsError, PathGlobsOutboundPort, Refusal, RefusalOutboundPort,
+    RoundTally, SessionReportOutboundPort,
+};
+use ryo_relations::description::types::{HostedRelation, KindVocabularies};
 use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
 use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
 use ryo_ryoql::ryo_ql_syntax::types::{
@@ -17,6 +35,7 @@ use ryo_ryoql::{
     Attribution, Check, CheckError, CheckedQuery, ParsedModules, QueryRequest as RyoQlCheckRequest,
     QuerySummary,
 };
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use std::sync::Arc;
 
 /// Static zero-erasure `Arc` wrapper sharing one constructed [`Syntax`] service across parse and
@@ -126,3 +145,251 @@ pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
 /// Shared SDK choices for syntax, relation and operator catalogs, and measurements.
 #[derive(Debug)]
 pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);
+
+/// Static zero-erasure `Arc` wrapper sharing one constructed [`Screen`] service across
+/// `ScreeningPassService` and `ScanService::prepare_screens`.
+#[derive(Debug)]
+pub(crate) struct SharedScreen<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedScreen<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: Screen> Screen for SharedScreen<T> {
+    fn prepare_screens(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[RuleOrdinal],
+        target: ScreenTarget<'_>,
+        words: &mut Dictionary,
+    ) -> Screens {
+        self.0
+            .prepare_screens(programs, requirements, bound, admitted, target, words)
+    }
+
+    fn contents<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+        self.0.contents(screens, bindings, file, scratch, verdicts);
+    }
+
+    fn checks<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+        self.0.checks(screens, bindings, file, scratch, verdicts);
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`CrossFile`].
+#[derive(Debug)]
+pub(crate) struct SharedCrossFile<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedCrossFile<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
+    type Store = T::Store;
+    type Stores = T::Stores;
+    type Host = T::Host;
+    type Instruments = T::Instruments;
+    type Symbols = T::Symbols;
+    type Projector = T::Projector;
+    type Dictionaries = T::Dictionaries;
+
+    fn project_population<O>(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<
+        Self::Stores,
+        Self::Instruments,
+        Self::Symbols,
+        Self::Projector,
+        Self::Dictionaries,
+    >
+    where
+        O: FileProject,
+    {
+        self.0.project_population(programs, selected, inputs)
+    }
+
+    fn handover(
+        &self,
+        prefix: &ryo_language::FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store> {
+        self.0.handover(prefix, absent, vocabularies)
+    }
+
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl ryo_engine::CrossFileSink<Self::Store, Self::Instruments> + 'a {
+        self.0.file(handover)
+    }
+
+    fn receive(&self, handover: &mut Handover<Self::Store>) {
+        self.0.receive(handover);
+    }
+
+    fn cross_file<O>(
+        &self,
+        run: CrossFileRun<'_, Self::Host, O>,
+        handed: Handovers<Self::Store>,
+        retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
+    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
+    where
+        O: FileProject + ryo_engine::CrossFileSource,
+    {
+        self.0.cross_file(run, handed, retained)
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`LanguagePort`].
+#[derive(Debug)]
+pub(crate) struct SharedLanguage<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedLanguage<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
+    type Instruments = T::Instruments;
+    fn connections(&self) -> &[LanguageConnection] {
+        self.0.connections()
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        self.0.kind_vocabularies()
+    }
+
+    fn linked(&self) -> LinkedNames {
+        self.0.linked()
+    }
+
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        rows: &mut ryo_language::ProjectFileRows,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        self.0.project(project, symbols, rows)
+    }
+
+    fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries {
+        self.0.project_entries(project)
+    }
+
+    fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
+        self.0.reads_manifest(path)
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        self.0.unknown_reasons()
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`LoadOutboundPort`].
+#[derive(Debug)]
+pub(crate) struct SharedLoad<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedLoad<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: LoadOutboundPort> LoadOutboundPort for SharedLoad<T> {
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+        self.0.load(groups)
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`PathGlobsOutboundPort`].
+#[derive(Debug)]
+pub(crate) struct SharedPathGlobs<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedPathGlobs<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: PathGlobsOutboundPort> PathGlobsOutboundPort for SharedPathGlobs<T> {
+    type Compiled = T::Compiled;
+
+    fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {
+        self.0.compile(globs)
+    }
+
+    fn parse(&self, glob: &Glob) -> Result<(), PathGlobsError> {
+        self.0.parse(glob)
+    }
+
+    fn select(
+        &self,
+        paths: &SortedPaths,
+        includes: &[&Self::Compiled],
+        exclude: &Self::Compiled,
+        out: &mut Vec<GlobPathOrdinal>,
+    ) {
+        self.0.select(paths, includes, exclude, out);
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`SessionReportOutboundPort`].
+#[derive(Debug)]
+pub(crate) struct SharedSessionReport<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedSessionReport<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: SessionReportOutboundPort> SessionReportOutboundPort for SharedSessionReport<T> {
+    fn round(&self, tally: &RoundTally) {
+        self.0.round(tally);
+    }
+}
+
+/// Static zero-erasure `Arc` forwarding wrapper for [`RefusalOutboundPort`].
+#[derive(Debug)]
+pub(crate) struct SharedRefusal<T>(pub(crate) Arc<T>);
+
+impl<T> Clone for SharedRefusal<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: RefusalOutboundPort> RefusalOutboundPort for SharedRefusal<T> {
+    fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
+        self.0.refusal(query, hosted)
+    }
+}

@@ -15,7 +15,7 @@ roles = ["expected"]
 sha256 = "0777af11bb58339c1601a2c7548245431c2fe268d8bac65224f7b57263f8262b"
 
 [components]
-"sdk.linter.lint" = "src/resources/query/run/entry.rs"
+"sdk.linter.lint" = "src/resources/query/lint/entry.rs"
 
 [operations]
 "sdk.linter.lint" = 1

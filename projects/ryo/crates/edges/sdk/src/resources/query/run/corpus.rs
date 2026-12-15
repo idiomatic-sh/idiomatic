@@ -39,17 +39,17 @@ pub(crate) trait DiskCorpusFactory: Send + Sync {
 /// Builds disk corpus adapters combining every linked language's skipped directories with the
 /// caller's cache store skip for each repository root. A fresh adapter is built on every `lint`
 /// round so `observe_entry` memoization never goes stale across file creation or deletion.
-pub(super) struct SdkDiskCorpusFactory<C, K, F, D> {
+pub(crate) struct SdkDiskCorpusFactory<C, K, F, D> {
     /// Static directory names skipped by the registered languages.
-    pub(super) language_skips: Arc<[FilePath]>,
+    pub(crate) language_skips: Arc<[FilePath]>,
     /// Shared caller cache consulted for root-relative store directory skips.
-    pub(super) cache: SharedKeptRun<C>,
+    pub(crate) cache: SharedKeptRun<C>,
     /// Measuring kit forwarded to `ignore` corpus adapters.
-    pub(super) kit: K,
+    pub(crate) kit: K,
     /// Zero-sized builder constructing one concrete disk corpus adapter for a root.
-    pub(super) open_corpus: F,
+    pub(crate) open_corpus: F,
     /// Marker tying the factory to its concrete disk corpus adapter type.
-    pub(super) corpus: PhantomData<D>,
+    pub(crate) corpus: PhantomData<D>,
 }
 
 impl<C, K: Clone, F: Clone, D> Clone for SdkDiskCorpusFactory<C, K, F, D> {
@@ -96,7 +96,7 @@ pub(crate) struct RoundDiskCorpus<F: DiskCorpusFactory> {
 impl<F: DiskCorpusFactory> RoundDiskCorpus<F> {
     /// Creates a disk corpus bound to `root` with an initial fresh adapter.
     #[must_use = "pass RoundDiskCorpus into PipelineParts"]
-    pub(super) fn new(root: RootPath, open_disk: F) -> Self {
+    pub(crate) fn new(root: RootPath, open_disk: F) -> Self {
         let initial = Arc::new(open_disk.create_corpus(root.clone()));
         Self {
             root,
@@ -191,7 +191,7 @@ pub(crate) struct SdkMissingContribution<F> {
 impl<F> SdkMissingContribution<F> {
     /// Wraps `open_disk` as a root-accurate [`MissingContribution`] resolver.
     #[must_use = "pass SdkMissingContribution into CrossFileParts"]
-    pub(super) const fn new(open_disk: F) -> Self {
+    pub(crate) const fn new(open_disk: F) -> Self {
         Self { open_disk }
     }
 }
@@ -237,11 +237,11 @@ struct IndexedSlot {
 }
 
 /// Retained per-root query use case paired with its round-scoped disk corpus.
-pub(super) struct RootEntry<U, F: DiskCorpusFactory> {
+pub(crate) struct RootEntry<U, F: DiskCorpusFactory> {
     /// Query use case bound to this canonical root (preserving its `SessionCache` across rounds).
-    pub(super) use_case: U,
+    pub(crate) use_case: U,
     /// Round-scoped disk corpus refreshed at the start of every `lint` call.
-    pub(super) corpus: RoundDiskCorpus<F>,
+    pub(crate) corpus: RoundDiskCorpus<F>,
 }
 
 /// Bounded map of canonical root keys to retained [`RootEntry`] handles.
@@ -269,7 +269,7 @@ impl<U, F: DiskCorpusFactory> Default for RootTable<U, F> {
 /// - Canonicalizes root spellings so equivalent paths share one crossing (B2).
 /// - Never shifts or drops answers via `.flatten()`.
 /// - Enforces REQ-SDK-9 when the cache reports `CacheError::Unidentified`.
-pub(super) struct RootedQuery<G, U, B, F, C>
+pub(crate) struct RootedQuery<G, U, B, F, C>
 where
     F: DiskCorpusFactory,
 {
@@ -300,7 +300,7 @@ where
 {
     /// Builds a [`RootedQuery`] over its given-only use case, per-root builder, and cache handle.
     #[must_use = "wrap RootedQuery in LintEntryService before placing inside Linter"]
-    pub(super) fn new(given_use_case: G, build_root: B, cache: SharedKeptRun<C>) -> Self {
+    pub(crate) fn new(given_use_case: G, build_root: B, cache: SharedKeptRun<C>) -> Self {
         Self {
             given_use_case,
             build_root,
