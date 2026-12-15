@@ -54,3 +54,12 @@ pub(crate) enum Up {
     /// The document.
     Document,
 }
+
+/// Scope resolution for one document root or heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingScope {
+    /// Position whose surrounding scope was resolved.
+    pub id: Position,
+    /// The document, settled section, or missing section.
+    pub scope: Scoped,
+}

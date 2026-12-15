@@ -388,7 +388,3 @@ pub(crate) fn differences(ours: &Shape, theirs: &Shape, path: &str) -> Option<St
         )
     })
 }
-
-#[cfg(test)]
-#[path = "walk_test.rs"]
-mod tests;

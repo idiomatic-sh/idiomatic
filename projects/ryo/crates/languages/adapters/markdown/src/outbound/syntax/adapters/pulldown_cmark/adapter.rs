@@ -6,24 +6,19 @@
 //! read back the whole file. A heading opens a section, a node the parser does not give, that holds it and the blocks after it up to
 //! the next heading as deep or shallower among the same blocks, and ends where its last block ends. The code a code block holds and the code of a span are written with the text the library read from
 //! them. The library's names stop here; what leaves is the language's own `Kind`.
+
 use super::constants::{NOT_UTF8, OPTIONS};
-use super::schemas;
-use super::types::{Closing, MarkdownText, Stretch, Within};
-use super::writer::NumberedWriter;
-use crate::domain::extras::types::Extra;
+use super::types::{MarkdownText, Stretch, Within};
+use super::writer::{self, NumberedWriter};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{
-    DefinitionRecord, OpenSection, ParserScratch, PendingCarry, TextSlice,
-};
+use crate::domain::file_view::types::ParserScratch;
+use crate::domain::file_view::types::{DefinitionRecord, PendingCarry, TextSlice};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind, Level};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use crate::domain::syntax::types::{self, Field, Kind};
+use pulldown_cmark::Parser;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, Instruments, NameText, Offset, PointName, SyntaxAcceptance, TreeRead, Trees, WalkError,
-    WalkRequest,
-};
+use ryo_language::{Count, NameText, Offset, SyntaxAcceptance};
+use ryo_language::{FieldCode, Instruments, PointName, TreeRead, Trees, WalkError, WalkRequest};
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
@@ -44,215 +39,6 @@ impl<I, S, V> SyntaxPulldownCmarkAdapter<I, S, V> {
             source,
             view,
         }
-    }
-}
-
-/// The offset of a byte index of the text.
-fn offset(index: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
-}
-
-/// Closes open sections according to `closing`, leaving each section node where its last block ended.
-fn close_sections<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    closing: Closing,
-) where
-    I: Instruments,
-{
-    while let Some(open) = writer.walk.sections.last().copied() {
-        let held = match closing {
-            Closing::Heading {
-                depth: heading_depth,
-                level: heading_level,
-            } => {
-                open.depth < heading_depth
-                    || (open.depth == heading_depth && open.level < heading_level)
-            }
-            Closing::Within(open_depth) => open.depth < open_depth,
-            Closing::Every => false,
-        };
-        if held {
-            break;
-        }
-        let _: Option<OpenSection> = writer.walk.sections.pop();
-        writer.leave();
-    }
-}
-
-/// Opens the section of a heading `level` deep at `stretch.start`, closing shallower/equal sibling sections first.
-fn open_section<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    level: Level,
-    stretch: Stretch,
-) where
-    I: Instruments,
-{
-    let depth = Count::from(writer.walk.open.len());
-    close_sections(writer, Closing::Heading { depth, level });
-    writer.enter(Kind::Extra(Extra::Section), offset(stretch.start));
-    writer.walk.sections.push(OpenSection { level, depth });
-}
-
-/// Opens a construct node of `kind` at `stretch.start`.
-fn enter_construct<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    kind: Kind,
-    stretch: Stretch,
-) where
-    I: Instruments,
-{
-    writer.enter(kind, offset(stretch.start));
-    writer.walk.open.push(kind);
-}
-
-/// Closes the innermost open construct and any sections inside it.
-fn leave_construct<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    stretch: Stretch,
-) where
-    I: Instruments,
-{
-    let depth = Count::from(writer.walk.open.len());
-    close_sections(writer, Closing::Within(depth));
-    writer.fill_to(offset(stretch.end));
-    writer.clear_pending();
-    if writer.walk.open.pop().is_some() {
-        writer.leave();
-    }
-}
-
-/// Emits a leaf event token with optional decoded text.
-fn emit_event<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    event: &Event<'_>,
-    within: Within,
-    stretch: Stretch,
-    decoded: Option<NameText<'_>>,
-) where
-    I: Instruments,
-{
-    if let Some(kind) = schemas::event_kind(event, within) {
-        let start = offset(stretch.start);
-        let end = offset(stretch.end);
-        match decoded {
-            Some(text) => writer.decoded(kind, start, end, text),
-            None => writer.token(kind, start, end),
-        }
-    }
-}
-
-/// Dispatches one parser event into `writer`, updating `within` state.
-fn handle_event<I>(
-    writer: &mut NumberedWriter<
-        '_,
-        '_,
-        '_,
-        impl TreeRead,
-        impl FileViewServicePort<Instruments = I>,
-    >,
-    within: &mut Within,
-    event: &Event<'_>,
-    stretch: Stretch,
-) where
-    I: Instruments,
-{
-    match event {
-        Event::Start(tag) => {
-            match tag {
-                Tag::CodeBlock(_) => *within = Within::Code,
-                Tag::HtmlBlock => *within = Within::Indent,
-                Tag::Paragraph
-                | Tag::Heading { .. }
-                | Tag::BlockQuote(_)
-                | Tag::List(_)
-                | Tag::Item
-                | Tag::FootnoteDefinition(_)
-                | Tag::DefinitionList
-                | Tag::DefinitionListTitle
-                | Tag::DefinitionListDefinition
-                | Tag::Table(_)
-                | Tag::TableHead
-                | Tag::TableRow
-                | Tag::TableCell
-                | Tag::Emphasis
-                | Tag::Strong
-                | Tag::Strikethrough
-                | Tag::Superscript
-                | Tag::Subscript
-                | Tag::Link { .. }
-                | Tag::Image { .. }
-                | Tag::MetadataBlock(_) => {}
-            }
-            if let Tag::Heading { level, .. } = tag {
-                open_section(writer, schemas::level_of(*level), stretch);
-            }
-            enter_construct(writer, schemas::tag_kind(tag), stretch);
-            if let Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } = tag {
-                writer.set_pending(NameText::from(dest_url.as_ref()));
-            } else if let Tag::FootnoteDefinition(label) = tag {
-                writer.set_pending(NameText::from(label.as_ref()));
-            } else if let Tag::Heading { level, .. } = tag {
-                writer.set_pending(schemas::depth_of(*level));
-            } else {
-                writer.clear_pending();
-            }
-        }
-        Event::End(end) => {
-            if matches!(end, TagEnd::CodeBlock | TagEnd::HtmlBlock) {
-                *within = Within::Prose;
-            }
-            leave_construct(writer, stretch);
-        }
-        Event::Text(text) => {
-            let decoded = (*within == Within::Code).then_some(NameText::from(text.as_ref()));
-            emit_event(writer, event, *within, stretch, decoded);
-        }
-        Event::Code(code) => emit_event(
-            writer,
-            event,
-            *within,
-            stretch,
-            Some(NameText::from(code.as_ref())),
-        ),
-        Event::InlineMath(_)
-        | Event::DisplayMath(_)
-        | Event::Html(_)
-        | Event::InlineHtml(_)
-        | Event::FootnoteReference(_)
-        | Event::SoftBreak
-        | Event::HardBreak
-        | Event::Rule
-        | Event::TaskListMarker(_) => emit_event(writer, event, *within, stretch, None),
     }
 }
 
@@ -317,8 +103,8 @@ impl<
             self.parser.source.readable_text(request.source).0,
         ));
         builder.enter_node(
-            syntax_types::kind_bits(Kind::Node(Node::Root)),
-            syntax::field_bits(Field::None),
+            types::kind_bits(Kind::Node(Node::Root)),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         let parser = Parser::new_ext(content.0, OPTIONS);
@@ -329,8 +115,8 @@ impl<
             walk.definition_labels.0.push_str(label);
             let label_end = walk.definition_labels.0.len();
             walk.definitions.push(DefinitionRecord {
-                start: offset(Count::from(definition.span.start)),
-                end: offset(Count::from(definition.span.end)),
+                start: writer::offset(Count::from(definition.span.start)),
+                end: writer::offset(Count::from(definition.span.end)),
                 label: TextSlice {
                     start: Count::from(label_start),
                     end: Count::from(label_end),
@@ -350,26 +136,16 @@ impl<
                 start: Count::from(range.start),
                 end: Count::from(range.end),
             };
-            handle_event(&mut writer, &mut within, &each, stretch);
+            writer.handle_event(&mut within, &each, stretch);
         }
         let read = Count::from(content.0.len());
-        while !writer.walk.open.is_empty() {
-            leave_construct(
-                &mut writer,
-                Stretch {
-                    start: read,
-                    end: read,
-                },
-            );
-        }
-        close_sections(&mut writer, Closing::Every);
-        writer.finish(offset(read), offset(Count::from(bytes.len())));
+        writer.finish(read, writer::offset(Count::from(bytes.len())));
 
         let accepted = content.0.len() == bytes.len();
         if !accepted {
             writer.builder.diagnose(
-                offset(read),
-                offset(Count::from(bytes.len())),
+                writer::offset(read),
+                writer::offset(Count::from(bytes.len())),
                 NameText::from(NOT_UTF8),
             );
         }

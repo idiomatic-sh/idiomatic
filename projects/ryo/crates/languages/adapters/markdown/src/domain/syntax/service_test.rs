@@ -1,10 +1,10 @@
 //! The `syntax` service's cases.
-use super::service::{field_bits, field_name};
+use super::types;
 use super::types::Kind;
-use super::{service, types};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Field;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxServicePort;
@@ -14,6 +14,7 @@ use ryo_language::{
 };
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -57,12 +58,12 @@ fn subject(question: Input) -> Value {
             });
             format!("{round} {}", types::kinds().count())
         }
-        Question::Roles => service::fields()
+        Question::Roles => Field::iter()
             .map(|field| {
                 format!(
                     "{}:{}",
-                    u16::from(field_bits(field)),
-                    <&str>::from(field_name(field))
+                    u16::from(FieldCode::from(field)),
+                    <&str>::from(NameText::from(field))
                 )
             })
             .collect::<Vec<_>>()

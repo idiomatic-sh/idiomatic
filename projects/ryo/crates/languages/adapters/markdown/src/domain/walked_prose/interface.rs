@@ -1,35 +1,30 @@
 //! Contract for reading normalized prose runs, heading titles, and decoded code over a walked file.
 use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
-use ryo_language::{
-    DefinesRow, Dictionary, Instruments, Position, ProseRow, Rows, StringLiteralRow,
-};
+use ryo_language::{DefinesRow, Dictionary, Instruments, Position, ProseRow, StringLiteralRow};
 
 /// Operations reading text runs and decoded code from a walked Markdown file.
 pub(crate) trait WalkedProseServicePort<I: Instruments>:
     Clone + Send + Sync + 'static
 {
-    /// Write defines rows for one Markdown document.
-    fn defines_rows(
-        &self,
-        document: SectionedFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    );
-    /// Write prose rows for one Markdown document.
-    fn prose_rows(
-        &self,
-        document: SectionedFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ProseRow>,
-    );
-    /// Write string literal rows for one Markdown document.
-    fn string_literal_rows(
-        &self,
-        syntax: MarkdownSyntax<'_>,
-        text: &mut RowText,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    );
+    /// Stream defines rows for one Markdown document.
+    fn defines_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = DefinesRow> + 'a;
+    /// Stream prose rows for one Markdown document.
+    fn prose_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ProseRow> + 'a;
+    /// Stream string literal rows for one Markdown document.
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: MarkdownSyntax<'a>,
+        text: &'a mut RowText,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StringLiteralRow> + 'a;
     /// Writes the decoded code of the block or span at `at` into `out`.
     fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText);
 }

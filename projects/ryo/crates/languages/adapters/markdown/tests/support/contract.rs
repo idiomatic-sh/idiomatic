@@ -3,12 +3,12 @@
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand,
-    DiagnosticRowsService, Dictionary, Element, FileColumns, FileId, FileSummary, FileTrees,
-    FixedNamesError, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
-    Offset, OrdinaryRegistration, OutcomeName, PointName, Position, ProjectDependencies,
-    ProjectInputsServicePort as _, SourceTextService, Symbol, SymbolTableService, TargetsService,
-    Terms as _, TermsService, TextBytes, TextCarriage, TextId, TextRoles, UnknownName, Value,
-    WalkSelection,
+    DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns, FileId, FileSummary,
+    FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer, KindBits,
+    LanguageConnection, MeasurementCount, Offset, OrdinaryRegistration, OutcomeName, PointName,
+    Position, ProjectDependencies, ProjectInputsServicePort as _, SourceTextService, Symbol,
+    SymbolTableService, TargetsService, Terms as _, TermsService, TextBytes, TextCarriage, TextId,
+    TextRoles, UnknownName, Value, WalkSelection,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -195,8 +195,17 @@ impl From<Stretch> for Cell {
 pub(crate) struct Expected {
     /// Relation folder name.
     pub(crate) relation: &'static str,
-    /// Expected rows in decoded `Cell` form.
+    /// Independently declared rows and coverage.
+    pub(crate) reading: Reading,
+}
+
+/// A complete relation observation on the source fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Decoded cells using the fixture's independent node numbering.
     pub(crate) rows: Vec<Vec<Cell>>,
+    /// Tree projections have no fact fill. Provider fills carry their original answer.
+    pub(crate) answer: Option<FactAnswer>,
 }
 
 /// Trait converting one typed expected row into a `Vec<Cell>`.
@@ -216,9 +225,13 @@ where
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
+    let answer = match Row::FOLDER {
+        "syntax_tree" | "syntax_child" | "semantic_syntax" | "semantic_child" => None,
+        _ => Some(FactAnswer::Answered(FillExtent::Asked)),
+    };
     Expected {
         relation: Row::FOLDER,
-        rows: out,
+        reading: Reading { rows: out, answer },
     }
 }
 

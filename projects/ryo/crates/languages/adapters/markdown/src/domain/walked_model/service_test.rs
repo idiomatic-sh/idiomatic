@@ -7,7 +7,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::labels::types::Defined;
 use crate::domain::model::interface::ModelServicePort as _;
-use crate::domain::model::types::{Holding, Scoped, Section, Sections, Up};
+use crate::domain::model::types::{HeadingScope, Holding, Scoped, Section, Sections, Up};
 use crate::domain::syntax::types::Level;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
@@ -78,19 +78,17 @@ fn subject(text: Input) -> Value {
         })
         .expect("repeated reads settle sections once on the worker");
     let mut root_scope = "absent";
-    crate::domain::model::factory::new(QuietKit).visit_scopes(
+    for HeadingScope { scope, .. } in crate::domain::model::factory::new(QuietKit).visit_scopes(
         &sections,
         &[Position::from(0_u32)],
         &[],
-        &mut root_scope,
-        |out, _, scope| {
-            *out = match scope {
-                Scoped::Document => "doc",
-                Scoped::Section(_) => "sec",
-                Scoped::Nothing => "none",
-            }
-        },
-    );
+    ) {
+        root_scope = match scope {
+            Scoped::Document => "doc",
+            Scoped::Section(_) => "sec",
+            Scoped::Nothing => "none",
+        };
+    }
     let summary: Vec<String> = sections
         .0
         .iter()
@@ -109,6 +107,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_model::service::FileViews.settle"
             ),
+            1,
             "scope/input.md",
             include_bytes!("../../../tests/fixtures/relations/scope/input.md")
         ),

@@ -18,7 +18,7 @@ sha256 = "f62a9daff1d07671f7fd31ee29a7d29f022130da39067d62856b4cd98cb5d82c"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
-"sections.scopes" = 1
+"sections.scopes" = 7
 "sections.settle" = 1
 "fill.scope" = 1
 
@@ -33,8 +33,11 @@ counts = {}
 "sections.settle" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
 
-[entry_clocks]
+# Each stream measures every yielded item and one terminal pull.
+[batch_clocks]
 "sections.scopes" = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
+
+[entry_clocks]
 "sections.settle" = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 
 [[points]]
@@ -52,11 +55,11 @@ counts = {}
 [[points]]
 operation = "sections.scopes"
 point = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
-calls = 1
+calls = 7
 counts = {}
 
 [[points]]
 operation = "fill.scope"
 point = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
-calls = 1
+calls = 7
 counts = {}

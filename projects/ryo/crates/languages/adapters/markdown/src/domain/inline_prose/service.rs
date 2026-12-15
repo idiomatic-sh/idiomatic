@@ -147,31 +147,27 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> InlineProseService
         self.gather(syntax, at, &mut spoken, Code::Read, out);
     }
 
-    fn visit_runs(
-        &self,
-        syntax: &MarkdownSyntax<'_>,
-        text: &mut RowText,
-        mut visit: impl FnMut(Position, &RowText),
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(InlineProseService.visit_runs)
-        )));
-        for held in [
+    fn visit_runs<'a>(&'a self, syntax: MarkdownSyntax<'a>) -> impl Iterator<Item = Position> + 'a {
+        let runs = [
             Node::Paragraph,
             Node::Heading,
             Node::ListItem,
             Node::TableCell,
-        ] {
-            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
-                if self.has_words(syntax, id) != Wording::Words {
-                    continue;
-                }
-                self.run_text(syntax, id, text);
-                visit(id, text);
-            }
-        }
-        self.instruments.leave(start, &[]);
+        ]
+        .into_iter()
+        .flat_map(move |held| {
+            syntax.table[syntax_types::kind_bits(Kind::Node(held))]
+                .iter()
+                .copied()
+        })
+        .filter(move |&id| self.has_words(&syntax, id) == Wording::Words);
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(InlineProseService.visit_runs)
+            )),
+            runs,
+        )
     }
 }

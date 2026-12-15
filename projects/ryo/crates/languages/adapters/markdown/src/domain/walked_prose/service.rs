@@ -1,5 +1,5 @@
 //! The `walked_prose` service: reads the text of a run of a walked document, and the code a block or a span holds,
-//! and writes the requested rows in document order. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
+//! and streams the requested rows in document order. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
 //! Its markup is joined away, its code, math and raw HTML are masked by a space, a break is a space, and the white space between
 //! words is one space.
 use super::interface::WalkedProseServicePort;
@@ -7,7 +7,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
 use crate::domain::inline_prose::interface::InlineProseServicePort;
 use crate::domain::labels::interface::LabelsServicePort;
-use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText};
+use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText, LabelText};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -15,7 +15,7 @@ use crate::domain::tokens::types::Token;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
 use ryo_language::{
     DeclarationKind, DefinesRow, Dictionary, Flag, Instruments, NameText, PointName, Position,
-    ProseRow, Rows, StringLiteralRow,
+    ProseRow, StringLiteralRow,
 };
 
 /// Prose operations for the current worker.
@@ -61,101 +61,108 @@ impl<
     L: LabelsServicePort,
 > WalkedProseServicePort<I> for WalkedProseService<I, V, M, A, L>
 {
-    fn defines_rows(
-        &self,
-        document: SectionedFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(WalkedProseService.defines_rows)
-        )));
+    fn defines_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = DefinesRow> + 'a {
         let SectionedFile {
             sections,
             syntax,
             text,
             ..
         } = document;
-        for held in [Node::Heading, Node::FootnoteDefinition, Node::Definition] {
-            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
-                let refinement = self
-                    .view
-                    .word(words, syntax_types::kind_name(Kind::Node(held)));
-                match self.model.defined(&syntax, id) {
+        let ordinary = [Node::Heading, Node::FootnoteDefinition, Node::Definition]
+            .into_iter()
+            .flat_map(move |held| {
+                syntax.table[syntax_types::kind_bits(Kind::Node(held))]
+                    .iter()
+                    .copied()
+                    .map(move |id| (held, id, self.model.defined(&syntax, id)))
+            });
+        let html = Kind::Node(Node::Html);
+        let anchors = syntax.table[syntax_types::kind_bits(html)]
+            .iter()
+            .copied()
+            .flat_map(move |id| {
+                let span = HtmlSpan {
+                    id,
+                    html: HtmlText(<&str>::from(self.view.written(&syntax, id))),
+                };
+                let mut labels = self.labels.visit_anchors(span).peekable();
+                // Even an unnamed HTML occurrence interns the grammar refinement.
+                let unnamed = labels
+                    .peek()
+                    .is_none()
+                    .then_some((Node::Html, id, Defined::Nothing));
+                unnamed.into_iter().chain(labels.map(|anchor| {
+                    (
+                        Node::Html,
+                        anchor.id,
+                        Defined::Label(LabelText(anchor.name.0)),
+                    )
+                }))
+            });
+        let mut html_refinement = None;
+        let rows = ordinary
+            .chain(anchors)
+            .filter_map(move |(held, id, definition)| {
+                let refinement = if held == Node::Html {
+                    *html_refinement
+                        .get_or_insert_with(|| self.view.word(words, syntax_types::kind_name(html)))
+                } else {
+                    self.view
+                        .word(words, syntax_types::kind_name(Kind::Node(held)))
+                };
+                let (kind, name) = match definition {
                     Defined::Section => {
                         self.inline.section_text(&syntax, id, text);
-                        rows.write(DefinesRow {
-                            id: self.view.node_cell(&syntax, id),
-                            kind: DeclarationKind::Section,
-                            refinement,
-                            name: self.view.word(words, NameText::from(text.0.as_str())),
-                            owner: self
-                                .view
-                                .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
-                            file: syntax.file,
-                            span: self.view.span_at(&syntax, id),
-                        });
+                        (
+                            DeclarationKind::Section,
+                            self.view.word(words, NameText::from(text.0.as_str())),
+                        )
                     }
-                    Defined::Label(label) => rows.write(DefinesRow {
-                        id: self.view.node_cell(&syntax, id),
-                        kind: DeclarationKind::Label,
-                        refinement,
-                        name: self.view.word(words, NameText::from(label.0)),
-                        owner: self
-                            .view
-                            .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
-                        file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
-                    }),
-                    Defined::Nothing => {}
-                }
-            }
-        }
-        let html = Kind::Node(Node::Html);
-        let ids = &syntax.table[syntax_types::kind_bits(html)];
-        if !ids.is_empty() {
-            let refinement = self.view.word(words, syntax_types::kind_name(html));
-            let spans = ids.iter().map(|&id| HtmlSpan {
-                id,
-                html: HtmlText(<&str>::from(self.view.written(&syntax, id))),
-            });
-            self.labels.visit_anchors(spans, rows, |rows, id, anchor| {
-                rows.write(DefinesRow {
+                    Defined::Label(label) => (
+                        DeclarationKind::Label,
+                        self.view.word(words, NameText::from(label.0)),
+                    ),
+                    Defined::Nothing => return None,
+                };
+                Some(DefinesRow {
                     id: self.view.node_cell(&syntax, id),
-                    kind: DeclarationKind::Label,
+                    kind,
                     refinement,
-                    name: self.view.word(words, NameText::from(anchor.0)),
+                    name,
                     owner: self
                         .view
                         .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                     file: syntax.file,
                     span: self.view.span_at(&syntax, id),
-                });
+                })
             });
-        }
-        self.instruments.leave(start, &[]);
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.defines_rows)
+            )),
+            rows,
+        )
     }
-    fn prose_rows(
-        &self,
-        document: SectionedFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ProseRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(WalkedProseService.prose_rows)
-        )));
+    fn prose_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ProseRow> + 'a {
         let SectionedFile {
             sections,
             syntax,
             text,
             ..
         } = document;
-        self.inline.visit_runs(&syntax, text, |id, text| {
-            rows.write(ProseRow {
+        let rows = self.inline.visit_runs(syntax).map(move |id| {
+            self.inline.run_text(&syntax, id, text);
+            ProseRow {
                 id: self.view.node_cell(&syntax, id),
                 owner: self
                     .view
@@ -163,36 +170,49 @@ impl<
                 text: self.view.word(words, NameText::from(text.0.as_str())),
                 file: syntax.file,
                 span: self.view.span_at(&syntax, id),
-            });
+            }
         });
-        self.instruments.leave(start, &[]);
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.prose_rows)
+            )),
+            rows,
+        )
     }
-    fn string_literal_rows(
-        &self,
-        syntax: MarkdownSyntax<'_>,
-        text: &mut RowText,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(WalkedProseService.string_literal_rows)
-        )));
-        for held in [Node::InlineCode, Node::Code] {
-            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: MarkdownSyntax<'a>,
+        text: &'a mut RowText,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StringLiteralRow> + 'a {
+        let rows = [Node::InlineCode, Node::Code]
+            .into_iter()
+            .flat_map(move |held| {
+                syntax.table[syntax_types::kind_bits(Kind::Node(held))]
+                    .iter()
+                    .copied()
+            })
+            .map(move |id| {
                 self.code_text(&syntax, id, text);
-                rows.write(StringLiteralRow {
+                StringLiteralRow {
                     occurrence: self.view.node_cell(&syntax, id),
                     owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
                     value: self.view.word(words, NameText::from(text.0.as_str())),
                     file: syntax.file,
                     span: self.view.span_at(&syntax, id),
                     import: Flag::Lowered,
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
+                }
+            });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.string_literal_rows)
+            )),
+            rows,
+        )
     }
     fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();

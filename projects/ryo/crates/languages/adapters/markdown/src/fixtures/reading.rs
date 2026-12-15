@@ -1,6 +1,4 @@
 //! Reading a source with the language's own walk, for tests of relation items.
-use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::MarkdownScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
@@ -69,16 +67,4 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
             Err(error) => panic!("reading sample failed: {error:?}"),
         }
     }
-}
-
-/// Bind the file view returned by the factory to one test file.
-pub(crate) fn file_reader<'worker, 'f, I, V>(
-    worker: &'worker V,
-    scratch: &'f mut MarkdownScratch,
-) -> V::Reader<'worker, 'f>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-{
-    V::Reader::from((worker, scratch))
 }

@@ -37,7 +37,9 @@ where
             words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            self.prose.string_literal_rows(file.syntax, file.text, words, rows);
+            for row in self.prose.string_literal_rows(file.syntax, file.text, words) {
+                rows.write(row);
+            }
         }
     }
 }

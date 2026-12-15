@@ -19,11 +19,6 @@ pub(crate) trait InlineProseServicePort<I: Instruments>:
     /// Writes the words of the heading at `at`, inline code read, into `out`.
     fn section_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText);
 
-    /// Read each nonempty prose run, reusing a single scratch string.
-    fn visit_runs(
-        &self,
-        syntax: &MarkdownSyntax<'_>,
-        text: &mut RowText,
-        visit: impl FnMut(Position, &RowText),
-    );
+    /// Select nonempty runs in the order used to extract their prose.
+    fn visit_runs<'a>(&'a self, syntax: MarkdownSyntax<'a>) -> impl Iterator<Item = Position> + 'a;
 }

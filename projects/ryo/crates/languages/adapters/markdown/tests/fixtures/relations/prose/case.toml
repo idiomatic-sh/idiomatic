@@ -18,8 +18,8 @@ sha256 = "47ee32995d5440371f5ec38c7cca96d3f10c6e2182c3474f23d304cdcf4e99fa"
 "fill.prose" = "src/domain/relations/collections/relations/prose/item.rs"
 
 [operations]
-"inline.runs" = 1
-"rows.prose" = 1
+"inline.runs" = 12
+"rows.prose" = 12
 "fill.prose" = 1
 
 [[points]]
@@ -39,32 +39,33 @@ point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 calls = 1
 counts = {}
 
-[entry_clocks]
+# Each stream measures every yielded item and one terminal pull.
+[batch_clocks]
 "inline.runs" = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
 "rows.prose" = "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows"
 
 [[points]]
 operation = "rows.prose"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows"
-calls = 1
+calls = 12
 counts = {}
 
 [[points]]
 operation = "fill.prose"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows"
-calls = 1
+calls = 12
 counts = {}
 
 [[points]]
 operation = "inline.runs"
 point = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
-calls = 1
+calls = 12
 counts = {}
 
 [[points]]
 operation = "fill.prose"
 point = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
-calls = 1
+calls = 12
 counts = {}
 
 [[points]]

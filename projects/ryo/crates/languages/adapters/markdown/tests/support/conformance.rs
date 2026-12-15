@@ -3,7 +3,7 @@
 //! - verifies coverage of every catalog relation (`Answers` / `Absent` / `Elsewhere`),
 //! - walks every pinned `.md` file in `tests/fixtures/suite/` (652 `CommonMark` spec examples),
 //!   `tests/fixtures/corpus/` (12 real-world Markdown documents), and `tests/fixtures/spelled/`.
-use super::contract::{Cell, QuietKit, offset_to_point};
+use super::contract::{Cell, QuietKit, Reading, offset_to_point};
 use super::tables_fake::ColumnSink;
 use super::{contract, relations};
 use crate::support::contract::FixtureLanguage;
@@ -14,6 +14,7 @@ use ryo_language::{
     RenderSupport, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
     VisitRequest, WalkRequest, WordRequest,
 };
+use ryo_replay::rows;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -287,7 +288,7 @@ impl<'a> FixtureReader<'a> {
         shown: &str,
         bytes: &[u8],
         seen_spelled: &mut BTreeSet<u16>,
-    ) -> Result<Vec<Vec<Cell>>, String> {
+    ) -> Result<Reading, String> {
         let walk = linked.walk();
         let vocab = walk.vocabulary();
         let unknowns = walk.unknown_reasons();
@@ -302,7 +303,7 @@ impl<'a> FixtureReader<'a> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
+        let mut actual_rows: Option<Reading> = None;
         self.reader
             .visit(visit, &mut self.symbols, &mut |file, syms| {
                 contract::record_spelled_kinds(linked, file.tree, seen_spelled);
@@ -317,6 +318,7 @@ impl<'a> FixtureReader<'a> {
                     shown,
                     dfs_map: &dfs_map,
                 };
+                let mut coverage = None;
                 let rows = if relation == Relation::SyntaxTree {
                     project_tree_rows(&view, true)
                 } else if relation == Relation::SemanticSyntax {
@@ -332,7 +334,7 @@ impl<'a> FixtureReader<'a> {
                     let answer =
                         file.facts
                             .fill(relation, &demand, file.fact_words, &mut self.sink);
-                    let shape = ryo_replay::rows::validate_fill(
+                    let shape = rows::validate_fill(
                         relation,
                         &answer,
                         &FactAnswer::Answered(FillExtent::Asked),
@@ -340,12 +342,16 @@ impl<'a> FixtureReader<'a> {
                         kinds.len(),
                     );
                     assert!(shape.is_ok(), "{shown}: {shape:?}");
+                    coverage = Some(answer);
                     let lookup = &*file.fact_words;
                     let decoded =
                         contract::decode_columns(&self.sink, kinds, lookup, bytes, shown, unknowns);
                     remap_nodes(decoded, &dfs_map)
                 };
-                actual_rows = Some(rows);
+                actual_rows = Some(Reading {
+                    rows,
+                    answer: coverage,
+                });
             })
             .map_err(|err| format!("conformance walk failed for {shown}: {err:?}"))?;
         actual_rows.ok_or_else(|| format!("visit did not run for {shown}"))
@@ -371,7 +377,7 @@ fn check_relation_fixtures(
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
         let actual = reader.read(linked, fixture.relation, &shown, &bytes, seen_spelled)?;
         assert_eq!(
-            actual, fixture.expected.rows,
+            actual, fixture.expected.reading,
             "conformance mismatch for relation fixture `{folder}`"
         );
     }

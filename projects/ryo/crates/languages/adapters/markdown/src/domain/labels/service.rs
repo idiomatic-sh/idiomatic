@@ -6,8 +6,10 @@ use super::constants::{
     TAG_OPEN,
 };
 use super::interface::LabelsServicePort;
-use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlSpan, HtmlText, Tag};
-use ryo_language::{Instruments, PointName, Position};
+use super::types::{
+    AnchorText, Attribute, AttributeName, AttributeValue, HtmlAnchor, HtmlSpan, HtmlText, Tag,
+};
+use ryo_language::{Instruments, PointName};
 
 /// Labels operations for the current worker.
 #[derive(Clone, Debug)]
@@ -117,22 +119,22 @@ fn anchors_in(html: HtmlText<'_>) -> impl Iterator<Item = AnchorText<'_>> {
 }
 
 impl<I: Instruments> LabelsServicePort for LabelsService<I> {
-    fn visit_anchors<'a, Output>(
-        &self,
-        spans: impl Iterator<Item = HtmlSpan<'a>>,
-        output: &mut Output,
-        mut visit: impl FnMut(&mut Output, Position, AnchorText<'a>),
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(LabelsService.visit_anchors)
-        )));
-        for HtmlSpan { id, html } in spans {
-            for anchor in anchors_in(html) {
-                visit(output, id, anchor);
-            }
-        }
-        self.instruments.leave(start, &[]);
+    fn visit_anchors<'a, 'html>(
+        &'a self,
+        span: HtmlSpan<'html>,
+    ) -> impl Iterator<Item = HtmlAnchor<'html>> + 'a
+    where
+        'html: 'a,
+    {
+        let HtmlSpan { id, html } = span;
+        let anchors = anchors_in(html).map(move |name| HtmlAnchor { id, name });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LabelsService.visit_anchors)
+            )),
+            anchors,
+        )
     }
 }

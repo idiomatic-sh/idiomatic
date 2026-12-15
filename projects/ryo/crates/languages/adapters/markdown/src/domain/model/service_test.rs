@@ -1,6 +1,6 @@
 //! The `model` service's cases: binary-search lookup of settled sections by heading position.
 use super::interface::ModelServicePort;
-use super::types::{Scoped, Section, Sections, Up};
+use super::types::{HeadingScope, Scoped, Section, Sections, Up};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Level;
@@ -48,21 +48,17 @@ fn subject(heading: Input) -> Value {
             up: Up::Document,
         },
     ]);
-    let mut result = Vec::new();
-    super::factory::new(QuietKit).visit_scopes(
-        &sections,
-        &[],
-        &[heading],
-        &mut result,
-        |result, id, scope| {
+    let mut result: Vec<_> = super::factory::new(QuietKit)
+        .visit_scopes(&sections, &[], &[heading])
+        .map(|HeadingScope { id, scope }| {
             assert_eq!(id, heading);
-            result.push(match scope {
+            match scope {
                 Scoped::Section(section) => Some(u32::from(section.end)),
                 Scoped::Nothing => None,
                 Scoped::Document => Some(0),
-            });
-        },
-    );
+            }
+        })
+        .collect();
     assert_eq!(result.len(), 1);
     result.pop().flatten()
 }
@@ -77,6 +73,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::model::service::ModelService.visit_scopes"
             ),
+            7,
             "scope/input.md",
             include_bytes!("../../../tests/fixtures/relations/scope/input.md")
         ),
@@ -99,19 +96,25 @@ fn check(service: &impl ModelServicePort) {
         up: Up::Document,
     };
     let sections = Sections(vec![section]);
-    let mut scopes = Vec::new();
+
     let expected = [
-        (root, Scoped::Document),
-        (heading, Scoped::Section(section)),
-        (other, Scoped::Nothing),
+        HeadingScope {
+            id: root,
+            scope: Scoped::Document,
+        },
+        HeadingScope {
+            id: heading,
+            scope: Scoped::Section(section),
+        },
+        HeadingScope {
+            id: other,
+            scope: Scoped::Nothing,
+        },
     ];
-    assert_ne!(scopes, expected);
-    service.visit_scopes(
-        &sections,
-        &[root],
-        &[heading, other],
-        &mut scopes,
-        |out, id, scope| out.push((id, scope)),
+    assert_eq!(
+        service
+            .visit_scopes(&sections, &[root], &[heading, other])
+            .collect::<Vec<_>>(),
+        expected
     );
-    assert_eq!(scopes, expected);
 }

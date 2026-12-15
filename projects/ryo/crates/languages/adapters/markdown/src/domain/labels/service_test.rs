@@ -1,6 +1,6 @@
 //! The `labels` service's cases: HTML `id` and `<a name=...>` anchor extraction.
 use super::interface::LabelsServicePort;
-use super::types::{HtmlSpan, HtmlText};
+use super::types::{AnchorText, HtmlAnchor, HtmlSpan, HtmlText};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -38,15 +38,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs anchor extraction over raw HTML.
 fn subject(html: Input) -> Value {
-    let mut found = Vec::new();
-    super::factory::new(QuietKit).visit_anchors(
-        std::iter::once(HtmlSpan {
+    let found: Vec<_> = super::factory::new(QuietKit)
+        .visit_anchors(HtmlSpan {
             id: Position::from(0_u32),
             html: HtmlText(html),
-        }),
-        &mut found,
-        |found, _, anchor| found.push(anchor.0),
-    );
+        })
+        .map(|anchor| anchor.name.0)
+        .collect();
     Cow::Owned(found.join(","))
 }
 
@@ -60,6 +58,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::labels::service::LabelsService.visit_anchors"
             ),
+            3,
             "defines/input.md",
             include_bytes!("../../../tests/fixtures/relations/defines/input.md")
         ),
@@ -76,11 +75,15 @@ fn check(service: &impl LabelsServicePort) {
         id,
         html: HtmlText("<a name='top' id='next'>"),
     };
-    let mut found = Vec::new();
-    let expected = [(id, "top"), (id, "next")];
-    assert_ne!(found, expected);
-    service.visit_anchors(std::iter::once(input), &mut found, |rows, at, anchor| {
-        rows.push((at, anchor.0));
-    });
-    assert_eq!(found, expected);
+    let expected = [
+        HtmlAnchor {
+            id,
+            name: AnchorText("top"),
+        },
+        HtmlAnchor {
+            id,
+            name: AnchorText("next"),
+        },
+    ];
+    assert_eq!(service.visit_anchors(input).collect::<Vec<_>>(), expected);
 }

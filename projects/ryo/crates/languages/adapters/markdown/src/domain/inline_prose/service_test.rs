@@ -74,6 +74,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::inline_prose::service::InlineProseService.visit_runs"
             ),
+            12,
             "prose/input.md",
             include_bytes!("../../../tests/fixtures/relations/prose/input.md")
         ),
@@ -115,9 +116,6 @@ fn check(service: &impl InlineProseServicePort<QuietKit>) {
     assert_ne!(out, title);
     service.section_text(&syntax, at, &mut out);
     assert_eq!(out, title);
-    let mut runs = Vec::new();
-    assert_ne!(out, masked);
-    service.visit_runs(&syntax, &mut out, |id, text| runs.push((id, text.clone())));
-    assert_eq!(out, masked);
-    assert_eq!(runs, [(at, masked)]);
+    let expected = [at];
+    assert_eq!(service.visit_runs(syntax).collect::<Vec<_>>(), expected);
 }

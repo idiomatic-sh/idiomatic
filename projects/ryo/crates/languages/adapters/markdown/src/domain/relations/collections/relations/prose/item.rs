@@ -46,7 +46,9 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let document = self.model.sectioned(file);
-            self.prose.prose_rows(document, words, rows);
+            for row in self.prose.prose_rows(document, words) {
+                rows.write(row);
+            }
         }
     }
 }

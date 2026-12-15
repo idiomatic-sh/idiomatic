@@ -241,13 +241,18 @@ fn check_writer_rounds() -> Result<(), String> {
                 }
             })
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
-        assert_writer_order(&log.snapshot()?, source, &writers);
+        assert_writer_order(&log.snapshot()?, source, &writers, expected);
     }
     Ok(())
 }
 
 /// Verify the selected batches and the one shared settlement in request order.
-fn assert_writer_order(events: &[Event], source: &str, writers: &[(Relation, &str); 4]) {
+fn assert_writer_order(
+    events: &[Event],
+    source: &str,
+    writers: &[(Relation, &str); 4],
+    [strings, names, runs, owners]: [usize; 4],
+) {
     const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
     const RUNS: &str = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs";
     const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
@@ -257,8 +262,8 @@ fn assert_writer_order(events: &[Event], source: &str, writers: &[(Relation, &st
             .iter()
             .filter(|event| matches!(event, Event::Enter(ANCHORS)))
             .count(),
-        if source.contains("<a") { 2 } else { 0 },
-        "one anchor batch per definitions request with HTML"
+        if source.contains("<a") { 12 } else { 0 },
+        "two anchor names and four tag endings per definitions request with HTML"
     );
     let actual: Vec<_> = events
         .iter()
@@ -275,18 +280,15 @@ fn assert_writer_order(events: &[Event], source: &str, writers: &[(Relation, &st
         .collect();
     // All requests share one settlement, with a fresh scope pass per scope request.
     let [(_, code), (_, definitions), (_, prose), (_, scopes)] = *writers;
-    let ordered = [
-        code,
-        code,
-        SETTLE,
-        definitions,
-        definitions,
-        prose,
-        RUNS,
-        prose,
-        RUNS,
-        scopes,
-        scopes,
-    ];
-    assert_eq!(actual, ordered, "one writer per request for {source}");
+    let mut ordered = vec![code; 2 * (strings + 1)];
+    ordered.push(SETTLE);
+    ordered.extend(std::iter::repeat_n(definitions, 2 * (names + 1)));
+    for _ in 0..2 * (runs + 1) {
+        ordered.extend([prose, RUNS]);
+    }
+    ordered.extend(std::iter::repeat_n(scopes, 2 * (owners + 1)));
+    assert_eq!(
+        actual, ordered,
+        "two complete pulls per batch including exhaustion on {source}"
+    );
 }

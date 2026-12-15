@@ -13,8 +13,8 @@ use crate::domain::walked_model::interface::WalkedModelServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
 use ryo_language::{
-    ByteSlice, ByteSpan, Dictionaries, FileId, FrozenDictionary, Missing, NodeId, Offset, Position,
-    ReportText, Rows, SourcePath, Symbol, TextId,
+    ByteSlice, ByteSpan, Dictionaries, FileId, FrozenDictionary, NodeId, Offset, Position,
+    ProseRow, SourcePath, Symbol, TextId,
 };
 use std::borrow::Cow;
 
@@ -129,6 +129,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.string_literal_rows"
             ),
+            4,
             "string_literal/input.md",
             include_bytes!("../../../tests/fixtures/relations/string_literal/input.md")
         ),
@@ -142,6 +143,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.prose_rows"
             ),
+            12,
             "prose/input.md",
             include_bytes!("../../../tests/fixtures/relations/prose/input.md")
         ),
@@ -155,6 +157,7 @@ fn succeeds() {
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.defines_rows"
             ),
+            9,
             "defines/input.md",
             include_bytes!("../../../tests/fixtures/relations/defines/input.md")
         ),
@@ -169,24 +172,6 @@ fn succeeds() {
     let labels = crate::domain::labels::factory::new(QuietKit);
     check(&super::factory::new(QuietKit, view, model, inline, labels));
     cases::run(CASES, Word::Succeeds, subject);
-}
-
-/// Record every emitted row in order.
-#[derive(Debug, PartialEq)]
-struct Captured<R>(Vec<R>);
-
-impl<R> Rows<R> for Captured<R> {
-    fn write(&mut self, row: R) {
-        self.0.push(row);
-    }
-
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        panic!("unexpected partial rows: {report:?} {missing:?}");
-    }
-
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        panic!("unexpected partial rows at {file:?}: {report:?} {missing:?}");
-    }
 }
 
 /// The same title supplies a definition, masked prose and a decoded literal.
@@ -212,8 +197,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         start: Offset::from(0_u32),
         end: Offset::from(8_u32),
     };
-    let mut definitions = Captured(Vec::new());
-    let expected_definitions = Captured(vec![ryo_language::DefinesRow {
+    let expected_definitions = vec![ryo_language::DefinesRow {
         id,
         owner,
         span,
@@ -221,7 +205,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         kind: ryo_language::DeclarationKind::Section,
         refinement: Symbol::from(0_u32),
         name: Symbol::from(1_u32),
-    }]);
+    }];
     let model = crate::domain::walked_model::factory::new(
         QuietKit,
         contracts::build_view(
@@ -239,35 +223,21 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         target_parts: &mut scratch.target_parts,
     };
     let document = model.sectioned(&mut walked);
-    assert_ne!(definitions, expected_definitions);
-    service.defines_rows(document, &mut words, &mut definitions);
-    assert_eq!(definitions, expected_definitions);
-    let mut runs = Captured(Vec::new());
-    let expected_runs = Captured(vec![
-        ryo_language::ProseRow {
-            id: NodeId::from(3_u64),
-            owner: id,
-            span: ByteSpan {
-                start: Offset::from(8_u32),
-                end: Offset::from(13_u32),
-            },
-            file,
-            text: Symbol::from(2_u32),
-        },
-        ryo_language::ProseRow {
-            id,
-            owner,
-            span,
-            file,
-            text: Symbol::from(3_u32),
-        },
-    ]);
+    assert_eq!(
+        service
+            .defines_rows(document, &mut words)
+            .collect::<Vec<_>>(),
+        expected_definitions
+    );
+    let expected_runs = title_and_body(file, id, owner, span);
     let prose_document = model.sectioned(&mut walked);
-    assert_ne!(runs, expected_runs);
-    service.prose_rows(prose_document, &mut words, &mut runs);
-    assert_eq!(runs, expected_runs);
-    let mut literals = Captured(Vec::new());
-    let expected_literals = Captured(vec![ryo_language::StringLiteralRow {
+    assert_eq!(
+        service
+            .prose_rows(prose_document, &mut words)
+            .collect::<Vec<_>>(),
+        expected_runs
+    );
+    let expected_literals = vec![ryo_language::StringLiteralRow {
         occurrence: NodeId::from(6_u64),
         owner: id,
         span: ByteSpan {
@@ -277,18 +247,44 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         file,
         value: Symbol::from(4_u32),
         import: ryo_language::Flag::Lowered,
-    }]);
+    }];
     let mut out = RowText::default();
     let expected_code = RowText("x".to_owned());
     assert_ne!(out, expected_code);
     service.code_text(&syntax, Position::from(6_u32), &mut out);
     assert_eq!(out, expected_code);
-    assert_ne!(literals, expected_literals);
-    service.string_literal_rows(syntax, &mut out, &mut words, &mut literals);
-    assert_eq!(literals, expected_literals);
+    assert_eq!(
+        service
+            .string_literal_rows(syntax, &mut out, &mut words)
+            .collect::<Vec<_>>(),
+        expected_literals
+    );
     let dictionary = &words;
     assert_eq!(&dictionary[TextId::from(1_u32)], b"A x");
     assert_eq!(&dictionary[TextId::from(2_u32)], b"body");
     assert_eq!(&dictionary[TextId::from(3_u32)], b"A");
     assert_eq!(&dictionary[TextId::from(4_u32)], b"x");
+}
+
+/// Body prose precedes the masked heading in the relation.
+fn title_and_body(file: FileId, id: NodeId, owner: NodeId, span: ByteSpan) -> Vec<ProseRow> {
+    vec![
+        ProseRow {
+            id: NodeId::from(3_u64),
+            owner: id,
+            span: ByteSpan {
+                start: Offset::from(8_u32),
+                end: Offset::from(13_u32),
+            },
+            file,
+            text: Symbol::from(2_u32),
+        },
+        ProseRow {
+            id,
+            owner,
+            span,
+            file,
+            text: Symbol::from(3_u32),
+        },
+    ]
 }

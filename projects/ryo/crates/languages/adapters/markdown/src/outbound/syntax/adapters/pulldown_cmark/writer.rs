@@ -1,16 +1,24 @@
 //! Lossless tree event driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
 //! (whitespace, markup, and link-reference definitions) with parent-child field roles while
 //! reusing per-worker buffers across files.
+
 use super::constants::WHITE_SPACE;
-use super::types::Passed;
+use super::schemas;
+use super::types::{Closing, Passed, Stretch, Within};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{Decodings, PendingCarry, WalkBuffers};
+use crate::domain::file_view::types::{Decodings, OpenSection, PendingCarry, WalkBuffers};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types::{self, Field, Kind, Level};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, FieldCode, NameText, Offset, TreeRead};
+use pulldown_cmark::{Event, Tag, TagEnd};
+use ryo_language::TreeRead;
+use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset};
+
+/// The offset of a byte index of the text.
+pub(super) fn offset(index: Count) -> Offset {
+    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+}
 
 /// Writes a lossless Markdown syntax tree into the tree writer using reused scratch buffers.
 pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
@@ -23,7 +31,7 @@ pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
     /// Reused decoded token text store.
     decodings: &'d mut Decodings,
     /// Reused event-walk and gap-tokenizer buffers.
-    pub(super) walk: &'d mut WalkBuffers,
+    walk: &'d mut WalkBuffers,
     /// Index of the next link-reference definition not yet passed.
     passed: Passed,
     /// Byte offset where the last emitted token ended.
@@ -52,28 +60,164 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
         }
     }
 
+    /// Closes open sections according to `closing`, leaving each section node where its last block ended.
+    fn close_sections(&mut self, closing: Closing) {
+        while let Some(open) = self.walk.sections.last().copied() {
+            let held = match closing {
+                Closing::Heading {
+                    depth: heading_depth,
+                    level: heading_level,
+                } => {
+                    open.depth < heading_depth
+                        || (open.depth == heading_depth && open.level < heading_level)
+                }
+                Closing::Within(open_depth) => open.depth < open_depth,
+                Closing::Every => false,
+            };
+            if held {
+                break;
+            }
+            let _: Option<OpenSection> = self.walk.sections.pop();
+            self.leave();
+        }
+    }
+
+    /// Opens the section of a heading `level` deep at `stretch.start`, closing shallower/equal sibling sections first.
+    fn open_section(&mut self, level: Level, stretch: Stretch) {
+        let depth = Count::from(self.walk.open.len());
+        self.close_sections(Closing::Heading { depth, level });
+        self.enter(Kind::Extra(Extra::Section), offset(stretch.start));
+        self.walk.sections.push(OpenSection { level, depth });
+    }
+
+    /// Opens a construct node of `kind` at `stretch.start`.
+    fn enter_construct(&mut self, kind: Kind, stretch: Stretch) {
+        self.enter(kind, offset(stretch.start));
+        self.walk.open.push(kind);
+    }
+
+    /// Closes the innermost open construct and any sections inside it.
+    fn leave_construct(&mut self, stretch: Stretch) {
+        let depth = Count::from(self.walk.open.len());
+        self.close_sections(Closing::Within(depth));
+        self.fill_to(offset(stretch.end));
+        self.clear_pending();
+        if self.walk.open.pop().is_some() {
+            self.leave();
+        }
+    }
+
+    /// Emits a leaf event token with optional decoded text.
+    fn emit_event(
+        &mut self,
+        event: &Event<'_>,
+        within: Within,
+        stretch: Stretch,
+        decoded: Option<NameText<'_>>,
+    ) {
+        if let Some(kind) = schemas::event_kind(event, within) {
+            let start = offset(stretch.start);
+            let end = offset(stretch.end);
+            match decoded {
+                Some(text) => self.decoded(kind, start, end, text),
+                None => self.token(kind, start, end),
+            }
+        }
+    }
+
+    /// Dispatches one parser event into `writer`, updating `within` state.
+    pub(super) fn handle_event(
+        &mut self,
+        within: &mut Within,
+        event: &Event<'_>,
+        stretch: Stretch,
+    ) {
+        match event {
+            Event::Start(tag) => {
+                match tag {
+                    Tag::CodeBlock(_) => *within = Within::Code,
+                    Tag::HtmlBlock => *within = Within::Indent,
+                    Tag::Paragraph
+                    | Tag::Heading { .. }
+                    | Tag::BlockQuote(_)
+                    | Tag::List(_)
+                    | Tag::Item
+                    | Tag::FootnoteDefinition(_)
+                    | Tag::DefinitionList
+                    | Tag::DefinitionListTitle
+                    | Tag::DefinitionListDefinition
+                    | Tag::Table(_)
+                    | Tag::TableHead
+                    | Tag::TableRow
+                    | Tag::TableCell
+                    | Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Superscript
+                    | Tag::Subscript
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+                    | Tag::MetadataBlock(_) => {}
+                }
+                if let Tag::Heading { level, .. } = tag {
+                    self.open_section(schemas::level_of(*level), stretch);
+                }
+                self.enter_construct(schemas::tag_kind(tag), stretch);
+                if let Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } = tag {
+                    self.set_pending(NameText::from(dest_url.as_ref()));
+                } else if let Tag::FootnoteDefinition(label) = tag {
+                    self.set_pending(NameText::from(label.as_ref()));
+                } else if let Tag::Heading { level, .. } = tag {
+                    self.set_pending(schemas::depth_of(*level));
+                } else {
+                    self.clear_pending();
+                }
+            }
+            Event::End(end) => {
+                if matches!(end, TagEnd::CodeBlock | TagEnd::HtmlBlock) {
+                    *within = Within::Prose;
+                }
+                self.leave_construct(stretch);
+            }
+            Event::Text(text) => {
+                let decoded = (*within == Within::Code).then_some(NameText::from(text.as_ref()));
+                self.emit_event(event, *within, stretch, decoded);
+            }
+            Event::Code(code) => {
+                self.emit_event(event, *within, stretch, Some(NameText::from(code.as_ref())));
+            }
+            Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::TaskListMarker(_) => self.emit_event(event, *within, stretch, None),
+        }
+    }
+
     /// Computes the field code for `kind` under the currently open parent node.
     fn field(&self, kind: Kind) -> FieldCode {
         let role = self
             .walk
             .numbered_open
             .last()
-            .map_or(Field::None, |parent| syntax::field_between(*parent, kind));
-        syntax::field_bits(role)
+            .map_or(Field::None, |parent| Field::from((*parent, kind)));
+        FieldCode::from(role)
     }
 
     /// Emits a plain token of `kind` over `from..to`.
     fn emit_token(&mut self, kind: Kind, from: Offset, to: Offset) {
         let field = self.field(kind);
-        self.builder
-            .token(syntax_types::kind_bits(kind), field, from, to);
+        self.builder.token(types::kind_bits(kind), field, from, to);
     }
 
     /// Emits a token of `kind` over `from..to` and records its decoded text.
     fn emit_decoded(&mut self, kind: Kind, from: Offset, to: Offset, text: NameText<'_>) {
         let field = self.field(kind);
-        self.builder
-            .token(syntax_types::kind_bits(kind), field, from, to);
+        self.builder.token(types::kind_bits(kind), field, from, to);
         self.view.record(self.decodings, from, to, text);
     }
 
@@ -93,7 +237,7 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
             self.walk.pending_state = PendingCarry::Empty;
             let field = self.field(Kind::Extra(Extra::Markup));
             self.builder.token(
-                syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
+                types::kind_bits(Kind::Extra(Extra::Markup)),
                 field,
                 from,
                 to,
@@ -126,7 +270,7 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
                 let stop = record.end.min(to);
                 let field = self.field(Kind::Node(Node::Definition));
                 self.builder.token(
-                    syntax_types::kind_bits(Kind::Node(Node::Definition)),
+                    types::kind_bits(Kind::Node(Node::Definition)),
                     field,
                     cursor,
                     stop,
@@ -152,7 +296,7 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
     }
 
     /// Fills any uncovered gap bytes up to `to`.
-    pub(super) fn fill_to(&mut self, to: Offset) {
+    fn fill_to(&mut self, to: Offset) {
         if to > self.end {
             let from = self.end;
             self.fill_gap(from, to);
@@ -161,22 +305,22 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
     }
 
     /// Opens a node of `kind` at `start` after filling any preceding gap.
-    pub(super) fn enter(&mut self, kind: Kind, start: Offset) {
+    fn enter(&mut self, kind: Kind, start: Offset) {
         self.fill_to(start);
         let field = self.field(kind);
         self.builder
-            .enter_node(syntax_types::kind_bits(kind), field, start.max(self.end));
+            .enter_node(types::kind_bits(kind), field, start.max(self.end));
         self.walk.numbered_open.push(kind);
     }
 
     /// Closes the innermost open node at the end of the last emitted token.
-    pub(super) fn leave(&mut self) {
+    fn leave(&mut self) {
         self.builder.leave_node(self.end);
         let _: Option<Kind> = self.walk.numbered_open.pop();
     }
 
     /// Emits a token of `kind` over `start..end` after filling any preceding gap.
-    pub(super) fn token(&mut self, kind: Kind, start: Offset, end: Offset) {
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset) {
         self.fill_to(start);
         let clamped_start = start.max(self.end);
         let clamped_end = end.max(clamped_start);
@@ -185,7 +329,7 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
     }
 
     /// Emits a decoded token of `kind` over `start..end` after filling any preceding gap.
-    pub(super) fn decoded(&mut self, kind: Kind, start: Offset, end: Offset, text: NameText<'_>) {
+    fn decoded(&mut self, kind: Kind, start: Offset, end: Offset, text: NameText<'_>) {
         self.fill_to(start);
         let clamped_start = start.max(self.end);
         let clamped_end = end.max(clamped_start);
@@ -194,12 +338,12 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
     }
 
     /// Clears any pending carried text on construct exit.
-    pub(super) fn clear_pending(&mut self) {
+    fn clear_pending(&mut self) {
         self.walk.pending_state = PendingCarry::Empty;
     }
 
     /// Sets the pending carried text to be attached to the next non-whitespace markup token.
-    pub(super) fn set_pending(&mut self, text: NameText<'_>) {
+    fn set_pending(&mut self, text: NameText<'_>) {
         self.walk.pending_text.0.clear();
         self.walk.pending_text.0.push_str(<&str>::from(text));
         self.walk.pending_state = PendingCarry::Carrying;
@@ -207,7 +351,15 @@ impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 
 
     /// Finishes the document: fills the gap up to `read`, emits any invalid UTF-8 tail up to
     /// `length` as `Extra::Error`, and closes the document root node.
-    pub(super) fn finish(&mut self, read: Offset, length: Offset) {
+    pub(super) fn finish(&mut self, read: Count, length: Offset) {
+        while !self.walk.open.is_empty() {
+            self.leave_construct(Stretch {
+                start: read,
+                end: read,
+            });
+        }
+        self.close_sections(Closing::Every);
+        let read = offset(read);
         self.fill_to(read);
         if length > self.end {
             let from = self.end;

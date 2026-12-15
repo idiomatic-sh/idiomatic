@@ -145,7 +145,12 @@ pub(crate) fn check_with(
 }
 
 /// Compare measured production rows with the complete typed relation fixture.
-pub(crate) fn measured<Item>(name: &'static str, path: &'static str, source: &'static [u8]) -> usize
+pub(crate) fn measured<Item>(
+    name: &'static str,
+    calls: u64,
+    path: &'static str,
+    source: &'static [u8],
+) -> usize
 where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
@@ -157,8 +162,8 @@ where
         Item::kinds(),
         |shown, bytes| {
             point
-                .verify_once(|| reader.read_at::<Item>(shown, bytes))
-                .expect("one service measurement on the worker")
+                .verify_calls(calls, || reader.read_at::<Item>(shown, bytes))
+                .expect("exact service calls on the worker")
         },
     )
 }

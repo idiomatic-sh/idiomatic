@@ -1,25 +1,45 @@
-//! The `pulldown_cmark` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
-use super::fixtures::{projection, walk};
-use crate::cases;
+//! Verify the real Markdown parser against syntax contracts, library events and pinned mdast trees.
+use super::factory;
+use super::fixtures::{oracle, walk};
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::ParserScratch;
-use crate::domain::syntax::types as syntax_types;
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::contract;
+use crate::domain::syntax::types;
+use crate::fixtures::contract::{Cell, Leafness, OracleRows, QuietKit, RelationRows, Walked};
+use crate::fixtures::contracts;
+use crate::{cases, fixtures};
+use ryo_language::testing::{dictionaries, trees};
 use ryo_language::{
-    Count, FileSummary, FileTrees as _, Instruments, LosslessTreesService, MeasurementCount,
-    OutcomeName, PointName, Position, SourceTextService, TreeRead, Trees,
+    Count, Element, ElementForm, FileColumns, FileSummary, FileTrees, Instruments,
+    LosslessTreesService, MeasurementCount, OutcomeName, PointName, Position, Relation,
+    SourceTextService, TreeRead, Trees,
 };
 use std::borrow::Cow;
+use std::fs;
 use std::io::Error as IoError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Directory holding the independently generated mdast prints.
+const STANDARD: &str = "standard";
+
+/// What is read of a file.
+#[derive(Clone, Copy, Debug)]
+enum ShapeCheck {
+    /// The walk of the library's tree, written out.
+    Walk,
+    /// Whether the adapter's tree is the walk's.
+    Adapter,
+    /// Whether the adapter's tree is the walk's, once the last piece of its first nested node is moved out of it.
+    Hoisted,
+}
+
 /// What a row reads: a text whose elements are listed, a text and what the standard's reference tool printed for it, or every file
 /// pinned.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
+    /// The independent event walk and deliberate tree mutations.
+    Shape(&'static str, ShapeCheck),
     /// The elements of the text.
     Tree(&'static str),
     /// The nodes of the text, each with the nodes it holds, its tokens left out.
@@ -31,8 +51,6 @@ enum Given {
     Pinned,
 }
 
-/// Markdown text, or what is compared with the standard.
-type Input = Given;
 /// The elements the adapter read it into, in order, each as its kind; or what the comparison with the standard found.
 type Value = Seen;
 /// Failure marker.
@@ -54,7 +72,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_heading_holds_its_marker_and_its_text"),
         word: Word::Succeeds,
-        input: || Given::Tree("## a\n"),
+        input: || Input::Tree("## a\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root section heading markup text whitespace",
         ))),
@@ -62,7 +80,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_setext_heading_holds_its_underline"),
         word: Word::Succeeds,
-        input: || Given::Tree("a\n===\n"),
+        input: || Input::Tree("a\n===\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root section heading text markup",
         ))),
@@ -70,7 +88,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_fenced_block_holds_its_fences_and_its_code"),
         word: Word::Succeeds,
-        input: || Given::Tree("```rust\nfn a() {}\n```\n"),
+        input: || Input::Tree("```rust\nfn a() {}\n```\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root code markup code-flow-value markup whitespace",
         ))),
@@ -78,7 +96,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_link_holds_its_text_and_its_destination_as_markup"),
         word: Word::Succeeds,
-        input: || Given::Tree("[a](b)\n"),
+        input: || Input::Tree("[a](b)\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root paragraph link markup text markup whitespace",
         ))),
@@ -86,7 +104,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("nested_lists_nest"),
         word: Word::Succeeds,
-        input: || Given::Tree("- a\n  - b\n"),
+        input: || Input::Tree("- a\n  - b\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root list list-item markup text whitespace list list-item markup text whitespace",
         ))),
@@ -94,7 +112,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_alert_is_a_quote_of_its_kind"),
         word: Word::Succeeds,
-        input: || Given::Tree("> [!NOTE]\n> a\n"),
+        input: || Input::Tree("> [!NOTE]\n> a\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root blockquote markup paragraph text whitespace",
         ))),
@@ -102,7 +120,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("front_matter_is_a_node_at_the_start"),
         word: Word::Succeeds,
-        input: || Given::Tree("---\ntitle: x\n---\n"),
+        input: || Input::Tree("---\ntitle: x\n---\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root yaml markup text markup whitespace",
         ))),
@@ -110,7 +128,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_table_and_a_task"),
         word: Word::Succeeds,
-        input: || Given::Tree("| a |\n|---|\n| b |\n\n- [x] c\n"),
+        input: || Input::Tree("| a |\n|---|\n| b |\n\n- [x] c\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root table table-row markup table-cell whitespace text whitespace markup markup table-row markup table-cell whitespace text whitespace markup whitespace list list-item markup task-checked whitespace text whitespace",
         ))),
@@ -118,7 +136,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_tree_that_is_not_mdast_s_is_a_difference"),
         word: Word::Succeeds,
-        input: || Given::Standard("a\n", "root[1]\n└─0 thematicBreak\n"),
+        input: || Input::Standard("a\n", "root[1]\n└─0 thematicBreak\n"),
         expect: Expect::Value(Seen::Standard(Some(Cow::Borrowed(
             "/root: we have `paragraph`, mdast has `thematicBreak`",
         )))),
@@ -126,7 +144,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("every_pinned_relation_corpus_and_suite_file_has_mdast_s_nodes_but_four"),
         word: Word::Succeeds,
-        input: || Given::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(Seen::Pinned(Cow::Borrowed(
             "corpus/ruff_CONTRIBUTING.md\nsuite/valid/link-reference-definitions/example-204.md\nsuite/valid/links/example-544.md\nsuite/valid/setext-headings/example-098.md",
         ))),
@@ -134,7 +152,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_section_holds_its_heading_and_the_blocks_up_to_the_next_heading_as_deep"),
         word: Word::Succeeds,
-        input: || Given::Nesting("# A\n\na\n\n## B\n\n- b\n\n# C\n\nc\n"),
+        input: || Input::Nesting("# A\n\na\n\n## B\n\n- b\n\n# C\n\nc\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root(section(heading paragraph section(heading list(list-item))) section(heading paragraph))",
         ))),
@@ -142,7 +160,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_section_ends_with_the_blocks_that_hold_its_heading"),
         word: Word::Succeeds,
-        input: || Given::Nesting("> # Q\n> q\n\na\n"),
+        input: || Input::Nesting("> # Q\n> q\n\na\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root(blockquote(section(heading paragraph)) paragraph)",
         ))),
@@ -150,7 +168,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("blocks_before_the_first_heading_are_the_document_s"),
         word: Word::Succeeds,
-        input: || Given::Nesting("a\n\n## B\n"),
+        input: || Input::Nesting("a\n\n## B\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root(paragraph section(heading))",
         ))),
@@ -158,10 +176,50 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_paragraph_holds_its_text_and_its_line_end"),
         word: Word::Succeeds,
-        input: || Given::Tree("a\n"),
+        input: || Input::Tree("a\n"),
         expect: Expect::Value(Seen::Elements(Cow::Borrowed(
             "root paragraph text whitespace",
         ))),
+    },
+    Case {
+        name: CaseName("a_heading_holds_its_marker_its_emphasis_and_its_line_end"),
+        word: Word::Succeeds,
+        input: || Input::Shape("# *a*\n", ShapeCheck::Walk),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed(
+            "root 0..6 [section 0..6 [heading 0..6 [markup 0..2 emphasis 2..5 [markup 2..3 text 3..4 markup 4..5] whitespace 5..6]]]",
+        ))),
+    },
+    Case {
+        name: CaseName("a_nested_list_nests_its_items"),
+        word: Word::Succeeds,
+        input: || Input::Shape("- a\n  - b\n", ShapeCheck::Walk),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed(
+            "root 0..10 [list 0..10 [list-item 0..10 [markup 0..2 text 2..3 whitespace 3..6 list 6..10 [list-item 6..10 [markup 6..8 text 8..9 whitespace 9..10]]]]]",
+        ))),
+    },
+    Case {
+        name: CaseName("the_adapter_has_the_shape_of_a_heading_with_emphasis"),
+        word: Word::Succeeds,
+        input: || Input::Shape("# *a*\n", ShapeCheck::Adapter),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed("the library's shape"))),
+    },
+    Case {
+        name: CaseName("the_adapter_has_the_shape_of_a_nested_list"),
+        word: Word::Succeeds,
+        input: || Input::Shape("- a\n  - b\n", ShapeCheck::Adapter),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed("the library's shape"))),
+    },
+    Case {
+        name: CaseName("a_piece_moved_out_of_its_emphasis_is_caught"),
+        word: Word::Succeeds,
+        input: || Input::Shape("# *a*\n", ShapeCheck::Hoisted),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed("not the library's shape"))),
+    },
+    Case {
+        name: CaseName("a_piece_moved_out_of_its_nested_item_is_caught"),
+        word: Word::Succeeds,
+        input: || Input::Shape("- a\n  - b\n", ShapeCheck::Hoisted),
+        expect: Expect::Value(Seen::Elements(Cow::Borrowed("not the library's shape"))),
     },
 ];
 
@@ -170,7 +228,7 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, I
     let mut found = Vec::new();
     let mut folders = vec![standard.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        let entries = std::fs::read_dir(&folder)?;
+        let entries = fs::read_dir(&folder)?;
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
@@ -204,52 +262,53 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, I
 /// Evaluates one `pulldown_cmark` adapter test case.
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
-        Given::Tree(text) => {
-            let shown = contract::elements_of(
-                &crate::fixtures::contracts::build_syntax(
+        Input::Shape(text, reading) => shape_check(text, reading).map(Seen::Elements),
+        Input::Tree(text) => {
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                &contracts::build_syntax(
                     QuietKit,
-                    crate::fixtures::contracts::build_view(
-                        QuietKit,
-                        ryo_language::testing::dictionaries::factory::new(QuietKit),
-                    ),
+                    contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
                 ),
                 text,
             )
             .iter()
-            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+            .map(|(kind, _)| <&str>::from(types::kind_name(*kind)))
             .collect::<Vec<_>>()
             .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
-        Given::Nesting(text) => {
-            let elements = projection::walked_table(text);
-            Ok(Seen::Elements(Cow::Owned(projection::nesting(
+        Input::Nesting(text) => {
+            let elements = walked_table(text);
+            Ok(Seen::Elements(Cow::Owned(oracle::nesting(
                 &elements,
                 Position::from(0_u32),
             ))))
         }
-        Given::Standard(text, print) => {
-            let found = match (projection::projected(text), walk::dumped(print)) {
+        Input::Standard(text, print) => {
+            let found = match (oracle::projected(&walked_table(text)), walk::dumped(print)) {
                 (Some(ours), Some(theirs)) => walk::differences(&ours, &theirs, ""),
                 (None, _) => Some("our tree has no root".to_owned()),
                 (_, None) => Some("the print does not read back".to_owned()),
             };
             Ok(Seen::Standard(found.map(Cow::Owned)))
         }
-        Given::Pinned => {
+        Input::Pinned => {
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            let Ok(files) = pinned(&fixtures.join("standard"), &fixtures) else {
+            let Ok(files) = pinned(&fixtures.join(STANDARD), &fixtures) else {
                 return Err(());
             };
             let mut differing = Vec::new();
             for (print, input) in &files {
                 let (Ok(text), Ok(printed)) = (
-                    std::fs::read_to_string(fixtures.join(input)),
-                    std::fs::read_to_string(fixtures.join("standard").join(print)),
+                    fs::read_to_string(fixtures.join(input)),
+                    fs::read_to_string(fixtures.join(STANDARD).join(print)),
                 ) else {
                     return Err(());
                 };
-                let agrees = match (projection::projected(&text), walk::dumped(&printed)) {
+                let agrees = match (
+                    oracle::projected(&walked_table(&text)),
+                    walk::dumped(&printed),
+                ) {
                     (Some(ours), Some(theirs)) => walk::differences(&ours, &theirs, "").is_none(),
                     _ => false,
                 };
@@ -316,17 +375,14 @@ fn check_source_reader() {
 /// Parse the same nonempty document with a separately observed parser kit.
 fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
     let parser = PrefixLog::default();
-    let adapter = super::factory::new(
+    let adapter = factory::new(
         parser.clone(),
-        crate::fixtures::contracts::build_view(
-            parser.clone(),
-            ryo_language::testing::dictionaries::factory::new(parser.clone()),
-        ),
+        contracts::build_view(parser.clone(), dictionaries::factory::new(parser.clone())),
         reader,
     );
-    let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
+    let mut tree = trees::factory::new(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         b"# Heading\n\nSome *text*.\n",
         &mut *sink,
@@ -340,20 +396,145 @@ fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
 #[test]
 fn succeeds() {
     check_source_reader();
-    contract::check(&super::factory::new(
+    check_literals();
+    crate::outbound::syntax::fixtures::contract::check(&factory::new(
         QuietKit,
-        crate::fixtures::contracts::build_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
+        contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
         LosslessTreesService,
     ));
-    contract::check(&crate::fixtures::contracts::build_syntax(
+    crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(
         QuietKit,
-        crate::fixtures::contracts::build_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
+        contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, subject);
+}
+/// The file tree the adapter walks `text` into.
+fn walked_table(text: &str) -> impl TreeRead {
+    let mut table = FileTrees::empty(&trees::factory::new(QuietKit));
+    {
+        let builder = TreeRead::writer(&mut table, Count::from(64_usize));
+        let adapter = contracts::build_syntax(
+            QuietKit,
+            contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
+        );
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            text.as_bytes(),
+            &mut *builder,
+            &mut ParserScratch::default(),
+        );
+        let _: &FileColumns = TreeRead::finished(builder).as_ref();
+    }
+    table
+}
+
+/// The piece at `at` of the adapter's table, with everything under it.
+fn table_piece(elements: &impl TreeRead, at: Position) -> Walked {
+    let span = Element::from((elements.as_ref(), at)).span;
+    Walked {
+        kind: Element::from((elements.as_ref(), at)).kind,
+        leaf: if elements.form_of(at) == ElementForm::Token {
+            Leafness::Token
+        } else {
+            Leafness::Node
+        },
+        start: span.start,
+        end: span.end,
+        children: Element::from((elements.as_ref(), at))
+            .children
+            .iter()
+            .copied()
+            .map(|each| table_piece(elements, each))
+            .collect(),
+    }
+}
+
+/// The adapter's tree of `text`.
+fn adapter_tree(text: &str) -> Walked {
+    let elements = walked_table(text);
+    table_piece(&elements, Position::from(0_u32))
+}
+
+/// Moves the last piece of the deepest node holding a node out of it, to just after it: a node closed one piece early.
+fn hoist(node: &mut Walked) -> bool {
+    for at in 0..node.children.len() {
+        let Some(child) = node.children.get_mut(at) else {
+            continue;
+        };
+        if child.leaf == Leafness::Token {
+            continue;
+        }
+        if hoist(child) {
+            return true;
+        }
+        if let Some(last) = child.children.pop() {
+            child.end = last.start;
+            node.children.insert(at + 1, last);
+            return true;
+        }
+    }
+    false
+}
+
+/// The tree written out: each piece as its kind and bytes, the pieces under a node in brackets.
+fn shown(piece: &Walked) -> String {
+    let name = <&str>::from(types::kind_name(types::kind_of(piece.kind)));
+    let mut text = format!(
+        "{name} {}..{}",
+        u32::from(piece.start),
+        u32::from(piece.end)
+    );
+    if !piece.children.is_empty() {
+        let under: Vec<String> = piece.children.iter().map(shown).collect();
+        text.push_str(" [");
+        text.push_str(&under.join(" "));
+        text.push(']');
+    }
+    text
+}
+
+/// Runs one walk-shape comparison case.
+fn shape_check(text: &str, reading: ShapeCheck) -> Result<Cow<'static, str>, Failure> {
+    let library = walk::walked(text);
+    let ours = match reading {
+        ShapeCheck::Walk => return Ok(Cow::Owned(shown(&library))),
+        ShapeCheck::Adapter => adapter_tree(text),
+        ShapeCheck::Hoisted => {
+            let mut tree = adapter_tree(text);
+            if !hoist(&mut tree) {
+                return Err(());
+            }
+            tree
+        }
+    };
+    Ok(Cow::Borrowed(if ours == library {
+        "the library's shape"
+    } else {
+        "not the library's shape"
+    }))
+}
+
+/// The source and the observed values independently determine the oracle result.
+fn check_literals() {
+    let text = include_str!("../../../../../tests/fixtures/relations/string_literal/input.md");
+    let expected = fixtures::stated_relations()
+        .into_iter()
+        .find(|item| item.relation == Relation::StringLiteral)
+        .expect("typed code rows");
+    let mut rows = OracleRows(vec![RelationRows {
+        relation: expected.relation,
+        rows: expected.rows,
+    }]);
+    let clean = Vec::<String>::new();
+    assert_eq!(oracle::oracle(text, &rows), clean);
+    assert_ne!(oracle::oracle("`different`", &rows), clean);
+    assert_ne!(oracle::oracle(text, &OracleRows(Vec::new())), clean);
+    let value = rows
+        .0
+        .first_mut()
+        .and_then(|item| item.rows.first_mut())
+        .and_then(|row| row.get_mut(2))
+        .expect("literal value");
+    *value = Cell::Name("altered".to_owned());
+    assert_ne!(oracle::oracle(text, &rows), clean);
 }

@@ -16,6 +16,16 @@ use ryo_language::{
     Position, SourcePath, TreeRead, WalkRequest,
 };
 
+/// Select the same file identity and field projection for every parser contract case.
+fn request(source: &[u8]) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("fixture.md"),
+        source: source.into(),
+        file: FileId::from(0_u32),
+        fields: FieldRequest::Wanted,
+    }
+}
+
 /// Bind a reader to one fixture and lend it the worker's buffers.
 pub(crate) fn read<I, S>(
     adapter: &S,
@@ -26,12 +36,7 @@ pub(crate) fn read<I, S>(
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
 {
-    let request = WalkRequest {
-        path: SourcePath::from("fixture.md"),
-        source: source.into(),
-        file: FileId::from(0_u32),
-        fields: FieldRequest::Wanted,
-    };
+    let request = request(source);
     S::Reader::from((adapter, builder, scratch))
         .read(&request)
         .expect("recoverable Markdown");

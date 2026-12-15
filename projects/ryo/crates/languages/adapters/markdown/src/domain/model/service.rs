@@ -1,6 +1,6 @@
 //! The `model` service: looks up settled document sections by heading position.
 use super::interface::ModelServicePort;
-use super::types::{Scoped, Sections};
+use super::types::{HeadingScope, Scoped, Sections};
 use ryo_language::{Instruments, PointName, Position};
 
 /// Model operations for the current worker.
@@ -18,23 +18,17 @@ impl<I: Instruments> ModelService<I> {
 }
 
 impl<I: Instruments> ModelServicePort for ModelService<I> {
-    fn visit_scopes<Output>(
-        &self,
-        sections: &Sections,
-        roots: &[Position],
-        headings: &[Position],
-        output: &mut Output,
-        mut visit: impl FnMut(&mut Output, Position, Scoped),
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(ModelService.visit_scopes)
-        )));
-        for &root in roots {
-            visit(output, root, Scoped::Document);
-        }
-        for &heading in headings {
+    fn visit_scopes<'a>(
+        &'a self,
+        sections: &'a Sections,
+        roots: &'a [Position],
+        headings: &'a [Position],
+    ) -> impl Iterator<Item = HeadingScope> + 'a {
+        let documents = roots.iter().copied().map(|root| HeadingScope {
+            id: root,
+            scope: Scoped::Document,
+        });
+        let sections = headings.iter().copied().map(move |heading| {
             let scope = match sections
                 .0
                 .binary_search_by_key(&heading, |section| section.heading)
@@ -46,8 +40,15 @@ impl<I: Instruments> ModelServicePort for ModelService<I> {
                     .map_or(Scoped::Nothing, Scoped::Section),
                 Err(_) => Scoped::Nothing,
             };
-            visit(output, heading, scope);
-        }
-        self.instruments.leave(start, &[]);
+            HeadingScope { id: heading, scope }
+        });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelService.visit_scopes)
+            )),
+            documents.chain(sections),
+        )
     }
 }

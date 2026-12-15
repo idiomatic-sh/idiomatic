@@ -2,10 +2,12 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{ParserScratch, PendingCarry};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest};
+use ryo_language::{
+    FieldCode, Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
+};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a document holding one paragraph of text.
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,7 +54,7 @@ impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
         let text: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(text.len()).expect("small fixture"));
         let start = Offset::from(0_u32);
-        let none = syntax::field_bits(Field::None);
+        let none = FieldCode::from(Field::None);
         builder.enter_node(syntax_types::kind_bits(Kind::Node(Node::Root)), none, start);
         if let Err(err) = std::str::from_utf8(text) {
             let bad = Offset::from(u32::try_from(err.valid_up_to()).expect("small fixture"));

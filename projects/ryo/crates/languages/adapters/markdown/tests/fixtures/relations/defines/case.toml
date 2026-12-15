@@ -18,8 +18,8 @@ sha256 = "18c25ff51778c11fbc052b16daa795fd7104fc9da4cd676d500f6e5ac856caa3"
 "fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
 
 [operations]
-"labels.anchors" = 1
-"rows.defines" = 1
+"labels.anchors" = 3
+"rows.defines" = 9
 "fill.defines" = 1
 
 [[points]]
@@ -39,32 +39,33 @@ point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 calls = 1
 counts = {}
 
-[entry_clocks]
+# Each stream measures every yielded item and one terminal pull.
+[batch_clocks]
 "labels.anchors" = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors"
 "rows.defines" = "ryo_markdown::domain::walked_prose::service::WalkedProseService.defines_rows"
 
 [[points]]
 operation = "rows.defines"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.defines_rows"
-calls = 1
+calls = 9
 counts = {}
 
 [[points]]
 operation = "fill.defines"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.defines_rows"
-calls = 1
+calls = 9
 counts = {}
 
 [[points]]
 operation = "labels.anchors"
 point = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "fill.defines"
 point = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]

@@ -10,16 +10,16 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind, Level};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::fixtures::contract as fixtures_contract;
 use crate::fixtures::contract::{ProseExpectedRow, QuietKit};
 use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::FillProbe;
 use ryo_language::{
     ByteSlice, ByteSpan, CatalogMembership, CellKind, Cells as _, CellsService, Count,
-    DiagnosticRowsService, Dictionaries, Dictionary, FieldRequest, FileColumns, FileId, FileTrees,
-    FrozenDictionary, NameText, NodeId, Offset, Position, RelationsItem, ResolvedTarget,
+    DiagnosticRowsService, Dictionaries, Dictionary, FieldCode, FieldRequest, FileColumns, FileId,
+    FileTrees, FrozenDictionary, NameText, NodeId, Offset, Position, RelationsItem, ResolvedTarget,
     SourcePath, SourceTextService, Symbol, TargetReach, Targets, TargetsService, TextRoles,
     TreeRead, TreeWrite as _, WalkParts, WalkRequest, WrittenTarget,
 };
@@ -81,17 +81,17 @@ fn check_heading_level() -> Value {
         let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             syntax_types::kind_bits(Kind::Node(Node::Root)),
-            syntax::field_bits(Field::None),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         builder.enter_node(
             syntax_types::kind_bits(Kind::Node(Node::Heading)),
-            syntax::field_bits(Field::Children),
+            FieldCode::from(Field::Children),
             Offset::from(0_u32),
         );
         builder.token(
             syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
-            syntax::field_bits(Field::None),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
@@ -103,7 +103,7 @@ fn check_heading_level() -> Value {
         );
         builder.token(
             syntax_types::kind_bits(Kind::Node(Node::Text)),
-            syntax::field_bits(Field::Children),
+            FieldCode::from(Field::Children),
             Offset::from(3_u32),
             Offset::from(5_u32),
         );
@@ -136,12 +136,12 @@ fn check_decoded_span() -> Value {
         let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             syntax_types::kind_bits(Kind::Node(Node::Root)),
-            syntax::field_bits(Field::None),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         builder.token(
             syntax_types::kind_bits(Kind::Node(Node::InlineCode)),
-            syntax::field_bits(Field::Children),
+            FieldCode::from(Field::Children),
             Offset::from(0_u32),
             Offset::from(5_u32),
         );
@@ -198,6 +198,7 @@ fn succeeds() {
     assert_eq!(
         contract::measured::<ryo_language::Comment>(
             "markdown.walk.finished",
+            1,
             "comment/input.md",
             include_bytes!("../../../tests/fixtures/relations/comment/input.md")
         ),
@@ -246,24 +247,27 @@ impl Targets for ObservedTargets {
 }
 
 /// Compare the view with a two-level tree and a literal decoded marker.
-fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
+fn check<V>(service: &V)
+where
+    V: FileViewServicePort<Instruments = QuietKit>,
+{
     let start = Offset::from(0_u32);
     let end = Offset::from(2_u32);
     let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let sink = TreeRead::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Root)),
-        syntax::field_bits(Field::None),
+        FieldCode::from(Field::None),
         start,
     );
     sink.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Heading)),
-        syntax::field_bits(Field::Children),
+        FieldCode::from(Field::Children),
         start,
     );
     sink.token(
         syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
-        syntax::field_bits(Field::None),
+        FieldCode::from(Field::None),
         start,
         end,
     );
@@ -292,7 +296,7 @@ fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
         fields: FieldRequest::Wanted,
     };
     assert_eq!(
-        crate::fixtures::reading::file_reader(service, &mut scratch)
+        V::Reader::from((service, &mut scratch))
             .open(TreeRead::finished(sink).as_ref(), &request)
             .modelled,
         Modelled::Waiting

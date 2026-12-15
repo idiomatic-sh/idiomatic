@@ -4,7 +4,7 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownFile, SectionedFile};
 use crate::domain::model::interface::ModelServicePort;
-use crate::domain::model::types::Scoped;
+use crate::domain::model::types::{HeadingScope, Scoped};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort;
@@ -60,24 +60,26 @@ where
             } = self.model.sectioned(file);
             let roots = &syntax.table[kind_bits(Kind::Node(Node::Root))];
             let headings = &syntax.table[kind_bits(Kind::Node(Node::Heading))];
-            self.scopes.visit_scopes(sections, roots, headings, rows, |rows, id, scope| match scope {
-                Scoped::Document => rows.write(ScopeRow {
-                    parent: self.view.node_cell(&syntax, id),
-                    child: self.view.node_cell(&syntax, id),
-                    file: syntax.file,
-                    span: self.view.span_at(&syntax, id),
-                }),
-                Scoped::Section(section) => rows.write(ScopeRow {
-                    parent: self.view.node_cell(&syntax, section.parent),
-                    child: self.view.node_cell(&syntax, id),
-                    file: syntax.file,
-                    span: ByteSpan {
-                        start: self.view.span_at(&syntax, id).start,
-                        end: section.end,
-                    },
-                }),
-                Scoped::Nothing => {}
-            });
+            for HeadingScope { id, scope } in self.scopes.visit_scopes(sections, roots, headings) {
+                match scope {
+                    Scoped::Document => rows.write(ScopeRow {
+                        parent: self.view.node_cell(&syntax, id),
+                        child: self.view.node_cell(&syntax, id),
+                        file: syntax.file,
+                        span: self.view.span_at(&syntax, id),
+                    }),
+                    Scoped::Section(section) => rows.write(ScopeRow {
+                        parent: self.view.node_cell(&syntax, section.parent),
+                        child: self.view.node_cell(&syntax, id),
+                        file: syntax.file,
+                        span: ByteSpan {
+                            start: self.view.span_at(&syntax, id).start,
+                            end: section.end,
+                        },
+                    }),
+                    Scoped::Nothing => {}
+                }
+            }
         }
     }
 }
