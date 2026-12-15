@@ -37,10 +37,7 @@ fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<suites::selection::SelectionReplay<_>, _>(
-        &subject_dir,
-        |kit| suites::selection::prepare_loader(&kit),
-    )?;
+    suites::selection::register(&mut suite, &subject_dir)?;
     suite.run_corpus_matrix_with::<suites::load::LoadReplay<_>, _>(
         &subject_dir,
         fixtures::build_loader,

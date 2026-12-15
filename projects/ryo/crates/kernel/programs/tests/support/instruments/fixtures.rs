@@ -260,6 +260,14 @@ pub(crate) fn bind(
     binder: &impl BindServicePort,
     programs: &ryo_programs::Programs,
 ) -> ryo_programs::BoundPrograms {
+    prepare_bind(binder, programs)()
+}
+
+/// Seed the worker dictionary before measuring ordinary bindings.
+pub(crate) fn prepare_bind<'a>(
+    binder: &'a impl BindServicePort,
+    programs: &'a ryo_programs::Programs,
+) -> impl FnOnce() -> ryo_programs::BoundPrograms + 'a {
     let [ord0, ord1] = ordinals();
     let bind_rules = [
         WorkerRule {
@@ -276,15 +284,17 @@ pub(crate) fn bind(
         },
     ];
     let mut dict = ryo_symbols::factory::new(instrumentation::Off).seeded(symbols(programs));
-    binder.bind(
-        programs,
-        BindRequest {
-            language: BindLanguage::Unclaimed,
-            bindings: &bind_rules,
-            kind_words: &[],
-        },
-        &mut dict,
-    )
+    move || {
+        binder.bind(
+            programs,
+            BindRequest {
+                language: BindLanguage::Unclaimed,
+                bindings: &bind_rules,
+                kind_words: &[],
+            },
+            &mut dict,
+        )
+    }
 }
 
 /// Exercise both services through the same observer.

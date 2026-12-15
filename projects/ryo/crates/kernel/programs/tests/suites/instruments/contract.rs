@@ -87,3 +87,31 @@ fn programs_enters_every_point() {
     run_contract_session(&recorder);
     assert_contract_events(&recorder.snapshot());
 }
+
+#[test]
+fn assembly_finishes_before_each_operation_uses_the_same_recorder() {
+    let recorder = Recorder::default();
+    run_contract_session(&recorder);
+    let events = recorder.snapshot();
+    for (selection, operation) in [
+        (
+            "ryo_programs::selection::service::loader",
+            ProgramsPoint::Load,
+        ),
+        (
+            "ryo_programs::selection::service::binder",
+            ProgramsPoint::Bind,
+        ),
+    ] {
+        let start = Event::Enter(selection.into());
+        let finish = Event::Leave(selection.into(), Vec::new());
+        let request = Event::Enter(operation.into());
+        assert_eq!(events.iter().filter(|event| **event == start).count(), 1);
+        assert_eq!(events.iter().filter(|event| **event == finish).count(), 1);
+        assert!(
+            events
+                .windows(3)
+                .any(|window| window == [start.clone(), finish.clone(), request.clone()])
+        );
+    }
+}

@@ -7,15 +7,17 @@ fn allocation_budget() {
     }
     let loaded = fixtures::load(&fixtures::loader(instrumentation::Off));
     let binder = fixtures::binder(instrumentation::Off);
+    // Both bindings are ordinary. No file-slice cache should survive publication.
+    let bind = fixtures::prepare_bind(&binder, &loaded.programs);
     let _profiler = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();
     {
-        let _output = std::hint::black_box(fixtures::bind(&binder, &loaded.programs));
+        let _output = std::hint::black_box(bind());
     }
     let after = dhat::HeapStats::get();
     let blocks = after.total_blocks - before.total_blocks;
     assert!(
-        (1..=22).contains(&blocks),
+        (1..=21).contains(&blocks),
         "unexpected allocation count {blocks}"
     );
     assert!(after.curr_bytes <= before.curr_bytes);

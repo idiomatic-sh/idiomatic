@@ -38,10 +38,9 @@ impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
         D: InternServicePort<Instruments = I>,
         I: Instruments,
     {
-        self.kit
-            .measure(concat!(module_path!(), stringify!(::loader)).into(), || {
-                self.inputs.into().assemble()
-            })
+        self.kit.measure(super::constants::LOADER.into(), || {
+            self.inputs.into().assemble()
+        })
     }
     /// Construct an owner for binding accepted rules to one language.
     fn binder<L, P, C, D, I>(self) -> impl BindServicePort
@@ -53,10 +52,9 @@ impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
         D: InternServicePort<Instruments = I>,
         I: Instruments,
     {
-        self.kit
-            .measure(concat!(module_path!(), stringify!(::binder)).into(), || {
-                self.inputs.into().assemble()
-            })
+        self.kit.measure(super::constants::BINDER.into(), || {
+            self.inputs.into().assemble()
+        })
     }
     /// Use the same plan codec when writing and restoring program snapshots.
     fn snapshots<P, D, I>(self) -> impl SnapshotServicePort<Instruments = I> + Send + Sync + Clone
@@ -66,9 +64,8 @@ impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
         D: InternServicePort,
         I: Instruments,
     {
-        self.kit.measure(
-            concat!(module_path!(), stringify!(::snapshots)).into(),
-            || self.inputs.into().assemble(),
-        )
+        self.kit.measure(super::constants::SNAPSHOTS.into(), || {
+            self.inputs.into().assemble()
+        })
     }
 }
