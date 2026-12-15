@@ -11,7 +11,7 @@ use ryo_table::table::types::Position;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PrefixEpoch(pub u32);
 
-/// Offset into [`PrefixScratch::hit_positions`].
+/// Offset into the worker’s sequence of matched tree positions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PrefixHitOffset(pub u32);
 
@@ -58,16 +58,16 @@ pub enum MatcherEvalStatus {
     PendingWhole,
 }
 
-/// Epoch-stamped per-matcher result stored in [`PrefixScratch::states`] (16 bytes).
+/// A matcher result and the file epoch in which it was produced.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MatcherFileState {
-    /// Epoch matching [`PrefixScratch::file_epoch`] when valid for the open file.
+    /// This result is valid only during the indicated file epoch.
     pub epoch: PrefixEpoch,
     /// Evaluation status and resolved native extent.
     pub status: MatcherEvalStatus,
-    /// Inclusive start offset into [`PrefixScratch::hit_positions`].
+    /// Inclusive start offset into the sequence of matched positions.
     pub hit_start: PrefixHitOffset,
-    /// Exclusive end offset into [`PrefixScratch::hit_positions`].
+    /// Exclusive end offset into the sequence of matched positions.
     pub hit_end: PrefixHitOffset,
 }
 
