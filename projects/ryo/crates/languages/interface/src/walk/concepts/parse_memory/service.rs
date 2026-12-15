@@ -38,23 +38,19 @@ use ryo_relations::{
     row_writer::types::{Missing, ReportText},
 };
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::tree_read::interface::TreeReadServicePort;
-use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 /// Checks syntax-only parse budgets on the adapter's worker.
 #[derive(Debug)]
-pub struct ParseMemoryService<'i, I: Instruments, T> {
-    /// Factory for the fresh tree used for each measured visit.
-    trees: T,
+pub struct ParseMemoryService<'i, I: Instruments> {
     /// Worker used for the parse request.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments, T: FileTrees> ParseMemoryService<'i, I, T> {
+impl<'i, I: Instruments> ParseMemoryService<'i, I> {
     /// Bind the checker to the adapter worker.
     #[must_use = "use the bound checker to verify a parse budget"]
-    pub const fn new(trees: T, instruments: &'i I) -> Self {
-        Self { trees, instruments }
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
     }
 }
 
@@ -92,15 +88,13 @@ impl ParseMemoryReport {
 /// Returns [`ParseMemoryError`] if the sample is smaller than [`MIN_PARSE_MEMORY_SAMPLE_BYTES`],
 /// the walk fails, syntax or fill completeness is incomplete, the resulting tree is empty, or
 /// peak heap bytes exceed `sample.max_multiplier * sample.source.len()`.
-pub fn check_parse_memory_multiplier<P, Tree>(
-    linked: &LanguageConnection<Tree>,
-    mut tree: Tree,
+pub fn check_parse_memory_multiplier<P>(
+    linked: &LanguageConnection,
     sample: ParseMemorySample<'_>,
     mut peak_heap_bytes: P,
 ) -> Result<ParseMemoryReport, ParseMemoryError>
 where
     P: FnMut() -> HeapBytes,
-    Tree: TreeReadServicePort,
 {
     let source_bytes = <&[u8]>::from(sample.source).len();
     if source_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
@@ -129,10 +123,10 @@ where
     let mut elements = Count::from(0_usize);
     let mut peak_during = HeapBytes::from(0_usize);
 
-    reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+    reader.visit(visit, &mut symbols, &mut |file, _syms| {
         syntax = file.completeness.syntax;
         fills = file.facts.fills_are_complete();
-        elements = file.tree.element_count();
+        elements = ryo_tree::tree_read::types::FileSummary::from(file.tree).elements;
         let _tree = black_box(file.tree);
         peak_during = peak_heap_bytes();
     })?;
@@ -176,7 +170,6 @@ where
 /// Runs one shrink-contract file visit with fresh `FileTree` and `Symbols` that drop on return.
 fn run_shrink_visit<R>(
     reader: &mut R,
-    mut tree: R::Tree,
     path: SourcePath<'_>,
     file_id: FileId,
     source: ByteSlice<'_>,
@@ -197,8 +190,8 @@ where
         notes: NoteRequest::Wanted,
         words: WordRequest::Wanted,
     };
-    reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
-        elements = file.tree.element_count();
+    reader.visit(visit, &mut symbols, &mut |file, _syms| {
+        elements = ryo_tree::tree_read::types::FileSummary::from(file.tree).elements;
         let _notes = black_box(file.notes);
         let _words = black_box(file.words);
     })?;
@@ -208,10 +201,10 @@ where
     Ok(elements)
 }
 
-impl<I: Instruments, T: FileTrees> ParseMemory<T::File> for ParseMemoryService<'_, I, T> {
+impl<I: Instruments> ParseMemory for ParseMemoryService<'_, I> {
     fn check_multiplier<P>(
         &self,
-        linked: &LanguageConnection<T::File>,
+        linked: &LanguageConnection,
         sample: ParseMemorySample<'_>,
         peak_heap_bytes: P,
     ) -> Result<ParseMemoryReport, ParseMemoryError>
@@ -224,13 +217,13 @@ impl<I: Instruments, T: FileTrees> ParseMemory<T::File> for ParseMemoryService<'
                 stringify!(::),
                 stringify!(ParseMemoryService.check_multiplier)
             )),
-            || check_parse_memory_multiplier(linked, self.trees.empty(), sample, peak_heap_bytes),
+            || check_parse_memory_multiplier(linked, sample, peak_heap_bytes),
         )
     }
 
     fn check_scratch_high_water_shrink<L>(
         &self,
-        linked: &LanguageConnection<T::File>,
+        linked: &LanguageConnection,
         sample: ScratchShrinkSample<'_>,
         mut live_heap_bytes: L,
     ) -> Result<ScratchShrinkReport, ScratchShrinkError>
@@ -258,7 +251,6 @@ impl<I: Instruments, T: FileTrees> ParseMemory<T::File> for ParseMemoryService<'
                 let mut reader = linked.walk().open();
                 let _warmup = run_shrink_visit(
                     reader.as_mut(),
-                    self.trees.empty(),
                     sample.path,
                     FileId::from(0_u32),
                     sample.tiny_source,
@@ -267,7 +259,6 @@ impl<I: Instruments, T: FileTrees> ParseMemory<T::File> for ParseMemoryService<'
 
                 let large_elements = run_shrink_visit(
                     reader.as_mut(),
-                    self.trees.empty(),
                     sample.path,
                     FileId::from(1_u32),
                     sample.large_source,
@@ -277,7 +268,6 @@ impl<I: Instruments, T: FileTrees> ParseMemory<T::File> for ParseMemoryService<'
 
                 let _tiny = run_shrink_visit(
                     reader.as_mut(),
-                    self.trees.empty(),
                     sample.path,
                     FileId::from(2_u32),
                     sample.tiny_source,
@@ -330,16 +320,12 @@ struct ObservedWalk {
 /// # Errors
 ///
 /// Returns [`NamingContractError`] if any routing or parity invariant fails.
-pub fn check_naming_routing<Tree>(
-    linked: &LanguageConnection<Tree>,
-    mut tree: Tree,
+pub fn check_naming_routing(
+    linked: &LanguageConnection,
     recognized_path: SourcePath<'_>,
     unrecognized_path: SourcePath<'_>,
     source: ByteSlice<'_>,
-) -> Result<(), NamingContractError>
-where
-    Tree: TreeReadServicePort,
-{
+) -> Result<(), NamingContractError> {
     if linked.walk().recognizes(recognized_path) != Recognition::Reads {
         return Err(NamingContractError::RecognizedPathDeclined);
     }
@@ -366,9 +352,9 @@ where
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        reader.visit(visit, &mut symbols, &mut |file, _syms| {
             observed = Some(ObservedWalk {
-                elements: file.tree.element_count(),
+                elements: ryo_tree::tree_read::types::FileSummary::from(file.tree).elements,
                 completeness: file.completeness,
             });
         })?;
@@ -463,7 +449,7 @@ ryo_relations::each_relation!(count_all_rows);
 ///
 /// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
 pub fn check_project_wanted_gate(
-    linked: &LanguageConnection<impl TreeReadServicePort>,
+    linked: &LanguageConnection,
     broken_manifest: BrokenManifestProbe<'_>,
     expected_per_file: PerFileSupport,
 ) -> Result<(), ProjectContractError> {
@@ -558,16 +544,12 @@ pub fn check_project_wanted_gate(
 /// # Errors
 ///
 /// Returns [`RenderContractError`] if any H3 contract invariant is violated.
-pub fn check_render_capability<Tree>(
-    linked: &LanguageConnection<Tree>,
-    mut tree: Tree,
+pub fn check_render_capability(
+    linked: &LanguageConnection,
     recognized_path: SourcePath<'_>,
     source: ByteSlice<'_>,
     expected_render: RenderSupport,
-) -> Result<(), RenderContractError>
-where
-    Tree: TreeReadServicePort,
-{
+) -> Result<(), RenderContractError> {
     let actual = linked.walk().render_support();
     if actual != expected_render {
         return Err(RenderContractError::RenderSupportMismatch {
@@ -591,7 +573,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+    reader.visit(visit, &mut symbols, &mut |file, _syms| {
         outcome = Some(file.facts.render(
             RenderRequest {
                 node: Position::from(0_u32),

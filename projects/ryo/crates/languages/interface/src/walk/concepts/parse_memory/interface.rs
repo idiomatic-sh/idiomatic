@@ -5,17 +5,16 @@ use super::types::{
     HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Checks syntax-only parse budgets and worker scratch retention.
-pub trait ParseMemory<Tree: TreeReadServicePort> {
+pub trait ParseMemory {
     /// Check the larger of the in-visit and post-visit heap peaks against the source size.
     ///
     /// # Errors
     /// Returns the sample, walk, completeness or budget error from [`super::service::check_parse_memory_multiplier`].
     fn check_multiplier<P>(
         &self,
-        linked: &LanguageConnection<Tree>,
+        linked: &LanguageConnection,
         sample: ParseMemorySample<'_>,
         peak_heap_bytes: P,
     ) -> Result<ParseMemoryReport, ParseMemoryError>
@@ -36,7 +35,7 @@ pub trait ParseMemory<Tree: TreeReadServicePort> {
     /// tree, or retained reader heap bytes exceed `sample.max_retained_bytes`.
     fn check_scratch_high_water_shrink<L>(
         &self,
-        linked: &LanguageConnection<Tree>,
+        linked: &LanguageConnection,
         sample: ScratchShrinkSample<'_>,
         live_heap_bytes: L,
     ) -> Result<ScratchShrinkReport, ScratchShrinkError>

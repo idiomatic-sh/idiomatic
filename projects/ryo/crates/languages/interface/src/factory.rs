@@ -31,8 +31,9 @@ impl<P: ProjectUseCase, I: Instruments, D> LinkedProject<P, I, D> {
     }
 }
 
-impl<W, I, D, S: SymbolTable> TokenWordWorkers for NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable, Trees> TokenWordWorkers for NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {

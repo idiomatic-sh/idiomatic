@@ -8,20 +8,20 @@ use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
 /// A single linked language carrying its name, build, walk engine, and project engine.
-pub struct LanguageConnection<Tree> {
+pub struct LanguageConnection {
     /// Logical language name.
     pub(super) name: LanguageName,
     /// Package build version of the linked language crate.
     pub(super) build: LanguageBuild,
     /// Erased per-file walk engine.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub(super) walk: Arc<dyn WalkEngine<Tree = Tree>>,
+    pub(super) walk: Arc<dyn WalkEngine>,
     /// Erased repository project engine.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
     pub(super) project: Arc<dyn ProjectEngine>,
 }
 
-impl<Tree> Clone for LanguageConnection<Tree> {
+impl Clone for LanguageConnection {
     fn clone(&self) -> Self {
         Self {
             name: self.name.clone(),
@@ -32,7 +32,7 @@ impl<Tree> Clone for LanguageConnection<Tree> {
     }
 }
 
-impl<Tree> fmt::Debug for LanguageConnection<Tree> {
+impl fmt::Debug for LanguageConnection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LanguageConnection))
             .field(stringify!(name), &self.name)

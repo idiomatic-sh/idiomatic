@@ -13,11 +13,10 @@ use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
 use ryo_table::table::types::{Count, NameText, Position};
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{ElementForm, TokenText};
 
 /// Bridge a provider's parsed model to a numbered file.
-pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
+pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T, L> {
     /// Registration provider that classifies text-bearing token kinds.
     provider: &'a W,
     /// Field vocabulary checked at registration.
@@ -28,14 +27,17 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
     consume: &'a mut C,
     /// Spelling collector bound before this visit.
     tokens: &'a T,
+    /// Read policy selected by the worker.
+    lookup: &'a L,
     /// Recorder selected at registration.
     instruments: &'a I,
 }
 
-impl<'a, 'buffers, W, I, C, T> NumberedVisitService<'a, 'buffers, W, I, C, T>
+impl<'a, 'buffers, W, I, C, T, L> NumberedVisitService<'a, 'buffers, W, I, C, T, L>
 where
+    L: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Tree = W::Tree>,
+    C: NumberedConsumer,
     I: Instruments,
 {
     /// Bind the borrowed worker state for one file.
@@ -44,6 +46,7 @@ where
         fields: &'a FieldNames,
         state: &'a mut NumberedVisitState<'buffers>,
         consume: &'a mut C,
+        lookup: &'a L,
         tokens: &'a T,
         instruments: &'a I,
     ) -> Self {
@@ -52,20 +55,22 @@ where
             fields,
             state,
             consume,
+            lookup,
             tokens,
             instruments,
         }
     }
 }
 
-impl<W, I, C, T: TokenWordsServicePort> ParsedVisitServicePort<W>
-    for NumberedVisitService<'_, '_, W, I, C, T>
+impl<W, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
+    for NumberedVisitService<'_, '_, W, I, C, T, L>
 where
+    L: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Tree = W::Tree>,
+    C: NumberedConsumer,
     I: Instruments,
 {
-    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Tree, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -85,12 +90,19 @@ where
         let source = request.source;
         let mut facts = crate::connection::factory::new(self.provider, model);
         let completeness = facts.completeness();
-        let count = usize::from(tree.element_count());
+        let count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
         self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
         let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = (0..count).map(|index| {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                token_spelling(tree, source, at, self.provider.spells(tree.kind_of(at)))
+                let element = ryo_tree::tree_read::types::Element::from((tree, at));
+                if self.provider.spells(element.kind) == TextCarriage::Omitted
+                    || (self.lookup.form_of(tree, at) != ElementForm::Token
+                        && !element.children.is_empty())
+                {
+                    return None;
+                }
+                token_spelling(self.lookup.decoded_of(tree, at), source, element.span)
             });
             self.tokens
                 .collect_words(self.state.symbols, source, spellings, self.state.words)
@@ -140,20 +152,13 @@ where
 
 /// Borrows the decoded or as-written spelling of a text-bearing leaf.
 fn token_spelling<'a>(
-    tree: &'a impl TreeReadServicePort,
+    token: TokenText<'a>,
     source: ByteSlice<'a>,
-    at: Position,
-    carriage: TextCarriage,
+    span: ryo_table::table::types::ByteSpan,
 ) -> Option<NameText<'a>> {
-    if carriage == TextCarriage::Omitted
-        || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
-    {
-        return None;
-    }
-    match tree.decoded_of(at) {
+    match token {
         TokenText::Decoded(decoded) => Some(decoded),
         TokenText::AsWritten => {
-            let span = tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
             <&[u8]>::from(source).get(start..end).and_then(|slice| {

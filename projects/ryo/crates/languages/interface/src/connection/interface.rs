@@ -15,7 +15,6 @@ use ryo_relations::{
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::KindBits;
 
 /// Helper operations called by language crates and macro expansions.
@@ -79,8 +78,12 @@ pub enum NamedFills<W: Fillers + ?Sized, Sink: TableFill + ?Sized> {
 pub type ParsedNoteWriter<W> = fn(&mut <W as Fillers>::File<'_>, &mut Bytes);
 
 /// Project notes computed from the file and the original source and tree.
-pub type SourceNoteWriter<W> =
-    fn(&mut <W as Fillers>::File<'_>, &<W as Fillers>::Tree, ByteSlice<'_>, &mut Bytes);
+pub type SourceNoteWriter<W> = fn(
+    &mut <W as Fillers>::File<'_>,
+    &ryo_tree::tree_read::types::FileColumns,
+    ByteSlice<'_>,
+    &mut Bytes,
+);
 
 /// A walk declares the inputs its project note writer consumes.
 #[derive(Debug)]
@@ -97,8 +100,6 @@ pub enum FileNotes<W: Fillers + ?Sized> {
 pub trait Fillers: Send + Sync + 'static {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: Instruments;
-    /// File storage selected with the language worker.
-    type Tree: TreeReadServicePort;
     /// Recorder bound to the worker that owns the relation readers.
     fn instruments(&self) -> &Self::Instruments;
 
@@ -142,8 +143,6 @@ pub trait Fillers: Send + Sync + 'static {
 
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
 pub trait FactSource {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Tree: TreeReadServicePort;
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 
@@ -171,7 +170,12 @@ pub trait FactSource {
     ) -> Vec<Result<FileRows, WalkError>>;
 
     /// Writes per-file notes into `out`.
-    fn notes(&mut self, tree: &Self::Tree, bytes: ByteSlice<'_>, out: &mut Bytes);
+    fn notes(
+        &mut self,
+        tree: &ryo_tree::tree_read::types::FileColumns,
+        bytes: ByteSlice<'_>,
+        out: &mut Bytes,
+    );
 
     /// Renders one requested node into `words`.
     ///

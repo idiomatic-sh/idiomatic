@@ -65,8 +65,9 @@ where
 
 /// One checked walk and its matching project, waiting to be linked.
 #[derive(Debug)]
-pub struct RegistrationService<W, I, D, P, S>
+pub struct RegistrationService<W, I, D, P, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
@@ -75,42 +76,46 @@ where
     /// Version of the provider that built the walk.
     pub(super) build: LanguageBuild,
     /// Validated vocabulary and worker dependencies.
-    pub(super) walk: NumberedWalk<W, I, D, S>,
+    pub(super) walk: NumberedWalk<W, I, D, S, Trees>,
     /// Project engine from the same provider.
     pub(super) project: P,
 }
 
-impl<I: Instruments, S, Tree: TreeReadServicePort> LanguageRegistration<I>
-    for OrdinaryRegistration<S, Tree>
+impl<I: Instruments, S, Trees: ryo_tree::trees::interface::TreesServicePort> LanguageRegistration<I>
+    for OrdinaryRegistration<S, Trees>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
 {
+    type Trees = Trees;
+    fn trees(&self) -> &Trees {
+        &self.1
+    }
     type Table = S;
 
     fn symbol_table(&self) -> S {
         self.0.clone()
     }
 
-    type Tree = Tree;
-    type Registered = LanguageConnection<Tree>;
+    type Registered = LanguageConnection;
     type Pending<'a, W, P, D>
-        = RegistrationService<W, I, D, P, S>
+        = RegistrationService<W, I, D, P, S, Trees>
     where
         Self: 'a,
-        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Tree = Tree>>,
+        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static> RegistrationServicePort
-    for RegistrationService<W, I, D, P, S>
+impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static, Trees> RegistrationServicePort
+    for RegistrationService<W, I, D, P, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     P: ProjectEngine + 'static,
 {
-    type Registered = LanguageConnection<<W::Worker as Fillers>::Tree>;
+    type Registered = LanguageConnection;
 
     fn register(self) -> Self::Registered {
         ConnectionBuilder::new(self.walk.instruments.clone()).connect(
@@ -122,8 +127,9 @@ where
     }
 }
 
-impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
@@ -137,12 +143,14 @@ where
         table: S,
         instruments: I,
         checked: CheckedVocabulary,
+        trees: Trees,
     ) -> Self {
         Self {
             workers,
             table,
             walk,
             dictionaries,
+            trees,
             vocabulary: checked.vocabulary,
             base: checked.base,
             instruments,
@@ -167,7 +175,7 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D, S> {
+    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D, S, Trees> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -176,6 +184,7 @@ where
         instruments.leave(layer_start, &[]);
         let reader = TypedWalkReader {
             walk: self,
+            tree: self.trees.empty(),
             worker: self.try_worker(),
             scratch: <W::Worker as WalkProviderServicePort>::Scratch::default(),
             tokens: self.token_words(),
@@ -189,13 +198,14 @@ where
     }
 }
 
-impl<W, I, D, S: SymbolTable + Send + Sync + 'static> WalkEngine for NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> WalkEngine
+    for NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Tree = <W::Worker as Fillers>::Tree;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         let mut promised: Vec<OptionalCapability> = CatalogService
             .all()
@@ -230,7 +240,7 @@ where
         self.walk.named_declarations()
     }
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader<Tree = Self::Tree> + '_> {
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
         Box::new(self.open_typed())
     }
     fn projections(&self) -> &'static [Relation] {
@@ -265,20 +275,19 @@ where
     }
 }
 
-impl<W, I, D, S: SymbolTable + Send + Sync + 'static> TypedReader
-    for TypedWalkReader<'_, W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> TypedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Tree = <W::Worker as Fillers>::Tree;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut Self::Tree,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Tree = Self::Tree>,
+        consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
@@ -316,7 +325,7 @@ where
         instruments.leave(clear_start, &[]);
 
         let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-        let writer = tree.writer(W::Worker::KIND_COUNT);
+        let writer = self.tree.writer(W::Worker::KIND_COUNT);
         instruments.leave(writer_start, &[]);
 
         let (outcome, elements, visits) = {
@@ -337,6 +346,7 @@ where
                     &self.walk.vocabulary.fields,
                     &mut state,
                     consume,
+                    self.walk.trees.lookup(),
                     &self.tokens,
                     instruments,
                 );
@@ -345,6 +355,7 @@ where
             (outcome, state.elements, state.visits)
         };
 
+        self.tree.clear();
         self.scratch.reset_after_file();
         shrink_reader_buffers(&mut self.words, &mut self.notes);
         self.walk.dictionaries.clear(&mut self.fact_words);
@@ -377,36 +388,34 @@ where
     }
 }
 
-impl<Tree: TreeReadServicePort, C: FnMut(NumberedFile<'_, Tree>, &mut Symbols) + ?Sized>
-    NumberedConsumer for ClosureConsumer<'_, Tree, C>
+impl<C: FnMut(NumberedFile<'_>, &mut Symbols) + ?Sized> NumberedConsumer
+    for ClosureConsumer<'_, C>
 {
-    type Tree = Tree;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Tree, F>, symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Tree = Tree> + ?Sized,
-        NumberedFile<'file, Tree, F>: Into<NumberedFile<'file, Tree>>,
+        F: FactSource + ?Sized,
+        NumberedFile<'file, F>: Into<NumberedFile<'file>>,
     {
         (self.0)(file.into(), symbols);
     }
 }
 
-impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedReader
-    for TypedWalkReader<'_, W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> NumberedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Tree = <W::Worker as Fillers>::Tree;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut Self::Tree,
         symbols: &mut Symbols,
-        consume: &mut dyn FnMut(NumberedFile<'_, Self::Tree>, &mut Symbols),
+        consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
-        let mut adapter = ClosureConsumer(consume, core::marker::PhantomData);
-        TypedReader::visit(self, visit, tree, symbols, &mut adapter)
+        let mut adapter = ClosureConsumer(consume);
+        TypedReader::visit(self, visit, symbols, &mut adapter)
     }
 }
 

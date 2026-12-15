@@ -5,7 +5,7 @@ pub mod author;
 pub mod connection;
 pub mod factory;
 pub mod project;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod walk;
 
@@ -242,14 +242,16 @@ pub use ryo_tree::{
         types::{Line, LineColumn, Place, PlaceBytes},
     },
     tree_events::interface::TreeEventsServicePort as TreeWrite,
+    tree_lookup::interface::TreeLookupServicePort as TreeLookup,
     tree_read::{
         interface::TreeReadServicePort as TreeRead,
         types::{
             AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata,
-            DiagnosticPhase, ElementForm, ElementOrigin, EmbeddedMapping, EmbeddedRoot,
-            EmbeddedSource, EmbeddedText, Expanded, ExpansionId, Extent, FieldCode, Flags, Implied,
-            KindBits, KindSet, KindsPresent, Presence, PropertyId, PropertyText, SyntaxAcceptance,
-            TokenText, TreeImpact,
+            DiagnosticPhase, DiagnosticRows as FileDiagnostics, Element, ElementForm,
+            ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedSpans,
+            EmbeddedText, Expanded, ExpansionId, Extent, FieldCode, FileColumns, FileSummary,
+            Flags, Implied, KindBits, KindSet, KindsPresent, Presence, PropertyId, PropertyText,
+            SyntaxAcceptance, TokenText, TreeImpact,
         },
     },
     tree_reports::interface::TreeReportsServicePort as TreeText,

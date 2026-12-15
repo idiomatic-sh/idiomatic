@@ -13,15 +13,16 @@ use ryo_symbols::intern::types::Dictionary;
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
-pub struct OrdinaryRegistration<S, Tree>(
+pub struct OrdinaryRegistration<S, Trees>(
     /// Symbol policy selected by the caller for each registered language.
     pub S,
     /// Type selected by the owner of the file buffers.
-    pub core::marker::PhantomData<fn() -> Tree>,
+    pub Trees,
 );
 
-impl<W, I, D, S> fmt::Debug for NumberedWalk<W, I, D, S>
+impl<W, I, D, S, Trees> fmt::Debug for NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
@@ -32,19 +33,22 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D, S: SymbolTable>
+pub struct TypedWalkReader<'a, W, I, D, S: SymbolTable, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
-    pub(super) walk: &'a NumberedWalk<W, I, D, S>,
+    pub(super) walk: &'a NumberedWalk<W, I, D, S, Trees>,
     /// Per-reader parser or the reason this factory produced an incompatible worker.
+    pub(super) tree: Trees::File,
+    /// Active parser.
     pub(super) worker: Result<W::Worker, WalkError>,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: <W::Worker as WalkProviderServicePort>::Scratch,
     /// Spelling policy and recorder retained across all files on this worker.
-    pub(super) tokens: <NumberedWalk<W, I, D, S> as TokenWordWorkers>::Collector<'a>,
+    pub(super) tokens: <NumberedWalk<W, I, D, S, Trees> as TokenWordWorkers>::Collector<'a>,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
@@ -55,8 +59,9 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D, S: SymbolTable> fmt::Debug for TypedWalkReader<'_, W, I, D, S>
+impl<W, I, D, S: SymbolTable, Trees> fmt::Debug for TypedWalkReader<'_, W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
@@ -67,7 +72,4 @@ where
 }
 
 /// Callback supplied by the registry for one numbered visit.
-pub(super) struct ClosureConsumer<'c, I, C: ?Sized>(
-    pub &'c mut C,
-    pub core::marker::PhantomData<fn() -> I>,
-);
+pub(super) struct ClosureConsumer<'c, C: ?Sized>(pub &'c mut C);
