@@ -32,7 +32,8 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     use crate::{OperatorFault, test_tables::TestTable};
     use ryo_table::{ColumnName, Shape, ShapeColumn};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let name: ColumnName = "value".to_owned().into();
     let shape = Shape::from(vec![ShapeColumn {
         name: name.clone(),

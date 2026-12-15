@@ -47,10 +47,17 @@ fn appending(
     cells: &[&[u64]],
     left: PlanConstant,
     right: PlanConstant,
-) -> Result<crate::test_worker::Work<instrumentation::Off>, crate::OperatorFault> {
+) -> Result<
+    crate::test_worker::Work<
+        instrumentation::Off,
+        impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    >,
+    crate::OperatorFault,
+> {
     let schema = crate::test_dispatch::numeric_shape(1);
     let source = crate::test_tables::TestTable::from_rows(&schema, cells);
     let mut work = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
         &crate::test_streams::extend(vec![("literal", left), ("bound", right)]),
         [crate::PlanInput::Hosted(0.into())],
         &[schema],
@@ -67,7 +74,7 @@ fn extend_succeeds() -> Result<(), crate::OperatorFault> {
         crate::test_streams::number(1),
         crate::test_streams::number(7),
     )?;
-    let schema = |work: &crate::test_worker::Work<instrumentation::Off>| {
+    let schema = |work: &crate::test_worker::Work<instrumentation::Off, _>| {
         ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, work.node))
             .iter()
             .map(|field| field.kind)

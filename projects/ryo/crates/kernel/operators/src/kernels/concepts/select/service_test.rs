@@ -74,6 +74,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let drop_id = select_cols(&["kind"]);
     let tree_cols = [0.into(), 1.into(), 2.into()];
     let work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 &base_call,
@@ -119,7 +120,7 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let work = workload(OperatorName::Select, 1, Off).unwrap();
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     for fault in [None, Some(Box::new(crate::OperatorFault::SourceNotText))] {
         let result = kernels.build_selection(
             &work.plan,

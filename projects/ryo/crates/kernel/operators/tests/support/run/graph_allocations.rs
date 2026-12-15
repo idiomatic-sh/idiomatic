@@ -146,6 +146,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
     let (shapes, tables) = chain_tables(chains);
     let (closure, select) = seeded_join();
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&closure, &[ops::PlanInput::Relation(1.into())]),
             (

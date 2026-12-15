@@ -1,7 +1,7 @@
 //! Typed query fixtures used by the public catalog probes.
 use crate::{builder, tables::TestTable};
 use ryo_operators::{self as ops, OperatorCatalog as _};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 /// A column in the registered worker input.
 fn name(text: &str) -> ColumnName {
@@ -337,11 +337,15 @@ pub(crate) fn workload<I>(
     kind: ops::OperatorName,
     size: u32,
     kit: I,
-) -> Result<builder::Work<I>, ops::OperatorFault>
+) -> Result<
+    builder::Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    ops::OperatorFault,
+>
 where
     I: instrumentation::Instruments,
 {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let catalog =
         ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), instrumentation::Off);
     let mut call = calls()
@@ -361,10 +365,10 @@ where
             .into(),
         );
     }
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let word = u64::from(u32::from(
-        dictionary.intern(b"django/ModelQuery".as_slice().into()),
+        fixture_words.intern(&mut dictionary, b"django/ModelQuery".as_slice().into()),
     ));
     let schema = schema();
     let aliases = catalog.inputs(&call);
@@ -394,5 +398,12 @@ where
     let sources = (0..count)
         .map(|index| ops::PlanInput::Relation(index.into()))
         .collect::<Vec<_>>();
-    builder::using_dictionary(&[(&call, &sources)], &schemas, tables, kit, dictionary)
+    builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
+        &[(&call, &sources)],
+        &schemas,
+        tables,
+        kit,
+        dictionary,
+    )
 }

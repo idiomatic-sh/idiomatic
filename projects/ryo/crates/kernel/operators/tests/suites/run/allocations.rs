@@ -4,7 +4,7 @@ use crate::row_allocations::{all_emitted, intervals, keyed, name, sets, shape};
 use crate::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::io::Write as _;
@@ -121,6 +121,7 @@ fn groups_hold_no_cell() {
             },
         });
         let mut work = builder::restore(
+            ryo_symbols::factory::new(Off),
             &call,
             [ops::PlanInput::Relation(0.into())],
             &[shape],
@@ -164,7 +165,8 @@ fn groups_hold_no_cell() {
 
 #[test]
 fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let fixture_words = ryo_symbols::factory::new(Off);
     let _guard = SESSION.lock().expect("completed previous allocation case");
     let schema: Shape = vec![ShapeColumn {
         name: name("path"),
@@ -172,12 +174,12 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     }]
     .into();
     let resident = vec![b'r'; 1024 * 1024];
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let _held = dictionary.reserve(resident.as_slice().into());
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let _held = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let values = ["django/é/γ.rs", "django/β/δ.rs", "django/é/γ.rs"].map(|spelling| {
         [u64::from(u32::from(
-            dictionary.intern(spelling.as_bytes().into()),
+            fixture_words.intern(&mut dictionary, spelling.as_bytes().into()),
         ))]
     });
     let input = TestTable::from_rows(&schema, &values.each_ref().map(<[_; 1]>::as_slice));
@@ -189,6 +191,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
         separator: ops::CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&op, &[ops::PlanInput::Relation(0.into())])],
         &[schema],
         vec![input],
@@ -238,14 +241,14 @@ struct ScaleMetrics {
     total_blocks: u64,
 }
 
-/// Build an emitted `Work<Off>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
+/// Build an emitted `Work<Off,impl ryo_symbols::intern::interface::InternServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
 /// enables `MultiplicityBlindness::Blind` and static `HeavyPartition` pushdown precomputation.
 fn build_declared_work<'plan>(
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
-    dictionary: ryo_symbols::Dictionary<Off>,
-) -> builder::Work<Off> {
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     use ops::{Prepare as _, prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
     for (index, table_shape) in shapes.iter().enumerate() {
@@ -276,12 +279,13 @@ fn build_declared_work<'plan>(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
     let mut context = builder::Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         rendered: std::collections::BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let kernels = builder::kernels(Off);
-    let plan = preparing::PrepareService::new(kernels.clone(), Off)
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let plan = preparing::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], ops::Resources::symbols(&mut context))
         .expect("declared allocation graph prepares cleanly");
     builder::Work {
@@ -311,7 +315,10 @@ fn build_declared_work<'plan>(
 
 /// Measure one cold execution window (peak bytes, total bytes, total blocks) and verify warm zero-leak
 /// inside the same `dhat::Profiler` session so pooled buffer replacements track frees accurately.
-fn measure_declared_run(work: &mut builder::Work<Off>, expected_rows: usize) -> ScaleMetrics {
+fn measure_declared_run(
+    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    expected_rows: usize,
+) -> ScaleMetrics {
     use ryo_table::StoredRead as _;
     let _profiler = dhat::Profiler::builder().testing().build();
     let cold_before = dhat::HeapStats::get();
@@ -473,7 +480,8 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
             ops::PlanInput::Relation(0_u32.into()),
             ops::PlanInput::Relation(1_u32.into()),
         ];
-        let dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+        let dict = ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let mut work = build_declared_work(
             &[(&anti, &inputs)],
             &[schema.clone(), schema.clone()],
@@ -571,7 +579,8 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
 /// guarantees dedup prevents quadratic blowup.
 #[test]
 fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let fixture_words = ryo_symbols::factory::new(Off);
     let _guard = SESSION.lock().expect("completed previous allocation case");
     let parent_schema = Shape::from(vec![
         ShapeColumn {
@@ -614,8 +623,11 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
     ];
     let in_step3 = [ops::PlanInput::Node(2_u32.into())];
     let run_size = |count: usize| -> ScaleMetrics {
-        let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-        let kind_word = u64::from(u32::from(dict.intern(b"stmt".as_slice().into())));
+        let mut dict = ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let kind_word = u64::from(u32::from(
+            fixture_words.intern(&mut dict, b"stmt".as_slice().into()),
+        ));
         let parent_tbl = TestTable::from_rows(&parent_schema, &[&[1_u64, 99_u64]]);
         let child_rows: Vec<[u64; 3]> = (0..count)
             .map(|idx| [1_u64, 1_000_u64 + u64::try_from(idx).unwrap(), kind_word])
@@ -798,7 +810,8 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
                 &rows.iter().map(<[u64; 2]>::as_slice).collect::<Vec<_>>(),
             );
             let driver_tbl = TestTable::from_rows(&driver_schema, driver_rows);
-            let dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+            let dict = ryo_symbols::factory::new(Off)
+                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
             let mut work = build_declared_work(
                 &step_refs,
                 &[data_schema.clone(), driver_schema.clone()],

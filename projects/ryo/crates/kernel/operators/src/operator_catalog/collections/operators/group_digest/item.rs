@@ -69,7 +69,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                                 &resources.symbols()[u32::try_from(value)
                                     .map_err(|_cause| OperatorFault::ShapeMismatch)?
                                     .into()],
-                            )))
+                            )));
                         }
                         CellKind::File => hash.write(<&[u8]>::from(resources.path(word))),
                         CellKind::Flag => hash.write_u8(u8::from(value == 1)),

@@ -4,7 +4,7 @@ use instrumentation::Off;
 use ryo_operators::{
     self as ops, OperatorBindings as _, OperatorCatalog as _, OperatorSelection as _,
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -382,16 +382,21 @@ impl PrefixInput {
     pub(crate) fn grammar(
         &self,
     ) -> (
-        ryo_symbols::Dictionary<Off>,
+        ryo_symbols::intern::types::Dictionary,
         crate::tables::TestTable,
         crate::tables::TestTable,
     ) {
+        let fixture_words = ryo_symbols::factory::new(Off);
         use crate::tables::TestTable;
-        use ryo_symbols::Intern as _;
-        let mut dictionary =
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-        let mut intern =
-            |name: &String| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))).into();
+        use ryo_symbols::intern::interface::InternServicePort as _;
+        let mut dictionary = ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut intern = |name: &String| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dictionary, name.as_bytes().into()),
+            ))
+            .into()
+        };
         let grammar_kinds = TestTable::vocabulary(self.kinds.iter().map(&mut intern));
         let grammar_fields = match &self.query {
             SyntaxQuery::Single { .. } => TestTable::vocabulary([]),
@@ -400,7 +405,7 @@ impl PrefixInput {
             | SyntaxQuery::Edge { fields, .. } => TestTable::vocabulary(fields.iter().map(intern)),
         };
         if matches!(self.query, SyntaxQuery::Edge { .. }) {
-            let _empty = dictionary.intern([].as_slice().into());
+            let _empty = fixture_words.intern(&mut dictionary, [].as_slice().into());
         }
         (dictionary, grammar_kinds, grammar_fields)
     }

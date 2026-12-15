@@ -34,7 +34,7 @@ where
     for (&column, &kind) in key.columns.iter().zip(kinds) {
         if kind == CellKind::Symbol
             && u64::from(column.at(key.row))
-                >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
+                >= u64::from(ryo_symbols::lookup::types::TextCount::from(symbols))
         {
             return Err(OperatorFault::ShapeMismatch);
         }

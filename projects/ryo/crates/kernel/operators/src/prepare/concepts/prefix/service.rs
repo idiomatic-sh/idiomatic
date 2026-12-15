@@ -34,6 +34,7 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::RelationInput;
+use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
 use ryo_table::{CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
@@ -674,7 +675,7 @@ fn build_program(
     let mut unions: Vec<Option<Vec<ChainState>>> = vec![None; count];
     let mut node_to_binding: Vec<Option<PrefixNodeBinding>> = vec![None; count];
     let mut node_to_matcher: Vec<Option<PrefixMatcherId>> = vec![None; count];
-    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
+
     let empty_word = match owner.literals().find(symbols, [].as_slice().into()) {
         TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
         TextLookup::Missing => None,

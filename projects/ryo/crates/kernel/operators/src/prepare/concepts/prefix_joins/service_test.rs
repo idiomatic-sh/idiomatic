@@ -7,7 +7,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::Presence;
 
 #[test]
@@ -51,7 +51,11 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     use crate::{PlanInput, Prepare as _};
     use ryo_table::{CellKind, Shape, ShapeColumn};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let alias = |name: &str| crate::SourceAlias::Written(name.to_owned().into());
     let select = crate::OperatorCall::Select(crate::SelectArguments {
         sources: vec![
@@ -104,8 +108,8 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
         },
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let prepared = owner.prepare(&logical, &[], &mut dictionary).unwrap();
     assert!(plan::refused(&prepared).is_empty());
     let recording = kit.snapshot().unwrap();

@@ -85,12 +85,11 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    crate::test_worker::kernels(instrumentation::Off).first_rows(
-        &mut keys,
-        &left,
-        (0..4_u32).map(Into::into),
-        &mut retained,
-    );
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .first_rows(&mut keys, &left, (0..4_u32).map(Into::into), &mut retained);
     let answers = (0..4_u32)
         .map(|n| membership(&keys, &left, &right, n.into()))
         .collect::<Vec<_>>();
@@ -147,7 +146,13 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
         columns: &keys,
     });
     let shape = numeric_shape(2);
-    let mut work = builder::restore_graph(&[(&project(&["1"]), &[source])], &[shape], vec![], Off)?;
+    let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
+        &[(&project(&["1"]), &[source])],
+        &[shape],
+        vec![],
+        Off,
+    )?;
     work.input.tree = crate::test_probes::hierarchy().0;
     let mut inputs = builder::Inputs::<true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
@@ -206,6 +211,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
         columns: &projection,
     });
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[numeric_shape(2)],
         vec![],
@@ -261,6 +267,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
             let table = TestTable::from_rows(&shape, &rows);
             let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
             let mut work = test_worker::restore_graph(
+                ryo_symbols::factory::new(instrumentation::Off),
                 &[
                     (
                         &OperatorCall::Base(0.into()),
@@ -285,7 +292,10 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                 )
             } else {
                 crate::RunService::new(
-                    test_worker::kernels(instrumentation::Off),
+                    test_worker::kernels(
+                        ryo_symbols::factory::new(instrumentation::Off),
+                        instrumentation::Off,
+                    ),
                     crate::test_dispatch::Proceed,
                     instrumentation::Off,
                 )
@@ -345,6 +355,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[
             (&project(&["0", "1"]), &[source]),
             (&combination, &[source, PlanInput::Node(0.into())]),

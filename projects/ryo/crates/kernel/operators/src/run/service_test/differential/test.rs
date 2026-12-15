@@ -25,8 +25,10 @@ use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::{
+    intern::interface::InternServicePort as _, lookup::interface::LookupServicePort as _,
+};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::cmp::Ordering;
@@ -191,7 +193,7 @@ fn find_col(shape: &Shape, name: &ColumnName) -> (usize, CellKind) {
 fn ref_cmp_cells(
     left: (CellKind, u64),
     right: (CellKind, u64),
-    dict: &ryo_symbols::Dictionary<Off>,
+    dict: &ryo_symbols::intern::types::Dictionary,
 ) -> Option<Ordering> {
     if left.1 == u64::MAX || right.1 == u64::MAX {
         return None;
@@ -204,8 +206,10 @@ fn ref_cmp_cells(
             }
             let lhs_id = u32::try_from(left.1).ok()?;
             let rhs_id = u32::try_from(right.1).ok()?;
-            let lhs_bytes: &[u8] = dict.text(lhs_id.into()).into();
-            let rhs_bytes: &[u8] = dict.text(rhs_id.into()).into();
+            let lhs_bytes: &[u8] =
+                ryo_symbols::lookup::types::TextBytes::from(&dict[lhs_id.into()]).into();
+            let rhs_bytes: &[u8] =
+                ryo_symbols::lookup::types::TextBytes::from(&dict[rhs_id.into()]).into();
             lhs_bytes.cmp(rhs_bytes)
         }
         _ => left.1.cmp(&right.1),
@@ -216,8 +220,9 @@ fn ref_cmp_cells(
 fn eval_expr(
     expr: &PlanExpression,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> (CellKind, u64) {
+    let fixture_words = ryo_symbols::factory::new(Off);
     match expr {
         PlanExpression::Column(col_ref) => {
             let wanted_alias = match &col_ref.alias {
@@ -244,7 +249,7 @@ fn eval_expr(
             (CellKind::Number, i64::from(*whole).cast_unsigned())
         }
         PlanExpression::Literal(PlanConstant::Text(text)) => {
-            let id = dict.intern(text.as_ref().as_bytes().into());
+            let id = fixture_words.intern(dict, text.as_ref().as_bytes().into());
             (CellKind::Symbol, u64::from(u32::from(id)))
         }
         PlanExpression::And(pair) => {
@@ -311,7 +316,7 @@ fn eval_expr(
 fn eval_cond(
     cond: &RowCondition,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> bool {
     match cond {
         RowCondition::Every => true,
@@ -326,7 +331,7 @@ fn eval_cond(
 fn project_select_row(
     args: &SelectArguments,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> Vec<u64> {
     match &args.columns {
         SelectedColumns::All => {
@@ -496,7 +501,7 @@ fn walk_capture_slots<'a>(
 fn ref_select(
     args: &SelectArguments,
     inputs: &[&RefTable],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
     let shape = select_output_shape(args, inputs);
     let aliases: Vec<Option<&str>> = args
@@ -761,7 +766,7 @@ fn ref_order_cmp(
     rhs: u64,
     kind: CellKind,
     mode: OrderKind,
-    dict: &ryo_symbols::Dictionary<Off>,
+    dict: &ryo_symbols::intern::types::Dictionary,
 ) -> Ordering {
     if lhs == rhs {
         return Ordering::Equal;
@@ -780,7 +785,10 @@ fn ref_order_cmp(
                     CellKind::Symbol => {
                         let [b0, b1, b2, b3, ..] = word.to_le_bytes();
                         let id = u32::from_le_bytes([b0, b1, b2, b3]);
-                        <&[u8]>::from(dict.text(id.into())).to_vec()
+                        <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                            &dict[id.into()],
+                        ))
+                        .to_vec()
                     }
                     CellKind::Number => word.cast_signed().to_string().into_bytes(),
                     CellKind::File => b"django/input.py".to_vec(),
@@ -801,7 +809,7 @@ fn ref_order_cmp(
 fn ref_order(
     args: &OrderArguments,
     src: &RefTable,
-    dict: &ryo_symbols::Dictionary<Off>,
+    dict: &ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
     let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
     out_cols.push(ShapeColumn {
@@ -891,8 +899,9 @@ fn ref_order(
 fn ref_capture(
     args: &CaptureArguments,
     src: &RefTable,
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
     for cap in &args.captures {
         out_cols.push(ShapeColumn {
@@ -931,7 +940,10 @@ fn ref_capture(
         if id == u32::MAX {
             continue;
         }
-        let bytes = <&[u8]>::from(dict.text(id.into())).to_vec();
+        let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+            &dict[id.into()],
+        ))
+        .to_vec();
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
@@ -944,7 +956,7 @@ fn ref_capture(
                 let fragment = slot
                     .and_then(|idx| slots.get(idx).copied())
                     .unwrap_or_default();
-                let interned = dict.intern(fragment.as_bytes().into());
+                let interned = fixture_words.intern(dict, fragment.as_bytes().into());
                 out.push(u64::from(u32::from(interned)));
             }
             rows.push(out);
@@ -960,7 +972,7 @@ fn ref_capture(
 fn eval_operator(
     call: &OperatorCall,
     inputs: &[&RefTable],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
     match call {
         OperatorCall::Select(args) => ref_select(args, inputs, dict),
@@ -1006,7 +1018,7 @@ fn eval_operator(
 fn eval_plan_reference(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
     let mut results: Vec<RefTable> = Vec::with_capacity(steps.len());
     for step in steps {
@@ -1040,7 +1052,7 @@ enum CanonicalCell {
 fn canonicalize_rows(
     shape: &Shape,
     rows: &[Vec<u64>],
-    dict: &ryo_symbols::Dictionary<Off>,
+    dict: &ryo_symbols::intern::types::Dictionary,
 ) -> Vec<Vec<CanonicalCell>> {
     let cols = ryo_table::table::service::columns(shape);
     let mut out: Vec<Vec<CanonicalCell>> = rows
@@ -1054,7 +1066,9 @@ fn canonicalize_rows(
                             CanonicalCell::NullSymbol
                         } else {
                             let id = u32::try_from(word).expect("valid symbol id");
-                            let bytes: &[u8] = dict.text(id.into()).into();
+                            let bytes: &[u8] =
+                                ryo_symbols::lookup::types::TextBytes::from(&dict[id.into()])
+                                    .into();
                             CanonicalCell::SymbolBytes(bytes.to_vec())
                         }
                     } else {
@@ -1195,7 +1209,7 @@ fn record_reachable_coverage(
 fn prepare_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
 ) -> (crate::PreparedProgram, PlanNodeId) {
@@ -1254,9 +1268,13 @@ fn prepare_real_plan(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, &[], dict)
-        .expect("generated plan prepares cleanly");
+    let plan = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], dict)
+    .expect("generated plan prepares cleanly");
 
     record_reachable_coverage(&plan, steps, last_id, is_targeted_heavy, coverage);
     (plan, last_id)
@@ -1291,19 +1309,20 @@ fn run_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
     warmup_tables: Option<&[RefTable]>,
-    mut dict: ryo_symbols::Dictionary<Off>,
+    mut dict: ryo_symbols::intern::types::Dictionary,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
-) -> (Shape, Vec<Vec<u64>>, ryo_symbols::Dictionary<Off>) {
+) -> (Shape, Vec<Vec<u64>>, ryo_symbols::intern::types::Dictionary) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let driver = RunService::new(
-        builder::kernels(Off),
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
     let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let mut context = builder::Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         rendered: std::collections::BTreeMap::new(),
         dictionary: dict,
         bytes: b"fixture text".to_vec(),
@@ -1340,11 +1359,17 @@ fn run_real_plan(
 }
 
 /// Build a fresh dictionary pre-interned with `VOCAB`.
-fn base_dictionary() -> (ryo_symbols::Dictionary<Off>, Vec<u64>) {
-    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+fn base_dictionary() -> (ryo_symbols::intern::types::Dictionary, Vec<u64>) {
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dict = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = VOCAB
         .iter()
-        .map(|text| u64::from(u32::from(dict.intern(text.as_bytes().into()))))
+        .map(|text| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, text.as_bytes().into()),
+            ))
+        })
         .collect();
     (dict, ids)
 }

@@ -7,6 +7,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::{CellWord, ColumnRead as _};
 
 use crate::operator_catalog::types::CaptureArguments;
@@ -228,16 +229,11 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                                 continue;
                             }
                             let symbols = resources.symbols();
-                            if u64::from(identifier)
-                                >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
-                            {
+                            if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
                                 return Err(OperatorFault::UnboundCaptureText);
                             }
                             spelling.extend_from_slice(
-                                ryo_symbols::lookup::types::TextBytes::from(
-                                    &symbols[identifier.into()],
-                                )
-                                .into(),
+                                TextBytes::from(&symbols[identifier.into()]).into(),
                             );
                         }
                         let Ok(text) = std::str::from_utf8(&spelling) else {

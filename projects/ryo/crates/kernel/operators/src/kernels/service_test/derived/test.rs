@@ -6,7 +6,7 @@ use crate::{
     test_dispatch::numeric_shape, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{TableRead as _, table::service::columns};
 
 const PREPARATION: &str = "crates/ryo/crates/derived/src/domain/preparation/service_test.rs";
@@ -40,11 +40,15 @@ fn prepared_and_refused_metadata() {
     });
     service::emit(&mut program, 0.into(), first, 0.into());
     service::emit(&mut program, 1.into(), second, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&program, &[], &mut dictionary)
-        .unwrap();
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let plan = crate::PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&program, &[], &mut dictionary)
+    .unwrap();
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     check(
         PREPARATION,
@@ -99,6 +103,7 @@ fn borrowed_equality_postings() {
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
     let call = test_streams::project(&["0"]);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -149,9 +154,14 @@ fn mismatched_recipe_preserves_the_output_slot() {
     let one = [test_streams::relation()];
     let two = [one[0], one[0]];
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
-    let mut work =
-        test_worker::restore_graph(&[(&first, &one), (&last, &two)], &[shape], vec![input], Off)
-            .unwrap();
+    let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
+        &[(&first, &one), (&last, &two)],
+        &[shape],
+        vec![input],
+        Off,
+    )
+    .unwrap();
     let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { std::cell::OnceCell::new() }; 2];
     let mut run = crate::KernelRun::from(crate::kernels::types::Evaluation {
@@ -176,7 +186,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
             origin,
             label,
             &Err(OperatorFault::WrongOperation),
-            &test_worker::kernels(Off).kernel(binding, &mut run),
+            &test_worker::kernels(ryo_symbols::factory::new(Off), Off).kernel(binding, &mut run),
         );
         assert!(matches!(run.as_ref().output, NodeTable::Absent));
     }
@@ -199,6 +209,7 @@ fn positions_of_a_partition_stay_in_source_order() {
     let shape = numeric_shape(2);
     let data = TestTable::from_rows(&shape, &[&[4, 9], &[9, 0], &[9, 1], &[9, 2], &[4, 3]]);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &order,
         [test_streams::relation()],
         &[shape],

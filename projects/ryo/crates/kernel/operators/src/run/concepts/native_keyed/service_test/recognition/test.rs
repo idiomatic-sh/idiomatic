@@ -148,7 +148,10 @@ fn original_unsupported_compound_edge_key() {
     );
 }
 
-fn bucket_worker() -> crate::test_worker::Work<instrumentation::Off> {
+fn bucket_worker() -> crate::test_worker::Work<
+    instrumentation::Off,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     use crate::{OperatorCall, PlanInput, TreeInput, test_worker};
     let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let source = PlanInput::Tree(TreeInput {
@@ -159,6 +162,7 @@ fn bucket_worker() -> crate::test_worker::Work<instrumentation::Off> {
         relation: 0.into(),
     });
     test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         std::slice::from_ref(&shape),
         Vec::new(),
@@ -175,7 +179,8 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     use crate::{NativeExtent, NodeTable, OperatorFault, test_worker};
     use ryo_tree::TreeWrite as _;
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = test_worker::kernels(kit.clone());
+    let kernels =
+        test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = bucket_worker();
     {
         let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());

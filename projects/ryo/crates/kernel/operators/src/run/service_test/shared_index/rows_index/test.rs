@@ -100,6 +100,7 @@ fn recycled_membership() {
     let call = OperatorCall::Difference(set());
     let values = (0..64_u64).map(|key| [key, key + 1]).collect::<Vec<_>>();
     let mut work = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[shape.clone(), shape.clone()],

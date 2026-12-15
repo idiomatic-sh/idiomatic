@@ -23,7 +23,11 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let driver = RunService::new(test_worker::kernels(Off), Proceed, Off);
+    let driver = RunService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        Proceed,
+        Off,
+    );
     let mut checked = std::collections::HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -51,7 +55,11 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let driver = RunService::new(test_worker::kernels(Off), Proceed, Off);
+    let driver = RunService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        Proceed,
+        Off,
+    );
     let mut seen = std::collections::HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -214,6 +222,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         ],
     });
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 &as_of,

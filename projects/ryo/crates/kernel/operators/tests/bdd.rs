@@ -4,7 +4,7 @@ mod builder;
 #[path = "support/tables/fake.rs"]
 mod tables;
 use cucumber::{given, then, when};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 /// Inputs and results shared by the steps of one scenario.
 #[derive(Debug, Default, cucumber::World)]
 struct Behavior {
@@ -243,8 +243,15 @@ fn plan(input: &str) -> String {
             scope: ops::StepScope::PerFile,
         },
     );
-    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    match service::PrepareService::new(kernels(Off), Off).prepare(&graph, &[], &mut symbols) {
+    let mut symbols = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    match service::PrepareService::new(
+        kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&graph, &[], &mut symbols)
+    {
         Ok(_) => "planned".into(),
         Err(fault) => format!("refused {fault:?}"),
     }
@@ -284,6 +291,7 @@ fn observe(input: &str) -> String {
         Vec::new()
     };
     match restore(
+        ryo_symbols::factory::new(Off),
         &select,
         [ops::PlanInput::Relation(0.into())],
         &[shape],

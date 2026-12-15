@@ -8,7 +8,7 @@ use crate::{
     RowComparison,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs";
@@ -66,7 +66,8 @@ fn evaluate(
     key: &[&str],
     consumer: Consumer,
 ) -> Result<Observed, OperatorFault> {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let fixture_words = ryo_symbols::factory::new(Off);
     let source = PlanInput::Relation(0.into());
     let join = join(
         "parent",
@@ -106,9 +107,11 @@ fn evaluate(
         steps.push((&shared, matched.as_slice()));
     }
     let shape = edges_shape();
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let field = u64::from(u32::from(dictionary.intern(b"field".as_slice().into())));
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let field = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"field".as_slice().into()),
+    ));
     let rows = input
         .iter()
         .map(|&[parent, child, order]| [parent, child, order, field, 0])
@@ -117,8 +120,14 @@ fn evaluate(
         &shape,
         &rows.iter().map(<[u64; 5]>::as_slice).collect::<Vec<_>>(),
     );
-    let mut work =
-        crate::test_worker::using_dictionary(&steps, &[shape], vec![table], Off, dictionary)?;
+    let mut work = crate::test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        &steps,
+        &[shape],
+        vec![table],
+        Off,
+        dictionary,
+    )?;
     let survivors = output(&mut work, 3)?;
     for row in &survivors {
         assert!(matches!(row.as_slice(),[_,_,_,spelling,0] if *spelling==field));

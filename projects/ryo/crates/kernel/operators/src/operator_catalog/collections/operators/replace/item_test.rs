@@ -4,8 +4,9 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const ITEM: &str = "crates/ryo/crates/operators/src/domain/replace/service_test.rs";
@@ -24,14 +25,16 @@ fn replace_input(
     text: &[u8],
     pattern: &str,
     replacement: &str,
-    input_cell: impl FnOnce(ryo_symbols::TextId) -> u64,
+    input_cell: impl FnOnce(ryo_symbols::lookup::types::TextId) -> u64,
 ) -> Result<Vec<u8>, OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let original = words.reserve(text.into());
+    let mut words = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let original = fixture_words.reserve(&mut words, text.into());
     let original_word = input_cell(original);
     let source = TestTable::from_rows(&shape, &[&[original_word]]);
     let call = OperatorCall::Replace(ReplaceArguments {
@@ -42,6 +45,7 @@ fn replace_input(
         output: "result".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![source],
@@ -62,10 +66,13 @@ fn replace_input(
     assert_eq!(*unchanged, original_word);
     let ordinary = u32::try_from(*ordinary).unwrap().into();
     let output_symbols = work.context.symbols();
-    let bytes = <&[u8]>::from(output_symbols.text(ordinary)).to_vec();
+    let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+        &output_symbols[ordinary],
+    ))
+    .to_vec();
     assert_eq!(
-        output_symbols.find(bytes.as_slice().into()),
-        ryo_symbols::TextLookup::Found(ordinary)
+        fixture_words.find(&*output_symbols, bytes.as_slice().into()),
+        ryo_symbols::lookup::types::TextLookup::Found(ordinary)
     );
     Ok(bytes)
 }

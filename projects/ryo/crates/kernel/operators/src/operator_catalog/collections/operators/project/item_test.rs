@@ -28,6 +28,7 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
             .collect(),
     });
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -267,6 +268,7 @@ fn rowsets_refuses() {
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &count(),
         [PlanInput::Relation(0.into())],
         &[numeric_shape(1)],

@@ -18,7 +18,7 @@ fn reads_lent_relation_inputs_for_union() {
         )
         .is_none()
     );
-    let kernels = crate::test_worker::kernels(Off);
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let driver = crate::RunService::new(
         kernels,
         crate::StopsService::new(crate::FunctionItems::all(), Off),
@@ -44,7 +44,7 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     use crate::run::schema::ResolvedInput;
 
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut work = workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.as_mut().nodes.last_mut().unwrap().producers[0] =
         crate::prepare::types::Producer::Supplied(0.into());

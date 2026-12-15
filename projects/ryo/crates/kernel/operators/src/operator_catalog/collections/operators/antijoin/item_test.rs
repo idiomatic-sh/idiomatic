@@ -60,6 +60,7 @@ fn physical_probe_right() -> Result<(), crate::OperatorFault> {
         let left = crate::test_tables::TestTable::from_rows(&shape, &[&[3], &[7]]);
         let right = crate::test_tables::TestTable::from_rows(&shape, &[&[7]]);
         let mut work = crate::test_worker::restore(
+            ryo_symbols::factory::new(instrumentation::Off),
             &call,
             [
                 crate::PlanInput::Relation(0.into()),
@@ -128,6 +129,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
     let left = crate::test_tables::TestTable::from_rows(&shape, &left_refs);
     let right = crate::test_tables::TestTable::from_rows(&shape, &right_refs);
     let mut work = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
         &anti,
         [
             crate::PlanInput::Relation(0.into()),
@@ -155,6 +157,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
     let left_big = crate::test_tables::TestTable::from_rows(&shape, &left_refs);
     let right_small = crate::test_tables::TestTable::from_rows(&shape, &small_right_refs);
     let mut work_small = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
         &anti,
         [
             crate::PlanInput::Relation(0.into()),
@@ -211,7 +214,11 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
-    crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_elision(
         &args,
         &left.reader(),
         &right.reader(),
@@ -369,7 +376,11 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
         let mut store = crate::test_tables::Store::<false>::default();
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
-        crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
+        crate::test_worker::kernels(
+            ryo_symbols::factory::new(instrumentation::Off),
+            instrumentation::Off,
+        )
+        .antijoin_with_elision(
             &args,
             &left.reader(),
             &counted_right,
@@ -511,7 +522,11 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
-    crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_elision(
         &args,
         &left,
         &right,
@@ -665,7 +680,11 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
-    crate::test_worker::kernels(instrumentation::Off).antijoin_with_context(
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_context(
         &args,
         &left,
         &right,
@@ -697,7 +716,11 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         rows: right_all.len(),
     };
     let mut early_writer = store.write(&prepared, 6.into());
-    crate::test_worker::kernels(instrumentation::Off).antijoin_with_context(
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_context(
         &args,
         &left,
         &right_early,

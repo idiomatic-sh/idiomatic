@@ -40,7 +40,9 @@ fn elements() -> PlanInput<'static> {
         columns: &[],
     })
 }
-fn open(work: &mut test_worker::Work<Off>) -> [u32; 4] {
+fn open(
+    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> [u32; 4] {
     let (tree, ids) = hierarchy();
     work.input.tree = tree;
     work.input.extent = crate::NativeExtent::Whole;
@@ -95,6 +97,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
         );
         let call = OperatorCall::Select(select);
         let mut work = test_worker::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[(&call, &[PlanInput::Relation(0.into()), elements()])],
             &[driver.clone(), element_shape()],
             vec![table.clone()],
@@ -167,6 +170,7 @@ fn tree_join_succeeds() -> Result<(), OperatorFault> {
             &[("id", tree_side, "id"), ("text", tree_side, "text")],
         );
         let mut work = test_worker::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[(&tokens, &[elements()]), (&joined, &[left, right])],
             &[element_shape(), element_shape()],
             vec![],
