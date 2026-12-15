@@ -155,6 +155,8 @@ The probe joins Cargo libraries to the six crate roles in Ryo’s Tastemaker pla
 
 In the default build, the checker defers an unresolved import or path segment (`E0432` or `E0433`) only when rustc points to a feature predicate on a configured-out declaration. It rebuilds that Cargo library with all features and requires a successful external import of every deferred path, including descendants. A feature-only route cannot satisfy a default publication requirement. The all-features check applies the normal boundary rules to those routes and treats every unresolved import as an error.
 
+Run both modes together. They are separate required checks in the Ryo PR group. The checker relies on rustc to decide whether the configured route exists. A predicate such as `not(feature = "inspect")` or a compound condition that still hides the route in the enabled build cannot prove a deferred import. The probe fails if the enabled consumer cannot import it.
+
 The default and all-feature runs against the [production snapshot](https://github.com/idiomatic-sh/idiomatic/commit/fad7afd48) produced identical sorted lists on Linux ARM64. Requiring the provider factory moves 20 existing entry points off crate roots. Restricting SDK forwarding to resource contracts closes seven other routes in the proposed policy.
 
 | Producing role | Libraries | Compiled imports | Outside the proposed contract |
