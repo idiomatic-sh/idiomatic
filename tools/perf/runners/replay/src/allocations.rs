@@ -18,17 +18,53 @@ macro_rules! allocation_cases {
     };
 }
 
+/// Cargo passes substring selectors and exclusions to each test binary.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Selection {
+    /// Include a case that matches at least one positional filter.
+    filters: Vec<String>,
+    /// Exclude matching substrings even when also selected explicitly.
+    skip: Vec<String>,
+    /// Forward the successful child's output when explicitly requested.
+    show: bool,
+}
+
+impl Selection {
+    /// Apply Cargo substring filters and exclusions to one discovered test.
+    fn matches(&self, name: &str) -> bool {
+        (self.filters.is_empty() || self.filters.iter().any(|text| name.contains(text)))
+            && !self.skip.iter().any(|text| name.contains(text))
+    }
+}
+
 /// Supported allocation execution and discovery modes.
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     /// All non-ignored cases.
-    List(Vec<String>),
+    List(Selection),
     /// Empty discovery response, since no cases can be ignored.
     Ignored,
     /// Run one isolated case.
     Exact(String),
     /// Dispatch each declared case to a fresh process.
-    Suite(Vec<String>),
+    Suite(Selection),
+}
+
+/// Scheduling hints are validated, but each selected measurement stays isolated.
+fn option(selected: &mut Selection, key: &str, value: &str) -> io::Result<()> {
+    match key {
+        "--skip" if !value.is_empty() && !value.starts_with('-') => {
+            selected.skip.push(value.to_owned());
+        }
+        "--color" if matches!(value, "auto" | "always" | "never") => {}
+        "--test-threads" if value.parse::<std::num::NonZeroUsize>().is_ok() => {}
+        _ => {
+            return Err(io::Error::other(format!(
+                "invalid allocation option {key}={value}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validate all CLI arguments before listing or running any cases.
@@ -36,18 +72,32 @@ fn parse(args: &[String]) -> io::Result<Request> {
     let mut flags = args.iter().map(String::as_str).peekable();
     let mut exact = false;
     let mut list = false;
-    let mut ignored = false;
-    let mut filters = Vec::new();
+    let mut ignored = None;
+    let mut selected = Selection::default();
     let mut terse = false;
     while let Some(arg) = flags.next() {
         match arg {
             "--list" if !list => list = true,
-            "--ignored" if !ignored => ignored = true,
+            "--ignored" if ignored.is_none() => ignored = Some(true),
+            "--include-ignored" if ignored.is_none() => ignored = Some(false),
             "--format" if !terse && flags.next_if_eq(&"terse").is_some() => terse = true,
             "--exact" if !exact => exact = true,
-            "--test-threads=1" | "--nocapture" | "--no-capture" | "--quiet" => {}
+            "--nocapture" | "--no-capture" | "--show-output" => selected.show = true,
+            "--quiet" | "-q" | "--test" => {}
+            "--skip" | "--color" | "--test-threads" => {
+                let value = flags
+                    .next()
+                    .ok_or_else(|| io::Error::other(format!("missing {arg} value")))?;
+                option(&mut selected, arg, value)?;
+            }
+            text if text.starts_with("--") && text.contains('=') => {
+                let (key, value) = text
+                    .split_once('=')
+                    .ok_or_else(|| io::Error::other("missing option value"))?;
+                option(&mut selected, key, value)?;
+            }
             text if !text.starts_with('-') && !text.is_empty() => {
-                filters.push(text.to_owned());
+                selected.filters.push(text.to_owned());
             }
             _ => {
                 return Err(io::Error::other(format!(
@@ -59,11 +109,18 @@ fn parse(args: &[String]) -> io::Result<Request> {
     if terse && !list {
         return Err(io::Error::other("--format terse requires --list"));
     }
-    match (list, ignored, exact, filters.as_slice()) {
-        (true, false, false, _) => Ok(Request::List(filters)),
-        (true, true, false, _) => Ok(Request::Ignored),
-        (false, false, true, [target]) => Ok(Request::Exact(target.clone())),
-        (false, false, false, _) => Ok(Request::Suite(filters)),
+    match (
+        list,
+        ignored.unwrap_or(false),
+        exact,
+        selected.filters.as_slice(),
+    ) {
+        (true, false, false, _) => Ok(Request::List(selected)),
+        (_, true, false, _) => Ok(Request::Ignored),
+        (false, false, true, [target]) if selected.skip.is_empty() => {
+            Ok(Request::Exact(target.clone()))
+        }
+        (false, false, false, _) => Ok(Request::Suite(selected)),
         _ => Err(io::Error::other(
             "expected --list, --exact <case> or a complete allocation suite",
         )),
@@ -96,10 +153,13 @@ fn index<'a>(groups: &[Group<'a>]) -> io::Result<BTreeMap<&'a str, fn()>> {
 }
 
 /// Verify both process exit and the completion line emitted after the case returns.
-fn run_child(name: &str) -> io::Result<()> {
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", name, "--nocapture"])
-        .output()?;
+pub(super) fn run_child(
+    mut command: Command,
+    name: &str,
+    show: bool,
+    out: &mut impl io::Write,
+) -> io::Result<()> {
+    let output = command.args(["--exact", name, "--nocapture"]).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let receipt = format!("test {name} ... ok");
     if !output.status.success() || stdout.lines().last() != Some(receipt.as_str()) {
@@ -109,8 +169,12 @@ fn run_child(name: &str) -> io::Result<()> {
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    io::stdout().lock().write_all(&output.stdout)?;
-    io::stderr().lock().write_all(&output.stderr)
+    if show {
+        out.write_all(&output.stdout)?;
+        io::stderr().lock().write_all(&output.stderr)
+    } else {
+        writeln!(out, "{receipt}")
+    }
 }
 
 /// Run the cases declared by [`allocation_cases!`] with libtest-compatible discovery.
@@ -131,13 +195,10 @@ pub(super) fn dispatch(
     mut output: impl io::Write,
 ) -> io::Result<()> {
     let index = index(groups)?;
-    let selected = |filters: &[String], name: &str| {
-        filters.is_empty() || filters.iter().any(|text| name.contains(text))
-    };
     let args: Vec<_> = args.into_iter().collect();
     match parse(&args)? {
-        Request::List(filters) => {
-            for name in index.keys().filter(|name| selected(&filters, name)) {
+        Request::List(selected) => {
+            for name in index.keys().filter(|name| selected.matches(name)) {
                 writeln!(output, "{name}: test")?;
             }
         }
@@ -149,11 +210,22 @@ pub(super) fn dispatch(
             run();
             writeln!(output, "test {name} ... ok")?;
         }
-        Request::Suite(filters) => {
+        Request::Suite(selected) => {
             let mut passed = 0_usize;
-            for name in index.keys().filter(|name| selected(&filters, name)) {
-                passed += 1;
-                run_child(name)?;
+            let mut failures = Vec::new();
+            let executable = std::env::current_exe()?;
+            for name in index.keys().filter(|name| selected.matches(name)) {
+                match run_child(Command::new(&executable), name, selected.show, &mut output) {
+                    Ok(()) => passed += 1,
+                    Err(error) => failures.push(error.to_string()),
+                }
+            }
+            if !failures.is_empty() {
+                return Err(io::Error::other(format!(
+                    "{}\ntest result: FAILED. {passed} passed; {} failed",
+                    failures.join("\n"),
+                    failures.len()
+                )));
             }
             writeln!(output, "test result: ok. {passed} passed; 0 failed")?;
         }

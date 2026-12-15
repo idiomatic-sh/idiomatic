@@ -1,12 +1,13 @@
 //! Discovery and execution must agree, and failure must reach the process boundary.
-use crate::allocations::dispatch;
+use crate::allocations::{dispatch, run_child};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 fn select_cases(
     groups: &[crate::allocations::Group<'_>],
     args: impl IntoIterator<Item = String>,
 ) -> std::io::Result<()> {
     dispatch(groups, args, std::io::sink())
 }
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -55,7 +56,11 @@ fn malformed_or_empty_allocation_selection_is_an_error() {
         vec!["--exact"],
         vec!["--exact", "missing"],
         vec!["--list", "--exact", "allocations_test::counted_case"],
-        vec!["--ignored"],
+        vec!["--skip"],
+        vec!["--include-ignored", "--ignored"],
+        vec!["--test-threads=0"],
+        vec!["--color", "unknown"],
+        vec!["--exact", "missing", "--skip", "missing"],
         vec!["--format", "terse"],
     ] {
         assert!(select_cases(&[ALLOCATION_CASES], args.into_iter().map(String::from)).is_err());
@@ -92,4 +97,62 @@ fn cargo_filters_select_matching_names_and_allow_no_matches() {
     )
     .expect("no matching cases");
     assert_eq!(out, b"test result: ok. 0 passed; 0 failed\n");
+}
+
+#[test]
+fn cargo_flags_do_not_turn_option_values_into_filters() {
+    for args in [
+        &[
+            "--list",
+            "--skip",
+            "failing",
+            "--test-threads",
+            "3",
+            "--color",
+            "never",
+            "-q",
+        ][..],
+        &[
+            "--list",
+            "--include-ignored",
+            "--skip=failing",
+            "--test-threads=4",
+            "--show-output",
+            "--color=auto",
+        ][..],
+    ] {
+        let mut out = Vec::new();
+        dispatch(
+            &[ALLOCATION_CASES],
+            args.iter().copied().map(String::from),
+            &mut out,
+        )
+        .expect("filtered cases");
+        assert_eq!(out, b"allocations_test::counted_case: test\n");
+    }
+}
+
+#[test]
+fn a_successful_process_without_a_case_receipt_fails_each_selection() {
+    // The library test executable has no libtest entries for the two macro
+    // cases. It exits successfully with zero matches for each exact filter.
+    let failure = select_cases(&[ALLOCATION_CASES], [])
+        .expect_err("missing receipts")
+        .to_string();
+    assert!(failure.contains("counted_case did not complete"));
+    assert!(failure.contains("failing_case did not complete"));
+    assert!(failure.contains("0 passed; 2 failed"));
+}
+
+#[test]
+fn a_nonzero_subprocess_status_propagates_the_case_failure() {
+    if std::env::var_os("RYO_ALLOCATION_FAILURE_CHILD").is_some() {
+        fail();
+    }
+    let current = std::thread::current();
+    let name = current.name().expect("named library test");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
+    let _command = command.env("RYO_ALLOCATION_FAILURE_CHILD", "1");
+    let error = run_child(command, name, false, &mut Vec::new()).expect_err("child failed");
+    assert!(error.to_string().contains("the allocation case failed"));
 }
