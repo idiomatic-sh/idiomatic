@@ -404,12 +404,10 @@ pub(crate) fn emit_candidates<S>(
 where
     S: Tables,
 {
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer = ryo_operators::run::service::write_answers(
-        buffers,
-        &prepared,
-        RowCount::from(retained.len()),
-    );
+    let prepared = buffers.as_mut().prepare(shape);
+    let mut writer = buffers
+        .as_mut()
+        .write_answers(&prepared, RowCount::from(retained.len()));
     for candidate in retained {
         let pos = place(candidate.row)?;
         let location = AnswerLocation {
@@ -479,7 +477,7 @@ where
             NodeTable::Materialized(table) => table,
         };
         let candidates = {
-            let reader = ryo_operators::run::service::read(buffers, &handle);
+            let reader = buffers.as_ref().read(&handle);
             let row_count = usize::from(reader.rows());
             let width = columns.len();
             let subj_idx = usize::try_from(u32::from(emit.bound.subject)).unwrap_or(usize::MAX);

@@ -180,9 +180,12 @@ pub(crate) struct FrameSlotEntry<T> {
 }
 
 /// One worker's tables, request memo and retained per-node shape preparation.
-pub struct FileBuffers<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>(
-    WorkerStorage<S>,
-);
+pub struct FileBuffers<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
+    /// The selected store, opened once on this worker thread.
+    pub(crate) store: S,
+    /// Retained data and scratch belonging to this store.
+    pub(crate) scratch: WorkerStorage<S::Table, S::Prepared>,
+}
 
 /// Whether this worker has counted this node before, including earlier files.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,12 +238,10 @@ pub(crate) struct KnownStop {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PreparedShapeId(pub usize);
 
-/// Table representation and scratch lent to the active worker operation.
-pub(crate) struct WorkerStorage<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
-    /// Worker-owned representation and reusable table memory.
-    pub store: S,
+/// Retained execution state. Table and schema values belong to the worker's store.
+pub(crate) struct WorkerStorage<T, P> {
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
-    pub frame: Vec<FrameSlotEntry<S::Table>>,
+    pub frame: Vec<FrameSlotEntry<T>>,
     /// Physical frame slots written during the current file for sparse O(touched) reset.
     pub frame_dirty: Vec<FrameSlot>,
     /// Active frame slot coloring (shared `Arc<SlotColoring>` in canonical order, or `Identity`).
@@ -259,10 +260,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::worker_tables::interface::WorkerTa
     /// Relations populated for this file.
     pub fills: rustc_hash::FxHashSet<crate::steps::types::RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
-    pub constants: std::collections::BTreeMap<
-        crate::steps::types::PlanNodeId,
-        NodeTable<TableHandle<S::Table>>,
-    >,
+    pub constants:
+        std::collections::BTreeMap<crate::steps::types::PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).
     pub protected: rustc_hash::FxHashSet<crate::steps::types::PlanNodeId>,
     /// Observable node and kernel execution totals.
@@ -288,41 +287,17 @@ pub(crate) struct WorkerStorage<S: ryo_table::worker_tables::interface::WorkerTa
     /// Worker-local adjacency and reachability scratch.
     pub graph: crate::kernels::schema::GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
-    pub prepared_shapes: Vec<S::Prepared>,
+    pub prepared_shapes: Vec<P>,
     /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
     pub shape_index:
         rustc_hash::FxHashMap<Box<[ryo_table::table::types::ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
     pub prepared: rustc_hash::FxHashMap<crate::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
-    pub temporaries: Vec<S::Table>,
+    pub temporaries: Vec<T>,
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
     /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
     pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,
-}
-
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> From<WorkerStorage<S>>
-    for FileBuffers<S>
-{
-    fn from(value: WorkerStorage<S>) -> Self {
-        Self(value)
-    }
-}
-
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> AsRef<WorkerStorage<S>>
-    for FileBuffers<S>
-{
-    fn as_ref(&self) -> &WorkerStorage<S> {
-        &self.0
-    }
-}
-
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> AsMut<WorkerStorage<S>>
-    for FileBuffers<S>
-{
-    fn as_mut(&mut self) -> &mut WorkerStorage<S> {
-        &mut self.0
-    }
 }
 
 pub use crate::run::concepts::resources::types::{

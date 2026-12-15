@@ -14,9 +14,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{
-    ensure_output_slot, finish, gather_keys, temporary_writer,
-};
+use crate::run::concepts::writers::service::{ensure_shape, finish, gather_keys, temporary_writer};
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
@@ -105,7 +103,7 @@ where
     if producer.consumers != crate::prepare::types::Consumers::Single
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
-        || buffers.as_ref().protected.contains(id)
+        || buffers.scratch.protected.contains(id)
         || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
     {
         return Ok(None);
@@ -119,7 +117,7 @@ where
         return Err(OperatorFault::MissingInput);
     };
     let key = crate::operator_catalog::concepts::columns::service::ordinal(left_shape, left_name)?;
-    let keys = buffers.as_ref().store.each_key(left, key);
+    let keys = buffers.store.each_key(left, key);
     Ok(Some(ProbeTarget {
         id: *id,
         node: producer,
@@ -204,7 +202,7 @@ where
     let Some(inner_left) = gather_anti_left(buffers, id, node, column, keys, whole)? else {
         return Ok(AntiStep::Fallback);
     };
-    if usize::from(buffers.as_ref().store.read(&inner_left).rows()) == 0 {
+    if usize::from(buffers.store.read(&inner_left).rows()) == 0 {
         crate::run::service::counted(buffers, id);
         return Ok(AntiStep::Empty(inner_left));
     }
@@ -223,7 +221,7 @@ where
     S: Tables,
 {
     for frame in stack {
-        buffers.as_mut().store.release(frame.left);
+        buffers.store.release(frame.left);
     }
 }
 
@@ -373,7 +371,7 @@ where
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
         || producer.profile.subgraph_may_fault != crate::prepare::types::FaultRisk::Clean
-        || buffers.as_ref().protected.contains(&target_id)
+        || buffers.scratch.protected.contains(&target_id)
         || !matches!(
             crate::run::service::rows(buffers, target_id),
             NodeRows::Absent
@@ -479,9 +477,9 @@ pub(crate) fn release_pending_pairs<S>(
         match frame {
             PendingPairFrame::Select {
                 filtered_source, ..
-            } => buffers.as_mut().store.release(filtered_source),
+            } => buffers.store.release(filtered_source),
             PendingPairFrame::Anti { filtered_left, .. } => {
-                buffers.as_mut().store.release(filtered_left);
+                buffers.store.release(filtered_left);
             }
         }
     }
@@ -548,17 +546,22 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
         let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
             Ok(right) => {
-                let state = buffers.as_mut();
-                let slot = ensure_output_slot(state, id, &node.shape);
+                let state = &mut buffers.scratch;
+                let slot = ensure_shape(
+                    &mut buffers.store,
+                    state,
+                    WriterSlot::Output(id),
+                    &node.shape,
+                );
                 let combined = state
                     .prepared_shapes
                     .get(slot.0)
                     .ok_or(OperatorFault::NotRun)
                     .and_then(|prepared| {
-                        let left_read = state.store.read(&left);
-                        let right_read = state.store.read(&right);
+                        let left_read = buffers.store.read(&left);
+                        let right_read = buffers.store.read(&right);
                         self.union(
-                            &mut state.store,
+                            &mut buffers.store,
                             prepared,
                             &left_read,
                             &right_read,
@@ -566,12 +569,12 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
                             &mut state.numbers,
                         )
                     });
-                state.store.release(right);
+                buffers.store.release(right);
                 combined
             }
             Err(fault) => Err(fault),
         };
-        buffers.as_mut().store.release(left);
+        buffers.store.release(left);
         result.map(Some)
     }
     /// Complete a nested restricted antijoin once its right reader is available.
@@ -590,7 +593,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left_read = buffers.as_ref().store.read(left);
+        let left_read = buffers.store.read(left);
         let mut writer = temporary_writer(
             buffers,
             WriterSlot::Output(id),
@@ -605,7 +608,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
             right_shape,
             &mut writer,
         );
-        finish(&mut buffers.as_mut().store, writer, outcome)
+        finish(&mut buffers.store, writer, outcome)
     }
     /// Complete a nested restricted antijoin against an owned right table, releasing that right table.
     fn finish_restricted_anti_owned<S>(
@@ -621,10 +624,10 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         S: Tables,
     {
         let outcome = {
-            let right_read = buffers.as_ref().store.read(&right);
+            let right_read = buffers.store.read(&right);
             self.finish_restricted_anti(buffers, id, node, args, left, &right_read)
         };
-        buffers.as_mut().store.release(right);
+        buffers.store.release(right);
         outcome
     }
     /// Complete one popped antijoin frame against either an owned restricted right table or a fallback reader,
@@ -658,7 +661,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
             ),
             (None, None) => Err(OperatorFault::MissingInput),
         };
-        buffers.as_mut().store.release(frame.left);
+        buffers.store.release(frame.left);
         let table = next?;
         crate::run::service::counted(buffers, frame.id);
         Ok(table)
@@ -696,10 +699,10 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         P: crate::run::interface::PlanInputs<S>,
     {
         let outcome = {
-            let right = run.buffers.as_ref().store.read(&owned);
+            let right = run.buffers.store.read(&owned);
             self.finish_antijoin(run, node, args, left, &right, Some(&owned))
         };
-        run.buffers.as_mut().store.release(owned);
+        run.buffers.store.release(owned);
         outcome
     }
     /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
@@ -718,7 +721,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left_read = buffers.as_ref().store.read(left);
+        let left_read = buffers.store.read(left);
         let mut writer = temporary_writer(
             buffers,
             WriterSlot::Output(id),
@@ -736,6 +739,6 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
             node.profile.file_domain,
             &mut writer,
         );
-        finish(&mut buffers.as_mut().store, writer, outcome)
+        finish(&mut buffers.store, writer, outcome)
     }
 }

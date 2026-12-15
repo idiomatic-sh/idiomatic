@@ -537,7 +537,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         ),
         StopAnswer::Proceed
     );
-    let epoch_before = work.worker.as_ref().known_epoch;
+    let epoch_before = work.worker.scratch.known_epoch;
     // Execute node 0, which fills relation 0 with 0 rows.
     work.node = 0.into();
     assert!(matches!(
@@ -546,12 +546,11 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     ));
     // Relation 0 filling empty must NOT wipe `known_epoch` for unrelated node 1.
     assert_eq!(
-        work.worker.as_ref().known_epoch,
-        epoch_before,
+        work.worker.scratch.known_epoch, epoch_before,
         "0-row relation fill must not wipe global known_epoch"
     );
     assert_ne!(
-        work.worker.as_ref().empty_fills_mask.0 & 1_u64,
+        work.worker.scratch.empty_fills_mask.0 & 1_u64,
         0,
         "0-row fill must mark relation 0 bit in empty_fills_mask"
     );

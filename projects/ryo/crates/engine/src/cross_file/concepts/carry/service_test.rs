@@ -239,8 +239,8 @@ fn send_worker_file(
     let mut dict = dict_service.layer(frozen);
     let reserved_id = dict_service.reserve(&mut dict, TextBytes::from(&b"unresolved"[..]));
     let sym = dict_service.intern(&mut dict, TextBytes::from(input.word));
-    let prep = ryo_operators::run::service::prepare(buf, &carry_shape());
-    let mut wr = ryo_operators::run::service::write(buf, &prep, RowCount::from(1_usize));
+    let prep = buf.as_mut().prepare(&carry_shape());
+    let mut wr = buf.as_mut().write(&prep, RowCount::from(1_usize));
     wr.row(&[
         CellWord::from(u64::from(input.file_raw)),
         CellWord::from(u64::from(u32::from(sym))),
@@ -421,9 +421,8 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
             ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         let dict_service = ryo_symbols::factory::new(Off);
         let mut dict = dict_service.layer(&frozen);
-        let prep = ryo_operators::run::service::prepare(&mut buf, &carry_shape());
-        let mut wr =
-            ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(words.len()));
+        let prep = buf.as_mut().prepare(&carry_shape());
+        let mut wr = buf.as_mut().write(&prep, RowCount::from(words.len()));
         for (idx, word) in words.iter().enumerate() {
             let sym = dict_service.intern(&mut dict, TextBytes::from(*word));
             let target_file = if idx == 0_usize { 2_u32 } else { file_raw };
@@ -530,8 +529,8 @@ fn missing_destination_absent_returns_missing_public_null() {
         &ryo_symbols::factory::new(Off),
     );
     let dict = ryo_symbols::factory::new(Off).layer(&frozen);
-    let prep = ryo_operators::run::service::prepare(&mut buf, &carry_shape());
-    let mut wr = ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(1_usize));
+    let prep = buf.as_mut().prepare(&carry_shape());
+    let mut wr = buf.as_mut().write(&prep, RowCount::from(1_usize));
     wr.row(&[
         CellWord::from(0_u64),
         CellWord::from(u64::from(u32::from(src_absent))),
@@ -837,10 +836,7 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     let tbl = tables
         .get(&ryo_operators::InputNumber::from(0_usize))
         .expect("crossing 0 table");
-    assert_eq!(
-        usize::from(ryo_operators::run::service::read(&mut buffers, tbl).rows()),
-        0_usize
-    );
+    assert_eq!(usize::from(buffers.as_ref().read(tbl).rows()), 0_usize);
     let err = build_joined_frontiers(
         &cut,
         &[FileId::from(0_u32), FileId::from(3_u32)],

@@ -168,7 +168,7 @@ where
             for (_, group_tables) in core.group_host_tables {
                 for (_, entry) in group_tables {
                     if let Ok(table) = entry {
-                        ryo_operators::run::service::release(&mut core.host_buffers, table);
+                        core.host_buffers.as_mut().release(table);
                     }
                 }
             }
@@ -470,16 +470,11 @@ where
                     };
                     let res = match entry {
                         Ok(shared_table) => {
-                            let prepared = ryo_operators::run::service::prepare(
-                                &mut core.host_buffers,
-                                &shared_table.shape,
-                            );
-                            ryo_operators::run::service::population(
-                                &mut core.host_buffers,
-                                &prepared,
-                                &[&shared_table.packed],
-                            )
-                            .map_err(FileRefusal::Table)
+                            let prepared = core.host_buffers.as_mut().prepare(&shared_table.shape);
+                            core.host_buffers
+                                .as_mut()
+                                .population(&prepared, &[&shared_table.packed])
+                                .map_err(FileRefusal::Table)
                         }
                         Err(err) => Err(err.clone()),
                     };
@@ -1048,7 +1043,7 @@ where
             );
             for (src, res) in extra {
                 match res {
-                    Ok(table) => ryo_operators::run::service::release(host_buffers, table),
+                    Ok(table) => host_buffers.as_mut().release(table),
                     Err(err) => {
                         let _entry = host_refusals.entry(src).or_insert(err);
                     }

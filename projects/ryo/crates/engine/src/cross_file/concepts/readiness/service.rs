@@ -213,7 +213,7 @@ where
         let absent_span = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
             << 32_u32)
             | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
-        let reader = ryo_operators::run::service::read(buffers, table);
+        let reader = buffers.as_ref().read(table);
         let row_count = usize::from(reader.rows());
         let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
         let subj_kind = columns.get(subj_idx).map(|col| col.kind);

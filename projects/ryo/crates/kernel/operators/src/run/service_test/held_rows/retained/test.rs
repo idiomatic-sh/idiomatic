@@ -41,18 +41,15 @@ fn file_end_releases_only_produced_outputs() {
         )
         .unwrap();
         assert_eq!(output(&mut work, 0).unwrap(), [vec![0, 0, 0, 0, 0, 0, 1]]);
-        let before = work.worker.as_ref().store.pooled_tables();
+        let before = work.worker.store.pooled_tables();
         ended(&mut work.worker);
-        let after = work.worker.as_ref().store.pooled_tables();
+        let after = work.worker.store.pooled_tables();
 
         for place in 0..u32::try_from(calls.len()).unwrap() {
             assert!(matches!(rows(&work.worker, place.into()), NodeRows::Absent));
         }
         ended(&mut work.worker);
-        releases.push((
-            after - before,
-            work.worker.as_ref().store.pooled_tables() - after,
-        ));
+        releases.push((after - before, work.worker.store.pooled_tables() - after));
     }
     crate::cases::check(
         SOURCE,
@@ -120,7 +117,7 @@ fn real_large_then_small() {
         let ids = (0..u64::try_from(size).unwrap())
             .map(|id| vec![id])
             .collect::<Vec<_>>();
-        let at_open = big.worker.as_ref().store.pooled_tables();
+        let at_open = big.worker.store.pooled_tables();
         for (record, ordinal) in kept.iter_mut().zip([3, 4, 5]) {
             let before = u64::from(counts(&big.worker).step_runs);
             let answers = output(&mut big, ordinal).unwrap();
@@ -131,7 +128,7 @@ fn real_large_then_small() {
             ));
         }
 
-        let before_end = big.worker.as_ref().store.pooled_tables();
+        let before_end = big.worker.store.pooled_tables();
         if size == 3 {
             assert!(
                 before_end < at_open,
@@ -140,7 +137,7 @@ fn real_large_then_small() {
         }
         ended(&mut big.worker);
         assert!(
-            big.worker.as_ref().store.pooled_tables() > before_end,
+            big.worker.store.pooled_tables() > before_end,
             "file end must recycle the results it held"
         );
         for place in 0..6 {
@@ -195,18 +192,13 @@ fn prepared_outputs_reuse_worker_storage() {
         .unwrap();
         assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
         ended(&mut w.worker);
-        let pooled = w.worker.as_ref().store.pooled_tables();
+        let pooled = w.worker.store.pooled_tables();
         assert!(pooled > 0);
         assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
         // Both files run the same graph. The store has lent a recycled buffer to a live result.
-        assert!(w.worker.as_ref().store.pooled_tables() < pooled);
+        assert!(w.worker.store.pooled_tables() < pooled);
         ended(&mut w.worker);
-        crate::cases::check(
-            SOURCE,
-            label,
-            &pooled,
-            &w.worker.as_ref().store.pooled_tables(),
-        );
+        crate::cases::check(SOURCE, label, &pooled, &w.worker.store.pooled_tables());
     }
 }
 
@@ -326,6 +318,6 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     assert_eq!(released.len(), 1, "{trace:?}");
     assert_ne!(released[0], address);
     assert!(trace.contains(&PortCall::Read(released[0])));
-    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+    assert_eq!(worker.store.pooled_tables(), 1);
     Ok(())
 }

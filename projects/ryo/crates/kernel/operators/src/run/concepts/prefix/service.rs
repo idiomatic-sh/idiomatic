@@ -19,7 +19,7 @@ use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::tree_read::types::Presence;
 
-impl<S: Tables> crate::run::types::WorkerStorage<S> {
+impl<T, P> crate::run::types::WorkerStorage<T, P> {
     /// Returns a shared reference to the syntax prefix scratch if it has been initialized.
     #[inline]
     pub(crate) fn prefix_ref(&self) -> Option<&PrefixScratch> {
@@ -72,7 +72,7 @@ pub fn begin_active_selection<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
 {
-    let Some(scratch) = buffers.as_mut().prefix.as_deref_mut() else {
+    let Some(scratch) = buffers.scratch.prefix.as_deref_mut() else {
         return;
     };
     let next = scratch.active_epoch.0.wrapping_add(1);
@@ -198,7 +198,7 @@ where
     if prefix.matchers.is_empty() {
         return;
     }
-    let scratch = buffers.as_mut().prefix_mut();
+    let scratch = buffers.scratch.prefix_mut();
     if scratch.root_cache_fp != prefix.fingerprint {
         scratch.root_matchers.clear();
         scratch.root_cache_fp = prefix.fingerprint;
@@ -268,7 +268,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             &program.as_ref().prefix,
             input,
             resolve_extent,
-            buffers.as_mut().prefix_mut(),
+            buffers.scratch.prefix_mut(),
         );
     }
 
@@ -288,7 +288,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             return;
         }
         begin_active_selection(buffers);
-        let scratch = buffers.as_mut().prefix_mut();
+        let scratch = buffers.scratch.prefix_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
@@ -312,7 +312,7 @@ fn active_node_matcher<S>(
 where
     S: Tables,
 {
-    let scratch = buffers.as_ref().prefix_ref()?;
+    let scratch = buffers.scratch.prefix_ref()?;
     let prefix = &program.as_ref().prefix;
     if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
         return None;
@@ -401,7 +401,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
             return Presence::Absent;
         };
         let status = buffers
-            .as_ref()
+            .scratch
             .prefix_ref()
             .and_then(|scratch| scratch.states.get(idx))
             .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
@@ -432,7 +432,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                             mid,
                             &pass_in,
                             budget,
-                            buffers.as_mut().prefix_mut(),
+                            buffers.scratch.prefix_mut(),
                         );
                     }
                     crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(_)
@@ -442,12 +442,12 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                             mid,
                             &pass_in,
                             budget,
-                            buffers.as_mut().prefix_mut(),
+                            buffers.scratch.prefix_mut(),
                         );
                     }
                 }
                 let after = buffers
-                    .as_ref()
+                    .scratch
                     .prefix_ref()
                     .and_then(|scratch| scratch.states.get(idx))
                     .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
@@ -482,7 +482,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
             return Ok(None);
         };
         if buffers
-            .as_ref()
+            .scratch
             .prefix_ref()
             .is_none_or(|scratch| scratch.suspended_depth.0 != 0)
         {
@@ -505,7 +505,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                 && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
                     &matcher.plan
             {
-                let Some(scratch) = buffers.as_ref().prefix_ref() else {
+                let Some(scratch) = buffers.scratch.prefix_ref() else {
                     return Ok(None);
                 };
                 let Some(&entry) = scratch.states.get(mid) else {

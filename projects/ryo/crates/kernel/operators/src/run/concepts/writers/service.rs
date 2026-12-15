@@ -5,29 +5,6 @@ use crate::run::types::{FileBuffers, PreparedShapeId, WorkerStorage, WriterSlot}
 use crate::steps::types::PlanNodeId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Deduplicate `shape` into `state.prepared_shapes`, calling `store.prepare` at most once per unique schema.
-fn ensure_shape<S>(
-    store: &mut S,
-    prepared_shapes: &mut Vec<S::Prepared>,
-    shape_index: &mut rustc_hash::FxHashMap<
-        Box<[ryo_table::table::types::ShapeColumn]>,
-        PreparedShapeId,
-    >,
-    shape: &ryo_table::table::schema::Shape,
-) -> PreparedShapeId
-where
-    S: Tables,
-{
-    let cols = shape.as_ref();
-    if let Some(&slot) = shape_index.get(cols) {
-        return slot;
-    }
-    let slot = PreparedShapeId(prepared_shapes.len());
-    prepared_shapes.push(store.prepare(shape));
-    let _old = shape_index.insert(cols.to_vec().into_boxed_slice(), slot);
-    slot
-}
-
 /// Open the store writer for a bound node's output columns.
 pub(crate) fn writer<S>(
     buffers: &mut FileBuffers<S>,
@@ -37,12 +14,12 @@ pub(crate) fn writer<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
     let Some(shape) = state.prepared_shapes.get(slot.0) else {
         return Err(OperatorFault::NotRun);
     };
-    Ok(state.store.write(shape, room))
+    Ok(buffers.store.write(shape, room))
 }
 
 /// Open a physical writer with the deduplicated cached representation of this plan's input or output.
@@ -55,20 +32,12 @@ pub(crate) fn temporary_writer<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
-    let shape_slot = match slot {
-        WriterSlot::Output(node) => ensure_output_slot(state, node, shape),
-        WriterSlot::Source => ensure_shape(
-            &mut state.store,
-            &mut state.prepared_shapes,
-            &mut state.shape_index,
-            shape,
-        ),
-    };
+    let state = &mut buffers.scratch;
+    let shape_slot = ensure_shape(&mut buffers.store, state, slot, shape);
     let Some(prepared) = state.prepared_shapes.get(shape_slot.0) else {
         return Err(OperatorFault::NotRun);
     };
-    Ok(state.store.write(prepared, room))
+    Ok(buffers.store.write(prepared, room))
 }
 
 /// Supply a correctly shaped empty input and reclaim it after the consuming kernel returns.
@@ -82,29 +51,39 @@ where
 {
     use ryo_table::table_write::interface::TableWriteServicePort as _;
     let table = temporary_writer(buffers, WriterSlot::Output(node), shape, 0.into())?.finish();
-    buffers.as_mut().temporaries.push(table.clone());
+    buffers.scratch.temporaries.push(table.clone());
     Ok(table)
 }
 
-/// Ensure `node` maps to its deduplicated `PreparedShapeId` in `state`.
-pub(crate) fn ensure_output_slot<S>(
-    state: &mut WorkerStorage<S>,
-    node: PlanNodeId,
+/// Prepare each canonical shape at most once. Bound nodes cache their slot for later files.
+pub(crate) fn ensure_shape<S>(
+    store: &mut S,
+    state: &mut WorkerStorage<S::Table, S::Prepared>,
+    writer: WriterSlot,
     shape: &ryo_table::table::schema::Shape,
 ) -> PreparedShapeId
 where
     S: Tables,
 {
-    if let Some(&slot) = state.prepared.get(&node) {
+    if let WriterSlot::Output(node) = writer
+        && let Some(&slot) = state.prepared.get(&node)
+    {
         return slot;
     }
-    let slot = ensure_shape(
-        &mut state.store,
-        &mut state.prepared_shapes,
-        &mut state.shape_index,
-        shape,
-    );
-    let _old = state.prepared.insert(node, slot);
+    let columns = shape.as_ref();
+    let slot = if let Some(&slot) = state.shape_index.get(columns) {
+        slot
+    } else {
+        let slot = PreparedShapeId(state.prepared_shapes.len());
+        state.prepared_shapes.push(store.prepare(shape));
+        let _old = state
+            .shape_index
+            .insert(columns.to_vec().into_boxed_slice(), slot);
+        slot
+    };
+    if let WriterSlot::Output(node) = writer {
+        let _old = state.prepared.insert(node, slot);
+    }
     slot
 }
 
@@ -120,7 +99,7 @@ where
     S: Tables,
 {
     use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let numbers = &mut buffers.as_mut().numbers;
+    let numbers = &mut buffers.scratch.numbers;
     numbers.clear();
     for key in keys {
         numbers.extend(read.find(column, key));
@@ -134,7 +113,7 @@ where
     crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
         &mut writer,
         read,
-        &buffers.as_ref().numbers,
+        &buffers.scratch.numbers,
         &columns,
     );
     Ok(writer.finish())
@@ -154,7 +133,7 @@ where
 {
     use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
     use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let numbers = &mut buffers.as_mut().numbers;
+    let numbers = &mut buffers.scratch.numbers;
     numbers.clear();
     for key in keys {
         if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
@@ -174,7 +153,7 @@ where
     crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
         &mut writer,
         read,
-        &buffers.as_ref().numbers,
+        &buffers.scratch.numbers,
         &columns,
     );
     Ok(writer.finish())
@@ -206,12 +185,12 @@ pub(crate) fn lazy_writer<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
     let Some(shape) = state.prepared_shapes.get(slot.0) else {
         return Err(OperatorFault::NotRun);
     };
-    Ok(lazy_writer_from(&mut state.store, shape, room))
+    Ok(lazy_writer_from(&mut buffers.store, shape, room))
 }
 
 /// Ensure the underlying `S::Writer` inside `lazy` is open and return a mutable borrow to it.

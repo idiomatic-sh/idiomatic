@@ -368,7 +368,7 @@ where
     ) -> Result<(), TableError> {
         for item in tables {
             self.carried_blocks += 1_usize;
-            let reader = ryo_operators::run::service::read(buffers, item.table);
+            let reader = buffers.as_ref().read(item.table);
             self.carried_rows += usize::from(reader.rows());
         }
         Ok(())

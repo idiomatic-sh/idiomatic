@@ -94,7 +94,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             NodeTable::Materialized(table) => {
                 return if usize::from(
                     ryo_table::stored_read::interface::StoredReadServicePort::rows(
-                        &buffers.as_ref().store.read(table.as_ref()),
+                        &buffers.store.read(table.as_ref()),
                     ),
                 ) == 0
                 {
@@ -109,7 +109,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             return StopAnswer::Proceed;
         }
         let (cached, try_prefix) = {
-            let state = buffers.as_ref();
+            let state = &buffers.scratch;
             let entry = state
                 .known
                 .get(index)
@@ -135,7 +135,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             return StopAnswer::Empty;
         }
         if let Some(entry) = cached {
-            let after = buffers.as_ref();
+            let after = &buffers.scratch;
             let deps = bound.profile.relation_deps;
             let mask_clean =
                 (deps.mask.0 & (after.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
@@ -183,7 +183,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         S: Tables,
     {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
-        let writable = buffers.as_mut();
+        let writable = &mut buffers.scratch;
         let entry = crate::run::types::KnownStop {
             epoch: writable.known_epoch,
             seen_empty_mask: writable.empty_fills_mask,
@@ -271,7 +271,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
     where
         S: Tables + 't,
     {
-        if !buffers.as_ref().fills.contains(&source.relation) {
+        if !buffers.scratch.fills.contains(&source.relation) {
             return Ok(None);
         }
         crate::run::concepts::inputs::service::read_filled_fact(buffers, inputs, source, slot)
@@ -647,7 +647,7 @@ impl<S: Tables, I: Instruments, Fns: ScalarSelectionServicePort + Send + Sync> S
                     NodeTable::Materialized(table) => {
                         if usize::from(
                             ryo_table::stored_read::interface::StoredReadServicePort::rows(
-                                &buffers.as_ref().store.read(table.as_ref()),
+                                &buffers.store.read(table.as_ref()),
                             ),
                         ) == 0
                         {

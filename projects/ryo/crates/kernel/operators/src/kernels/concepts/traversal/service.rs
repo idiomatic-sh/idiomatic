@@ -96,7 +96,7 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
                             shape: shapes.get(1).ok_or(OperatorFault::MissingInput)?,
                         },
                         &mut out,
-                        &mut run.buffers.as_mut().ordered_walk,
+                        &mut run.buffers.scratch.ordered_walk,
                     )?;
                     out.finish()
                 };
@@ -144,7 +144,7 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
                         .ok_or(OperatorFault::ShapeMismatch)?,
                 },
                 &mut out,
-                &mut run.buffers.as_mut().worklist,
+                &mut run.buffers.scratch.worklist,
             )?;
             out.finish()
         };

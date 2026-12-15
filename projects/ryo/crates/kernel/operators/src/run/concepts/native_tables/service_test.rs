@@ -41,7 +41,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     let shape = crate::test_dispatch::numeric_shape(1);
     let _previous = work
         .worker
-        .as_mut()
+        .scratch
         .prepared
         .insert(work.node, PreparedShapeId(usize::MAX));
     for (form, column, extent, writer, fault) in [
@@ -102,7 +102,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
             0.into(),
         );
         assert_eq!(actual.err(), Some(fault));
-        assert!(work.worker.as_ref().temporaries.is_empty());
+        assert!(work.worker.scratch.temporaries.is_empty());
     }
     let snapshot = kit.snapshot().expect("native readers closed on all faults");
     let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_tables::service::materialize"];

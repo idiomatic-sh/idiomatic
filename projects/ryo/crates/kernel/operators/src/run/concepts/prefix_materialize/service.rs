@@ -239,10 +239,10 @@ where
                         let Some(bytes) = <&[u8]>::from(resources.source()).get(start..end) else {
                             return Err(OperatorFault::InvalidSpan);
                         };
-                        buffers.as_mut().spelling.0.clear();
-                        buffers.as_mut().spelling.0.extend_from_slice(bytes);
+                        buffers.scratch.spelling.0.clear();
+                        buffers.scratch.spelling.0.extend_from_slice(bytes);
                         let id =
-                            resources.intern_word(buffers.as_ref().spelling.0.as_slice().into());
+                            resources.intern_word(buffers.scratch.spelling.0.as_slice().into());
                         Ok(u64::from(u32::from(id)).into())
                     }
                 }
@@ -317,10 +317,10 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 matcher_id,
                 &pass_in,
                 None,
-                buffers.as_mut().prefix_mut(),
+                buffers.scratch.prefix_mut(),
             );
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-            state = *buffers.as_ref().prefix_ref()?.states.get(mid)?;
+            state = *buffers.scratch.prefix_ref()?.states.get(mid)?;
         }
         Some(state)
     }
@@ -347,8 +347,8 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
             room,
         )?;
         let dedup_res = {
-            let state = buffers.as_mut();
-            let reader = state.store.read(&raw_table);
+            let state = &mut buffers.scratch;
+            let reader = buffers.store.read(&raw_table);
             self.project(
                 &reader,
                 &selected,
@@ -357,14 +357,14 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 &mut state.numbers,
             )
         };
-        buffers.as_mut().store.release(raw_table);
+        buffers.store.release(raw_table);
         let dedup_table = dedup_out.finish();
         if let Err(fault) = dedup_res {
-            buffers.as_mut().store.release(dedup_table);
+            buffers.store.release(dedup_table);
             return Err(fault);
         }
-        if usize::from(buffers.as_ref().store.read(&dedup_table).rows()) == 0 {
-            buffers.as_mut().store.release(dedup_table);
+        if usize::from(buffers.store.read(&dedup_table).rows()) == 0 {
+            buffers.store.release(dedup_table);
             return Ok(NodeTable::Empty);
         }
         Ok(NodeTable::Materialized(TableHandle::Owned(dedup_table)))
@@ -442,7 +442,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {
-                    buffers.as_mut().store.release(raw_table);
+                    buffers.store.release(raw_table);
                     return Err(fault);
                 }
                 if needs_dedup {
@@ -528,8 +528,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
             | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
                 let start = usize::try_from(state.hit_start.0).unwrap_or(0);
                 let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions =
-                    std::mem::take(&mut buffers.as_mut().prefix_mut().hit_positions);
+                let hit_positions = std::mem::take(&mut buffers.scratch.prefix_mut().hit_positions);
                 let result = self.write_hit_tuples(
                     buffers,
                     inputs,
@@ -537,7 +536,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                     spec,
                     hit_positions.get(start..end).unwrap_or_default(),
                 );
-                buffers.as_mut().prefix_mut().hit_positions = hit_positions;
+                buffers.scratch.prefix_mut().hit_positions = hit_positions;
                 Ok(Some(result?))
             }
             (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
@@ -586,7 +585,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
         let RunPhase::File(file) = inputs.phase() else {
             return Ok(None);
         };
-        let Some(scratch) = buffers.as_ref().prefix_ref() else {
+        let Some(scratch) = buffers.scratch.prefix_ref() else {
             return Ok(None);
         };
         if scratch.suspended_depth.0 > 0 {

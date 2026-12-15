@@ -216,15 +216,15 @@ where
 {
     let mut total = 0_usize;
     for entry in inputs {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.as_ref().read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     for entry in project {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.as_ref().read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     for entry in hosted {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.as_ref().read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     Count::from(total)
@@ -242,8 +242,7 @@ where
     if left.len() == right.len()
         && left.iter().zip(right.iter()).all(|(lhs, rhs)| {
             lhs.number == rhs.number
-                && ryo_operators::run::service::same_rows(buffers, &lhs.table, &rhs.table)
-                    == PopulationEquality::Same
+                && buffers.as_ref().same_rows(&lhs.table, &rhs.table) == PopulationEquality::Same
         })
     {
         PopulationEquality::Same
@@ -275,8 +274,7 @@ where
         }
         let inputs_match = entry.inputs.iter().zip(inputs.iter()).all(|(left, right)| {
             left.input == right.input
-                && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
-                    == PopulationEquality::Same
+                && buffers.as_ref().same_rows(&left.table, &right.table) == PopulationEquality::Same
         });
         if !inputs_match {
             continue;
@@ -287,7 +285,7 @@ where
             .zip(project.iter())
             .all(|(left, right)| {
                 left.input == right.input
-                    && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
+                    && buffers.as_ref().same_rows(&left.table, &right.table)
                         == PopulationEquality::Same
             });
         if project_match {
@@ -418,7 +416,7 @@ pub(crate) fn reuse_remember<S>(
             continue;
         };
         let charge = {
-            let reader = ryo_operators::run::service::read(buffers, &table);
+            let reader = buffers.as_ref().read(&table);
             usize::from(cell_charge(reader.rows(), reader.width()))
         };
         if charge > REUSE_NODE_CELL_LIMIT {

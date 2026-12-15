@@ -345,7 +345,7 @@ impl<
         self.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
         let mut mapper = source_numbers(self.dictionaries, source, self.handover)?;
-        let mut transfer = WorkerTransfer::new(buffers, &mut mapper);
+        let mut transfer = WorkerTransfer::new(buffers.as_mut(), &mut mapper);
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,
             table: entry.table,

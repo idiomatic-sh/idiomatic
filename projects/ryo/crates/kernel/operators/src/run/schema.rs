@@ -14,12 +14,24 @@ impl<T> AsRef<T> for TableHandle<T> {
     }
 }
 
+impl<S: Tables> AsRef<S> for FileBuffers<S> {
+    fn as_ref(&self) -> &S {
+        &self.store
+    }
+}
+
+impl<S: Tables> AsMut<S> for FileBuffers<S> {
+    fn as_mut(&mut self) -> &mut S {
+        &mut self.store
+    }
+}
+
 impl<S: Tables> std::fmt::Debug for FileBuffers<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(FileBuffers))
-            .field(stringify!(counts), &self.as_ref().counts)
-            .field(stringify!(file_slots), &self.as_ref().frame.len())
-            .field(stringify!(request_slots), &self.as_ref().constants.len())
+            .field(stringify!(counts), &self.scratch.counts)
+            .field(stringify!(file_slots), &self.scratch.frame.len())
+            .field(stringify!(request_slots), &self.scratch.constants.len())
             .finish_non_exhaustive()
     }
 }

@@ -239,9 +239,8 @@ fn fill_project_witness<S, P, O, I>(
     };
     let empty_shape = Shape::from(Vec::new());
     let shape = catalog.shape(rel).unwrap_or(&empty_shape);
-    let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, shape);
-    let mut filler =
-        ryo_operators::run::service::write_filled(&mut worker_group.buffers, &prepared);
+    let prepared = worker_group.buffers.as_mut().prepare(shape);
+    let mut filler = worker_group.buffers.as_mut().write_filled(&prepared);
     let availability = project_tables.witness(
         rel,
         file.path,
@@ -253,9 +252,10 @@ fn fill_project_witness<S, P, O, I>(
         return;
     }
     let ord = catalog.number_of(rel);
-    let slot_value = match ryo_operators::run::service::filled(&mut worker_group.buffers, filler) {
+    let slot_value = match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
+    {
         Ok(validated) => {
-            let table = ryo_operators::run::service::bound(&worker_group.buffers, &validated);
+            let table = worker_group.buffers.as_ref().bound(&validated);
             RelationSlot::Table(table)
         }
         Err(error) => {
@@ -429,14 +429,12 @@ impl<
                         RelationSlot::Table(tbl)
                     }
                     RelationSlot::Absent(_) => {
-                        let prepared =
-                            ryo_operators::run::service::prepare(&mut target.buffers, shape);
-                        let empty = ryo_operators::run::service::write(
-                            &mut target.buffers,
-                            &prepared,
-                            RowCount::from(0_usize),
-                        )
-                        .finish();
+                        let prepared = target.buffers.as_mut().prepare(shape);
+                        let empty = target
+                            .buffers
+                            .as_mut()
+                            .write(&prepared, RowCount::from(0_usize))
+                            .finish();
                         RelationSlot::Absent(empty)
                     }
                     RelationSlot::Refused(err) => {

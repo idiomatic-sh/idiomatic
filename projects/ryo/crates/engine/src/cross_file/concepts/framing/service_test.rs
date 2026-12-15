@@ -33,6 +33,7 @@ use ryo_relations::{CatalogService, cells::types::FileId, description::types::Re
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
@@ -215,7 +216,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let table = bound
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
-    let reader = ryo_operators::run::service::read(&mut buffers, table);
+    let reader = buffers.as_ref().read(table);
     assert_eq!(usize::from(reader.rows()), 2_usize);
     assert_eq!(
         u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),

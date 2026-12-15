@@ -1,12 +1,13 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
 use crate::cases::check;
-use crate::run::service::{ended, release, rows, write};
+use crate::run::service::{ended, rows};
 use crate::test_dispatch::numeric_shape;
 use crate::test_streams::{all_selected, file, output, relation};
 use crate::test_tables::{Store, TestTable};
 use crate::{FactRows, NodeRows, OperatorFault, PlanInputs as _};
 use instrumentation::Off;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table_read::interface::TableReadServicePort as _,
@@ -76,7 +77,7 @@ fn file_disposes_materialized_nodes() {
         rows(&work.worker, 0.into()),
         NodeRows::Materialized(_)
     ));
-    let before = work.worker.as_ref().store.pooled_tables();
+    let before = work.worker.store.pooled_tables();
     ended(&mut work.worker);
     check(
         BUFFER,
@@ -88,14 +89,14 @@ fn file_disposes_materialized_nodes() {
         BUFFER,
         "a_released_nodes_table_goes_to_the_pool",
         &1,
-        &(work.worker.as_ref().store.pooled_tables() - before),
+        &(work.worker.store.pooled_tables() - before),
     );
 }
 
 fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     let shape = numeric_shape(1);
     let mut worker = crate::FileBuffers::from(Store::<false>::default());
-    let mut before = write(&mut worker, &shape, room.into());
+    let mut before = worker.store.write(&shape, room.into());
     for _ in 0..size {
         before.row(&[1.into()]);
     }
@@ -103,16 +104,16 @@ fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     assert!(first.first_column_capacity() >= room);
     assert_eq!(first.reader().rows_of(0.into(), 1.into()).0.len(), size);
     let visible = first.clone();
-    release(&mut worker, first);
+    worker.store.release(first);
     assert_eq!(
-        worker.as_ref().store.pooled_tables(),
+        worker.store.pooled_tables(),
         0,
         "aliased index must stay attached to original rows"
     );
     assert_eq!(visible.reader().rows_of(0.into(), 1.into()).0.len(), size);
-    release(&mut worker, visible);
-    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
-    let mut fresh = write(&mut worker, &shape, 1.into());
+    worker.store.release(visible);
+    assert_eq!(worker.store.pooled_tables(), 1);
+    let mut fresh = worker.store.write(&shape, 1.into());
     fresh.row(&[2.into()]);
     let rebuilt = fresh.finish();
     let prior = rebuilt
@@ -175,11 +176,11 @@ fn simultaneous_index_owners_release_independently() {
         .map(|key| {
             let value = TestTable::from_rows(&shape, &[&[key]]);
             assert_eq!(value.reader().rows_of(0.into(), key.into()).0.len(), 1);
-            release(&mut worker, value.clone());
+            worker.store.release(value.clone());
             value
         })
         .collect();
-    assert_eq!(worker.as_ref().store.pooled_tables(), 0);
+    assert_eq!(worker.store.pooled_tables(), 0);
     let found_before_release = kept
         .into_iter()
         .enumerate()
@@ -189,7 +190,7 @@ fn simultaneous_index_owners_release_independently() {
                 .rows_of(0.into(), u64::try_from(key).unwrap().into())
                 .0
                 .len();
-            release(&mut worker, value);
+            worker.store.release(value);
             len
         })
         .sum::<usize>();
@@ -270,7 +271,9 @@ fn released_worker_tables_leave_no_phantom_rows() {
         };
         for &action in actions {
             if action > 0_i32 {
-                let mut out = write(&mut worker, &shape, usize::try_from(action).unwrap().into());
+                let mut out = worker
+                    .store
+                    .write(&shape, usize::try_from(action).unwrap().into());
                 for _ in 0_i32..action {
                     out.row(&[1.into()]);
                 }
@@ -281,7 +284,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
                 while dropping > 0 && !held.is_empty() {
                     let value = held.remove(0);
                     dropping = dropping.saturating_sub(usize::from(value.rows()));
-                    release(&mut worker, value);
+                    worker.store.release(value);
                 }
             }
             peak = peak.max(live(&held));
