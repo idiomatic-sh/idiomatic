@@ -19,7 +19,6 @@ fn unbound_parameter_closes_the_condition_measurement() {
     use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
     use crate::expansion::concepts::filters::service::SelectConditions;
     use crate::lower::types::PlanLoweringError;
-    use ryo_ryoql::parse::service::program;
     use ryo_ryoql::{Expression, RuleProgram};
     let pack = single_pack(
         "r0",
@@ -28,7 +27,7 @@ fn unbound_parameter_closes_the_condition_measurement() {
     let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
         panic!("expected parsed root")
     };
-    let Expression::Select(select) = &program(parsed).steps[0].expression else {
+    let Expression::Select(select) = &parsed.as_ref().steps[0].expression else {
         panic!("expected select")
     };
     let log = TestEventLog::default();

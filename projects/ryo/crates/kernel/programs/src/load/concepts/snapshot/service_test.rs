@@ -19,7 +19,7 @@ use ryo_operators::{
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, RyoQlSyntaxService};
+use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::types::Count;
 use std::sync::Arc;
@@ -50,7 +50,7 @@ fn real_services() -> (
     >,
 ) {
     let syntax = RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
-    let parse = ParseService::new(syntax, Off);
+    let parse = ryo_ryoql::factory::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let lower_load = crate::cases::real_lower();
     let lower_bind = crate::cases::real_lower();

@@ -36,7 +36,6 @@ use ryo_operators::{
 };
 use ryo_relations::catalog::interface::Catalog;
 use ryo_ryoql::check::service::observation_name_text;
-use ryo_ryoql::parse::service::{program as shared_program, text as unread_text};
 use ryo_ryoql::ryo_ql_syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, word_text_text,
     written_literal_text, written_name_text, written_relation_text,
@@ -242,10 +241,10 @@ where
     ) -> Result<RuleEmit, ExpandedFailure> {
         match &rule.program {
             RuleProgram::Parsed(shared) => {
-                self.lower_written_program(expander, rule, shared_program(shared))
+                self.lower_written_program(expander, rule, shared.as_ref())
             }
             RuleProgram::Unread(why) => {
-                let reason: &str = unread_text(why).into();
+                let reason: &str = why.as_ref();
                 Err(ExpandedFailure::Lowering(PlanLoweringError::Unread(
                     WrittenText::from(reason.to_owned()),
                 )))

@@ -32,7 +32,6 @@ fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() 
     use crate::expansion::concepts::state::service::RuleScopes;
     use crate::expansion::types::ExpandedFailure;
     use ryo_ryoql::RuleProgram;
-    use ryo_ryoql::parse::service::program as shared_program;
     let pack = single_pack(
         "r0",
         "param wanted: string; let n = select id, file, span from \"syntax-tree\" where kind = $wanted; emit n subject file key(span);",
@@ -46,7 +45,7 @@ fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() 
     let point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert!(
-        matches!(scopes.prepare_rule_scope(rule,shared_program(parsed)),Err(ExpandedFailure::Lowering(PlanLoweringError::NotGiven(name))) if name.as_ref()=="wanted")
+        matches!(scopes.prepare_rule_scope(rule,parsed.as_ref()),Err(ExpandedFailure::Lowering(PlanLoweringError::NotGiven(name))) if name.as_ref()=="wanted")
     );
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);

@@ -1,0 +1,30 @@
+//! Cloning a retained batch must not allocate a second copy of its parsed data.
+use instrumentation::Off;
+use ryo_ryoql::{RuleProgram, RuleText, parse::interface::ParseServicePort as _};
+
+#[test]
+fn retained_program_shares_its_storage() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::retained_program_shares_its_storage"
+    )) {
+        return;
+    }
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(), Off);
+    let source = RuleText::Written(
+        include_str!("../../fixtures/check/django/rule.ryoql")
+            .to_owned()
+            .into(),
+    );
+    let results = parser.rules(&[&source]);
+    let [RuleProgram::Parsed(root)] = results.as_slice() else {
+        panic!("expected one parsed rule");
+    };
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get();
+    let other = std::hint::black_box(root.clone());
+    let after = dhat::HeapStats::get();
+    assert_eq!(after.total_blocks, before.total_blocks);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(std::ptr::eq(root.as_ref(), other.as_ref()));
+}

@@ -484,7 +484,7 @@ impl<E: CheckEnv> CheckService<E> {
         let linked = self.link_with_observations(
             &request.text,
             root.clone(),
-            crate::parse::service::fragments(&modules),
+            modules.as_ref(),
             &request.observations,
         );
         self.instruments.leave(linking, &[]);

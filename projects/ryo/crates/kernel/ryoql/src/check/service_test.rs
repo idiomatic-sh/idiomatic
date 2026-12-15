@@ -1,10 +1,9 @@
 //! Real source checks, origin projection and recording across admission services.
 use super::{errors::CheckError, interface::Check as _};
 use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT, catalog, checker, request, span};
-use crate::parse::service::{ParseService, fragments};
+use crate::parse::interface::ParseServicePort as _;
 use crate::{
-    Attribution, NamedRelationSchema, ParameterType, Parse as _, RefusedQuery, RuleText,
-    RyoQlSyntaxService,
+    Attribution, NamedRelationSchema, ParameterType, RefusedQuery, RuleText, RyoQlSyntaxService,
 };
 use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
 use instrumentation::{Off, recording::Recorder};
@@ -14,7 +13,7 @@ use ryo_relations::CatalogService;
 #[test]
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
-    let parser = ParseService::new(
+    let parser = crate::factory::new(
         RyoQlSyntaxService::<Environment<Recorder>>::new(
             crate::cases::grammar(kit.clone()),
             kit.clone(),
@@ -24,7 +23,7 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     let check = checker(kit.clone());
     let modules = catalog(&[("fragment", FRAGMENT)]);
     let parsed = parser.modules(&modules).expect("fragment");
-    assert_eq!(fragments(&parsed).len(), 1);
+    assert_eq!(parsed.as_ref().len(), 1);
     let raw = request(IMPORT, &modules);
     let from_bundle = check.check(raw.clone()).expect("valid imported root");
     let from_parsed = check

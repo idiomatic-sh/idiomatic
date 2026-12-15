@@ -321,12 +321,10 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     use crate::load::types::{LoadRequest, PackSource, RuleSource};
     use ryo_plan::lower::types::RuleRole;
     use ryo_relations::TermsService;
-    use ryo_ryoql::{
-        ParseService, QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new,
-    };
+    use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new};
 
     let load_svc = crate::factory::new(
-        ParseService::new(
+        ryo_ryoql::factory::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),

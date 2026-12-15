@@ -4,12 +4,13 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::{OperatorCatalog as _, operator_catalog::service::OperatorCatalogService};
 use ryo_relations::CatalogService;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::Syntax as _;
+use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::service::modules;
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySummary, RyoQlSyntaxEnv,
     RyoQlSyntaxService,
 };
-use ryo_ryoql::{Parse as _, ParseService, Syntax as _};
 use std::hint::black_box;
 use std::marker::PhantomData;
 
@@ -180,7 +181,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
                             usize::from(step.span.end)
                         ));
                     }
-                    for (name, fragment) in ryo_ryoql::parse::service::fragments(&checked.modules) {
+                    for (name, fragment) in checked.modules.as_ref() {
                         result.push(format!(
                             "FRAGMENT\t{name}\t{}\t{}\t{}\t{}\t{}",
                             fragment.imports.len(),
@@ -316,7 +317,7 @@ pub(crate) fn check(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Re
 pub(crate) fn check_parsed(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let checker = checker(Off);
-    let parser = ParseService::new(syntax(), Off);
+    let parser = ryo_ryoql::factory::new(syntax(), Off);
     let parsed = docs
         .iter()
         .map(|doc| {

@@ -3,6 +3,9 @@ use ryo_ryoql::{QueryBundleError, QueryView, RyoQlQuery};
 
 #[test]
 fn borrowed_standalone_allocations() {
+    if !crate::isolated(concat!(module_path!(), "::borrowed_standalone_allocations")) {
+        return;
+    }
     let _profiler = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();
     let empty = RyoQlQuery::try_from(QueryView::from("  "));

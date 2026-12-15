@@ -99,7 +99,7 @@ fn load_svc(
     lower: impl ryo_plan::lower::interface::Lower,
     prepare: MockPrepare,
 ) -> impl LoadServicePort {
-    let parse = ryo_ryoql::ParseService::new(
+    let parse = ryo_ryoql::factory::new(
         ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );
@@ -319,7 +319,7 @@ fn load_enters_its_points() {
     ]);
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let svc = crate::factory::new(
-        ryo_ryoql::ParseService::new(
+        ryo_ryoql::factory::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
@@ -533,7 +533,7 @@ impl<
 /// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
     crate::factory::new(
-        ryo_ryoql::ParseService::new(
+        ryo_ryoql::factory::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
@@ -970,7 +970,7 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
 #[test]
 fn load_preserves_missing_emit_and_empty_results() {
     use super::concepts::{admission, assembly, catalog_parse};
-    let parser = ryo_ryoql::ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );

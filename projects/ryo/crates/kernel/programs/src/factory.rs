@@ -5,13 +5,13 @@ use instrumentation::Instruments;
 use ryo_operators::Prepare;
 use ryo_plan::lower::interface::Lower;
 use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
-use ryo_ryoql::Parse;
+use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 
 /// Bind a group loader to the caller's compiler, relation vocabulary and symbol store.
 #[must_use = "Use the loader to prepare a group of rules."]
 pub fn new<I>(
-    parse: impl Parse,
+    parse: impl ParseServicePort,
     lower: impl Lower,
     prepare: impl Prepare + Send,
     terms: impl Terms + Send + Sync,

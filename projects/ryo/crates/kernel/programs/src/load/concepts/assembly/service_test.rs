@@ -33,8 +33,8 @@ use ryo_relations::{
     terms::types::{AbsenceCause, DeclaredTerm, Symbol, WordBlock},
 };
 use ryo_ryoql::{
-    Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
-    QueryView, RuleText, RyoQlSyntaxService,
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RuleText, RyoQlSyntaxService,
 };
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::types::{ColumnName, NameText};
@@ -84,7 +84,7 @@ fn load_with_specs(
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
     let loader = crate::factory::new(
-        ParseService::new(
+        ryo_ryoql::factory::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),

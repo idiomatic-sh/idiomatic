@@ -2,7 +2,7 @@
 use crate::parse::types::{ParsedModules, RuleProgram, RuleText, UnreadFragment};
 use crate::ryo_ql_syntax::types::QueryModuleCatalog;
 /// Admission of the program texts supplied by a caller.
-pub trait Parse: Send + Sync {
+pub trait ParseServicePort: Send + Sync {
     /// Read all modules once; refuse the catalog on its first unreadable fragment.
     ///
     /// # Errors

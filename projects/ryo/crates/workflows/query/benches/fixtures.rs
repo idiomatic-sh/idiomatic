@@ -10,7 +10,6 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, ReplayError};
-use ryo_ryoql::parse::service::ParseService;
 use ryo_ryoql::ryo_ql_syntax::service::{RyoQlSyntaxEnv, RyoQlSyntaxService};
 use serde::Deserialize;
 
@@ -107,7 +106,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv
 /// Real loader shared by cache misses and the uncached corpus matrix.
 pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePort {
     ryo_programs::factory::new(
-        ParseService::new(
+        ryo_ryoql::factory::new(
             RyoQlSyntaxService::<ReplaySyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(

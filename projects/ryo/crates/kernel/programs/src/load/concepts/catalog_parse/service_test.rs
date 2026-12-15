@@ -18,9 +18,9 @@ use ryo_plan::lower::types::{
 };
 use ryo_relations::{TermsService, description::types::RelationName};
 use ryo_ryoql::{
-    ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
-    RuleProgram, RuleText, RyoQlSyntaxService, SharedProgram, Syntax as _, UnreadFragment,
-    UnreadQuery,
+    ObservationName, ParsedModules, QueryModuleCatalog, QueryView, RuleProgram, RuleText,
+    RyoQlSyntaxService, SharedProgram, Syntax as _, UnreadFragment, UnreadQuery,
+    parse::interface::ParseServicePort,
 };
 use ryo_table::table::{
     schema::Shape,
@@ -55,9 +55,9 @@ fn sample_program() -> SharedProgram {
 /// Recording [`Parse`] mock supporting module failures and queued rule answers.
 #[derive(Clone)]
 struct MockParse {
-    /// Count of `Parse::modules` calls.
+    /// Count of `ParseServicePort::modules` calls.
     module_calls: Arc<AtomicUsize>,
-    /// Count of `Parse::rules` calls.
+    /// Count of `ParseServicePort::rules` calls.
     rule_calls: Arc<AtomicUsize>,
     /// Optional forced module parse error.
     module_error: Arc<Mutex<Option<UnreadFragment>>>,
@@ -80,7 +80,7 @@ impl MockParse {
     }
 }
 
-impl Parse for MockParse {
+impl ParseServicePort for MockParse {
     fn modules(&self, _c: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let _prev = self.module_calls.fetch_add(1, Ordering::Relaxed);
         if let Some(err) = lock(&self.module_error).clone() {
@@ -439,7 +439,7 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
 
     let bad_cat = single_module_catalog("broken-frag", "not valid syntax");
-    let unread = ParseService::new(
+    let unread = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     )

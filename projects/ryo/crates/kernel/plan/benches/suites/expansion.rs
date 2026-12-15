@@ -756,13 +756,12 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         use crate::fixtures::DecodingInput;
         use crate::suites::kind_check::{control_programs, text};
-        use ryo_ryoql::parse::service::program;
         use ryo_ryoql::{Expression, RuleProgram};
         let programs = control_programs(capture, &["controls/repeated.ryoql"])?;
         let [RuleProgram::Parsed(root)] = programs.as_slice() else {
             return Err(ReplayError::new("missing parsed projection"));
         };
-        let Some(Expression::Call(call)) = program(root).steps.last().map(|step| &step.expression)
+        let Some(Expression::Call(call)) = root.as_ref().steps.last().map(|step| &step.expression)
         else {
             return Err(ReplayError::new("missing projection arguments"));
         };

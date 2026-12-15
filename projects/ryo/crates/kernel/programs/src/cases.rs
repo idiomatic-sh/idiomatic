@@ -32,9 +32,7 @@ use ryo_relations::{
     catalog::types::Relation,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
 };
-use ryo_ryoql::{
-    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
-};
+use ryo_ryoql::{CheckedQuery, QueryModuleCatalog, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::{
@@ -44,7 +42,7 @@ use ryo_table::table::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Valid single-rule RyoQL text accepted by [`ParseService`].
+/// Valid single-rule RyoQL text accepted by [`ryo_ryoql::factory::new`].
 pub(crate) const SAMPLE_QUERY: &str =
     "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
 
@@ -558,7 +556,7 @@ pub(crate) fn load_pack(
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
     let dictionaries = ryo_symbols::factory::new(Off);
     let svc = crate::factory::new(
-        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(real_lower(), plan),
         scripted_prepare(MockPrepare::default(), dictionaries.clone()),
         TermsService,

@@ -22,8 +22,9 @@ use ryo_programs::{
 };
 use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
 use ryo_ryoql::{
-    CheckedQuery, ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog,
-    QueryText, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, UnreadFragment,
+    CheckedQuery, ObservationName, ParsedModules, QueryModuleCatalog, QueryText, RuleProgram,
+    RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, UnreadFragment,
+    parse::interface::ParseServicePort,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::{
@@ -51,17 +52,17 @@ impl RyoQlSyntaxEnv for ContractSyntaxEnv {
     type Instruments = instrumentation::Off;
 }
 
-/// Minimal parser double using `ryo_ryoql::ParseService` to parse written rules cleanly.
+/// Minimal parser double using `ryo_ryoql::factory::new` to parse written rules cleanly.
 #[derive(Clone, Default)]
 struct ContractParse;
 
-impl Parse for ContractParse {
+impl ParseServicePort for ContractParse {
     fn modules(&self, _catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         Ok(ParsedModules::default())
     }
 
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
-        let parser = ParseService::new(
+        let parser = ryo_ryoql::factory::new(
             RyoQlSyntaxService::<ContractSyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(

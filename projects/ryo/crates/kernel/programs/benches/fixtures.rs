@@ -24,9 +24,7 @@ use ryo_replay::{Capture, OracleChecks, ReplayError};
 use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new,
 };
-use ryo_ryoql::{
-    ParseService, QueryModuleCatalog, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
-};
+use ryo_ryoql::{QueryModuleCatalog, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_table::table::{
     schema::Shape,
     types::{CellKind, Count, ShapeColumn},
@@ -155,7 +153,7 @@ pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::load::interface::Loa
 where
     I: Instruments,
 {
-    let parse = ParseService::new(
+    let parse = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<BenchSyntaxEnv>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(

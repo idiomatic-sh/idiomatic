@@ -76,7 +76,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{HostedRelation, KindVocabularies},
 };
-use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, RyoQlSyntaxService};
+use ryo_ryoql::{CheckEnv, CheckService, RyoQlQuery, RyoQlSyntaxService};
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
@@ -1199,7 +1199,7 @@ impl<K: Instruments> RunComposer<K> {
     where
         Words: ryo_language::Dictionaries<Instruments = K>,
     {
-        let parse = ParseService::new(kernels.syntax.clone(), self.kit.clone());
+        let parse = ryo_ryoql::factory::new(kernels.syntax.clone(), self.kit.clone());
         let loader = ryo_programs::factory::new(
             parse,
             kernels.lower.clone(),

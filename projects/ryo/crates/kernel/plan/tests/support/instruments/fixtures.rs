@@ -17,12 +17,13 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
+use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, Parse as _, ParseService, QueryRequest,
-    QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryText,
+    QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::types::Count;
 
@@ -181,7 +182,7 @@ return hits;
     )
     .expect("filter module");
     let catalog = query_module_catalog_try_new([fragment]).expect("filter catalog");
-    let modules = ParseService::new(
+    let modules = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
         Off,
     )
@@ -230,9 +231,9 @@ pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
     )
 }
 
-/// Parse one rule string through `ryo_ryoql::ParseService`.
+/// Parse one rule string through `ryo_ryoql::factory::new`.
 fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
         Off,
     );

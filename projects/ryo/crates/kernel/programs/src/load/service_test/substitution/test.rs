@@ -26,7 +26,7 @@ use ryo_plan::{
 use ryo_relations::{
     CatalogService, TermsService, catalog::types::Relation, description::types::HostedRelation,
 };
-use ryo_ryoql::{ParseService, RyoQlSyntaxService};
+use ryo_ryoql::RyoQlSyntaxService;
 use std::{collections::HashMap, sync::Mutex};
 
 /// A call observed at one of the injected ports.
@@ -112,7 +112,7 @@ fn injected_components_receive_every_attempt() {
     let parse = Traced {
         events,
         inner: catalog_parse::factory::new(
-            ParseService::new(
+            ryo_ryoql::factory::new(
                 RyoQlSyntaxService::<TestEnv>::new(grammar(), instrumentation::Off),
                 kit.clone(),
             ),
@@ -196,7 +196,7 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
     let delegate = scripted_prepare(next.clone(), dictionaries.clone());
     let prepare = first.clone().bind(dictionaries.clone(), delegate);
     let loader = crate::factory::new(
-        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         lower,
         prepare,
         TermsService,
@@ -237,7 +237,7 @@ fn the_selected_normalizer_records_each_successful_load() {
     let normalizer = ryo_plan::factory::new(&selected).canonical();
     let dictionaries = ryo_symbols::factory::new(Off);
     let service = crate::factory::new(
-        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         crate::cases::lower_with(normalizer),
         crate::cases::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
         TermsService,

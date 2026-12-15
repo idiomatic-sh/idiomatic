@@ -29,7 +29,7 @@ use ryo_relations::{
     description::types::{KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
 
 /// Concrete test `RyoQlSyntaxEnv` and `LowerEnv` for schema round-trip proofs.
 struct SchemaTestEnv {
@@ -137,7 +137,7 @@ fn sample_programs() -> Programs {
         ),
         Off,
     );
-    let parse = ParseService::new(syntax, Off);
+    let parse = ryo_ryoql::factory::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let lower = ryo_plan::factory::new(LowerParts {

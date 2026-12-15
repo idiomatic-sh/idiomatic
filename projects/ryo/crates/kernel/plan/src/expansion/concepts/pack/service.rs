@@ -12,7 +12,6 @@ use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
-use ryo_ryoql::parse::service::fragments as parsed_fragments;
 use ryo_ryoql::ryo_ql_syntax::service::step_spelling_text;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
@@ -39,7 +38,7 @@ pub(crate) fn new_expander<'a>(
         hasher: hashbrown::DefaultHashBuilder::default(),
         relations: Vec::new(),
         relation_index: hashbrown::HashMap::new(),
-        fragments: parsed_fragments(&request.pack.fragments),
+        fragments: request.pack.fragments.as_ref(),
         instances: hashbrown::HashMap::new(),
         observed: hashbrown::HashMap::new(),
         observations_open: ObservationVisibility::Closed,

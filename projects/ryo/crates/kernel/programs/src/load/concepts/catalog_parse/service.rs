@@ -2,7 +2,9 @@
 use super::interface::CatalogParseServicePort;
 use super::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::types::{ProgramsCount, ProgramsPoint};
-use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
+use ryo_ryoql::{
+    ParsedModules, QueryModuleCatalog, UnreadFragment, parse::interface::ParseServicePort,
+};
 
 use crate::load::constants::MISSING_QUERY_MESSAGE;
 use crate::load::types::{LoadRequest, RuleRefusal, RuleSource};
@@ -25,7 +27,7 @@ enum RuleTextState {
     Written,
 }
 
-/// Non-blank rules extracted from one pack ready for a single batched `Parse::rules` call.
+/// Non-blank rules extracted from one pack ready for a single batched `ParseServicePort::rules` call.
 struct RulesToParse<'a> {
     /// Source descriptors in request order.
     rules: Vec<&'a RuleSource<'a>>,
@@ -133,7 +135,7 @@ fn partition_pack_rules<'a>(
     }
 }
 
-/// Record parsed and unread rule programs returned by `Parse::rules` into `target` and `pre_refused`.
+/// Record parsed and unread rule programs returned by `ParseServicePort::rules` into `target` and `pre_refused`.
 fn record_parsed_rules(
     rules: &[&RuleSource<'_>],
     programs: Vec<RuleProgram>,
@@ -176,13 +178,13 @@ pub(super) struct CatalogParseService<P, I> {
     /// Recorder shared with the load service.
     instruments: I,
 }
-impl<P: Parse, I: instrumentation::Instruments> CatalogParseService<P, I> {
+impl<P: ParseServicePort, I: instrumentation::Instruments> CatalogParseService<P, I> {
     /// Bind the parser and recorder for this loader.
     pub(super) fn new(parse: P, instruments: I) -> Self {
         Self { parse, instruments }
     }
 }
-impl<P: Parse, I: instrumentation::Instruments> CatalogParseServicePort
+impl<P: ParseServicePort, I: instrumentation::Instruments> CatalogParseServicePort
     for CatalogParseService<P, I>
 {
     /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.

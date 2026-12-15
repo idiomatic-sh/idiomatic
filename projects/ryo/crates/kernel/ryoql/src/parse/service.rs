@@ -1,14 +1,16 @@
 //! Batch reader bound to a syntax implementation and a recorder.
+use super::types::SharedProgram;
 use super::{
-    interface::Parse,
+    interface::ParseServicePort,
     types::{
-        ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, SharedProgram,
-        UnreadFragment, UnreadQuery,
+        ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, UnreadFragment,
     },
 };
-use crate::program::service::indexed;
-use crate::program::types::{FragmentProgram, WrittenProgram};
-use crate::query_tokens::types::{QuerySourceId, QueryView};
+use crate::program::{
+    service::indexed,
+    types::{FragmentProgram, WrittenProgram},
+};
+use crate::query_tokens::types::QuerySourceId;
 use crate::ryo_ql_syntax::interface::Syntax;
 use crate::ryo_ql_syntax::service::{query_text_text, sources};
 use crate::ryo_ql_syntax::types::QueryModuleCatalog;
@@ -73,7 +75,7 @@ impl From<RyoqlOutcome> for OutcomeName {
 }
 /// Parser and recorder selected by the edge.
 #[derive(Debug)]
-pub struct ParseService<S, I> {
+pub(super) struct ParseService<S, I> {
     /// Reader supplied at composition.
     syntax: S,
     /// Recorder supplied when constructing this service.
@@ -82,27 +84,12 @@ pub struct ParseService<S, I> {
 impl<S: Syntax, I: Instruments> ParseService<S, I> {
     /// Bind the services used for the full admission batch.
     #[must_use = "use the constructed parser to read this batch"]
-    pub const fn new(syntax: S, instruments: I) -> Self {
+    pub(super) const fn new(syntax: S, instruments: I) -> Self {
         Self {
             syntax,
             instruments,
         }
     }
-}
-/// Borrow the modules by their original source id.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn fragments(parsed: &ParsedModules) -> &BTreeMap<QuerySourceId, FragmentProgram> {
-    &parsed.as_ref().0
-}
-/// Borrow one shared parsed root.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn program(parsed: &SharedProgram) -> &WrittenProgram {
-    &parsed.as_ref().0
-}
-/// Borrow the original refusal message.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn text(unread: &UnreadQuery) -> QueryView<'_> {
-    UnreadReason::from(unread).0.into()
 }
 /// Count supplied roots or modules and their successfully parsed outputs.
 fn counts(
@@ -120,7 +107,7 @@ fn counts(
         },
     ]
 }
-impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
+impl<S: Syntax, I: Instruments> ParseServicePort for ParseService<S, I> {
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let point = PointName::from(RyoqlPoint::ParseModules);
         let start = self.instruments.enter(point);
@@ -193,19 +180,20 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
     }
 }
 
-impl From<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
-    fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
-        ModulePrograms(std::sync::Arc::new(value)).into()
-    }
-}
-impl From<WrittenProgram> for SharedProgram {
-    fn from(value: WrittenProgram) -> Self {
-        RootProgram(std::sync::Arc::new(value)).into()
-    }
-}
 impl std::fmt::Display for UnreadFragment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "module {}: {}", self.id, self.error)
     }
 }
-use super::types::{ModulePrograms, RootProgram, UnreadReason};
+
+impl From<WrittenProgram> for SharedProgram {
+    fn from(value: WrittenProgram) -> Self {
+        Self(std::sync::Arc::new(value))
+    }
+}
+
+impl From<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
+    fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
+        Self(std::sync::Arc::new(value))
+    }
+}

@@ -27,15 +27,16 @@ use ryo_relations::{
     terms::types::Vocabulary,
 };
 use ryo_ryoql::check::service::observation_binding_name_text;
+use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules, written_literal_text,
     written_relation_text,
 };
 use ryo_ryoql::{
     ArgumentValue, BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery,
-    Expression, Joining, NamedRelationSchema, Parse as _, ParseService, ParsedModules,
-    QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv,
-    RyoQlSyntaxService, SourceReference,
+    Expression, Joining, NamedRelationSchema, ParsedModules, QueryRequest, QuerySourceId,
+    QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    SourceReference,
 };
 use ryo_table::table::types::{ColumnName, Count};
 use std::collections::HashMap;
@@ -384,7 +385,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
 
 /// Parse one RyoQL rule document.
 pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         Off,
     );
@@ -398,7 +399,7 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
 
 /// Parse a slice of `(module_id, source)` fragment documents.
 pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         Off,
     );

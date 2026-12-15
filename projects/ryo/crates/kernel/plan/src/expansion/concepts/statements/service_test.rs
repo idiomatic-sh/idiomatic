@@ -9,7 +9,6 @@ use crate::lower::types::PackPrograms;
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
-use ryo_ryoql::parse::service::fragments as parsed_fragments;
 
 #[test]
 fn lowering_inlines_and_memoizes_imported_fragment_calls() {
@@ -24,8 +23,7 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
                 let both = union(left=a, right=b);\n\
                 emit both subject \"file\" key(\"span\");";
     let fragments = parse_modules(&[("frag", fragment)]);
-    let _found =
-        lookup_fragment(parsed_fragments(&fragments), ModuleRef("frag")).expect("frag present");
+    let _found = lookup_fragment(fragments.as_ref(), ModuleRef("frag")).expect("frag present");
 
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", rule)],

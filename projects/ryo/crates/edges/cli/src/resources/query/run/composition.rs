@@ -41,7 +41,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
-use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, RyoQlSyntaxService};
+use ryo_ryoql::{CheckService, NamedRelationSchema, RyoQlSyntaxService};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{ColumnName, ShapeColumn};
@@ -742,7 +742,7 @@ where
     let tools = build_query_tools(&kit, &registered.dictionaries);
 
     let loader = ryo_programs::factory::new(
-        ParseService::new(tools.syntax, kit.clone()),
+        ryo_ryoql::factory::new(tools.syntax, kit.clone()),
         tools.lower.clone(),
         tools.prepare.clone(),
         TermsService,

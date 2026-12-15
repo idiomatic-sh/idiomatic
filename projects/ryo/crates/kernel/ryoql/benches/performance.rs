@@ -55,6 +55,18 @@ register!(check, check);
 register!(check, check_parsed);
 register!(check, check_locate);
 register!(check, check_summary);
+/// Supply the production parser before opening a measured batch.
+fn parser<I>(kit: I) -> impl ryo_ryoql::parse::interface::ParseServicePort
+where
+    I: instrumentation::Instruments,
+{
+    let reader = ryo_ryoql::RyoQlSyntaxService::<suites::check::Environment<I>>::new(
+        suites::check::grammar(kit.clone()),
+        kit.clone(),
+    );
+    ryo_ryoql::factory::new(reader, kit)
+}
+
 /// Run the selected package replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir = fixtures::subject_dir();
@@ -64,8 +76,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::ryo_ql_syntax::SyntaxReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
-    suite
-        .run_corpus_matrix::<suites::parse::ParseReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<suites::parse::ParseReplay, _>(&subject_dir, parser)?;
     suite.run_corpus_matrix::<suites::binding::BindingReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
@@ -76,7 +87,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::ryo_ql_syntax::ReadReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
-    suite.run_corpus_matrix::<suites::parse::RulesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<suites::parse::RulesReplay, _>(&subject_dir, |kit| {
+        parser(kit.at_point("ryoql.parse.rules"))
+    })?;
     suite.run_corpus_matrix::<suites::observation_inputs::ColumnsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::checking::SignatureReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::rooting::AttributionReplay>(&subject_dir)?;

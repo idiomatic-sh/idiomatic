@@ -15,12 +15,13 @@ use ryo_plan::{
 };
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    NamedRelationSchema, Parse as _, ParseService, QueryModuleCatalog, QueryRequest, QuerySourceId,
-    QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    NamedRelationSchema, QueryModuleCatalog, QueryRequest, QuerySourceId, QueryText, QueryView,
+    RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::{
     schema::Shape,
@@ -181,7 +182,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         roots.push((id.to_owned(), file.to_owned(), frags.to_owned()));
     }
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
         Off,
     );
@@ -405,7 +406,7 @@ pub(crate) fn control_programs(
     capture: &Capture,
     paths: &[&str],
 ) -> Result<Vec<RuleProgram>, ReplayError> {
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
         Off,
     );
@@ -438,7 +439,7 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
 /// Load the control module in isolation so the root has a single fragment instance.
 pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
-    let parser = ParseService::new(
+    let parser = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
         Off,
     );

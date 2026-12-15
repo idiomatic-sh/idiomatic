@@ -50,9 +50,7 @@ use ryo_relations::{
     },
 };
 use ryo_ryoql::ryo_ql_syntax::service::{modules, query_module_catalog_try_new};
-use ryo_ryoql::{
-    ParseService, QueryText, QueryView, RuleText, RyoQlQuery, RyoQlSyntaxEnv, RyoQlSyntaxService,
-};
+use ryo_ryoql::{QueryText, QueryView, RuleText, RyoQlQuery, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_table::table::types::Count;
 use std::fs::{OpenOptions, metadata, read, read_dir, write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -190,7 +188,7 @@ fn counting_real_load(
         ),
         Off,
     );
-    let parse = ParseService::new(syntax, Off);
+    let parse = ryo_ryoql::factory::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let lower = ryo_plan::factory::new(LowerParts {

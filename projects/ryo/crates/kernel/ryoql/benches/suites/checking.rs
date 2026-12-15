@@ -92,7 +92,7 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
             "checked-fragment-output-columns",
             |query, rows| {
                 let id = &query.source;
-                for (name, fragment) in ryo_ryoql::parse::service::fragments(&query.modules) {
+                for (name, fragment) in query.modules.as_ref() {
                     let columns = fragment
                         .output
                         .columns

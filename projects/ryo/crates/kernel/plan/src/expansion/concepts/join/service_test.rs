@@ -58,7 +58,6 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
     use crate::expansion::types::ExpandedFailure;
     use crate::lower::types::PlanLoweringError;
     use ryo_ryoql::RuleProgram;
-    use ryo_ryoql::parse::service::program;
     let pack = single_pack(
         "r0",
         r#"let pair=join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file","id"], output={span:["right","span"]}); emit pair subject span key(span);"#,
@@ -66,7 +65,7 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
     let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
         panic!("expected parsed root")
     };
-    let Expression::Call(call) = &program(parsed).steps[0].expression else {
+    let Expression::Call(call) = &parsed.as_ref().steps[0].expression else {
         panic!("expected join call")
     };
     let log = TestEventLog::default();
