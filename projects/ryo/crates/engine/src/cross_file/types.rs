@@ -26,7 +26,7 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::path::Path;
 
 /// Closed vocabulary of cross-file measuring points mapped to `instrumentation::PointName`.

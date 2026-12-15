@@ -39,11 +39,8 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowCount, RowNumber,
-    StoreFactory as _, StoredRead as _, TableColumns as _, TableFill, Tables as _, WorkerShare,
-};
-use ryo_tree::{FileTree, TreeWrite as _};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, Position, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_fill::interface::TableFillServicePort as TableFill, worker_tables::interface::WorkerTablesServicePort as _};
+use ryo_tree::{FileTree, tree_events::interface::TreeEventsServicePort as _};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -208,7 +205,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
 
     let inputs = FileInputs {
@@ -382,7 +379,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     );
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
@@ -498,7 +495,7 @@ fn prepare_supply_tree_plan(
         .expect("syntax-tree shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize
-        ..ryo_table::table::service::columns(&st_shape).len())
+        ..ryo_table::table::schema::Shape::as_ref(&st_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
     let mut logical = ryo_operators::prepare::service::logical_program();
@@ -547,7 +544,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
 
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
@@ -648,7 +645,7 @@ fn build_embedded_expansion_tree_and_bound(
     ryo_operators::PlanNodeId,
 ) {
     // Tree with 2 own elements (positions 0, 1) plus 2 embedded expansion elements (positions 2, 3).
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
@@ -656,9 +653,9 @@ fn build_embedded_expansion_tree_and_bound(
         sink.leave_node(3_u32.into());
         let _root = sink.embed(
             0_u32.into(),
-            ryo_tree::EmbeddedText {
+            ryo_tree::tree_read::types::EmbeddedText {
                 text: "bar".into(),
-                mapping: ryo_tree::EmbeddedMapping::WholeHost,
+                mapping: ryo_tree::tree_read::types::EmbeddedMapping::WholeHost,
             },
         );
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
@@ -671,7 +668,7 @@ fn build_embedded_expansion_tree_and_bound(
         .expect("semantic-syntax shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize
-        ..ryo_table::table::service::columns(&sem_shape).len())
+        ..ryo_table::table::schema::Shape::as_ref(&sem_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
     let mut logical = ryo_operators::prepare::service::logical_program();
@@ -900,7 +897,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
@@ -987,7 +984,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     );
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
@@ -1202,7 +1199,7 @@ fn fill_two_rules_with_incoming(
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let (lang, tree, hosted, walk) = (
         LanguageName::from("test-lang".to_owned()),
-        ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off)),
         BTreeMap::new(),
         LanguageWalkSnapshot::default(),
     );

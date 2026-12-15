@@ -7,7 +7,7 @@ use ryo_operators::StepCount;
 use ryo_relations::{
     catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
 };
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Canonical binding ordinal in `ScanInputs.bindings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

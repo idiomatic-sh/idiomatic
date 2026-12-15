@@ -29,12 +29,9 @@ use ryo_relations::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
-    TableWrite as _, WorkerShare,
-};
-use ryo_tree::{Line, LineColumn, LocateService};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}}, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
+use ryo_tree::{LocateService, locate::types::{Line, LineColumn}};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 

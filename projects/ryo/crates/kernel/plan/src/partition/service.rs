@@ -23,7 +23,7 @@ use crate::partition::types::{
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::{CellKind, NameText};
+use ryo_table::table::types::{CellKind, NameText};
 
 /// Concrete [`Partition`] service deciding cuts and slices from expanded [`Steps`].
 #[derive(Debug)]

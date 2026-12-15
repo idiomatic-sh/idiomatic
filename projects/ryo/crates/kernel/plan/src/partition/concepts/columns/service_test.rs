@@ -9,7 +9,7 @@ use crate::partition::concepts::columns::types::{ShapeMatch, SubjectUse};
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal};
 use ryo_relations::CatalogService;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, NameText, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, ColumnName, NameText, ShapeColumn}, schema::{ColumnNumber, Shape}};
 use std::collections::BTreeSet;
 
 #[test]

@@ -53,7 +53,7 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_table::{CellKind, CellWord, Count, WorkerShare};
+use ryo_table::{table::types::{CellKind, CellWord, Count}, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

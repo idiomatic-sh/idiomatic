@@ -14,7 +14,7 @@ use ryo_relations::{
     description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn},
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 use std::collections::BTreeMap;
 
 #[cfg(test)]
@@ -230,7 +230,7 @@ fn build_proved_sliceable_programs() -> ryo_programs::Programs {
         description::types::RelationName,
     };
     use ryo_symbols::lookup::types::TextId;
-    use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+    use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
     use std::collections::HashMap;
 
     let shape = Shape::from(
@@ -316,7 +316,7 @@ fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rul
     use ryo_engine::{BindingLayout, ProjectReach};
     use ryo_operators::RuleOrdinal;
     use ryo_plan::lower::types::BindingSlice;
-    use ryo_table::Count;
+    use ryo_table::table::types::Count;
 
     let loaded = build_proved_sliceable_programs();
     let paths = [FilePath::from("pkg/mod.ext".to_owned())];

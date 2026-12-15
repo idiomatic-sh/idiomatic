@@ -26,7 +26,7 @@ use ryo_plan::{
 use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::Parse;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

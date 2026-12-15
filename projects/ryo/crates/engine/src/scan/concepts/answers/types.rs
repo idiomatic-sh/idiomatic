@@ -8,8 +8,8 @@ use ryo_operators::{FileBuffers, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{ByteSpan, RowNumber, Tables};
-use ryo_tree::{Line, LineColumn};
+use ryo_table::{table::types::{ByteSpan, RowNumber}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::locate::types::{Line, LineColumn};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 /// Whether finding publication keeps every row or deduplicates per subject and key.

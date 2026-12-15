@@ -36,7 +36,7 @@ use ryo_ryoql::{
     QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SourceReference,
     SyntaxEnv, SyntaxService,
 };
-use ryo_table::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

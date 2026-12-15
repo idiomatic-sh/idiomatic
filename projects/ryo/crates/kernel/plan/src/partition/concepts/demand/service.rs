@@ -23,7 +23,7 @@ use ryo_operators::{
     SelectArguments, SelectedColumns, StepNumber,
 };
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::{CellKind, ColumnNumber, Count};
+use ryo_table::table::{types::{CellKind, Count}, schema::ColumnNumber};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Infer how a crossing can restrict the set of requested nodes.

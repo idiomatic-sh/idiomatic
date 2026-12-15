@@ -30,10 +30,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
-    ShapeColumn, StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

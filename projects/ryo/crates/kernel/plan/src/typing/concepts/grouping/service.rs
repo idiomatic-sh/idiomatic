@@ -21,7 +21,7 @@ use crate::typing::types::{
 use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Infer types for grouping, ordering, rendering and span operators.
 #[derive(Debug)]

@@ -7,7 +7,7 @@ use ryo_language::{
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::TableFill;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::FileTree;
 
 /// Static engine-side view over `ryo_language::FactSource` and [`super::types::NoFactSource`].

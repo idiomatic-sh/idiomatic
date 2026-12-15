@@ -23,7 +23,7 @@ use ryo_relations::{
 use ryo_replay::{Capture, OracleChecks, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{ParseService, QueryModuleCatalog, QueryText, RuleText, SyntaxEnv, SyntaxService};
-use ryo_table::{CellKind, Count, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, Count, ShapeColumn}, schema::Shape};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 

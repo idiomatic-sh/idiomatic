@@ -22,7 +22,7 @@ use ryo_relations::{
     catalog::types::Relation,
     description::types::{HostKind, HostedRelation, RelationName},
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeSet, HashMap};
 
 /// Look up one pooled [`OperatorCall`] by its compact [`PoolStepIndex`].

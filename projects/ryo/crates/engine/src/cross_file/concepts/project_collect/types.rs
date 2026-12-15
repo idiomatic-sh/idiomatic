@@ -6,7 +6,7 @@ use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
 use ryo_language::{FileNote, ManifestFile, Refused};
 use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
-use ryo_table::{CellKind, Tables};
+use ryo_table::{table::types::CellKind, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.
 pub(crate) struct DigestState(pub [u64; 2]);

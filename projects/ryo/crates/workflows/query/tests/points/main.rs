@@ -81,9 +81,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}}, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

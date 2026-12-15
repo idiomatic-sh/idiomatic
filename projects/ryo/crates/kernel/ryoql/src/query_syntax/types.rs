@@ -6,7 +6,7 @@ use crate::query_tokens::types::{
 };
 use ryo_operators::SourceAlias;
 use ryo_relations::cells::types::Integer;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// What a `let` computes.
 #[derive(Clone, Debug, PartialEq)]

@@ -1,6 +1,6 @@
 //! Data types for column lookup, step indexing, and select expression resolution.
 
-use ryo_table::{CellKind, ColumnNumber, Count};
+use ryo_table::table::{types::{CellKind, Count}, schema::ColumnNumber};
 
 /// Locality classification for one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

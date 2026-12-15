@@ -22,7 +22,7 @@ use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::written_literal_text;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Output column names parsed for `source-matches`.
 struct SourceMatchesOutputs {

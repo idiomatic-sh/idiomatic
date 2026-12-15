@@ -19,8 +19,8 @@ use ryo_operators::{
     RowComparison, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs,
     StepNumber,
 };
-use ryo_table::CellKind;
-use ryo_tree::Presence;
+use ryo_table::table::types::CellKind;
+use ryo_tree::tree_read::types::Presence;
 
 /// Whether an axis domain step covers every child node of its edge relation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,7 +127,7 @@ fn find_narrow_axis_domain(
     {
         return None;
     }
-    let other_has_node_id = ryo_table::table::service::columns(shape(steps, other.step))
+    let other_has_node_id = ryo_table::table::schema::Shape::as_ref(shape(steps, other.step))
         .iter()
         .any(|col| col.name.as_ref() == ARG_ID && col.kind == CellKind::Node);
     if !other_has_node_id {

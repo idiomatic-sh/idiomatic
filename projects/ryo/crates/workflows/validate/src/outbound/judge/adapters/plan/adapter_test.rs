@@ -18,7 +18,7 @@ use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, CheckedQuery, QueryOrigin, QuerySourceId, QuerySpan,
     QueryTrace, QueryView, RefusalMessage,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 

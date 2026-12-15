@@ -13,7 +13,7 @@ use ryo_operators::FileBuffers;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{CellWord, Tables};
+use ryo_table::{table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::FileTree;
 use std::cell::RefCell;
 use std::collections::BTreeMap;

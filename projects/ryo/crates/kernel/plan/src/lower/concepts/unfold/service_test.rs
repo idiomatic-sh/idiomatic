@@ -8,7 +8,7 @@ use crate::lower::interface::Lower as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use ryo_operators::StepNumber;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
@@ -69,7 +69,7 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         shapes: Vec::new(),
         bases: Vec::new(),
         unwritten: crate::lower::types::RuleEmit::Unwritten,
-        empty_shape: ryo_table::Shape::from(Vec::new()),
+        empty_shape: ryo_table::table::schema::Shape::from(Vec::new()),
         file_inventory: None,
     });
     let log = TestEventLog::default();

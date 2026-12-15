@@ -20,8 +20,8 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{TextBytes, TextId},
 };
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
 /// Computes [`LendState`] from a borrowed [`FileLend`].

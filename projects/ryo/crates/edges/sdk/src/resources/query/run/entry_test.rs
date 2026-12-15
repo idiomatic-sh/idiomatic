@@ -51,8 +51,8 @@ use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
     QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
-use ryo_table::{CellKind, Count};
-use ryo_tree::FieldCode;
+use ryo_table::table::types::{CellKind, Count};
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
@@ -1217,7 +1217,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1405,7 +1405,7 @@ macro_rules! impl_named_stub_walk {
                     &'a mut V,
                 )>;
             const KIND_COUNT: Count =
-                ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
+                ryo_table::table::types::wrap_count(1_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
                 &[]
             }

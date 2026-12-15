@@ -44,10 +44,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
-    Shape, ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}}, pack_tables::interface::PackTablesServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
 use ryo_tree::LocateService;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};

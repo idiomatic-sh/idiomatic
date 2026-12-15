@@ -37,7 +37,7 @@ use ryo_ryoql::{
     QueryView, RuleText, SyntaxService,
 };
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
-use ryo_table::{ColumnName, NameText};
+use ryo_table::table::types::{ColumnName, NameText};
 use std::sync::atomic::Ordering;
 
 /// Custom [`Terms`] mock returning explicit declared terms.
@@ -482,7 +482,7 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
     let worker = ryo_plan::lower::types::WorkerRule {
         rule: ord1,
         given: Vec::new(),
-        binding: ryo_plan::lower::types::BindingNumber(ryo_table::Count::from(0_usize)),
+        binding: ryo_plan::lower::types::BindingNumber(ryo_table::table::types::Count::from(0_usize)),
         slice: ryo_plan::lower::types::BindingSlice::Ordinary,
     };
     let materialized = super::service::materialize_plan_for_workers(&compact, &[worker]);

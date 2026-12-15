@@ -18,8 +18,8 @@ use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
 use instrumentation::{CountAmount, MeasurementCount};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{ColumnNumber, Count, StoredRead as _, TableColumns as _};
-use ryo_tree::Presence;
+use ryo_table::{table::{schema::ColumnNumber, types::Count}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _};
+use ryo_tree::tree_read::types::Presence;
 
 /// Result of attempting to mark a `TextId` in the reusable distinct-word bitset.
 #[derive(Clone, Copy, PartialEq, Eq)]

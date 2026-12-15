@@ -6,11 +6,7 @@ use super::{
     remap_word, slot_index,
 };
 use ryo_table::table::service::columns as shape_columns;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PackTables, PackedColumn,
-    PopulationEquality, RowCount, Shape, StoredRead, TableColumns, TableError, Tables, WordMap,
-    WordRenumbering,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 

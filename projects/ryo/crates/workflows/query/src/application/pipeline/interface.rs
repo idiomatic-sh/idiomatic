@@ -7,7 +7,7 @@ use crate::{
 use instrumentation::Instruments;
 use ryo_engine::{CrossFile, ProjectPopulation, Scan};
 use ryo_language::LanguagePort;
-use ryo_table::PackTables;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 
 use super::errors::PipelineError;
 use super::types::{CheckedBatchResult, CorpusQueryRequest, QueryReport};

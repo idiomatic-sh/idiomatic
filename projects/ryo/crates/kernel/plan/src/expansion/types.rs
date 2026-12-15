@@ -4,7 +4,7 @@ use crate::lower::types::{PlanLoweringError, PlanRelation, RuleEmit, RuleRole};
 use crate::partition::types::BaseUse;
 use ryo_operators::{OperatorCall, OperatorFault, RuleOrdinal, StepNumber};
 use ryo_ryoql::{Attribution, QuerySpan};
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::collections::HashMap;
 
 /// Crate-internal storage behind [`Steps`].
@@ -19,7 +19,7 @@ pub(crate) struct StepsInner {
     /// Admitted output shapes for each step.
     pub shapes: Vec<Shape>,
     /// Whether each step is emitted by an emitting rule.
-    pub emitted: Vec<ryo_tree::Presence>,
+    pub emitted: Vec<ryo_tree::tree_read::types::Presence>,
     /// Per-rule emit records indexed by rule ordinal.
     pub emits: HashMap<RuleOrdinal, RuleEmit>,
     /// Direct base uses per step in operand order.

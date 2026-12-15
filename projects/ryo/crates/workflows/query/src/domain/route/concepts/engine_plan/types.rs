@@ -12,7 +12,7 @@ use ryo_plan::lower::types::{ContextObservation, RuleId};
 use ryo_programs::{LinkedLanguage, Parameter};
 use ryo_relations::description::types::{HostedRelation, LanguageName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 use std::collections::BTreeSet;
 
 /// Owned parser configuration identity string retained on [`PreparedLanguage`].

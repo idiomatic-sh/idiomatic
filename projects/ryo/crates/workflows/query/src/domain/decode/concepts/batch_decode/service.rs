@@ -10,7 +10,7 @@ use ryo_engine::{CrossFileAnswer, RuleAnswer};
 use ryo_language::FilePath;
 use ryo_operators::{PlanNodeId, RuleOrdinal};
 use ryo_programs::{Programs, program_emit, program_plan};
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Decodes all per-file outcomes and cross-file answers for one slot into a single
 /// [`DecodedAnswer`], returning [`DecodeRefusal`] if any rule answered `RuleAnswer::Refused`.

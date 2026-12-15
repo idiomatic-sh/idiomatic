@@ -24,8 +24,8 @@ use ryo_relations::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::{KindBits, Presence};
+use ryo_table::table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_tree::tree_read::types::{KindBits, Presence};
 
 #[test]
 fn witness_builder_simplifies_identity_and_empty_combinators() {
@@ -707,7 +707,7 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
 #[test]
 fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     use crate::screen::concepts::patterns::types::PatternText;
-    use ryo_tree::FieldCode;
+    use ryo_tree::tree_read::types::FieldCode;
 
     let built = build_literal_domain_plan();
     let mut kinds = FxHashMap::default();

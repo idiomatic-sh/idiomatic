@@ -18,7 +18,7 @@ use ryo_plan::{
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::CheckedQuery;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::marker::PhantomData;

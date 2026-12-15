@@ -8,7 +8,7 @@ use ryo_query::outbound::session_report::factory::{
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::marker::PhantomData;
 
 /// Prepared state for [`CheckSessionLineReplay`].

@@ -21,13 +21,9 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, RowCount,
-    RowNumber, StoreFactory as _, StoredRead as _, TableColumns as _, TableFill as _, Tables as _,
-    WorkerShare,
-};
-use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_fill::interface::TableFillServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
+use ryo_tree::{FileTree, tree_read::types::{FieldCode, KindBits, FieldCode::NO_FIELD}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -237,7 +233,7 @@ where
         let prepared = store.prepare(&shape);
         let writer = store.write(&prepared, RowCount::from(0_usize));
         let empty_table = {
-            use ryo_table::TableWrite as _;
+            use ryo_table::table_write::interface::TableWriteServicePort as _;
             writer.finish()
         };
         Self {
@@ -270,7 +266,7 @@ where
         R: AsRef<[CellWord]>,
     {
         let shape = crate::program_builder::catalog_shape(relation);
-        let width = ryo_table::table::service::columns(&shape).len();
+        let width = ryo_table::table::schema::Shape::as_ref(&shape).len();
         let prepared = self.store.prepare(&shape);
         let mut filler = self.store.write_filled(&prepared);
         for col_idx in 0_usize..width {
@@ -300,7 +296,7 @@ where
 {
     type Tree = FileTree<Off>;
     type Reader<'r>
-        = <Store<C> as ryo_table::Tables>::Reader<'r>
+        = <Store<C> as ryo_table::worker_tables::interface::WorkerTablesServicePort>::Reader<'r>
     where
         Self: 'r;
 

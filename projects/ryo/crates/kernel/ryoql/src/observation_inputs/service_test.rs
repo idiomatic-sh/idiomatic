@@ -9,7 +9,7 @@ use crate::{ObservationInputs as _, ObservationInputsService};
 use instrumentation::Off;
 use ryo_operators::StepScope;
 use ryo_relations::description::types::HostedRelation;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ fn declaration(name: &str, columns: &[&str]) -> BoundObservationInput {
         columns: columns
             .iter()
             .map(|column| ObservationColumn {
-                name: ryo_table::ColumnName::from(String::from(*column)),
+                name: ryo_table::table::types::ColumnName::from(String::from(*column)),
                 kind: CellKind::Node,
             })
             .collect(),

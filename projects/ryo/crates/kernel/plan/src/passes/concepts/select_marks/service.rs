@@ -14,7 +14,7 @@ use rustc_hash::FxHashSet;
 use ryo_operators::{
     CountMark, CountedRows, OperatorCall, ProbeMark, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Flatten associative single-consumer `Union` chains into N-ary unions and deduplicate inputs.
 pub(crate) fn flatten_unions(steps: &mut Steps) -> MarkCount {

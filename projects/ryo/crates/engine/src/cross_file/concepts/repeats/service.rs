@@ -21,7 +21,7 @@ use ryo_relations::{
     catalog::interface::Catalog, catalog::interface::RelationsItem as _,
     catalog::types::FilesystemFile,
 };
-use ryo_table::{Count, PopulationEquality, RowCount, StoredRead as _, Tables};
+use ryo_table::{table::types::{Count, PopulationEquality, RowCount}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::sync::Arc;
 
 impl ReuseDeps {

@@ -12,7 +12,7 @@ use ryo_query::{
     Slot, TabularRow, Unread,
 };
 use ryo_relations::{CellsService, cells::types::NodeId};
-use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
+use ryo_table::table::types::{ByteSpan, Offset, RowCount};
 
 use super::{CellSchema, RowWriter};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -135,7 +135,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_span_the_parser_gave_none_is_unlocated_and_json_null"),
         word: Word::Succeeds,
-        input: || Offered::Cell(Slot::Value(Cell::Span(NO_SPAN))),
+        input: || Offered::Cell(Slot::Value(Cell::Span(ryo_table::table::types::ByteSpan::NO_SPAN))),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -251,7 +251,7 @@ fn wanted(input: &Offered) -> &'static str {
         Offered::Cell(Slot::Value(Cell::Symbol(_))) => "a \"name\"\n\"a \\\"name\\\"\"",
         Offered::Cell(Slot::Value(Cell::Number(_))) => "-7\n-7",
         Offered::Cell(Slot::Value(Cell::Flag(_))) => "true\n\"true\"",
-        Offered::Cell(Slot::Value(Cell::Span(span))) if *span == NO_SPAN => "unlocated\nnull",
+        Offered::Cell(Slot::Value(Cell::Span(span))) if *span == ryo_table::table::types::ByteSpan::NO_SPAN => "unlocated\nnull",
         Offered::Cell(Slot::Value(Cell::Span(_))) => "3..14\n{\"start\":3,\"end\":14}",
         Offered::Cell(Slot::Value(Cell::Node(node))) if matches!(node.file, NodeFile::Known(_)) => {
             "lib.rs#3\n\"lib.rs#3\""
@@ -339,9 +339,9 @@ fn fails() {
 struct RemappedCells;
 
 impl crate::output::render::interface::CellDisplay for RemappedCells {
-    fn node_position(&self, node: NodeId) -> ryo_table::Position {
+    fn node_position(&self, node: NodeId) -> ryo_table::table::types::Position {
         assert_eq!(node, NodeId::from(3_u64));
-        ryo_table::Position::from(97_u32)
+        ryo_table::table::types::Position::from(97_u32)
     }
 
     fn location(&self, span: ByteSpan) -> ryo_relations::cells::types::Locatedness {

@@ -26,7 +26,7 @@ use ryo_ryoql::syntax::service::{
     written_literal_text,
 };
 use ryo_ryoql::{Argument, ArgumentValue, Call, ColumnReference, QuerySpan};
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Validate the emitted subject and keys against the output columns.
 #[derive(Debug)]

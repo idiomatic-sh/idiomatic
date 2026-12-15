@@ -24,7 +24,7 @@ use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, Parse as _, ParseService, QueryRequest,
     QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Environment wiring real domain services with [`EventLog`] for contract verification.
 pub(crate) struct PlanEnv<S>(S);

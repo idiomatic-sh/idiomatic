@@ -8,8 +8,8 @@ use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::{PlanEmit, RuleEmit};
 use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepCount, StepNumber};
-use ryo_table::Shape;
-use ryo_tree::Presence;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
 /// A rewrite can leave a single-rule plan with unconsumed intermediate steps.

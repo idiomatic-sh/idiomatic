@@ -18,7 +18,7 @@ use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, RuleOrdinal, SelectArguments, SelectedColumns,
     StepNumber, SubtreeClassArguments,
 };
-use ryo_table::{CellKind, ColumnNumber, NameText};
+use ryo_table::table::{types::{CellKind, NameText}, schema::ColumnNumber};
 
 /// Verify all key columns of a `subtree-class` step carry `CellKind::Node`.
 pub(crate) fn subtree_class_has_node_keys(

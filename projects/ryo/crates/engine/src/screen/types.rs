@@ -23,8 +23,8 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::{Count, NameText};
-use ryo_tree::Presence;
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.

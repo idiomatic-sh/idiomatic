@@ -13,8 +13,8 @@ use ryo_language::{
     RootPath, SourcePath,
 };
 use ryo_relations::{cells::types::FileId, description::types::LanguageName};
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::path::Path;
 

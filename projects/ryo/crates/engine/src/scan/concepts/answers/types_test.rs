@@ -3,7 +3,7 @@
 use super::types::{AnswerText, AnswerWord, AnswerWords};
 use ryo_language::SourcePath;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn answer_words_interns_and_reads_symbols_and_paths() {

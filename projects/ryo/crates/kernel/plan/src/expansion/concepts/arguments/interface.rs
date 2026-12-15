@@ -5,7 +5,7 @@ use crate::lower::types::PlanLoweringError;
 use ryo_operators::{
     CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, StepNumber, WholeNumber,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Read primitive arguments from the remaining named values.
 pub trait ReadArguments: Send + Sync {

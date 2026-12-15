@@ -66,10 +66,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
-    TableFill, TableWrite as _, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}, errors::TableError}, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -1005,7 +1002,7 @@ fn assert_both_groups_have_shared_function_row(
 ) {
     use crate::scan::concepts::file_inputs::types::RelationSlot;
     use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
-    use ryo_table::{StoredRead as _, Tables as _};
+    use ryo_table::{stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
 
     let fn_ord = catalog.number_of(Relation::Function);
 
@@ -1023,7 +1020,7 @@ fn assert_both_groups_have_shared_function_row(
             let reader = core_ref.reader_store.read(tbl);
             assert_eq!(reader.rows(), RowCount::from(1_usize));
             let sym_raw = u32::try_from(u64::from(
-                reader.cell(ryo_table::RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
+                reader.cell(ryo_table::table::types::RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
             ))
             .unwrap_or(u32::MAX);
             assert_eq!(
@@ -1037,10 +1034,10 @@ fn assert_both_groups_have_shared_function_row(
 }
 
 fn build_single_root_tree() -> ryo_tree::FileTree<Off> {
-    use ryo_table::Offset;
-    use ryo_tree::TreeWrite as _;
+    use ryo_table::table::types::Offset;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(2_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.leave_node(Offset::from(4_u32));

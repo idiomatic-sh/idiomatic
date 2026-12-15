@@ -11,8 +11,8 @@ use crate::lower::types::{
     MergeKeys, PreparedLogical, ProjectedColumns, RuleEmit, SharedPlanData, SplitRuleSteps,
 };
 use ryo_operators::{PlanExpression, RuleOrdinal, SelectArguments, SourceAlias, StepNumber};
-use ryo_table::{ColumnName, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{types::ColumnName, schema::Shape};
+use ryo_tree::tree_read::types::Presence;
 
 /// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.
 pub trait Lower: Send + Sync {
@@ -114,7 +114,7 @@ pub trait ScanConditionServicePort {
         &self,
         expr: &PlanExpression,
         alias: &SourceAlias,
-        shape: &[ryo_table::ShapeColumn],
+        shape: &[ryo_table::table::types::ShapeColumn],
     ) -> Presence;
     /// Normalize the predicate of a single-source scan.
     fn scan_condition(

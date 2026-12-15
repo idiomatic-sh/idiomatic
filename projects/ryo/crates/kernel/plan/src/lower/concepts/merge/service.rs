@@ -31,8 +31,8 @@ use ryo_operators::{
     StepScope,
 };
 use ryo_relations::catalog::interface::Catalog;
-use ryo_table::NameText;
-use ryo_tree::Presence;
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
 /// Construct an empty [`LogicalBuilder`].

@@ -79,7 +79,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
-use ryo_table::PackTables;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_tree::LocateService;
 use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
@@ -416,7 +416,7 @@ where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     M: MissingContribution,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -677,7 +677,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     Co: CorpusOutboundPort,
     M: MissingContribution,
     Ld: LoadOutboundPort,
@@ -735,7 +735,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     Co: CorpusOutboundPort,
     M: MissingContribution,
     Ld: LoadOutboundPort,
@@ -786,7 +786,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
@@ -818,7 +818,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort + Clone,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     M: MissingContribution,
     C: Clone,
 {
@@ -886,7 +886,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
     M: MissingContribution,
 {
     let kit = parts.kit;
@@ -1187,7 +1187,7 @@ impl<K: Instruments> RunComposer<K> {
         Words: ryo_language::Dictionaries<Instruments = K>,
         B: RuleBudget,
         S: SchedulerOutboundPort + Clone,
-        CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
+        CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::tables::interface::TablesServicePort>::Store>,
         Co: CorpusOutboundPort,
         M: MissingContribution,
         Ld: LoadOutboundPort,

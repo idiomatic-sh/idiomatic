@@ -26,7 +26,7 @@ use ryo_relations::{
     description::types::RelationName,
 };
 use ryo_symbols::intern::interface::InternServicePort as Intern;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Stack capacity for inline step-reach classification before falling back to reusable heap buffers.
 const INLINE_REACH_STEPS: usize = 32_usize;

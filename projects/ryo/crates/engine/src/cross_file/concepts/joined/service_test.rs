@@ -15,11 +15,9 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
-};
-use ryo_tree::FileTrees as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, Count, Half, RowNumber}, errors::TableError}, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeSet;
 
 type TestStore = Store;
@@ -69,11 +67,11 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let ctx = RenderContext::from("expr".to_owned());
     let reqs = [
         RenderRequest {
-            node: ryo_table::Position::from(0_u32),
+            node: ryo_table::table::types::Position::from(0_u32),
             context: &ctx,
         },
         RenderRequest {
-            node: ryo_table::Position::from(1_u32),
+            node: ryo_table::table::types::Position::from(1_u32),
             context: &ctx,
         },
     ];
@@ -113,11 +111,11 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
         let reader = ryo_operators::run::service::read(&mut buffers, &table);
         assert_eq!(usize::from(reader.rows()), 2_usize);
         assert_eq!(
-            reader.cell(RowNumber::from(0_u32), ryo_table::ColumnNumber::from(0_u32)),
+            reader.cell(RowNumber::from(0_u32), ryo_table::table::schema::ColumnNumber::from(0_u32)),
             CellWord::from(0_u64)
         );
         assert_eq!(
-            reader.cell(RowNumber::from(1_u32), ryo_table::ColumnNumber::from(0_u32)),
+            reader.cell(RowNumber::from(1_u32), ryo_table::table::schema::ColumnNumber::from(0_u32)),
             CellWord::from(2_u64)
         );
     }

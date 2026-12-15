@@ -9,7 +9,7 @@ use ryo_language::{
     FileProject, LanguageNumber, LanguagePort, NumberedConsumer, NumberedReader, Symbols,
     TypedReader, VisitRequest, WalkError,
 };
-use ryo_table::WorkerShare;
+use ryo_table::tables::types::WorkerShare;
 use ryo_tree::FileTree;
 use std::sync::Arc;
 

@@ -21,7 +21,7 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, Count, StoredRead};
+use ryo_table::{table::types::{CellKind, Count}, stored_read::interface::StoredReadServicePort as StoredRead};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;

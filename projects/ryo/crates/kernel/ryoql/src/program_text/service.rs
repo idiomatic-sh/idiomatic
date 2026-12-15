@@ -20,7 +20,7 @@ use crate::syntax::errors::SyntaxError;
 use crate::syntax::types::QueryView;
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
 use winnow::combinator::{eof, opt};

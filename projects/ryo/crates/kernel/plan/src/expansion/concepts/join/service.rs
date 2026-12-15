@@ -17,7 +17,7 @@ use ryo_operators::{
     SourceAlias, StepNumber,
 };
 use ryo_ryoql::Argument;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Translate named join arguments into two-source select expressions.
 #[derive(Debug)]

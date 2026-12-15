@@ -29,7 +29,7 @@ use ryo_plan::{
 use ryo_relations::{CatalogService, catalog::types::Relation};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
-use ryo_table::{ColumnNumber, Count};
+use ryo_table::table::{schema::ColumnNumber, types::Count};
 
 /// Build a single-crossing `RuleCut::Split`.
 fn single_crossing_cut(column: u32, keys: Vec<CrossingKey>) -> RuleCut {

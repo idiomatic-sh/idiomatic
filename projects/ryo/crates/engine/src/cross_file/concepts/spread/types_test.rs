@@ -6,7 +6,7 @@ use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use ryo_operators::RuleOrdinal;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 type TestStore = Store;
 

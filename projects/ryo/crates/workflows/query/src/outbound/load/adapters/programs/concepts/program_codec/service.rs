@@ -26,7 +26,7 @@ use ryo_programs::{
 use ryo_relations::{catalog::types::NodeExtent, description::types::RelationName};
 use ryo_symbols::intern::types::{DictionaryBytes, DictionarySnapshot, SlotEndOffset};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::{ColumnName, ColumnNumber};
+use ryo_table::table::{types::ColumnName, schema::ColumnNumber};
 
 use super::super::call_codec::service::CallCodec;
 use super::super::operator_codec::service::OperatorCodec;

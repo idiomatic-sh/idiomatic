@@ -11,7 +11,7 @@ use ryo_plan::{
 };
 use ryo_symbols::intern::types::{DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Dense index into [`ProgramsSnapshot::plans`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

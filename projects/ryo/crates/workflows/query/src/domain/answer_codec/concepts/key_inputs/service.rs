@@ -22,7 +22,7 @@ use ryo_ryoql::syntax::service::{
     root as query_root, root_id as query_root_id, sources as catalog_sources,
 };
 use ryo_ryoql::{CatalogIdentity, QueryModuleCatalog};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Appends a little-endian 64-bit length prefix to `buf`.
 fn push_count(buf: &mut EncodedPayload, count: Count) {

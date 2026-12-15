@@ -41,10 +41,8 @@ use ryo_relations::{
     terms::interface::Terms,
 };
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    ByteSpan, CellWord, Count, PackTables, ReservedWords, StoreFactory, Tables, WorkerShare,
-};
-use ryo_tree::{KindBits, Line, LineColumn, Locate, Place, PlaceBytes, Presence};
+use ryo_table::{table::types::{ByteSpan, CellWord, Count, ReservedWords}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{tree_read::types::{KindBits, Presence}, locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as Locate}};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -313,7 +311,7 @@ where
     Cat: Catalog,
     T: Terms,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tr: ryo_tree::FileTrees<Instruments = I>,
+    Tr: ryo_tree::trees::interface::TreesServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field

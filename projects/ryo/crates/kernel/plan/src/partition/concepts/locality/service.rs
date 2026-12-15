@@ -16,7 +16,7 @@ use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::{CellKind, Count, NameText};
+use ryo_table::table::types::{CellKind, Count, NameText};
 use std::collections::BTreeSet;
 
 /// Whether a file-hosted base is bound by a file column in every reader.

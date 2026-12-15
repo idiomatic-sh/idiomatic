@@ -9,7 +9,7 @@ use crate::scan::concepts::file_visit::types::GroupWorkerState;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, Run};
-use ryo_table::{ByteSpan, Tables};
+use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Reborrow the worker only until the selected node has been consumed.
 pub(crate) fn new<'a, Nodes, S, F, Loc, I>(

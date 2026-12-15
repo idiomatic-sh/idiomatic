@@ -5,12 +5,7 @@ mod builder;
 use instrumentation::Off;
 use ryo_table::row_lookup::service as row_lookup;
 use ryo_table::table::service::{columns as shape_columns, run_word};
-use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnIndex, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, Half, IndexBuilder, IndexSpare, MatchedRows, PackedColumn, RowCount, RowHit,
-    RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableError, TableFill, TableRead,
-    TableWrite, WordMap, WordRenumbering, WorkerShare,
-};
+use ryo_table::{IndexBuilder, table::{types::{AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, MatchedRows, PackedColumn, RowCount, RowHit, RowNumber, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, answer_write::interface::AnswerWriteServicePort as AnswerWrite, row_lookup::types::{ColumnIndex, IndexSpare}, column_read::interface::ColumnReadServicePort as ColumnRead, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, table_fill::interface::TableFillServicePort as TableFill, table_read::interface::TableReadServicePort as TableRead, table_write::interface::TableWriteServicePort as TableWrite};
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -839,8 +834,8 @@ where
         self.reader.count(true);
         self.reader.word(slot_index(u32::from(row)), self.col_idx)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

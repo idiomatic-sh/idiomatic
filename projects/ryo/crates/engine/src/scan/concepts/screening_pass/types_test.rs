@@ -3,7 +3,7 @@
 use super::types::{ScreenedFile, ScreenedRule};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::screen::types::Verdict;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn screened_file_preserves_input_order() {

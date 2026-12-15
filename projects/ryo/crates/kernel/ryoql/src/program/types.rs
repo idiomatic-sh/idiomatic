@@ -4,7 +4,7 @@ use crate::query_tokens::types::{Attribution, Linking, QueryOrigin, StepName};
 use crate::query_tokens::types::{
     QuerySourceId, QuerySpan, StepIdentity, TypeName, WrittenLiteral, WrittenName, WrittenParameter,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
 /// A whole query: its parameters, its steps and the one `emit`.

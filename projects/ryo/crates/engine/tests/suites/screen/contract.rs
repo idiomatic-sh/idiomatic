@@ -30,8 +30,8 @@ use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -644,8 +644,8 @@ fn build_parent_child_tree(
     child_kind: u16,
     child_field: u16,
 ) -> ryo_tree::FileTree<Off> {
-    use ryo_table::Offset;
-    use ryo_tree::{FieldCode, KindBits, TreeWrite as _};
+    use ryo_table::table::types::Offset;
+    use ryo_tree::{tree_read::types::{FieldCode, KindBits}, tree_events::interface::TreeEventsServicePort as _};
 
     let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = ryo_tree::writer(&mut tree, Count::from(8_usize));

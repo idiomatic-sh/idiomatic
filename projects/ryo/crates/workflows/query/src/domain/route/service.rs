@@ -10,7 +10,7 @@ use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
 use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::FileId, description::types::HostKind};
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, CellWord, ColumnName, ShapeColumn}, schema::Shape};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Computes the scheduling weight of one file version:

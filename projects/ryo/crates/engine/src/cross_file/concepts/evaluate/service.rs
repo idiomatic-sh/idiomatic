@@ -46,8 +46,8 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::interface::Catalog;
-use ryo_table::{CellWord, Count, PackTables, StoreFactory, StoredRead as _, Tables, WorkerShare};
-use ryo_tree::{Line, LineColumn, Locate};
+use ryo_table::{table::types::{CellWord, Count}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::locate::{types::{Line, LineColumn}, interface::LocateServicePort as Locate};
 use std::sync::Arc;
 
 /// Constructs a refused [`CrossFileAnswer`] for `entry`.
@@ -103,8 +103,8 @@ where
     fn shape(
         &self,
         call: &ryo_operators::OperatorCall,
-        inputs: &[&ryo_table::Shape],
-    ) -> Result<ryo_table::Shape, ryo_operators::OperatorFault> {
+        inputs: &[&ryo_table::table::schema::Shape],
+    ) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> {
         self.0.shape(call, inputs)
     }
 
@@ -160,7 +160,7 @@ where
     L: Locate + Clone,
     B: RuleBudget,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    T: ryo_tree::FileTrees<Instruments = I>,
+    T: ryo_tree::trees::interface::TreesServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.

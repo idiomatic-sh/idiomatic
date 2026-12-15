@@ -75,9 +75,7 @@ use ryo_ryoql::{
     RyoQlQuery,
 };
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}}, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::VecDeque;
 use std::path::PathBuf;

@@ -22,7 +22,7 @@ pub(crate) struct PairSelectCtx<'a> {
     pub tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
 }
 
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 /// Bundled resolved inputs for an inner (non-probed) 2-source `Select` join.
 pub(crate) struct InnerJoinInputs<'a> {
     /// Left source chain.

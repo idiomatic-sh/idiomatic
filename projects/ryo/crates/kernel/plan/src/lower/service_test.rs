@@ -20,7 +20,7 @@ use ryo_relations::description::types::{
 use ryo_ryoql::{
     BoundObservationInput, ObservationBindingName, ObservationColumn, ObservationName,
 };
-use ryo_table::{CellKind, ColumnName, Count};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
 use std::collections::BTreeMap;
 
 #[test]
@@ -171,7 +171,7 @@ fn lower_enters_its_points_and_exposes_logical_columns() {
     });
     assert_eq!(plan.rules.len(), 2);
     assert_ne!(
-        ryo_table::table::service::columns(&plan.relations[0].shape),
+        ryo_table::table::schema::Shape::as_ref(&plan.relations[0].shape),
         []
     );
     let events = log.events();
@@ -354,7 +354,7 @@ emit j subject \"file\" key(\"span\");";
     if let RuleCut::Split(cut) = &plan.rules[0].cut {
         assert!(!cut.crossing.is_empty());
         assert_ne!(
-            ryo_table::table::service::columns(&cut.crossing[0].shape),
+            ryo_table::table::schema::Shape::as_ref(&cut.crossing[0].shape),
             []
         );
     }

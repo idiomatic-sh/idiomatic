@@ -107,7 +107,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ColumnsReplay {
 fn duplicate_column() -> ryo_ryoql::BoundObservationInput {
     let column = ryo_ryoql::ObservationColumn {
         name: "id".to_owned().into(),
-        kind: ryo_table::CellKind::Node,
+        kind: ryo_table::table::types::CellKind::Node,
     };
     ryo_ryoql::BoundObservationInput {
         name: "observed".to_owned().into(),

@@ -5,7 +5,7 @@ use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::checks::service::open_col;
 use crate::typing::types::ArgWord;
 use ryo_ryoql::Expression;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 #[test]
 fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {

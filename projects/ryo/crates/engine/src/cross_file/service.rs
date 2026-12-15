@@ -39,8 +39,8 @@ use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{catalog::interface::Catalog, description::interface::Description};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{Count, PackTables, StoreFactory, StoredRead, Tables, WorkerShare};
-use ryo_tree::Locate;
+use ryo_table::{table::types::Count, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::locate::interface::LocateServicePort as Locate;
 use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
@@ -59,7 +59,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Creates the dictionaries used by workers and the coordinator.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Creates the empty semantic tree required by cross-file evaluation.
-    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort<Instruments = Self::Instruments>;
     /// Table store factory creating one worker store per shard.
     type Stores: StoreFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.

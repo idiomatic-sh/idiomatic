@@ -10,7 +10,7 @@ use ryo_operators::{
     PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
     SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 fn col_expr(alias: SourceAlias, name: &str) -> PlanExpression {
     PlanExpression::Column(ExpressionColumn {
@@ -125,14 +125,14 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
 
 #[test]
 fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
-    let source_shape = ryo_table::Shape::from(vec![
-        ryo_table::ShapeColumn {
+    let source_shape = ryo_table::table::schema::Shape::from(vec![
+        ryo_table::table::types::ShapeColumn {
             name: ColumnName::from("file".to_owned()),
-            kind: ryo_table::CellKind::File,
+            kind: ryo_table::table::types::CellKind::File,
         },
-        ryo_table::ShapeColumn {
+        ryo_table::table::types::ShapeColumn {
             name: ColumnName::from("target".to_owned()),
-            kind: ryo_table::CellKind::Symbol,
+            kind: ryo_table::table::types::CellKind::Symbol,
         },
     ]);
     let mut select = SelectArguments {
@@ -231,14 +231,14 @@ fn check(
          + ScanConditionServicePort
      ),
 ) {
-    use ryo_tree::Presence;
+    use ryo_tree::tree_read::types::Presence;
     let alias = SourceAlias::Written(AliasName::from("s".to_owned()));
     let zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
     let step = StepNumber::from(0_usize);
     let kind = ColumnName::from("kind".to_owned());
-    let shape = ryo_table::Shape::from(vec![ryo_table::ShapeColumn {
+    let shape = ryo_table::table::schema::Shape::from(vec![ryo_table::table::types::ShapeColumn {
         name: kind.clone(),
-        kind: ryo_table::CellKind::Symbol,
+        kind: ryo_table::table::types::CellKind::Symbol,
     }]);
     let select = |source: SourceAlias, column: SourceAlias| SelectArguments {
         sources: vec![SelectSource {
@@ -295,7 +295,7 @@ fn check(
         service.resolves_condition(
             &predicate,
             &alias,
-            ryo_table::table::service::columns(&shape)
+            ryo_table::table::schema::Shape::as_ref(&shape)
         ),
         Presence::Present
     );
@@ -303,7 +303,7 @@ fn check(
         service.resolves_condition(
             &predicate,
             &zero,
-            ryo_table::table::service::columns(&shape)
+            ryo_table::table::schema::Shape::as_ref(&shape)
         ),
         Presence::Absent
     );
@@ -315,7 +315,7 @@ fn check(
 
 #[test]
 fn helper_projection_requires_one_matching_source_in_every_reference() {
-    use ryo_tree::Presence;
+    use ryo_tree::tree_read::types::Presence;
     let service = super::factory::new(&instrumentation::Off);
     let alias = SourceAlias::Written(AliasName::from("helper".to_owned()));
     let second = SourceAlias::Written(AliasName::from("other".to_owned()));

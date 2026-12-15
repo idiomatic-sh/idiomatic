@@ -6,7 +6,7 @@ use crate::scan::concepts::rule_dispatch::types::QueuedFrontier;
 use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::collections::BTreeMap;
 
 /// Immutable per-file inputs bundled for `EvaluationService::run_evaluation_phase`.

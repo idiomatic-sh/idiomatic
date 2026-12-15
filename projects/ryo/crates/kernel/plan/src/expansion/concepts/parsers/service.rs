@@ -18,7 +18,7 @@ use ryo_operators::{
     GroupOrderArguments, OrderComparison, OrderKind, OutputColumn, PlanConstant, Side,
     SortDirection,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Decode structured operator arguments from primitive values.
 #[derive(Clone, Debug)]

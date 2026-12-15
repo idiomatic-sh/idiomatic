@@ -11,7 +11,7 @@ use ryo_operators::{
     PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
     RegexPoolId, RelationInput, SnapshotBytes, SyntaxPrefixSnapshot, UnionBranchSnapshot,
 };
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;

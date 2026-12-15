@@ -20,7 +20,7 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_relations::CatalogService;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::{ColumnNumber, Shape}};
 
 #[test]
 fn node_origin_and_axis_orientation_classify_directions_and_demands() {
@@ -101,7 +101,7 @@ emit desc subject \"file\" key(\"span\");";
         .iter()
         .find(|cross| {
             matches!(
-                ryo_table::table::service::columns(&cross.shape),
+                ryo_table::table::schema::Shape::as_ref(&cross.shape),
                 [first, second, ..]
                     if first.name.as_ref() == "parent" && second.name.as_ref() == "child"
             )
@@ -177,7 +177,7 @@ fn node_origin_cycle_guard_terminates_cleanly() {
         readers: vec![vec![StepNumber::from(0_usize)]],
         inputs: vec![vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]],
         shapes: vec![node_shape],
-        emitted: vec![ryo_tree::Presence::Absent],
+        emitted: vec![ryo_tree::tree_read::types::Presence::Absent],
         emits: std::collections::HashMap::new(),
         bases: vec![Vec::new()],
         unwritten: crate::lower::types::RuleEmit::Unwritten,

@@ -8,7 +8,7 @@ use ryo_relations::description::types::{
     HostRelationName, HostedColumn, HostedRelation, LanguageName,
 };
 use ryo_ryoql::{ObservationName, RyoQlQuery};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
 /// Owned text cell inside a caller-supplied host relation.

@@ -24,7 +24,7 @@ use ryo_operators::{
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
 };
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{ColumnName, Count, WorkerShare};
+use ryo_table::{table::types::{ColumnName, Count}, tables::types::WorkerShare};
 
 /// Base per-file fact row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;

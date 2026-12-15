@@ -25,7 +25,7 @@ use ryo_ryoql::{
     QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellWord, ColumnNumber, Count};
+use ryo_table::table::{types::{CellWord, Count}, schema::ColumnNumber};
 use std::collections::{BTreeMap, HashMap};
 
 /// Syntax environment for the contract fixture's real parser.

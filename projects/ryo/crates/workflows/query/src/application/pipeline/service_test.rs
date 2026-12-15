@@ -97,9 +97,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}}, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::fs;
@@ -972,7 +970,7 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
 
 fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUsize) {
     use crate::domain::decode::types::{CellNumber, EmittedColumn, EmittedRow, RowKey};
-    use ryo_tree::{Line, LineColumn, Place};
+    use ryo_tree::locate::types::{Line, LineColumn, Place};
 
     let valid = matrix_request(vec![("a.txt", "hello")]);
     let mut invalid = valid.clone();
@@ -1756,7 +1754,7 @@ where
             Store = FakeStore,
             Host = RequestHosts,
             Project = ProjectPopulation<
-                <FakeStore as ryo_table::PackTables>::Packed,
+                <FakeStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
                 instrumentation::Off,
                 SymbolTableService,
                 ryo_relations::form::service::FormService<

@@ -37,7 +37,7 @@ use ryo_symbols::{
     intern::interface::InternServicePort as Dictionaries,
     lookup::types::{FrozenDictionary, TextBytes, TextId},
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 

@@ -17,8 +17,8 @@ use crate::domain::decode::types::{
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{ByteSpan, ColumnName, Offset};
-use ryo_tree::{Line, LineColumn, Place};
+use ryo_table::table::types::{ByteSpan, ColumnName, Offset};
+use ryo_tree::locate::types::{Line, LineColumn, Place};
 
 /// Builds a valid rule identifier for tests.
 fn rule_id(name: &str) -> RuleId {

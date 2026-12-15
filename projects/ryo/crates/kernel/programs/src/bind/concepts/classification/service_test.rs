@@ -30,7 +30,7 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, ColumnName, Count};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
 use std::collections::BTreeMap;
 
 /// Custom catalog delegating to [`CatalogService`] with per-relation scope overrides.

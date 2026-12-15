@@ -32,12 +32,12 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
 use ryo_relations::{
-    NO_SPAN, catalog::interface::Catalog, catalog::interface::RelationsItem as _,
+    ryo_table::table::types::ByteSpan::NO_SPAN, catalog::interface::Catalog, catalog::interface::RelationsItem as _,
     catalog::types::FilesystemFile, catalog::types::NameRef, cells::types::FileId,
     description::types::RelationName, row_writer::types::Missing,
 };
-use ryo_table::{CellKind, CellWord, Count, Offset, RowNumber, Shape, StoredRead as _, Tables};
-use ryo_tree::{Line, LineColumn, Locate, Place, PlaceBytes};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, Offset, RowNumber}, schema::Shape}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as Locate};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -199,9 +199,9 @@ where
         S: Tables,
         O: CrossFileSource,
     {
-        let columns = ryo_table::table::service::columns(shape);
+        let columns = ryo_table::table::schema::Shape::as_ref(shape);
         let absent_span =
-            (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
+            (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start)) << 32_u32) | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
         let reader = ryo_operators::run::service::read(buffers, table);
         let row_count = usize::from(reader.rows());
         let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);

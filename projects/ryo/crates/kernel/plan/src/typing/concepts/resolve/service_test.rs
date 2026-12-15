@@ -63,7 +63,7 @@ fn resolve_contract() {
 fn check(service: &impl ResolveServicePort) {
     use crate::typing::service_test::local_step;
     use ryo_ryoql::Expression;
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
     let query = check_query(
         r#"let n = select id, file from "syntax-tree";
 let m = select * from n;

@@ -12,8 +12,8 @@ use ryo_operators::{
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellWord, ColumnName, ColumnNumber, Shape, ShapeColumn};
-use ryo_tree::Presence;
+use ryo_table::table::{types::{CellWord, ColumnName, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 

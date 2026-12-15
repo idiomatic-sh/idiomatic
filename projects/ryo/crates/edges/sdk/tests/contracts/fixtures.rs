@@ -28,8 +28,8 @@ use ryo_relations::{
     DescriptionService, catalog::types::Provenance, cells::types::FileId,
     description::interface::Description as _,
 };
-use ryo_table::Count;
-use ryo_tree::FieldCode;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::FieldCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -292,7 +292,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
-    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -559,7 +559,7 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePo
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
-    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

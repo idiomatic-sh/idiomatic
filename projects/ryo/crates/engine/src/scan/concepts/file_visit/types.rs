@@ -21,8 +21,8 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextId},
 };
-use ryo_table::{Count, ReservedWords, Shape, Tables};
-use ryo_tree::{FileTree, Presence};
+use ryo_table::{table::{types::{Count, ReservedWords}, schema::Shape}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, tree_read::types::Presence};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

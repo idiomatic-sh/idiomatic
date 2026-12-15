@@ -14,7 +14,7 @@ use ryo_plan::{
 };
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{QuerySourceId, QueryView, RuleProgram, RuleText, UnreadQuery};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Whether a rule's source text carries a non-blank query body.

@@ -5,7 +5,7 @@ use core::fmt;
 use ryo_engine::ExecutablePermission;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::collections::BTreeMap;
 
 /// Owned UTF-8 source text supplied in memory for a case or overlay file.

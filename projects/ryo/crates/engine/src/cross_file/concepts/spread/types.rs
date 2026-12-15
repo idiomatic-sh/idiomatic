@@ -2,7 +2,7 @@
 
 use crate::cross_file::types::CrossFileAnswer;
 use core::fmt;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Tagged cross-file answer preserving its original coordinator request/rule order across shards.
 pub(crate) struct TaggedAnswer<S>

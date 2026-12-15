@@ -6,7 +6,7 @@ use instrumentation::Instruments;
 use ryo_language::LanguagePort;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
 use ryo_ryoql::NamedRelationSchema;
-use ryo_table::{ColumnName, ShapeColumn};
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 
 /// Resolves language-dependent inputs with the port and instruments selected at the edge.
 #[derive(Debug)]

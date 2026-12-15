@@ -67,10 +67,10 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 
-use ryo_table::StoreFactory as _;
-use ryo_table::{ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, ShapeColumn};
-use ryo_table::{Count, Shape, WorkerShare};
-use ryo_tree::{LocateService, Presence};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::table::{types::{ByteSpan, CellKind, CellWord, ColumnName, ShapeColumn}, schema::ColumnNumber};
+use ryo_table::{table::{types::Count, schema::Shape}, tables::types::WorkerShare};
+use ryo_tree::{LocateService, tree_read::types::Presence};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -420,7 +420,7 @@ impl RuleEvalServicePort<TestStore> for RefusingWorker<'_> {
         self,
         node: PlanNodeId,
         partials: &mut Vec<PartialRead>,
-    ) -> Result<Option<MaterializedCut<<TestStore as ryo_table::PackTables>::Table>>, FileRefusal>
+    ) -> Result<Option<MaterializedCut<<TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table>>, FileRefusal>
     {
         assert_eq!(node, PlanNodeId::from(0_u32));
         assert_eq!(partials.len(), 0);

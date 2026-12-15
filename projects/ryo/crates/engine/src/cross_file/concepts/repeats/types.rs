@@ -3,7 +3,7 @@
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use rustc_hash::FxHashMap;
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Reuse scope classification derived from a [`ReuseDeps`] bitmask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

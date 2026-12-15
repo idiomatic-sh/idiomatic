@@ -20,8 +20,8 @@ use ryo_relations::{
     description::interface::Description as _, description::types::LanguageName,
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::{ByteSpan, Count};
-use ryo_tree::FieldCode;
+use ryo_table::table::types::{ByteSpan, Count};
+use ryo_tree::tree_read::types::FieldCode;
 use std::path::Path;
 
 /// Grammar kind for the file root.
@@ -243,7 +243,7 @@ impl<I: Instruments, D: Words> WalkProviderServicePort for DemoWalk<I, D> {
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(4_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

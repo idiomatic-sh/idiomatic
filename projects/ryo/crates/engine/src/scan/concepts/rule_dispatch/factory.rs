@@ -9,7 +9,7 @@ use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
-use ryo_table::{ByteSpan, Tables};
+use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Bind a single rule without resolving table views until screening requires them.
 pub(crate) fn new<'a, Nodes, S, H, F, P, O, Loc, I>(

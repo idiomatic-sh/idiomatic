@@ -42,8 +42,8 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{Count, Position};
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
 
 impl WitnessBitMask {
     /// Pre-allocates zeroed bitset words up to `max_pos` inclusive.
@@ -452,7 +452,7 @@ fn filter_edge_candidates<T>(
     targets: &DomainMemoAnswer,
 ) -> WitnessBitMask
 where
-    T: ryo_tree::TreeRead,
+    T: ryo_tree::tree_read::interface::TreeReadServicePort,
 {
     use DomainMemoAnswer as Ans;
     let mut out = WitnessBitMask::default();

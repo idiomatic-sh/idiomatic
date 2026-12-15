@@ -1,7 +1,7 @@
 //! Positions certified by the screen for a single emit.
 
 use crate::screen::types::Occupancy;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 /// Positions certified by the screen for a single emit.
 pub trait ProvedNodes {

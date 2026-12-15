@@ -13,11 +13,8 @@ use ryo_plan::{
     partition::types::{Crossing, CrossingBound, Cut, RuleCut},
 };
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
-    TableWrite as _, WorkerShare,
-};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}}, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
 use std::collections::BTreeMap;
 
 #[test]

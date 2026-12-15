@@ -10,7 +10,7 @@ use instrumentation::Instruments;
 use ryo_language::{FileProject, SymbolTable};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_table::{PackTables, Tables};
+use ryo_table::{pack_tables::interface::PackTablesServicePort as PackTables, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Per-file population bound to the services selected for one cross-file coordinator.
 type PopulationFor<C> = ProjectPopulation<

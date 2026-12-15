@@ -14,7 +14,7 @@ use ryo_relations::{
     description::types::{HostedRelation, KindVocabularies, RelationName},
 };
 use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
+use ryo_table::table::{types::{ColumnName, Count}, schema::{ColumnNumber, Shape}};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::expansion::types::Steps;
@@ -358,7 +358,7 @@ impl AsRef<StepNodesData> for StepNodes {
 
 /// Native keys retained between normalization passes for one pack.
 #[derive(Debug, PartialEq, Eq)]
-pub struct MergeKeys(pub(crate) Vec<Option<ryo_table::NameText<'static>>>);
+pub struct MergeKeys(pub(crate) Vec<Option<ryo_table::table::types::NameText<'static>>>);
 
 /// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
 #[derive(Debug)]

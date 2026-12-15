@@ -24,7 +24,7 @@ use ryo_relations::{
     description::types::{KindVocabulary, LanguageName},
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 use std::marker::PhantomData;
 
 /// Production [`LowerEnv`] with zero-cost instrumentation.

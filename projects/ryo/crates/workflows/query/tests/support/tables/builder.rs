@@ -2,10 +2,7 @@
 
 use super::{Store, TestReader, TestTable, TestWriter};
 use ryo_table::table::service::{columns as shape_columns, run_word};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
-    RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, FileRenumbering, KeyReach, PopulationEquality, RowCount, RowNumber, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 

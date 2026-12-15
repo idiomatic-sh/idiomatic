@@ -300,7 +300,7 @@ fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks
         && crossing.bound == CrossingBound::All
         && let SubjectScope::AdmittedBy(subject) = crossing.subject
     {
-        let names = ryo_table::table::service::columns(&crossing.shape)
+        let names = ryo_table::table::schema::Shape::as_ref(&crossing.shape)
             .iter()
             .map(|column| column.name.as_ref())
             .collect::<Vec<_>>()
@@ -429,7 +429,7 @@ fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) 
         && let RuleCut::Split(cut) = &rule.cut
     {
         for crossing in &cut.crossing {
-            if let [parent, child, ..] = ryo_table::table::service::columns(&crossing.shape)
+            if let [parent, child, ..] = ryo_table::table::schema::Shape::as_ref(&crossing.shape)
                 && parent.name.as_ref() == "parent"
                 && child.name.as_ref() == "child"
                 && let CrossingBound::KeyedBy {

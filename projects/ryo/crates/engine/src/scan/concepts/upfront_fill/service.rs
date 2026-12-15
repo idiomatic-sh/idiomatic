@@ -28,8 +28,8 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},
     description::types::RelationName,
 };
-use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_table::{table::{types::{Count, RowCount}, schema::Shape}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -29,7 +29,7 @@ use ryo_relations::{
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Construct an [`Admission`] from its four flags.
 fn adm(

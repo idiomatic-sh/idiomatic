@@ -23,7 +23,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, ColumnName, Count};
+use ryo_table::table::types::{CellWord, ColumnName, Count};
 
 /// Base fact-table row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;

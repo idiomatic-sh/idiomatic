@@ -14,7 +14,7 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextId},
 };
-use ryo_table::{CellWord, ColumnNumber, Count, Tables};
+use ryo_table::{table::{types::{CellWord, Count}, schema::ColumnNumber}, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::fmt;
 
 /// A word slot index in a worker's transfer-world dictionary.

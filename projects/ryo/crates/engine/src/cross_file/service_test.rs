@@ -52,7 +52,7 @@ use ryo_relations::{
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::{ColumnNumber, Count, Shape};
+use ryo_table::table::{schema::{ColumnNumber, Shape}, types::Count};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::marker::PhantomData;
@@ -198,7 +198,7 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
         &self,
         inventory: &[FilePath],
         in_visit: &[ryo_relations::catalog::types::Relation],
-    ) -> ryo_tree::Presence {
+    ) -> ryo_tree::tree_read::types::Presence {
         self.inner.supports_in_visit(inventory, in_visit)
     }
 }

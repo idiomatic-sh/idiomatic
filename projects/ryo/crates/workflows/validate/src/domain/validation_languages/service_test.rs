@@ -14,7 +14,7 @@ use ryo_language::{LanguagePortService, Languages};
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, LanguageName, RelationName,
 };
-use ryo_table::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::LazyLock;
 
 struct StubReader;

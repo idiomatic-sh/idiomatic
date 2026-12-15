@@ -22,7 +22,7 @@ use ryo_operators::{
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::BindService;
 use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
-use ryo_table::{Count, RowCount, Shape, StoredRead as _, TableError, Tables};
+use ryo_table::{table::{types::{Count, RowCount}, schema::Shape, errors::TableError}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::LocateService;
 use std::sync::Arc;
 

@@ -26,17 +26,14 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
-    ShapeColumn, StoredRead as _, TableWrite as _, WorkerShare,
-};
-use ryo_tree::{Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, TreeWrite as _};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
+use ryo_tree::{LocateService, locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
 
 type TestStore = Store;
 
 fn prepared_for_shape(shape: Shape) -> PreparedProgram {
-    let cols: Vec<ColumnName> = ryo_table::table::service::columns(&shape)
+    let cols: Vec<ColumnName> = ryo_table::table::schema::Shape::as_ref(&shape)
         .iter()
         .map(|col| col.name.clone())
         .collect();
@@ -352,7 +349,7 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let kit = instrumentation::recording::Recorder::default();
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());

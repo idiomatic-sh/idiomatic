@@ -43,8 +43,8 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::StoreFactory as _;
-use ryo_table::{CellWord, ColumnNumber, Count, TableFill, WorkerShare};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellWord, Count}, schema::ColumnNumber}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -275,7 +275,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::Presence::Absent,
+        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
     };
     let entries = [GroupRuleEntry {
         rule_index: Count::from(0_usize),
@@ -347,7 +347,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::Presence::Absent,
+        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
     }
 }
 

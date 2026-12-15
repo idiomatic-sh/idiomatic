@@ -6,7 +6,7 @@ use crate::partition::types::BaseUse;
 use ryo_operators::{ParameterName, PlanConstant, RelationInput, RuleOrdinal, StepNumber};
 use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::{BoundObservationInput, FragmentProgram, ObservationName, QuerySourceId};
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::collections::BTreeMap;
 
 /// Owned fragment module identifier used as a memoization key.

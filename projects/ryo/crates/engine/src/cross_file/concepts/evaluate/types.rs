@@ -18,7 +18,7 @@ use ryo_plan::partition::types::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
 /// Materialized emit table paired with its resolved source locations.

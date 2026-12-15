@@ -38,7 +38,7 @@ use ryo_relations::{
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _};
+use ryo_table::{table::{schema::ColumnNumber, types::{Count, RowNumber}}, stored_read::interface::StoredReadServicePort as _};
 use ryo_tree::LocateService;
 use std::hint::black_box;
 use std::marker::PhantomData;
@@ -295,7 +295,7 @@ where
     if builder.supports_in_visit(
         inventory,
         &[ryo_relations::catalog::types::Relation::WorkspaceMember],
-    ) != ryo_tree::Presence::Absent
+    ) != ryo_tree::tree_read::types::Presence::Absent
     {
         return Err(ReplayError::new(
             "the corpus port has no per-file language connections",

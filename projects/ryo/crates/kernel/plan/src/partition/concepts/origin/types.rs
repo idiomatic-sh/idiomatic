@@ -1,7 +1,7 @@
 //! Data types for backward node-origin tracing.
 
 use ryo_operators::StepNumber;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Bounded recursion depth when tracing a node column's file-local origin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

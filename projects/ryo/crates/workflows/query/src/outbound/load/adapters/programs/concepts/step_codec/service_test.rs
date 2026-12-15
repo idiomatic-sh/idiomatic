@@ -10,7 +10,7 @@ use ryo_operators::{
     OptionalAdmission, PreparedStepSnapshot, RecipeScopeSnapshot, ScalarSnapshot,
     SelectionSnapshot,
 };
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 #[test]
 fn writes_literal_probe_predicate_and_scope_in_wire_order() {

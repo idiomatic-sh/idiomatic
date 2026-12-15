@@ -47,10 +47,8 @@ use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleC
 use ryo_programs::BoundKey;
 use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, Count, Position, Shape, StoredRead as _, Tables,
-};
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, Count, Position}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
 use std::collections::BTreeMap;
 
 /// Whether a split-rule crossing was proved absent by screening.
@@ -841,7 +839,7 @@ where
                 };
                 let Some(child_col) = find_node_column(crossing_shape, NodeColumnRole::Child)
                     .or_else(|| {
-                        ryo_table::table::service::columns(crossing_shape)
+                        ryo_table::table::schema::Shape::as_ref(crossing_shape)
                             .get(1_usize)
                             .filter(|col| col.kind == CellKind::Node)
                             .map(|_| ColumnNumber::from(1_u32))

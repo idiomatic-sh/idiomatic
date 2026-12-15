@@ -4,8 +4,8 @@ use super::super::pack_wire::service::{PackWire as _, PackWireService};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{OperatorCodec as _, OperatorCodecService, PackRelations};
 use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_table::Count;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::types::Count;
+use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::Shape};
 
 #[test]
 fn retains_empty_and_populated_shapes_in_pool_order() {

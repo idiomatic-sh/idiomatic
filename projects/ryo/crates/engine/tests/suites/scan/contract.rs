@@ -29,8 +29,8 @@ use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{ColumnNumber, RowNumber};
-use ryo_table::{Count, RowCount, StoredRead as _, Tables, WorkerShare};
+use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
+use ryo_table::{table::types::{Count, RowCount}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables, tables::types::WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 

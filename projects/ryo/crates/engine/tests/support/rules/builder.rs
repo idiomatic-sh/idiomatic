@@ -21,7 +21,7 @@ use ryo_programs::Programs;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape};
+use ryo_table::table::{types::{CellWord, ColumnName, Count}, schema::{ColumnNumber, Shape}};
 
 /// Builds a `Project` operator call over `step` keeping `columns`.
 pub(crate) fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
@@ -116,7 +116,7 @@ pub(crate) fn split_planned_rule(
             *slot = StepScope::PerFile;
         }
     }
-    let width = ryo_table::table::service::columns(crossing_shape).len();
+    let width = ryo_table::table::schema::Shape::as_ref(crossing_shape).len();
     let all_cols: Box<[ColumnNumber]> = (0..width)
         .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))
         .collect();
@@ -242,7 +242,7 @@ pub(crate) fn build_reordered_fact_keyed_split_rule() -> PlannedRule {
     use crate::program_builder::{base, catalog_shape};
     use ryo_plan::partition::types::{CrossingKey, KeyBytes};
     use ryo_relations::catalog::types::Relation;
-    use ryo_table::{CellKind, ShapeColumn};
+    use ryo_table::table::types::{CellKind, ShapeColumn};
 
     let _raw_shape = catalog_shape(Relation::Function);
     let reversed_shape = Shape::from(vec![
@@ -605,7 +605,7 @@ pub(crate) fn build_bounded_split_rule() -> PlannedRule {
     use ryo_relations::catalog::types::Relation;
 
     let tree_shape = catalog_shape(Relation::SyntaxTree);
-    let width = ryo_table::table::service::columns(&tree_shape).len();
+    let width = ryo_table::table::schema::Shape::as_ref(&tree_shape).len();
     let all_cols: Box<[ColumnNumber]> = (0..width)
         .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))
         .collect();

@@ -50,7 +50,7 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
 use ryo_tree::LocateService;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

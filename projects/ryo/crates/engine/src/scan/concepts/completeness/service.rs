@@ -15,10 +15,7 @@ use ryo_operators::{
     PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, Shape,
-    StoredRead as _, TableColumns as _, TableWrite as _, Tables,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::collections::BTreeSet;
 
 /// Whether a plan node is proved empty from independently complete empty bases.
@@ -281,7 +278,7 @@ fn filter_uncertain_output<S>(
         }
         NodeTable::Materialized(table) => table,
     };
-    let columns = ryo_table::table::service::columns(shape);
+    let columns = ryo_table::table::schema::Shape::as_ref(shape);
     let file_col = columns
         .iter()
         .enumerate()

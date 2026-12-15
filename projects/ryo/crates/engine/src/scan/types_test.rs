@@ -15,7 +15,7 @@ use crate::scan::service_test::fake_store::Store;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
 use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn newtype_conversions_roundtrip() {

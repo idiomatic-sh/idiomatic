@@ -34,7 +34,7 @@ use ryo_ryoql::{
     QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, SyntaxEnv, SyntaxService,
     ValidationService,
 };
-use ryo_table::{CellKind, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, Count, ShapeColumn};
 use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;

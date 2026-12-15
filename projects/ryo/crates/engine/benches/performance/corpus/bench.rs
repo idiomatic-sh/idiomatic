@@ -3,8 +3,8 @@
 use ryo_language::{FileTreeWriter, KindBits, NO_FIELD, NameText, Offset, TreeWrite as _};
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_replay::{Capture, OperationId, OracleChecks, ReplayError};
-use ryo_table::{ColumnName, Shape, ShapeColumn};
-use ryo_tree::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_table::table::{types::{ColumnName, ShapeColumn}, schema::Shape};
+use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// One preorder tree event `(tag, kind, start, end, text)` decoded from `RYOENG01`.
 #[derive(Clone, Debug)]

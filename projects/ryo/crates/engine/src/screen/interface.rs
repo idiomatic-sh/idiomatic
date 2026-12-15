@@ -10,8 +10,8 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{CellWord, ColumnNumber, TableColumns};
-use ryo_tree::TreeRead;
+use ryo_table::{table::{types::CellWord, schema::ColumnNumber}, table_columns::interface::TableColumnsServicePort as TableColumns};
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 
 /// Prepares shared screens on the call owner and screens each file in two passes.
 pub trait Screen: Send + Sync {

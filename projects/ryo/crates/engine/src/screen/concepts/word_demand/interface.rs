@@ -1,7 +1,7 @@
 //! Determine which bindings need position words and which words require interning.
 
 use ryo_plan::lower::types::BindingNumber;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Determine which bindings need position words and which words require interning.
 pub(crate) trait WordDemand {

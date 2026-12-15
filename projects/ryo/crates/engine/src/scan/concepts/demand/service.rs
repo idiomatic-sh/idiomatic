@@ -22,8 +22,8 @@ use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::TreeNeed;
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::{ColumnNumber, Count, Tables};
-use ryo_tree::Presence;
+use ryo_table::{table::{schema::ColumnNumber, types::Count}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, hash_map::Entry};
 

@@ -15,7 +15,7 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{Count, PackTables};
+use ryo_table::{table::types::Count, pack_tables::interface::PackTablesServicePort as PackTables};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
