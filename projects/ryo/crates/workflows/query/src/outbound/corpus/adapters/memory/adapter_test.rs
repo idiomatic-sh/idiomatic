@@ -290,8 +290,10 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
     let mut seen = Vec::new();
     adapter.observed(|entry_path, state| seen.push((entry_path.to_path_buf(), state)));
     assert_eq!(seen.len(), 2_usize);
+}
 
-    // Large corpus (> 65,536 unknown observations) is retained without truncation under default cap.
+#[test]
+fn default_cache_retains_more_than_65536_observations() {
     let large_observations = UnknownObservations::default();
     let large = super::factory::new(
         contract_files(),

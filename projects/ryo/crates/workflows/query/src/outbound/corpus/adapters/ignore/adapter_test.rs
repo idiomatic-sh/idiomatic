@@ -239,7 +239,7 @@ fn observed_entries_cache_respects_bound_constant() {
 }
 
 #[test]
-fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncation() {
+fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let overlay_path = FilePath::from(String::from("overlay/file.rs"));
@@ -253,7 +253,7 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
         ..ObservedEntriesCache::default()
     };
     let capped = super::factory::new(
-        root.clone(),
+        root,
         beside,
         SkippedDirectories::default(),
         &observations,
@@ -301,8 +301,12 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
     let mut visited = Vec::new();
     capped.observed(|entry_path, state| visited.push((entry_path.to_path_buf(), state)));
     assert_eq!(visited.len(), 2_usize);
+}
 
-    // Default cap retains > 65,536 observations cleanly without silent truncation.
+#[test]
+fn default_cache_retains_more_than_65536_observations() {
+    let dir = contract_dir();
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let large_observations = ObservedEntriesCache::default();
     let large = super::factory::new(
         root,
@@ -333,8 +337,10 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
         observed_count, count,
         "large disk corpus must not silently truncate at 65,536 observations"
     );
+}
 
-    // MAX_READ_FILE_BYTES refusal ceiling fails closed without panic or allocation.
+#[test]
+fn read_size_ceiling_accepts_only_sizes_within_limit() {
     let huge_path = FilePath::from(String::from("huge.bin"));
     check_read_size_ceiling(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
         .expect("exact MAX_READ_FILE_BYTES boundary must pass");
