@@ -1,2 +1,2 @@
 #[path = "tables/allocations_suite.rs"]
-mod tables;
+pub(crate) mod tables;

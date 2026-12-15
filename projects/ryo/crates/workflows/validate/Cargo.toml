@@ -44,6 +44,7 @@ path = "tests/points/main.rs"
 [[test]]
 name = "allocations"
 path = "tests/allocations/main.rs"
+harness = false
 
 [[bench]]
 name = "performance"

@@ -150,3 +150,18 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         "unexpected additional declared term"
     );
 }
+
+/// The ordinary contract target checks the same answers and repeated borrows.
+#[test]
+fn columns_answer_a_static_slice() {
+    let mut observed = 0_usize;
+    crate::catalog::catalog_workloads(|workload| {
+        workload();
+        observed += 1;
+    });
+    assert_eq!(observed, 2, "the heap probe must run both operations");
+    for &relation in CatalogService.all() {
+        let first = std::hint::black_box(CatalogService.columns(relation));
+        assert!(std::ptr::eq(first, CatalogService.columns(relation)));
+    }
+}

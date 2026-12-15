@@ -22,7 +22,7 @@ rules = [
   { rule = "service-suites", include = ["src/*/service.rs", "tests/suites/*/*.rs"], description = "A selected service or subject needs both executable suites." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["benches/suites/*.rs", "tests/suites/*/contract.rs", "tests/suites/*/allocations.rs"], description = "Supply the real workload, expected answer and allocation bound." },
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "contract-suite-module" }, { placed-by = "allocation-suite-module" }, { placed-by = "support-index" }, { placed-by = "support-module" }], params = { case-table = "refused" }, description = "Suite and support registry shells contain module declarations only." },
-  { rule = "suite-tests", include = ["tests/suites/*/contract.rs", "tests/suites/*/allocations.rs"], description = "A test suite defines ordinary Rust tests." },
+  { rule = "idiomatic.ryo/suite-tests@0.1.0", include = ["tests/support/**/*.rs", "Cargo.toml", "tests/allocations.rs", "tests/suites/*/contract.rs", "tests/suites/*/allocations.rs"], description = "Require ordinary tests or registered isolated allocation cases." },
   { rule = "fixture-inventory", include = ["tests/fixtures/**"], description = "Compare real case payloads with the files, roles and digests declared by the owning manifest." },
   { rule = "suite-wiring", include = ["tests/**"], description = "Register each ordinary domain suite in the matching Cargo target." },
   { rule = "replay-wiring", include = ["benches/performance.rs", "benches/suites.rs", "benches/suites/*.rs"], description = "Compile every subject through the benchmark target’s module index." },

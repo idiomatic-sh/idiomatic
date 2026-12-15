@@ -1,6 +1,6 @@
 //! Store allocations checks.
 use crate::shape_builder::make_shape;
-use crate::{blocks, bytes, isolated, live_bytes};
+use crate::{blocks, bytes, live_bytes};
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
@@ -24,6 +24,7 @@ use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
+/// Use the selected column pool for all workers under observation.
 fn stores(
     pool: impl ColumnPoolServicePort,
     kit: impl Instruments,
@@ -38,6 +39,7 @@ fn stores(
     )
 }
 
+/// Iterate all columns without materializing an intermediate table.
 fn columns(
     reader: &impl TableColumnsServicePort,
 ) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>> {
@@ -109,221 +111,6 @@ where
     );
     store.release(wide);
     store.release(src);
-}
-
-#[test]
-fn store_reads_empty_and_multi_piece_populations() {
-    if !isolated(concat!(
-        module_path!(),
-        "::store_reads_empty_and_multi_piece_populations"
-    )) {
-        return;
-    }
-    let _profiler = dhat::Profiler::builder().testing().build();
-
-    let stores = stores(crate::pool::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
-    let prepared = store.prepare(&shape);
-
-    let empty_pop = match store.population(&prepared, &[]) {
-        Ok(table) => table,
-        Err(error) => panic!("empty population failed: {error:?}"),
-    };
-    assert_eq!(store.read(&empty_pop).rows(), RowCount::from(0));
-    assert_eq!(store.each_key(&empty_pop, 1.into()).len(), 0);
-
-    let mut w1 = store.write(&prepared, RowCount::from(2));
-    w1.row(&[CellWord::from(1_u64), CellWord::from(30_u64)]);
-    w1.row(&[CellWord::from(1_u64), CellWord::from(10_u64)]);
-    let t1 = w1.finish();
-    let p1 = match store.pack(
-        &t1,
-        CellWord::from(1_u64),
-        [PackedColumn::Original, PackedColumn::Original],
-    ) {
-        Ok(block) => block,
-        Err(error) => panic!("pack p1 failed: {error:?}"),
-    };
-    let mut w2 = store.write(&prepared, RowCount::from(2));
-    w2.row(&[CellWord::from(2_u64), CellWord::from(20_u64)]);
-    w2.row(&[CellWord::from(2_u64), CellWord::from(10_u64)]);
-    let t2 = w2.finish();
-    let p2 = match store.pack(
-        &t2,
-        CellWord::from(2_u64),
-        [PackedColumn::Original, PackedColumn::Original],
-    ) {
-        Ok(block) => block,
-        Err(error) => panic!("pack p2 failed: {error:?}"),
-    };
-    let multi = match store.population(&prepared, &[&p1, &p2]) {
-        Ok(table) => table,
-        Err(error) => panic!("multi population failed: {error:?}"),
-    };
-    assert_eq!(store.read(&multi).rows(), RowCount::from(4));
-    assert_eq!(
-        store
-            .read(&multi)
-            .rows_of(1.into(), CellWord::from(999_u64))
-            .0,
-        &[]
-    );
-    let keys: Vec<CellWord> = store.each_key(&multi, 1.into()).collect();
-    assert_eq!(
-        keys,
-        vec![
-            CellWord::from(10_u64),
-            CellWord::from(20_u64),
-            CellWord::from(30_u64),
-        ]
-    );
-
-    assert_prefix_append_adopts_tails(&mut store);
-    store.release(multi);
-    store.release(t1);
-    store.release(t2);
-    store.release(empty_pop);
-}
-
-#[test]
-fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
-    if !isolated(concat!(
-        module_path!(),
-        "::the_facts_finish_reads_a_stored_population_without_copying_its_words"
-    )) {
-        return;
-    }
-    let _profiler = dhat::Profiler::builder().testing().build();
-
-    let stores = stores(crate::pool::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
-    let prepared = store.prepare(&shape);
-
-    let row_count = 256_usize;
-    let word_bytes = u64::try_from(row_count * size_of::<CellWord>()).expect("word bytes");
-    let mut writer = store.write(&prepared, RowCount::from(row_count));
-    for idx in 0..row_count {
-        writer.row(&[
-            CellWord::from(1_u64),
-            CellWord::from(u64::try_from(idx).expect("idx fits u64") * 17),
-        ]);
-    }
-    let table = writer.finish();
-    let packed = match store.pack(
-        &table,
-        CellWord::from(1_u64),
-        [PackedColumn::Original, PackedColumn::Original],
-    ) {
-        Ok(block) => block,
-        Err(error) => panic!("pack failed: {error:?}"),
-    };
-    store.release(table);
-
-    let pop = match store.population(&prepared, &[&packed]) {
-        Ok(population) => population,
-        Err(error) => panic!("population failed: {error:?}"),
-    };
-
-    // Reading the stored population through pieces lends its packed words without copying them.
-    let b0 = blocks();
-    let by0 = bytes();
-    let live_before = live_bytes();
-    let mut checksum = 0_u64;
-    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
-        let cursor = piece.column(1.into());
-        for row in 0..u32::try_from(row_count).expect("rows fit u32") {
-            checksum += u64::from(cursor.at(RowNumber::from(row)));
-        }
-        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
-        assert!(hit.is_some());
-    }
-    let delta_blocks = blocks() - b0;
-    let delta_bytes = bytes() - by0;
-    let live_after = live_bytes();
-    assert!(checksum > 0);
-    assert!(
-        delta_blocks <= 2,
-        "expected <= 2 blocks while reading stored population, got {delta_blocks}"
-    );
-    assert!(
-        delta_bytes < word_bytes,
-        "expected fewer bytes ({delta_bytes}) than word payload ({word_bytes})"
-    );
-    assert!(
-        live_after.saturating_sub(live_before) < row_count * size_of::<CellWord>(),
-        "retained bytes ({}) must stay below word payload ({word_bytes})",
-        live_after.saturating_sub(live_before),
-    );
-    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
-        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
-        assert!(hit.is_some());
-    }
-    let live_after_repeat = live_bytes();
-    assert_eq!(
-        live_after_repeat, live_after,
-        "repeat population piece reads must retain zero additional heap bytes: first={live_after} repeat={live_after_repeat}"
-    );
-    store.release(pop);
-    let live_after_release = live_bytes();
-    assert!(
-        live_after_release < live_after_repeat,
-        "releasing population must free retained heap bytes: before_release={live_after_repeat} after_release={live_after_release}"
-    );
-}
-
-#[test]
-fn allocations_do_not_grow_with_rows_or_the_graph() {
-    if !isolated(concat!(
-        module_path!(),
-        "::allocations_do_not_grow_with_rows_or_the_graph"
-    )) {
-        return;
-    }
-    let _profiler = dhat::Profiler::builder().testing().build();
-
-    let stores = stores(crate::pool::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
-    let prepared = store.prepare(&shape);
-    let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
-    let col_indices = [0.into(), 1.into()];
-
-    let mut run_cycle = |iterations: usize| -> u64 {
-        let start = blocks();
-        for _ in 0..iterations {
-            let mut src_w = store.write(&prepared, RowCount::from(32));
-            for idx in 0_u64..32 {
-                src_w.row(&[CellWord::from(idx), CellWord::from(idx * 2)]);
-            }
-            let src = src_w.finish();
-            let mut dst_w = store.write(&prepared, RowCount::from(32));
-            let reader = store.read(&src);
-            dst_w.gather(
-                col_indices.iter().map(|&column| {
-                    let cursor = reader.column(column);
-                    row_indices.iter().map(move |&row| cursor.at(row))
-                }),
-                RowCount::from(row_indices.len()),
-            );
-            let dst = dst_w.finish();
-            store.release(src);
-            store.release(dst);
-        }
-        blocks() - start
-    };
-
-    let _warm = run_cycle(2);
-    let live_before = live_bytes();
-    let n_blocks = run_cycle(8);
-    let four_n_blocks = run_cycle(32);
-    assert_eq!(four_n_blocks, n_blocks * 4);
-    assert_eq!(
-        live_bytes(),
-        live_before,
-        "released worker tables must not retain extra heap bytes across cycles"
-    );
 }
 
 /// Measures constant metadata cost of population assembly and `prepare()` independent of rows/columns.
@@ -413,18 +200,205 @@ where
     drop((p2, p200));
 }
 
-#[test]
-fn worker_reads_and_clones_reuse_storage() {
-    if !isolated(concat!(
-        module_path!(),
-        "::worker_reads_and_clones_reuse_storage"
-    )) {
-        return;
-    }
+/// Read empty and populated pieces through the selected worker.
+fn assert_populations(workers: usize) {
     let _profiler = dhat::Profiler::builder().testing().build();
-
     let stores = stores(crate::pool::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
+    let shape = make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    let empty_pop = match store.population(&prepared, &[]) {
+        Ok(table) => table,
+        Err(error) => panic!("empty population failed: {error:?}"),
+    };
+    assert_eq!(store.read(&empty_pop).rows(), RowCount::from(0));
+    assert_eq!(store.each_key(&empty_pop, 1.into()).len(), 0);
+
+    let mut w1 = store.write(&prepared, RowCount::from(2));
+    w1.row(&[CellWord::from(1_u64), CellWord::from(30_u64)]);
+    w1.row(&[CellWord::from(1_u64), CellWord::from(10_u64)]);
+    let t1 = w1.finish();
+    let p1 = match store.pack(
+        &t1,
+        CellWord::from(1_u64),
+        [PackedColumn::Original, PackedColumn::Original],
+    ) {
+        Ok(block) => block,
+        Err(error) => panic!("pack p1 failed: {error:?}"),
+    };
+    let mut w2 = store.write(&prepared, RowCount::from(2));
+    w2.row(&[CellWord::from(2_u64), CellWord::from(20_u64)]);
+    w2.row(&[CellWord::from(2_u64), CellWord::from(10_u64)]);
+    let t2 = w2.finish();
+    let p2 = match store.pack(
+        &t2,
+        CellWord::from(2_u64),
+        [PackedColumn::Original, PackedColumn::Original],
+    ) {
+        Ok(block) => block,
+        Err(error) => panic!("pack p2 failed: {error:?}"),
+    };
+    let multi = match store.population(&prepared, &[&p1, &p2]) {
+        Ok(table) => table,
+        Err(error) => panic!("multi population failed: {error:?}"),
+    };
+    assert_eq!(store.read(&multi).rows(), RowCount::from(4));
+    assert_eq!(
+        store
+            .read(&multi)
+            .rows_of(1.into(), CellWord::from(999_u64))
+            .0,
+        &[]
+    );
+    let keys: Vec<CellWord> = store.each_key(&multi, 1.into()).collect();
+    assert_eq!(
+        keys,
+        vec![
+            CellWord::from(10_u64),
+            CellWord::from(20_u64),
+            CellWord::from(30_u64),
+        ]
+    );
+
+    assert_prefix_append_adopts_tails(&mut store);
+    store.release(multi);
+    store.release(t1);
+    store.release(t2);
+    store.release(empty_pop);
+}
+
+/// Reading a population must borrow its source words.
+fn assert_borrowed_words(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
+    let shape = make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    let row_count = 256_usize;
+    let word_bytes = u64::try_from(row_count * size_of::<CellWord>()).expect("word bytes");
+    let mut writer = store.write(&prepared, RowCount::from(row_count));
+    for idx in 0..row_count {
+        writer.row(&[
+            CellWord::from(1_u64),
+            CellWord::from(u64::try_from(idx).expect("idx fits u64") * 17),
+        ]);
+    }
+    let table = writer.finish();
+    let packed = match store.pack(
+        &table,
+        CellWord::from(1_u64),
+        [PackedColumn::Original, PackedColumn::Original],
+    ) {
+        Ok(block) => block,
+        Err(error) => panic!("pack failed: {error:?}"),
+    };
+    store.release(table);
+
+    let pop = match store.population(&prepared, &[&packed]) {
+        Ok(population) => population,
+        Err(error) => panic!("population failed: {error:?}"),
+    };
+
+    // Reading the stored population through pieces lends its packed words without copying them.
+    let b0 = blocks();
+    let by0 = bytes();
+    let live_before = live_bytes();
+    let mut checksum = 0_u64;
+    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
+        let cursor = piece.column(1.into());
+        for row in 0..u32::try_from(row_count).expect("rows fit u32") {
+            checksum += u64::from(cursor.at(RowNumber::from(row)));
+        }
+        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
+        assert!(hit.is_some());
+    }
+    let delta_blocks = blocks() - b0;
+    let delta_bytes = bytes() - by0;
+    let live_after = live_bytes();
+    assert!(checksum > 0);
+    assert!(
+        delta_blocks <= 2,
+        "expected <= 2 blocks while reading stored population, got {delta_blocks}"
+    );
+    assert!(
+        delta_bytes < word_bytes,
+        "expected fewer bytes ({delta_bytes}) than word payload ({word_bytes})"
+    );
+    assert!(
+        live_after.saturating_sub(live_before) < row_count * size_of::<CellWord>(),
+        "retained bytes ({}) must stay below word payload ({word_bytes})",
+        live_after.saturating_sub(live_before),
+    );
+    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
+        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
+        assert!(hit.is_some());
+    }
+    let live_after_repeat = live_bytes();
+    assert_eq!(
+        live_after_repeat, live_after,
+        "repeat population piece reads must retain zero additional heap bytes: first={live_after} repeat={live_after_repeat}"
+    );
+    store.release(pop);
+    let live_after_release = live_bytes();
+    assert!(
+        live_after_release < live_after_repeat,
+        "releasing population must free retained heap bytes: before_release={live_after_repeat} after_release={live_after_release}"
+    );
+}
+
+/// Compare full write and gather cycles, including retained heap.
+fn assert_linear_cycles(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
+    let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+    let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
+    let col_indices = [0.into(), 1.into()];
+
+    let mut run_cycle = |iterations: usize| -> u64 {
+        let start = blocks();
+        for _ in 0..iterations {
+            let mut src_w = store.write(&prepared, RowCount::from(32));
+            for idx in 0_u64..32 {
+                src_w.row(&[CellWord::from(idx), CellWord::from(idx * 2)]);
+            }
+            let src = src_w.finish();
+            let mut dst_w = store.write(&prepared, RowCount::from(32));
+            let reader = store.read(&src);
+            dst_w.gather(
+                col_indices.iter().map(|&column| {
+                    let cursor = reader.column(column);
+                    row_indices.iter().map(move |&row| cursor.at(row))
+                }),
+                RowCount::from(row_indices.len()),
+            );
+            let dst = dst_w.finish();
+            store.release(src);
+            store.release(dst);
+        }
+        blocks() - start
+    };
+
+    let _warm = run_cycle(2);
+    let live_before = live_bytes();
+    let n_blocks = run_cycle(8);
+    let four_n_blocks = run_cycle(32);
+    assert_eq!(four_n_blocks, n_blocks * 4);
+    assert_eq!(
+        live_bytes(),
+        live_before,
+        "released worker tables must not retain extra heap bytes across cycles"
+    );
+}
+
+/// Read and clone warmed tables without allocating new storage.
+fn assert_reused_reads(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
     let shape = make_shape(&[
         ("c0", CellKind::Number),
         ("c1", CellKind::Number),
@@ -469,18 +443,14 @@ fn worker_reads_and_clones_reuse_storage() {
     assert_metadata_only_assembly_and_prepare(&mut store);
 }
 
-#[test]
-fn workers_keep_separate_tables() {
-    if !isolated(concat!(module_path!(), "::workers_keep_separate_tables")) {
-        return;
-    }
+/// Workers with different shares must keep independent storage.
+fn assert_separate_tables(first: usize, second: usize) {
     let _profiler = dhat::Profiler::builder().testing().build();
-
     let stores = stores(crate::pool::new(Off), Off);
     let shape = make_shape(&[("id", CellKind::Number)]);
 
-    let mut worker_a = stores.worker(WorkerShare(Count::from(1)));
-    let mut worker_b = stores.worker(WorkerShare(Count::from(4)));
+    let mut worker_a = stores.worker(WorkerShare(Count::from(first)));
+    let mut worker_b = stores.worker(WorkerShare(Count::from(second)));
     let prep_a = worker_a.prepare(&shape);
     let prep_b = worker_b.prepare(&shape);
 
@@ -513,4 +483,26 @@ fn workers_keep_separate_tables() {
         CellWord::from(202_u64)
     );
     worker_b.release(table_b);
+}
+
+ryo_replay::allocation_cases! {
+    fn store_reads_empty_and_multi_piece_populations() {
+        assert_populations(1);
+    }
+
+    fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
+        assert_borrowed_words(1);
+    }
+
+    fn allocations_do_not_grow_with_rows_or_the_graph() {
+        assert_linear_cycles(1);
+    }
+
+    fn worker_reads_and_clones_reuse_storage() {
+        assert_reused_reads(1);
+    }
+
+    fn workers_keep_separate_tables() {
+        assert_separate_tables(1, 4);
+    }
 }

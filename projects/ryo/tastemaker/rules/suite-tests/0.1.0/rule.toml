@@ -1,0 +1,553 @@
+description = "Each suite must declare executable tests for its selected harness."
+why = "A controller-free allocation target must dispatch the declared workloads. An unregistered module, an ordinary test dropped by that harness or a comment supplies no coverage."
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let identifiers = select * from tree-tokens where kind = "ident";
+let functions = select * from tree-nodes where kind = "fn";
+let function-children = select r."child" as "child", l."id" as "function" from functions as l join "syntax-child" as r on l."id" = r."parent";
+let attributes = select * from tree-nodes where kind = "attr";
+let function-attributes = select l."function" as "function", r."id" as "id" from function-children as l join attributes as r on l."child" = r."id";
+let attribute-starts = project(from=function-attributes, columns=["id"]);
+let attribute-meta-edges = select l."id" as "attribute", r."child" as "child" from attribute-starts as l join "syntax-child" as r on l."id" = r."parent";
+let metas = select * from tree-nodes where glob_any(kind, "*-meta");
+let attribute-metas = select l."attribute" as "attribute", r."id" as "child" from attribute-meta-edges as l join metas as r on l."child" = r."id";
+let attribute-path-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-metas as l join "syntax-child" as r on l."child" = r."parent";
+let attribute-paths = select * from tree-nodes where kind = "path";
+let attribute-path-nodes = select l."attribute" as "attribute", r."id" as "child" from attribute-path-edges as l join attribute-paths as r on l."child" = r."id";
+let attribute-segment-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-path-nodes as l join "syntax-child" as r on l."child" = r."parent";
+let attribute-segments = select * from tree-nodes where kind = "path-segment";
+let attribute-segment-nodes = select l."attribute" as "attribute", r."id" as "child" from attribute-segment-edges as l join attribute-segments as r on l."child" = r."id";
+let attribute-reference-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-segment-nodes as l join "syntax-child" as r on l."child" = r."parent";
+let name-references = select * from tree-nodes where kind = "name-ref";
+let attribute-references = select l."attribute" as "attribute", r."id" as "child" from attribute-reference-edges as l join name-references as r on l."child" = r."id";
+let attribute-reference-children = select l."attribute" as "attribute", r."child" as "child" from attribute-references as l join "syntax-child" as r on l."child" = r."parent";
+let test-attribute-words = select * from identifiers where text = "test";
+let test-attributes = select l."attribute" as "attribute" from attribute-reference-children as l join test-attribute-words as r on l."child" = r."id";
+let test-marked = select r."function" as "function" from test-attributes as l join function-attributes as r on l."attribute" = r."id";
+let test-functions = project(from=test-marked, columns=["function"]);
+let tests = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from functions as l join test-functions as r on l."id" = r."function";
+let files = project(from="filesystem.file",columns=["path"]);
+let nested-candidates = capture(from=files,path="path",pattern="{*lead}/tests/suites/{subject}/{role}.rs",captures=["lead","subject","role"]);
+let here-candidates = capture(from=files,path="path",pattern="tests/suites/{subject}/{role}.rs",captures=["subject","role"]);
+let local-candidates = extend(from=here-candidates,values={"lead":"/"});
+let candidates = union(left=nested-candidates,right=local-candidates);
+let modules = select path as file,lead,subject,role from candidates where role="allocations" or role="contract";
+let nested-inline = capture(from=files,path="path",pattern="{*lead}/tests/allocations/main.rs",captures=["lead"]);
+let root-inline = select * from files where path="tests/allocations/main.rs";
+let local-inline = extend(from=root-inline,values={"lead":"/"});
+let inline-files = union(left=nested-inline,right=local-inline);
+let inline-paths = select path as file,lead from inline-files;
+let inline = extend(from=inline-paths,values={"subject":"<root>","role":"allocations"});
+let suites = union(left=modules,right=inline);
+let nested-manifests = capture(from=files,path="path",pattern="{*lead}/Cargo.toml",captures=["lead"]);
+let here-manifests = select * from files where path="Cargo.toml";
+let local-manifests = extend(from=here-manifests,values={"lead":"/"});
+let manifests = union(left=nested-manifests,right=local-manifests);
+let docs = select id from tree-nodes where kind="toml";
+let entries = project(from="entry",columns=["file","owner","occurrence","key","text","decoded"]);
+let tests-head = select e.occurrence as id from entries as e join docs as d on e.owner=d.id where e.key="test";
+let members = select s.occurrence as id from tests-head as h join "sequence-element" as s on h.id=s.owner;
+let maps = select m.id as id from members as s join "mapping" as m on s.id=m.owner where m.kind="sequence-member";
+let named = select e.file as manifest,e.owner as id,e.decoded as target from entries as e join maps as m on e.owner=m.id where e.key="name" and glob_any(e.decoded,"{allocations,contracts}");
+let disabled = select n.manifest as manifest,n.id as id,n.target as target from named as n join entries as e on n.id=e.owner where e.key="harness" and e.text="false";
+let manifest-suites = select s.file as file,s.lead as lead,s.subject as subject,s.role as role,m.path as manifest from suites as s join manifests as m on s.lead=m.lead;
+let custom = select s.file as file,s.lead as lead,s.subject as subject,s.role as role,d.target as target from manifest-suites as s join disabled as d on s.manifest=d.manifest where s.role=d.target or s.role="contract" and d.target="contracts";
+let standard = antijoin(left=suites,right=custom,left-on=["file"],right-on=["file"]);
+let ordinary = select s.file as file from standard as s join tests as t on s.file=t.file;
+let configured = select d.manifest as manifest from disabled as d join entries as e on d.id=e.owner where d.target="allocations" and e.key="path" and glob_any(e.decoded,"{tests/allocations.rs,./tests/allocations.rs}");
+let isolated = select m.lead as lead from manifests as m join configured as c on m.path=c.manifest;
+let top = select id from tree-nodes where kind="source-file";
+let tree = project(from="syntax-tree",columns=["id","file","kind","text"]);
+let edges = select e.parent as parent,n.id as id,n.file as file,n.kind as kind,n.text as text from "syntax-child" as e join tree as n on e.child=n.id;
+let items = select e.file as file,e.id as id,e.kind as kind from top as t join edges as e on t.id=e.parent;
+let guarded = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr,ignore,test,should_panic}");
+let imports = select file from "static-import" where binding="ryo_replay";
+let locals = select file from "defines" where name="ryo_replay" or name="ALLOCATION_CASES";
+let shadows = union(left=locals,right=imports);
+let unshadowed = antijoin(left=items,right=shadows,left-on=["file"],right-on=["file"]);
+let plain = antijoin(left=unshadowed,right=guarded,left-on=["id"],right-on=["id"]);
+let funcs = select p.file as file,p.id as id,d.name as name from plain as p join "defines" as d on p.id=d.id where p.kind="fn";
+let blocks = select f.file as file,f.id as owner,f.name as name,e.id as id from funcs as f join edges as e on f.id=e.parent where e.kind="block-expr";
+let lists = select b.file as file,b.owner as owner,b.name as name,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let direct = select l.file as file,l.owner as owner,l.name as name,e.id as id,e.kind as kind from lists as l join edges as e on l.id=e.parent where not glob_any(e.kind,"{whitespace,comment,l-curly,r-curly}");
+let extra = select owner from direct where name="main" and kind!="call-expr";
+let sole = antijoin(left=direct,right=extra,left-on=["owner"],right-on=["owner"]);
+let mains = select s.file as file,s.id as id,e.id as path from sole as s join edges as e on s.id=e.parent where s.name="main" and e.kind="path-expr";
+let dispatch = select m.file as file,m.path as path from mains as m join "static-call" as c on m.path=c.occurrence where c.target="ryo_replay::run_allocations";
+let borrows = select d.file as file,a.expression as id from dispatch as d join "call-argument" as a on d.path=a.call where a.position=0;
+let arrays = select b.file as file,e.id as id from borrows as b join edges as e on b.id=e.parent where e.kind="array-expr";
+let values = select a.file as file,e.id as id from arrays as a join edges as e on a.id=e.parent where e.kind="path-expr";
+let paths = select v.file as file,e.id as id from values as v join edges as e on v.id=e.parent where e.kind="path";
+let passed = select p.file as file,p.id as id,r.target as target from paths as p join "reference" as r on p.id=r.occurrence;
+let duplicates = group-count(from=passed,keys=["file","target"],count="n",distinct="id");
+let unique = select file,target from duplicates where n=1;
+let nested-runners = capture(from=unique,path="file",pattern="{*lead}/tests/allocations.rs",captures=["lead"]);
+let here-runners = select * from unique where file="tests/allocations.rs";
+let local-runners = extend(from=here-runners,values={"lead":"/"});
+let runners = union(left=nested-runners,right=local-runners);
+let registered = select c.file as file,c.lead as lead from custom as c join runners as r on c.lead=r.lead where c.role="allocations" and r.target=concat("suites::",c.subject,"::allocations::ALLOCATION_CASES");
+let selected-modules = select r.file as file from registered as r join isolated as i on r.lead=i.lead;
+let inline-targets = select d.manifest as manifest from disabled as d join entries as e on d.id=e.owner where d.target="allocations" and e.key="path" and glob_any(e.decoded,"{tests/allocations/main.rs,./tests/allocations/main.rs}");
+let inline-enabled = select s.file as file from manifest-suites as s join inline-targets as i on s.manifest=i.manifest where s.subject="<root>";
+let selected-inline = select t.file as file from inline-enabled as t join unique as u on t.file=u.file where u.target="ALLOCATION_CASES";
+let eligible = union(left=selected-modules,right=selected-inline);
+let declarations = select p.file as file,p.id as id,e.id as path from plain as p join edges as e on p.id=e.parent where p.kind="macro-call" and e.kind="path";
+let macros = select d.file as file,d.id as id,r.target as target from declarations as d join "reference" as r on d.path=r.occurrence;
+let groups = select m.file as file,e.id as id from macros as m join edges as e on m.id=e.parent where m.target="ryo_replay::allocation_cases" and e.kind="token-tree";
+let case-names = select g.file as file,e.text as name,e.id as id from groups as g join edges as e on g.id=e.parent where e.kind="ident";
+let named-counts = group-count(from=case-names,keys=["file","name"],count="n",distinct="id");
+let repeated = select file from named-counts where n>1;
+let case-bodies = select g.file as file,e.id as id from groups as g join edges as e on g.id=e.parent where e.kind="token-tree";
+let cases = select b.file as file,e.text as name,e.id as id from case-bodies as b join edges as e on b.id=e.parent where e.kind="ident";
+let group-counts = group-count(from=groups,keys=["file"],count="n",distinct="id");
+let single-groups = select file from group-counts where n=1;
+let signatures = select g.file as file,e.id as id from groups as g join edges as e on g.id=e.parent where e.kind="fn-kw";
+let declarations-count = group-count(from=signatures,keys=["file"],count="n",distinct="id");
+let names-count = group-count(from=case-names,keys=["file"],count="n",distinct="id");
+let invocations-count = group-count(from=cases,keys=["file"],count="n",distinct="id");
+let declared = select d.file as file,d.n as n from declarations-count as d join names-count as c on d.file=c.file and d.n=c.n;
+let paired = select d.file as file from declared as d join invocations-count as c on d.file=c.file and d.n=c.n;
+let complete-group = select s.file as file from single-groups as s join paired as p on s.file=p.file;
+let params = select b.file as file,e.id as id from case-bodies as b join edges as e on b.id=e.parent where e.kind="token-tree";
+let expressions = select p.file as file from params as p join edges as e on p.id=e.parent where not glob_any(e.kind,"{l-paren,r-paren,whitespace,comment,int-number,float-number,string,char,true-kw,false-kw,comma}");
+let literal-only = antijoin(left=complete-group,right=expressions,left-on=["file"],right-on=["file"]);
+let visible = select e.file as file from eligible as e join literal-only as l on e.file=l.file;
+let bindings = select d.owner as owner,e.id as id from direct as d join edges as e on d.id=e.parent where d.kind="let-stmt" and e.kind="method-call-expr";
+let step-names = select e.parent as expression,e.id as id from edges as e where e.kind="name-ref";
+let methods = select s.expression as expression,e.text as name from step-names as s join edges as e on s.id=e.parent where e.kind="ident";
+let built = select b.owner as owner,b.id as id from bindings as b join methods as m on b.id=m.expression where m.name="build";
+let chained = select b.owner as owner,e.id as id from built as b join edges as e on b.id=e.parent where e.kind="method-call-expr";
+let testing = select c.owner as owner,c.id as id from chained as c join methods as m on c.id=m.expression where m.name="testing";
+let builders = select c.owner as owner,e.id as id from testing as c join edges as e on c.id=e.parent where e.kind="call-expr";
+let initializers = select b.owner as owner,e.id as id from builders as b join edges as e on b.id=e.parent where e.kind="path-expr";
+let profiled = select b.owner as owner from initializers as b join "static-call" as c on b.id=c.occurrence where c.target="dhat::Profiler::builder";
+let profilers = select c.file as file,c.owner as owner from "static-call" as c where c.target="dhat::Profiler::builder";
+let workloads = select p.file as file,p.owner as owner,f.name as name from profilers as p join funcs as f on p.owner=f.id;
+let statements = select d.owner as owner,e.id as id from direct as d join edges as e on d.id=e.parent where d.kind="expr-stmt" and e.kind="macro-expr";
+let calls = select s.owner as owner,e.id as id from statements as s join edges as e on s.id=e.parent where e.kind="macro-call";
+let invocations = select c.owner as owner,c.id as site,e.id as id from calls as c join edges as e on c.id=e.parent where e.kind="path";
+let comparisons = select i.owner as owner,i.site as site from invocations as i join "reference" as r on i.id=r.occurrence where glob_any(r.target,"{assert,assert_eq,assert_ne}");
+let arguments = select c.owner as owner,e.id as id from comparisons as c join edges as e on c.site=e.parent where e.kind="token-tree";
+let operands = select a.owner as owner,a.id as site,e.text as operand from arguments as a join edges as e on a.id=e.parent where e.kind="ident";
+let widths = group-count(from=operands,keys=["owner","site"],count="n",distinct="operand");
+let compared = select owner from widths where n>1;
+let thresholds = select a.id as site from arguments as a join edges as e on a.id=e.parent where e.kind="int-number";
+let bounded = select o.owner as owner from operands as o join thresholds as t on o.site=t.site;
+let asserted = union(left=compared,right=bounded);
+let active = select w.file as file,w.name as name,w.owner as owner from workloads as w join profiled as p on w.owner=p.owner;
+let measured = select w.file as file,w.name as name,w.owner as owner from active as w join asserted as a on w.owner=a.owner;
+let unresolved = antijoin(left=cases,right=measured,left-on=["file","name"],right-on=["file","name"]);
+let invoked = select w.file as file,w.owner as owner from measured as w join cases as c on w.file=c.file and w.name=c.name;
+let omitted = antijoin(left=profilers,right=invoked,left-on=["owner"],right-on=["owner"]);
+let complete = antijoin(left=visible,right=omitted,left-on=["file"],right-on=["file"]);
+let valid = antijoin(left=complete,right=unresolved,left-on=["file"],right-on=["file"]);
+let distinct-cases = antijoin(left=valid,right=repeated,left-on=["file"],right-on=["file"]);
+let only-custom = antijoin(left=distinct-cases,right=tests,left-on=["file"],right-on=["file"]);
+let executable = select s.file as file from only-custom as s join invoked as i on s.file=i.file;
+let checked = union(left=ordinary,right=executable);
+let empty = antijoin(left=suites,right=checked,left-on=["file"],right-on=["file"]);
+let missed = select file from empty;
+let entry-files = select path as file from files where glob_any(path,"{tests/allocations.rs,**/tests/allocations.rs,tests/allocations/**,**/tests/allocations/**,tests/support/**,**/tests/support/**}");
+let local-files = select * from entry-files where glob_any(file,"tests/**");
+let local-roots = extend(from=local-files,values={"lead":"/"});
+let local-relative = replace(from=local-roots,text="file",pattern="^tests/",replacement="",output="relative");
+let nested-files = capture(from=entry-files,path="file",pattern="{*lead}/tests/{*relative}",captures=["lead","relative"]);
+let layout = union(left=local-relative,right=nested-files);
+let domain-files = select l.file as file,l.lead as lead from layout as l join isolated as i on l.lead=i.lead where l.relative="allocations.rs";
+let inline-roots = select m.lead as lead from manifests as m join inline-targets as i on m.path=i.manifest;
+let inline-modules = select l.file as file,l.lead as lead from layout as l join inline-roots as i on l.lead=i.lead where glob_any(l.relative,"allocations/**") and l.relative!="allocations/main.rs";
+let inline-entries = select l.file as file,l.lead as lead from layout as l join inline-roots as i on l.lead=i.lead where l.relative="allocations/main.rs";
+let domain-links = select h.lead as lead,d.arguments as literal from domain-files as h join "decorates" as d on h.file=d.file where d.target="path";
+let direct-paths = replace(from=domain-links,text="literal",pattern="^.|.$",replacement="",output="path");
+let inline-links = select h.lead as lead,d.arguments as literal from inline-entries as h join "decorates" as d on h.file=d.file where d.target="path" and glob_any(d.arguments,"?../support/**?");
+let inline-paths-raw = replace(from=inline-links,text="literal",pattern="^.[.][.]/|.$",replacement="",output="path");
+let linked = union(left=direct-paths,right=inline-paths-raw);
+let support = select l.file as file,l.lead as lead from layout as l join linked as p on l.lead=p.lead and l.relative=p.path where glob_any(l.relative,"support/**");
+let other-files = union(left=domain-files,right=inline-modules);
+let custom-files = union(left=other-files,right=support);
+let dropped = select c.file as file from custom-files as c join tests as t on c.file=t.file;
+let rejected = union(left=missed,right=dropped);
+emit rejected subject "file" key("file");
+
+'''
+[diagnostic]
+primary = "file"
+message = "this suite lacks executable tests for the selected Cargo harness"
+help = "Declare ordinary Rust tests or register every isolated allocation workload in its Cargo target."
+
+[given]
+include = ["**/Cargo.toml", "**/tests/allocations/**/*.rs", "**/tests/support/**/*.rs", "**/tests/allocations.rs", "**/tests/suites/*/contract.rs", "**/tests/suites/*/allocations.rs"]
+
+[[scenarios]]
+id = "ordinary-test"
+scenario = "A contract suite defines its own Rust test."
+given.files.'tests/suites/io/contract.rs' = '#[test] fn checks_io() {}'
+
+[[scenarios]]
+id = "comment-only"
+scenario = "A comment and a helper are insufficient."
+given.files.'tests/suites/io/allocations.rs' = '// #[test] fn only_a_comment() {}'
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "isolated-workload"
+scenario = "The target runs an allocation group whose case measures a local workload."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "second-group"
+scenario = "Every group is passed to the runner."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES, suites::fs::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+given.files.'tests/suites/fs/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "omitted-group"
+scenario = "A second module exists but main never dispatches its cases."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+given.files.'tests/suites/fs/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/fs/allocations.rs" }]
+
+[[scenarios]]
+id = "custom-ordinary"
+scenario = "A custom harness cannot discover an ordinary test."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "#[test] fn check_io() {}"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "default-custom"
+scenario = "An ordinary harness cannot discover the custom registry."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=true\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "wrong-target"
+scenario = "A different target cannot disable the ordinary harness."
+given.files.'Cargo.toml' = "[[test]]\nname=\"another\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "wrong-group"
+scenario = "A different module cannot supply this registry."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::fs::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "duplicate-group"
+scenario = "The runner rejects a duplicate registration."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES, suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "missing-main"
+scenario = "A helper never called from main cannot dispatch cases."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn helper() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "early-return"
+scenario = "An unreachable registration cannot count."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { return Ok(()); ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "shadowed-runner"
+scenario = "A local module cannot impersonate the runner."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod ryo_replay {} mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "shadowed-declaration"
+scenario = "An import alias cannot impersonate the case macro."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use stub as ryo_replay; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "gated-case"
+scenario = "A conditional registry may vanish."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } #[cfg(any())] ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "gated-work"
+scenario = "A conditional workload may vanish."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "#[cfg(any())] fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "fake-workload"
+scenario = "The measured workload must be the one actually called."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn ignore(n: usize) {} ryo_replay::allocation_cases! { fn checks_io() { ignore(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-work"
+scenario = "Unregistered profiled workloads must be detected."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn missing(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "no-assertion"
+scenario = "A profiler without an assertion cannot prove a measurement."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build();  } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "ordinary-skipped"
+scenario = "An ordinary test left beside a custom registry is silently dropped."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } } #[test] fn another() {}"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "duplicate-case"
+scenario = "Duplicate case declarations cannot count."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } fn checks_io() { measure(1); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "comment-registration"
+scenario = "Commented out case discovery is ineffective."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } // ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "unreachable-workload"
+scenario = "A profiler in a conditional block cannot establish the observation."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { if false { let _profiler = dhat::Profiler::builder().testing().build(); } assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "dead-assertion"
+scenario = "An assertion behind a false condition does not check the workload."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); if false { assert_eq!(blocks(), n); } } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "disabled-main"
+scenario = "A runner behind an inactive configuration cannot register cases."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; #[cfg(any())] fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "no-declarations"
+scenario = "A bare list of names is not an executable case."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { checks_io { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "extra-body"
+scenario = "One empty case beside a working one is invalid."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } fn missing() {} }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-workload"
+scenario = "An arbitrary argument expression cannot conceal setup or assertions."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(fake()); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "second-macro"
+scenario = "One module cannot publish conflicting groups."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }ryo_replay::allocation_cases! { fn other() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "unrelated-method"
+scenario = "The actual replay runner must consume the registry."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::pretend(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "foreign-manifest"
+scenario = "Another package cannot supply the harness declaration."
+given.files.'Cargo.toml' = ""
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "no-profiler"
+scenario = "A builder without an active profiler does not count."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().other(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "two-cases"
+scenario = "Every case invokes a measured workload in this module."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn other(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } fn check_second() { other(2); } }"
+
+[[scenarios]]
+id = "literal-assertion"
+scenario = "A literal truth does not prove an observed result."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert!(true); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "identical-assertion"
+scenario = "A value compared to itself is not a measurement."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(n, n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "inline-dispatch"
+scenario = "A single-file target runs its own group."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+
+[[scenarios]]
+id = "inline-missing-group"
+scenario = "A different registry cannot stand in for local cases."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[OTHER]) }"
+then.findings = [{ path = "tests/allocations/main.rs" }]
+
+[[scenarios]]
+id = "inline-mixed"
+scenario = "A custom target drops ordinary tests."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } } #[test] fn lost() {}fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+then.findings = [{ path = "tests/allocations/main.rs" }]
+
+[[scenarios]]
+id = "inline-ordinary"
+scenario = "An ordinary workflow target runs its own tests."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=true\n"
+given.files.'tests/allocations/main.rs' = "#[test] fn active() {}"
+
+[[scenarios]]
+id = "inline-unseen"
+scenario = "An ordinary harness cannot see the custom registry."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=true\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+then.findings = [{ path = "tests/allocations/main.rs" }]
+
+[[scenarios]]
+id = "zero-allocations"
+scenario = "A single measured getter compared to a zero threshold is evidence."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), 0); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "literal-equality"
+scenario = "A constant equality is independent of any observation."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(1, 1); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "transparent-attributes"
+scenario = "Non-conditional annotations preserve dispatch."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; #[allow(dead_code)] fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "#[track_caller] fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "stray-root"
+scenario = "The custom target cannot discover an ordinary test in its root."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; #[test] fn dropped() {} fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/allocations.rs" }]
+
+[[scenarios]]
+id = "stray-module"
+scenario = "A nested allocation module cannot place ordinary tests under a custom harness."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+
+given.files.'tests/allocations/helper.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/allocations/helper.rs" }]
+
+[[scenarios]]
+id = "stray-support"
+scenario = "Support imported into a custom harness cannot rely on ordinary test discovery."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "#[path = \"support/io/builder.rs\"] mod builder; mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/support/io/builder.rs" }]
+
+[[scenarios]]
+id = "unrelated-support"
+scenario = "An independent contract helper does not belong to the allocation binary."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+
+[[scenarios]]
+id = "inline-support"
+scenario = "A sibling support file is also compiled by its importing workflow binary."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }#[path = \"../support/io/builder.rs\"] mod builder; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/support/io/builder.rs" }]

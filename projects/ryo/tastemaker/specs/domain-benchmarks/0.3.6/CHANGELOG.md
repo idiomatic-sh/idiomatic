@@ -1,3 +1,7 @@
+## 0.3.6
+
+Check isolated allocation test declarations against the matching custom Cargo target, active workload and registered group. Reject omitted workloads and mixed harnesses.
+
 ## 0.3.5
 
 Give the exact scaffold command and concept capture for missing contract and allocation suites.
