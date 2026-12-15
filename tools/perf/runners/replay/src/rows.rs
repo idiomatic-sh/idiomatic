@@ -356,44 +356,38 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
     }
 }
 
-/// Bind a provider fixture and its worker trees to the same selected instruments.
+/// Bind a provider fixture to its selected instruments.
 /// Shared by conformance and independently timed row replays.
 #[macro_export]
 macro_rules! provider_fixture {
     ($link:path) => {
-        /// One provider and the factory for trees used by its readers.
-        pub(crate) struct FixtureLanguage<I> {
+        /// One provider with storage bound when the worker opens.
+        pub(crate) struct FixtureLanguage {
             /// Production language connection.
-            language: ryo_language::LanguageConnection<I>,
-            /// Worker tree factory selected when the fixture is linked.
-            trees: ryo_language::FileTreeFactory<I>,
+            language: ryo_language::LanguageConnection,
         }
 
-        impl<I: ryo_language::Instruments> FixtureLanguage<I> {
+        impl FixtureLanguage {
             /// Link the ordinary production configuration.
-            pub(crate) fn linked(kit: I) -> Result<Self, ryo_language::FixedNamesError> {
+            pub(crate) fn linked<I: ryo_language::Instruments>(
+                kit: I,
+            ) -> Result<Self, ryo_language::FixedNamesError> {
                 Self::with(kit, $link)
             }
 
-            /// Bind an explicitly configured language to the same kit as its trees.
-            pub(crate) fn with<E>(
+            /// Bind an explicitly configured language to the selected kit.
+            pub(crate) fn with<I: ryo_language::Instruments, E>(
                 kit: I,
-                link: impl FnOnce(I) -> Result<ryo_language::LanguageConnection<I>, E>,
+                link: impl FnOnce(I) -> Result<ryo_language::LanguageConnection, E>,
             ) -> Result<Self, E> {
                 Ok(Self {
-                    language: link(kit.clone())?,
-                    trees: ryo_language::FileTreeFactory::new(kit),
+                    language: link(kit)?,
                 })
-            }
-
-            /// Create a fresh tree for this fixture's worker.
-            pub(crate) fn tree(&self) -> ryo_language::FileTree<I> {
-                ryo_language::FileTrees::empty(&self.trees)
             }
         }
 
-        impl<I> ::std::ops::Deref for FixtureLanguage<I> {
-            type Target = ryo_language::LanguageConnection<I>;
+        impl ::std::ops::Deref for FixtureLanguage {
+            type Target = ryo_language::LanguageConnection;
 
             fn deref(&self) -> &Self::Target {
                 &self.language
@@ -500,7 +494,6 @@ macro_rules! note_case {
                     .open()
                     .visit(
                         request,
-                        &mut state.0.tree(),
                         &mut language::Symbols::default(),
                         &mut |file, _| note.extend_from_slice(file.notes.as_slice().into()),
                     )
