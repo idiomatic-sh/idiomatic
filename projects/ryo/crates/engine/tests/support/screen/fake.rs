@@ -1,4 +1,4 @@
-//! `ScreenFile` double backed by a real `FileTree` and pooled local fake tables, plus `ScreenService` factory.
+//! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenService` factory.
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::subject::{
@@ -21,9 +21,25 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_fill::interface::TableFillServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
-use ryo_tree::{FileTree, tree_read::types::{FieldCode, KindBits, FieldCode::NO_FIELD}, tree_events::interface::TreeEventsServicePort as _};
-use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_fill::interface::TableFillServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{FieldCode, KindBits},
+};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -151,18 +167,29 @@ pub(crate) fn available_offer(relation: Relation) -> RelationOffer {
     }
 }
 
-/// Builds a real `FileTree` with one root node and token children `(kind, field, start, end)`.
+/// Builds a real `TreeReadServicePort` with one root node and token children `(kind, field, start, end)`.
 pub(crate) fn build_tree(
     root_kind: u16,
     source_len: u32,
     tokens: &[(u16, Option<u16>, u32, u32)],
-) -> FileTree<Off> {
-    let mut tree = FileTreeFactory::new(Off).empty();
+) -> impl TreeReadServicePort + use<> {
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
     {
-        let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
-        writer.enter_node(KindBits::from(root_kind), NO_FIELD, Offset::from(0_u32));
+        let writer = tree.writer(Count::from(4_usize));
+        writer.enter_node(
+            KindBits::from(root_kind),
+            FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         for &(kind, field, start, end) in tokens {
-            let code = field.map_or(NO_FIELD, FieldCode::from);
+            let code = field.map_or(FieldCode::NO_FIELD, FieldCode::from);
             writer.token(
                 KindBits::from(kind),
                 code,
@@ -171,17 +198,17 @@ pub(crate) fn build_tree(
             );
         }
         writer.leave_node(Offset::from(source_len));
-        let _finished = ryo_tree::tree_write::service::finished(&mut writer);
+        let _finished = writer.finished();
     }
     tree
 }
 
-/// Real `ScreenFile` double backed by `FileTree`, `Dictionary`, and pooled local fake tables.
-pub(crate) struct FakeScreenFile<D, C = NoCount>
+/// Real `ScreenFile` double backed by `TreeReadServicePort`, `Dictionary`, and pooled local fake tables.
+pub(crate) struct FakeScreenFile<D, T, C = NoCount>
 where
     C: CrossingCounter,
 {
-    pub tree: FileTree<Off>,
+    pub tree: T,
     pub source: Vec<u8>,
     pub path: String,
     pub parse: ParseRecovery,
@@ -199,11 +226,11 @@ where
     pub text_probes: std::cell::Cell<usize>,
 }
 
-impl<D> FakeScreenFile<D, NoCount> {
+impl<D, T: TreeReadServicePort> FakeScreenFile<D, T, NoCount> {
     /// Creates a complete `FakeScreenFile` with `tree`, `source`, `path`, and `dict`.
     pub(crate) fn new(
         dictionaries: D,
-        tree: FileTree<Off>,
+        tree: T,
         source: &[u8],
         path: &str,
         dict: Dictionary,
@@ -213,14 +240,14 @@ impl<D> FakeScreenFile<D, NoCount> {
     }
 }
 
-impl<D, C> FakeScreenFile<D, C>
+impl<D, T: TreeReadServicePort, C> FakeScreenFile<D, T, C>
 where
     C: CrossingCounter,
 {
     /// Creates a complete `FakeScreenFile` backed by a local store observing `counter`.
     pub(crate) fn with_counter(
         dictionaries: D,
-        tree: FileTree<Off>,
+        tree: T,
         source: &[u8],
         path: &str,
         dict: Dictionary,
@@ -277,7 +304,8 @@ where
             }
             filler.column(col);
         }
-        let validated = self.store.filled(filler).expect("valid fact fill");
+        let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
+            .expect("valid fact fill");
         let table = self.store.bound(&validated);
         let _old = self.tables.insert(relation, table);
         let known = if rows.is_empty() {
@@ -289,19 +317,24 @@ where
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, C> ScreenFile
-    for FakeScreenFile<D, C>
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    T: TreeReadServicePort,
+    C,
+> ScreenFile for FakeScreenFile<D, T, C>
 where
     C: CrossingCounter,
 {
-    type Tree = FileTree<Off>;
     type Reader<'r>
         = <Store<C> as ryo_table::worker_tables::interface::WorkerTablesServicePort>::Reader<'r>
     where
         Self: 'r;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(self.source.as_slice())

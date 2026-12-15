@@ -33,9 +33,22 @@ use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{table::{types::{CellKind, CellWord, Count, Offset, Position, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns};
-use ryo_tree::{FileTree, tree_read::types::{FieldCode, KindBits, Presence}, tree_events::interface::TreeEventsServicePort as _};
-use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, Offset, Position, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{FieldCode, KindBits, Presence},
+};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
@@ -71,8 +84,8 @@ impl TableColumns for EmptyReader {
     }
 }
 
-struct MockWitnessFile {
-    tree: FileTree<Off>,
+struct MockWitnessFile<T> {
+    tree: T,
     parse: ParseRecovery,
     words: Option<Vec<TextId>>,
     partials: Vec<Relation>,
@@ -80,12 +93,14 @@ struct MockWitnessFile {
     domain_demand: DomainDemand,
 }
 
-impl ScreenFile for MockWitnessFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for MockWitnessFile<T> {
     type Reader<'r> = EmptyReader;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"demo".as_slice())
@@ -205,8 +220,8 @@ impl TableColumns for PairReader<'_> {
     }
 }
 
-struct FactFile {
-    tree: FileTree<Off>,
+struct FactFile<T> {
+    tree: T,
     keys: Vec<u64>,
     vals: Vec<u64>,
     fact_calls: AtomicUsize,
@@ -215,12 +230,14 @@ struct FactFile {
     unknown_facts: bool,
 }
 
-impl ScreenFile for FactFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
     type Reader<'r> = PairReader<'r>;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"".as_slice())
@@ -288,16 +305,23 @@ impl ScreenFile for FactFile {
     }
 }
 
-fn tree_with_kind(kind: u16) -> FileTree<Off> {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+fn tree_with_kind(kind: u16) -> impl TreeReadServicePort + use<> {
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
+    let writer = tree.writer(Count::from(8_usize));
     writer.enter_node(
         KindBits::from(kind),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     writer.leave_node(Offset::from(4_u32));
-    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    let _done = writer.finished();
     tree
 }
 
@@ -525,7 +549,14 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let mut scratch = ScreenScratch::default();
 
     let unneeded = MockWitnessFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
@@ -541,7 +572,14 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     );
 
     let needed = MockWitnessFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
@@ -595,7 +633,14 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     state.needs.push(ScreenNeed::Some(filter_b));
 
     let file = FactFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         keys: vec![4_u64, 9_u64],
         vals: vec![10_u64, 99_u64],
         fact_calls: AtomicUsize::new(0_usize),
@@ -688,7 +733,14 @@ fn build_coverage_and_unknown_program() -> (WitnessProgram, DomainId, DomainId, 
 fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     let (program, text_dom, kind_dom, _, text_need) = build_coverage_and_unknown_program();
     let partial_words_file = FactFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         keys: Vec::new(),
         vals: Vec::new(),
         fact_calls: AtomicUsize::new(0_usize),
@@ -735,16 +787,23 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
 #[test]
 fn unknown_fact_downgrades_both_precision_to_approximate() {
     let (program, _, _, both_dom, _) = build_coverage_and_unknown_program();
-    let mut tree = FileTreeFactory::new(Off).empty();
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
     {
-        let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        let writer = tree.writer(Count::from(4_usize));
         writer.enter_node(
             KindBits::from(1_u16),
             FieldCode::from(0_u16),
             Offset::from(0_u32),
         );
         writer.leave_node(Offset::from(4_u32));
-        let _done = ryo_tree::tree_write::service::finished(&mut writer);
+        let _done = writer.finished();
     }
     let unknown_fact_file = FactFile {
         tree,
@@ -797,15 +856,22 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
     program.syntax_only =
         crate::screen::concepts::compact::service::compute_syntax_only(&program.domains);
     program.edges = vec![None; program.domains.len()];
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
+    let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     writer.leave_node(Offset::from(4_u32));
-    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    let _done = writer.finished();
     let file = FactFile {
         tree,
         keys: vec![0_u64],

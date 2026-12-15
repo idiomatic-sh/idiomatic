@@ -85,9 +85,23 @@ use ryo_relations::{
     cells::types::Value,
 };
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, tables::types::WorkerShare};
-use ryo_tree::{FileTree, tree_read::{types::{KindBits, Presence, FieldCode::NO_FIELD}, interface::TreeReadServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
-use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber,
+            ShapeColumn,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    tables::types::WorkerShare,
+};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -175,16 +189,18 @@ impl TableColumns for BlankReader {
     }
 }
 
-struct BlankFile {
-    tree: FileTree<Off>,
+struct BlankFile<T> {
+    tree: T,
 }
 
-impl ScreenFile for BlankFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for BlankFile<T> {
     type Reader<'r> = BlankReader;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"".as_slice())
@@ -306,7 +322,14 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     );
 
     let file = BlankFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
@@ -362,7 +385,14 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
 #[test]
 fn empty_screens_without_recording_leave_bindings_run() {
     let file = BlankFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
@@ -416,7 +446,14 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
         requirement_programs: Count::from(0_usize),
     };
     let file = BlankFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
@@ -591,7 +628,14 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
         requirement_programs: Count::from(0_usize),
     };
     let file = RecoveredBlankFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
@@ -600,16 +644,18 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
     assert_eq!(verdicts, [Verdict::DeferredEmpty]);
 }
 
-struct RecoveredBlankFile {
-    tree: FileTree<Off>,
+struct RecoveredBlankFile<T> {
+    tree: T,
 }
 
-impl ScreenFile for RecoveredBlankFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for RecoveredBlankFile<T> {
     type Reader<'r> = BlankReader;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"demo".as_slice())
@@ -911,9 +957,9 @@ fn bind_merged_entries(
         };
         let emit_node = ryo_plan::lower::service::node(step_nodes, binding, emit_info.step);
         let out_shape = ryo_operators::prepare::service::shape(merged, emit_node);
-        let subject = ryo_table::table::service::column_number(out_shape, NameText::from("file"))
+        let subject = ColumnNumber::try_from((out_shape, NameText::from("file")))
             .unwrap_or(ColumnNumber::from(0_u32));
-        let span_col = ryo_table::table::service::column_number(out_shape, NameText::from("span"))
+        let span_col = ColumnNumber::try_from((out_shape, NameText::from("span")))
             .unwrap_or(ColumnNumber::from(1_u32));
         bind_entries.push(BindEntry {
             rule: rule.rule,
@@ -1070,13 +1116,29 @@ fn parity_file(
     programs: &Programs,
     source: &[u8],
     tokens: &[(u16, u32, u32)],
-) -> ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
-    ParityFile::new(ryo_symbols::factory::new(Off), programs, source, tokens)
+) -> ParityFile<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl TreeReadServicePort,
+> {
+    ParityFile::new(
+        ryo_symbols::factory::new(Off),
+        ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
+        programs,
+        source,
+        tokens,
+    )
 }
 
-struct ParityFile<D> {
+struct ParityFile<D, T> {
     dictionaries: D,
-    tree: FileTree<Off>,
+    tree: T,
     source: Vec<u8>,
     words: Vec<TextId>,
     dict: Dictionary,
@@ -1087,29 +1149,37 @@ struct ParityFile<D> {
     comment_partial: Presence,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ParityFile<D> {
+impl<
+    T: TreeReadServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> ParityFile<D, T>
+{
     fn new(
         dict_service: D,
+        mut tree: T,
         programs: &Programs,
         source: &[u8],
         tokens: &[(u16, u32, u32)],
     ) -> Self {
         let mut dict = dict_service.layer(ryo_programs::symbols(programs));
-        let mut tree = FileTreeFactory::new(Off).empty();
+
         {
-            let mut w =
-                ryo_tree::tree_write::service::writer(&mut tree, Count::from(tokens.len() + 1));
-            w.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+            let w = tree.writer(Count::from(tokens.len() + 1));
+            w.enter_node(
+                KindBits::from(1_u16),
+                FieldCode::NO_FIELD,
+                Offset::from(0_u32),
+            );
             for &(kind, start, end) in tokens {
                 w.token(
                     KindBits::from(kind),
-                    NO_FIELD,
+                    FieldCode::NO_FIELD,
                     Offset::from(start),
                     Offset::from(end),
                 );
             }
             w.leave_node(Offset::from(u32::try_from(source.len()).unwrap_or(0_u32)));
-            let _finished = ryo_tree::tree_write::service::finished(&mut w);
+            let _finished = w.finished();
         }
         let mut words = vec![dict_service.intern(&mut dict, TextBytes::from(b"".as_slice()))];
         for &(_, start, end) in tokens {
@@ -1137,13 +1207,17 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Pa
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreenFile
-    for ParityFile<D>
+impl<
+    T: TreeReadServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> ScreenFile for ParityFile<D, T>
 {
-    type Tree = FileTree<Off>;
     type Reader<'r> = GuardReader;
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(self.source.as_slice())
@@ -1232,14 +1306,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Sc
     }
 }
 
-struct EvalInputs<'a> {
-    tree: &'a FileTree<Off>,
+struct EvalInputs<'a, T> {
+    tree: &'a T,
     kind_words: &'a [CellWord],
     text_kinds: Vec<TextCarriage>,
 }
-impl PlanInputs<Store> for EvalInputs<'_> {
-    type Instruments = Off;
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> PlanInputs<Store> for EvalInputs<'_, T> {
+    type TreeReader = T::Lookup;
     fn facts(&self, _: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::NotRun)
     }
@@ -1264,8 +1337,11 @@ impl PlanInputs<Store> for EvalInputs<'_> {
     fn observation(&self, _: BoundObservationPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn tree(&self) -> &Self::Tree {
-        self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.tree.lookup()
     }
     fn phase(&self) -> RunPhase<'_> {
         RunPhase::File(CellWord::from(1_u64))
@@ -1304,7 +1380,6 @@ struct EvalResources<'a, D> {
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Resources
     for EvalResources<'_, D>
 {
-    type Instruments = Off;
     type Render<'a>
         = NoRender
     where
@@ -1342,7 +1417,10 @@ fn eval_spans_screen_off(
     programs: &Programs,
     bound: &BoundPrograms,
     binding: BindingNumber,
-    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    file: &ParityFile<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreeReadServicePort,
+    >,
     kind_words: &[CellWord],
 ) -> BTreeSet<(u32, u32)> {
     let plan = ryo_programs::bound_plan(bound);
@@ -1389,7 +1467,10 @@ fn eval_spans_screen_on(
     programs: &Programs,
     bound: &BoundPrograms,
     binding: BindingNumber,
-    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    file: &ParityFile<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreeReadServicePort,
+    >,
     kind_words: &[CellWord],
 ) -> (Verdict, BTreeSet<(u32, u32)>) {
     let mut scratch = ScreenScratch::default();
@@ -1402,7 +1483,8 @@ fn eval_spans_screen_on(
             let mut set = BTreeSet::new();
             for loc in scratch.located(screens, binding) {
                 for pos in loc.nodes.iter() {
-                    let span = file.tree.span_of(pos);
+                    let span =
+                        ryo_tree::tree_read::types::Element::from((file.tree.as_ref(), pos)).span;
                     let _ins = set.insert((u32::from(span.start), u32::from(span.end)));
                 }
             }
@@ -2162,7 +2244,10 @@ fn screen_single_binding(
     service: &impl crate::Screen,
     screens: &Screens,
     binding: BindingNumber,
-    file: &ParityFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    file: &ParityFile<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreeReadServicePort,
+    >,
     scratch: &mut ScreenScratch,
 ) -> Verdict {
     let mut verdicts = [Verdict::Run];
