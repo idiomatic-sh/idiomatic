@@ -14,8 +14,11 @@ use ryo_relations::{
     terms::types::{ReasonName, UnknownName, UnknownReason},
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextLookup;
 
-use ryo_symbols::{lookup::{types::{FrozenDictionary, TextBytes, TextLookup}, interface::LookupServicePort as _}, intern::interface::InternServicePort as _};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
@@ -34,18 +37,23 @@ fn handover_keeps_nothing_of_a_silent_file() {
         &ryo_symbols::factory::new(Off),
     );
     {
-        let _silent = handover.file();
+        let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+        let _silent = carry_svc.file(&mut handover);
     }
     assert_eq!(handover.record_count(), Count::from(0_usize));
     assert_eq!(handover.paths.len(), 0_usize);
-    assert_eq!(u64::from(handover.words.count()), 0_u64);
+    assert_eq!(
+        u64::from(ryo_symbols::lookup::types::TextCount::from(&handover.words)),
+        0_u64
+    );
 }
 
 #[test]
 fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_languages() {
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let _ordinary = ryo_symbols::intern::interface::InternServicePort::intern(&mut dict, TextBytes::from(&b"ambiguous"[..]));
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _ordinary = dict_service.intern(&mut dict, TextBytes::from(&b"ambiguous"[..]));
+    let frozen = dict_service.freeze(dict);
 
     let r0 = UnknownName {
         reason: UnknownReason::from(1_u8),
@@ -71,7 +79,7 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
     let lang1 = &handover.reserved_reasons[&LanguageNumber::from(1_u32)];
     assert_ne!(lang0[0], lang1[0]);
     assert_eq!(
-        handover.words.find(TextBytes::from(&b"ambiguous"[..])),
+        dict_service.find(&handover.words, TextBytes::from(&b"ambiguous"[..])),
         TextLookup::Found(ryo_symbols::lookup::types::TextId::from(0_u32))
     );
 }
@@ -81,9 +89,10 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
     let factory = Store::default();
     let mut buf =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
-    let frozen = ryo_symbols::intern::service::freeze(base_dict);
+    let base_dict_service = ryo_symbols::factory::new(Off);
+    let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
+    let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
+    let frozen = base_dict_service.freeze(base_dict);
     let reason = UnknownName {
         reason: UnknownReason::from(1_u8),
         text: ReasonName::from("unresolved"),
@@ -124,7 +133,8 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
         absent: AbsentWord::Known(absent_id),
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
-    let res = h_mismatch.file().carry(
+    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let res = carry_svc.file(&mut h_mismatch).carry(
         bad_source,
         &mut buf,
         FileId::from(0_u32),
@@ -143,7 +153,7 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
         &[],
         &ryo_symbols::factory::new(Off),
     );
-    CarryService::new(Off, ryo_symbols::factory::new(Off)).finalize_handover(&mut h_final);
+    carry_svc.finalize_handover(&mut h_final);
     let ok_source = CarrySource {
         paths: &paths,
         symbols: &dict,
@@ -152,7 +162,7 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
         language: FileLanguage::Unclaimed,
     };
     {
-        let mut sink = h_final.file();
+        let mut sink = carry_svc.file(&mut h_final);
         let err = sink.carry(
             ok_source,
             &mut buf,

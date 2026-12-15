@@ -28,7 +28,8 @@ use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
 use ryo_table::{CellWord, Count, Position};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
@@ -129,10 +130,11 @@ fn make_projected_file(
     path: &str,
     src: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
-) -> FakeScreenFile {
+) -> FakeScreenFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
     let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
     let words = project_words(&mut dict, src, tokens);
     FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), tokens),
         src,
         path,
@@ -407,15 +409,17 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
-    let mut shared_dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
+    let shared_dict_service = ryo_symbols::factory::new(Off);
+    let mut shared_dict = shared_dict_service.layer(ryo_programs::symbols(&programs));
     let hit_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 5_u32)];
     let miss_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 6_u32)];
     let hit_words = project_words(&mut shared_dict, b"hit_7", &hit_tokens);
     let miss_words = project_words(&mut shared_dict, b"miss_7", &miss_tokens);
-    let frozen = ryo_symbols::freeze(shared_dict);
+    let frozen = shared_dict_service.freeze(shared_dict);
 
     let mk = |path: &str, src: &[u8], toks: &[(u16, Option<u16>, u32, u32)], words: Vec<_>| {
         FakeScreenFile::new(
+            ryo_symbols::factory::new(Off),
             build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), toks),
             src,
             path,
@@ -505,6 +509,7 @@ fn screen_crossings_equal_the_cells_read() {
         let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
         let words = project_words(&mut dict, &src, &tokens);
         let mut file = FakeScreenFile::with_counter(
+            ryo_symbols::factory::new(Off),
             build_tree(
                 KIND_ROOT,
                 u32::try_from(src.len()).expect("len fits u32"),
@@ -664,7 +669,9 @@ fn check_single_binding<S>(
     service: &S,
     screens: &Screens,
     binding: BindingNumber,
-    file: &FakeScreenFile,
+    file: &FakeScreenFile<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     scratch: &mut ScreenScratch,
 ) -> Verdict
 where
@@ -710,11 +717,12 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         ScreenTarget::Claimed(&screen_lang),
         &mut owner_dict,
     );
-    let frozen_owner = ryo_symbols::freeze(owner_dict);
+    let frozen_owner = ryo_symbols::factory::new(Off).freeze(owner_dict);
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
 
     let matching_file = FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_parent_child_tree(KIND_FUNC, KIND_CALL, FIELD_NAME),
         b"fn call()",
         "src/match.ext",
@@ -728,6 +736,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
     );
 
     let non_matching_file = FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_parent_child_tree(KIND_FUNC, KIND_CALL, 0_u16),
         b"fn other",
         "src/skip.ext",
@@ -750,7 +759,13 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
 
 #[test]
 fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_column() {
-    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::{interface::LookupServicePort as _, types::{TextBytes, TextLookup}}};
+    use ryo_symbols::{
+        intern::interface::InternServicePort as _,
+        lookup::{
+            interface::LookupServicePort as _,
+            types::{TextBytes, TextLookup},
+        },
+    };
 
     let log = PointLog::default();
     let service = screen_service(log.clone());
@@ -774,17 +789,20 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         ScreenTarget::Claimed(&screen_lang),
         &mut owner_dict,
     );
-    let TextLookup::Found(target_word) = owner_dict.find(TextBytes::from(b"target_fn".as_slice()))
+    let TextLookup::Found(target_word) =
+        ryo_symbols::factory::new(Off).find(&owner_dict, TextBytes::from(b"target_fn".as_slice()))
     else {
         panic!("bind_programs must have interned crossing key `target_fn` into owner_dict");
     };
-    let other_word = owner_dict.intern(TextBytes::from(b"other_fn".as_slice()));
-    let frozen_owner = ryo_symbols::freeze(owner_dict);
+    let other_word = ryo_symbols::factory::new(Off)
+        .intern(&mut owner_dict, TextBytes::from(b"other_fn".as_slice()));
+    let frozen_owner = ryo_symbols::factory::new(Off).freeze(owner_dict);
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
 
     // Matching file: raw Function row [id=0, name=target_word, file=0, span=0].
     let mut matching_file = FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
         b"target_fn",
         "src/match.ext",
@@ -808,6 +826,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
 
     // Non-matching file: raw col 1 (`name`) = other_word, while raw col 2 (`file`) holds target_word.
     let mut non_matching_file = FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
         b"other_fn",
         "src/miss.ext",

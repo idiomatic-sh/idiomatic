@@ -41,7 +41,10 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{ColumnNumber, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
@@ -54,17 +57,14 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        _sink: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -119,7 +119,7 @@ impl Bind for StubBind {
         &self,
         _programs: &Programs,
         request: BindRequest<'_>,
-        _words: &mut impl Intern,
+        _words: &mut Dictionary,
     ) -> BoundPrograms {
         let entries = request
             .bindings
@@ -162,7 +162,7 @@ impl Screen for StubScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut impl Intern,
+        _words: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -191,8 +191,11 @@ impl Screen for StubScreen {
     }
 }
 
-struct StubPassEnv;
-impl ScreeningPassEnv for StubPassEnv {
+struct StubPassEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreeningPassEnv
+    for StubPassEnv<D>
+{
+    type Dictionaries = D;
     type Screen = StubScreen;
     type Symbols = SymbolTableService;
     type Instruments = Off;
@@ -230,17 +233,10 @@ impl Run<TestStore> for StubRunner {
 }
 
 fn empty_programs() -> Programs {
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    )
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    ryo_programs::programs(dict_service.freeze(dict), absent, Vec::new(), Vec::new())
 }
 
 fn make_scan_file<'a>(
@@ -270,41 +266,51 @@ fn make_scan_file<'a>(
     }
 }
 
-type TestLendService = FileLendService<
-    ScreeningPassService<StubPassEnv>,
-    RuleEvalService<StubRunner, OperatorCatalogService<Off>, Off>,
+type TestLendService<D> = FileLendService<
+    ScreeningPassService<StubPassEnv<D>>,
+    RuleEvalService<StubRunner, OperatorCatalogService<Off>, Off, D>,
     SymbolTableService,
     LocateService<Off>,
     Off,
+    D,
 >;
 
-fn make_test_lend_svc() -> TestLendService {
-    let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
+fn make_test_lend_svc()
+-> TestLendService<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+    let pass = ScreeningPassService::<StubPassEnv<_>>::new(
+        StubScreen,
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     FileLendService::new(
         pass,
         RuleEvalService::new(
             StubRunner,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
         SymbolTableService,
+        ryo_symbols::factory::new(Off),
         Off,
     )
 }
 
-type TestVisitService = FileVisitService<
+type TestVisitService<D> = FileVisitService<
     Store,
     StubBind,
     StubScreen,
     LocateService<Off>,
     CatalogService,
     TermsService,
-    ryo_symbols::DictionaryFactory<Off>,
+    D,
     ryo_tree::FileTreeFactory<Off>,
     Off,
 >;
 
-fn make_test_visit_svc() -> TestVisitService {
+fn make_test_visit_svc()
+-> TestVisitService<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
     FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
@@ -529,7 +535,9 @@ fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() 
 }
 
 fn visit_test_reader<R>(
-    lend_svc: &TestLendService,
+    lend_svc: &TestLendService<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     file: ScanFile<'_, StubProject, StubObserve>,
     scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
@@ -617,14 +625,8 @@ impl TypedReader for TestReader {
             Self::FailAfterDelivery => 1_usize,
             Self::Deliver(count) => *count,
         };
-        let mut fact_words = ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        );
-        let mut named_words = ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        );
+        let mut fact_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let notes = ryo_language::Bytes::default();
         let fields = ryo_language::FieldNames(Vec::new());
         let mut facts = DummyFacts;

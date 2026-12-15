@@ -20,8 +20,9 @@ use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{intern::interface::InternServicePort as _};
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextBytes};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{CellWord, ColumnName, Count};
 
 /// Base fact-table row count `N` compared against `4N` rows.
@@ -87,8 +88,13 @@ fn build_alloc_screens() -> (Programs, Screens) {
     (programs, screens)
 }
 
-fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScreenFile {
-    let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
+fn build_fact_file(
+    programs: &Programs,
+    path: &str,
+    row_count: usize,
+) -> FakeScreenFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(row_count);
     let mut rows = Vec::with_capacity(row_count);
@@ -101,7 +107,9 @@ fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScr
         src.extend_from_slice(label.as_bytes());
         let end = u32::try_from(src.len()).expect("end fits u32");
         tokens.push((KIND_FUNC, Some(FIELD_NAME), start, end));
-        let sym = u64::from(u32::from(dict.intern(TextBytes::from(label.as_bytes()))));
+        let sym = u64::from(u32::from(
+            dict_service.intern(&mut dict, TextBytes::from(label.as_bytes())),
+        ));
         let pos = u64::try_from(idx + 1_usize).expect("pos fits u64");
         let span = (u64::from(start) << 32_u32) | u64::from(end);
         rows.push(vec![
@@ -113,6 +121,7 @@ fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScr
     }
     let words = project_words(&mut dict, &src, &tokens);
     let mut file = FakeScreenFile::new(
+        ryo_symbols::factory::new(Off),
         build_tree(
             KIND_ROOT,
             u32::try_from(src.len()).expect("len fits u32"),
@@ -166,7 +175,7 @@ fn a_screened_relation_is_read_in_place() {
     assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
     let warm_live = live_bytes();
 
-    let mut measure = |file: &FakeScreenFile, expected_rows: usize| -> (u64, usize) {
+    let mut measure = |file: &FakeScreenFile<_>, expected_rows: usize| -> (u64, usize) {
         let mut verdicts = [Verdict::Run; 2];
         let before = blocks();
         service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);

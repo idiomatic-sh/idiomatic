@@ -1,7 +1,7 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
 
 use super::interface::ScreeningPass as _;
-use super::service::{ScreeningPassEnv, ScreeningPassService, make_screen_view};
+use super::service::{ScreeningPassEnv, ScreeningPassService};
 use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LazyScreenHandles, LentWalk, WordProjectionMode,
 };
@@ -57,7 +57,11 @@ use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
     cells::types::FileId, description::types::LanguageName,
 };
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, RowCount, Shape, StoreFactory as _, StoredRead as _,
     TableFill, WorkerShare,
@@ -72,17 +76,14 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        _fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -135,7 +136,7 @@ impl Bind for StubBind {
         &self,
         _programs: &Programs,
         request: BindRequest<'_>,
-        _words: &mut impl Intern,
+        _words: &mut Dictionary,
     ) -> BoundPrograms {
         let entries = request
             .bindings
@@ -169,6 +170,7 @@ impl Bind for StubBind {
     }
 }
 
+#[derive(Default)]
 struct RecordingScreen {
     contents_calls: AtomicUsize,
     checks_calls: AtomicUsize,
@@ -182,7 +184,7 @@ impl Screen for RecordingScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut impl Intern,
+        _words: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -215,8 +217,11 @@ impl Screen for RecordingScreen {
     }
 }
 
-struct TestPassEnv;
-impl ScreeningPassEnv for TestPassEnv {
+struct TestPassEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreeningPassEnv
+    for TestPassEnv<D>
+{
+    type Dictionaries = D;
     type Screen = RecordingScreen;
     type Symbols = SymbolTableService;
     type Instruments = Off;
@@ -303,10 +308,7 @@ fn make_lazy_check_group_and_worker(
         buffers: ryo_operators::FileBuffers::from(
             factory.worker(WorkerShare(Count::from(1_usize))),
         ),
-        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
@@ -334,14 +336,8 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let empty_tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
-        ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
-        ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
     );
     let (notes, fields, mut symbols) = (
         Bytes::default(),
@@ -379,7 +375,14 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         hosted: &hosted,
         file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
+    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+        RecordingScreen::default(),
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let lazy_rows = with_checks_view_for_test(
+        &pass,
         &view_inputs,
         &lang,
         &empty_tree,
@@ -431,10 +434,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: StubBind,
-            prepare_screens: RecordingScreen {
-                contents_calls: AtomicUsize::new(0_usize),
-                checks_calls: AtomicUsize::new(0_usize),
-            },
+            prepare_screens: RecordingScreen::default(),
         },
         LocateService::new(Off),
         CatalogService,
@@ -452,11 +452,13 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
     let open_counters = core.open_counters;
     let mut scratch: ScanScratch<'_, _, _, TestHost, (), Off> =
         ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
-    let screen = RecordingScreen {
-        contents_calls: AtomicUsize::new(0_usize),
-        checks_calls: AtomicUsize::new(0_usize),
-    };
-    let pass = ScreeningPassService::<TestPassEnv>::new(screen, SymbolTableService, Off);
+    let screen = RecordingScreen::default();
+    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+        screen,
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
 
     let enabled = [EnabledRule {
         binding: places[0],
@@ -502,15 +504,17 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
 }
 
 /// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
-fn with_checks_view_for_test<S, F, R>(
+fn with_checks_view_for_test<S, F, R, D>(
+    pass: &ScreeningPassService<TestPassEnv<D>>,
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
     empty_tree: &FileTree<Off>,
     lend: &mut FileLend<'_, '_, F, Off>,
     worker_group: &mut GroupWorkerState<S>,
-    visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off>, &mut ScreenScratch) -> R,
+    visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off, D>, &mut ScreenScratch) -> R,
 ) -> R
 where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     S: ryo_table::Tables,
     F: FactAccess<Off>,
 {
@@ -540,7 +544,7 @@ where
                 },
                 buffers: &buffers_cell,
             };
-            let view = make_screen_view::<S, F, Off>(
+            let view = pass.make_screen_view::<S, F, Off>(
                 view_inputs,
                 num_file.tree,
                 &worker_group.fact_cache,
@@ -552,7 +556,7 @@ where
             out
         }
         FileLend::NotLent => {
-            let view = make_screen_view::<S, F, Off>(
+            let view = pass.make_screen_view::<S, F, Off>(
                 view_inputs,
                 empty_tree,
                 &worker_group.fact_cache,
@@ -574,12 +578,10 @@ fn run_word_projection(
 ) {
     use ryo_language::{FieldNames, NO_SYMBOL, NameText, SymbolTable as _};
 
-    let pass = ScreeningPassService::<TestPassEnv>::new(
-        RecordingScreen {
-            contents_calls: AtomicUsize::new(0_usize),
-            checks_calls: AtomicUsize::new(0_usize),
-        },
+    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+        RecordingScreen::default(),
         SymbolTableService,
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let source = b"";
@@ -633,10 +635,11 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
     use crate::screen::types::NonAsciiBareWord;
     use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
 
+    let dictionaries = ryo_symbols::factory::new(Off);
     let mut dict = fresh_words();
-    let _absent = dict.reserve(TextBytes::from(&b""[..]));
-    let known = dict.intern(TextBytes::from(&b"eval"[..]));
-    let count_before = dict.count();
+    let _absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let known = dictionaries.intern(&mut dict, TextBytes::from(&b"eval"[..]));
+    let count_before = dictionaries.count(&dict);
 
     let (flag, out) = run_word_projection(
         &[
@@ -656,7 +659,7 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
         "UTF-8 comments and quoted strings must not trigger NonAsciiBareWord"
     );
     assert_eq!(
-        dict.count(),
+        dictionaries.count(&dict),
         count_before,
         "FindOnly mode must never intern unseen tokens into Dictionary"
     );
@@ -711,25 +714,18 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
         &mut dict,
     ));
     assert!(
-        dict.count() > count_before,
+        dictionaries.count(&dict) > count_before,
         "Intern mode must intern unseen tokens for pattern predicates"
     );
 }
 
 fn fresh_words() -> Dictionary {
-    ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    )
+    ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default())
 }
 
 fn empty_programs() -> Programs {
-    let mut dict = fresh_words();
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    )
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dict = dictionaries.layer(&FrozenDictionary::default());
+    let absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
+    ryo_programs::programs(dictionaries.freeze(dict), absent, Vec::new(), Vec::new())
 }

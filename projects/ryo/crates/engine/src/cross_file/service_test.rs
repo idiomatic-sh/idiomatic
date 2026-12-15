@@ -49,9 +49,10 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{KindVocabularies, LanguageName, RelationName},
 };
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
-use ryo_table::{ColumnNumber, Count, Shape, TableFill};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
+
+use ryo_table::{ColumnNumber, Count, Shape};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::marker::PhantomData;
@@ -65,17 +66,14 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary,
-        _: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -129,7 +127,8 @@ impl MissingContribution for TestMissing {
     }
 }
 
-type TestRunService = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type TestRunService<D> =
+    RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
 
 struct TwoShardSpread;
 impl CrossFileSpread<TestStore> for TwoShardSpread {
@@ -204,8 +203,9 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
     }
 }
 
-struct TestEnv<Sp, B>(PhantomData<(Sp, B)>);
-impl<Sp, B> CrossFileEnv for TestEnv<Sp, B>
+struct TestEnv<Sp, B, D>(PhantomData<(Sp, B, D)>);
+impl<Sp, B, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CrossFileEnv
+    for TestEnv<Sp, B, D>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
@@ -236,13 +236,13 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = TestRunService;
+    type Run = TestRunService<D>;
     type Locate = LocateService<Off>;
     type Spread = Sp;
     type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
-    type Dictionaries = DictionaryFactory<Off>;
+    type Dictionaries = D;
     type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
@@ -299,7 +299,9 @@ fn make_service<Sp, B>(
     spread: Sp,
     budget: B,
     populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) -> CrossFileService<TestEnv<Sp, B>>
+) -> CrossFileService<
+    TestEnv<Sp, B, impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
@@ -315,7 +317,7 @@ where
         operators: crate::scan::service_test::test_catalog(),
         symbols: SymbolTableService,
         run: RunService::new(
-            crate::scan::service_test::test_kernels(),
+            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
@@ -399,7 +401,9 @@ fn make_programs(rule_count: u32) -> Programs {
     )
 }
 
-fn handover_with_empty_frontier() -> Handover<TestStore> {
+fn handover_with_empty_frontier(
+    svc: &impl super::interface::CrossFile<Store = TestStore, Instruments = Off>,
+) -> Handover<TestStore> {
     let mut handover = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
         AbsentWord::Missing,
@@ -407,7 +411,7 @@ fn handover_with_empty_frontier() -> Handover<TestStore> {
         &ryo_symbols::factory::new(Off),
     );
     {
-        let mut sink = handover.file();
+        let mut sink = svc.file(&mut handover);
         sink.frontier(
             FileId::from(0_u32),
             BindingPlace(Count::from(0_usize)),
@@ -465,7 +469,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ProjectReach::WholeProject
     );
 
-    let mut handover = handover_with_empty_frontier();
+    let mut handover = handover_with_empty_frontier(&svc);
     svc.receive(&mut handover);
 
     let bindings = [make_binding(0_u32), make_binding(1_u32)];
@@ -580,8 +584,10 @@ impl LanguagePort for CountingLang {
     }
 }
 
-struct CountingEnv;
-impl CrossFileEnv for CountingEnv {
+struct CountingEnv<D>(PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CrossFileEnv
+    for CountingEnv<D>
+{
     type Populations = crate::ProjectPopulationFactory<
         crate::ProjectPopulationService<
             Self::Language,
@@ -606,13 +612,13 @@ impl CrossFileEnv for CountingEnv {
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = TestRunService;
+    type Run = TestRunService<D>;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<Off>;
     type Budget = UnboundedBudget<Off>;
     type Missing = TestMissing;
     type Instruments = Off;
-    type Dictionaries = DictionaryFactory<Off>;
+    type Dictionaries = D;
     type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
@@ -686,11 +692,13 @@ fn make_programs_with_bases(base_names: &[&str]) -> Programs {
 fn make_counting_service(
     refuse_relation: Option<ryo_relations::catalog::types::Relation>,
 ) -> (
-    CrossFileService<CountingEnv>,
+    CrossFileService<
+        CountingEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
-    let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
+    let svc = CrossFileService::<CountingEnv<_>>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
@@ -704,7 +712,7 @@ fn make_counting_service(
         operators: crate::scan::service_test::test_catalog(),
         symbols: SymbolTableService,
         run: RunService::new(
-            crate::scan::service_test::test_kernels(),
+            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),

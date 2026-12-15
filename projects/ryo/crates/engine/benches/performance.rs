@@ -42,55 +42,135 @@ const STACK_WINDOW: usize = 4096_usize;
 #[repr(align(16))]
 struct StackPad<const BYTES: usize>([u8; BYTES]);
 
+/// Services selected before the recording clock starts.
+#[derive(Clone)]
+pub(crate) struct Workers<I, D, O> {
+    /// Recorder shared with the engine worker.
+    kit: I,
+    /// Record literal preparation and per-file dictionary operations on this worker.
+    dictionaries: D,
+    /// Infrastructure outside the selected component's measurement scope.
+    unmeasured: O,
+}
+
+/// Bind the recording worker and the independent setup dictionaries before replay.
+fn workers<I>(
+    kit: I,
+) -> Workers<
+    I,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+>
+where
+    I: instrumentation::Instruments,
+{
+    Workers {
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        unmeasured: ryo_symbols::factory::new(instrumentation::Off),
+        kit,
+    }
+}
+
 /// Replay all three engine services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<screen::ScreenReplay>(&dir)?;
-    suite.run_corpus_matrix::<scan::ScanReplay>(&dir)?;
-    suite.run_corpus_matrix::<cross_file::CrossFileReplay>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenPlan>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::BindClauses>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::CompactWitness>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::CompilePattern>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::RecoveredGuards>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::FactWords>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenOrder>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::CaptureCatalog>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::UpfrontIndex>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::RegisterCrossings>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::GroupEntries>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ResetFacts>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ResolveDemand>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::PublishFrontier>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::RuleCoverage>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::FillCatalog>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::OpenWorker>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::JoinRequests>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::JoinHandovers>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ProjectFiles>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::LastReaders>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::SpreadJobs>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::BudgetCheck>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::NumberFiles>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::LocateCandidates>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::AdmitEvaluation>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ProjectTable>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::FrameProgram>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenContents>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenMatch>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenMiss>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScreenRecovery>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanMatch>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanMiss>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanRead>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanCheck>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanEvaluation>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::ScanPublish>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::CompileRoots>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::FinalizeProofs>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::EvaluateFold>(&dir)?;
-    suite.run_corpus_matrix::<dispatch::LocateFold>(&dir)?;
+    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers)?;
+    suite.run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, workers)?;
+    suite.run_corpus_matrix_with::<cross_file::CrossFileReplay, _>(&dir, workers)?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::CompactWitness, _>(
+        &dir,
+        dispatch::CompactWitness::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::CompilePattern, _>(
+        &dir,
+        dispatch::CompilePattern::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::RecoveredGuards, _>(
+        &dir,
+        dispatch::RecoveredGuards::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::FactWords, _>(&dir, dispatch::FactWords::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenOrder, _>(&dir, dispatch::ScreenOrder::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::CaptureCatalog, _>(
+        &dir,
+        dispatch::CaptureCatalog::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::UpfrontIndex, _>(&dir, dispatch::UpfrontIndex::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::RegisterCrossings, _>(
+        &dir,
+        dispatch::RegisterCrossings::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::GroupEntries, _>(&dir, dispatch::GroupEntries::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ResetFacts, _>(&dir, dispatch::ResetFacts::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ResolveDemand, _>(
+        &dir,
+        dispatch::ResolveDemand::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::PublishFrontier, _>(
+        &dir,
+        dispatch::PublishFrontier::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::RuleCoverage, _>(&dir, dispatch::RuleCoverage::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::FillCatalog, _>(&dir, dispatch::FillCatalog::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::OpenWorker, _>(&dir, dispatch::OpenWorker::bind)?;
+    suite
+        .run_corpus_matrix_with::<dispatch::JoinRequests, _>(&dir, dispatch::JoinRequests::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::JoinHandovers, _>(
+        &dir,
+        dispatch::JoinHandovers::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::ProjectFiles, _>(&dir, dispatch::ProjectFiles::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::LastReaders, _>(&dir, dispatch::LastReaders::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::SpreadJobs, _>(&dir, dispatch::SpreadJobs::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::BudgetCheck, _>(&dir, dispatch::BudgetCheck::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::NumberFiles, _>(&dir, dispatch::NumberFiles::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::LocateCandidates, _>(
+        &dir,
+        dispatch::LocateCandidates::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::AdmitEvaluation, _>(
+        &dir,
+        dispatch::AdmitEvaluation::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::ProjectTable, _>(&dir, dispatch::ProjectTable::bind)?;
+    suite
+        .run_corpus_matrix_with::<dispatch::FrameProgram, _>(&dir, dispatch::FrameProgram::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenContents, _>(
+        &dir,
+        dispatch::ScreenContents::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenMatch, _>(&dir, dispatch::ScreenMatch::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenMiss, _>(&dir, dispatch::ScreenMiss::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScreenRecovery, _>(
+        &dir,
+        dispatch::ScreenRecovery::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::ScanMatch, _>(&dir, dispatch::ScanMatch::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScanMiss, _>(&dir, dispatch::ScanMiss::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScanRead, _>(&dir, dispatch::ScanRead::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScanCheck, _>(&dir, dispatch::ScanCheck::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::ScanEvaluation, _>(
+        &dir,
+        dispatch::ScanEvaluation::bind,
+    )?;
+    suite.run_corpus_matrix_with::<dispatch::ScanPublish, _>(&dir, dispatch::ScanPublish::bind)?;
+    suite
+        .run_corpus_matrix_with::<dispatch::CompileRoots, _>(&dir, dispatch::CompileRoots::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::FinalizeProofs, _>(
+        &dir,
+        dispatch::FinalizeProofs::bind,
+    )?;
+    suite
+        .run_corpus_matrix_with::<dispatch::EvaluateFold, _>(&dir, dispatch::EvaluateFold::bind)?;
+    suite.run_corpus_matrix_with::<dispatch::LocateFold, _>(&dir, dispatch::LocateFold::bind)?;
     suite.finish()
 }
 

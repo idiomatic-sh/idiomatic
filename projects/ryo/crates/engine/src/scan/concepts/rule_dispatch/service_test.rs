@@ -65,10 +65,11 @@ use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_relations::{
     CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
 };
-use ryo_symbols::intern::{types::Dictionary, interface::InternServicePort as Intern};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
 use ryo_table::StoreFactory as _;
 use ryo_table::{ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, ShapeColumn};
-use ryo_table::{Count, Shape, TableFill, WorkerShare};
+use ryo_table::{Count, Shape, WorkerShare};
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -80,17 +81,14 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        _fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -100,7 +98,7 @@ impl Bind for EmptyBind {
         &self,
         _programs: &Programs,
         _request: BindRequest<'_>,
-        _words: &mut impl Intern,
+        _words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> BoundPrograms {
         ryo_programs::bound_programs(
             PreparedProgram::default(),
@@ -120,7 +118,7 @@ impl Screen for EmptyScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut impl Intern,
+        _words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -234,18 +232,19 @@ fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
     assert_eq!(counters.nodes_made, StepCount::from(3_u64));
 }
 
-type DispatchVisit = FileVisitService<
+type DispatchVisit<D> = FileVisitService<
     Store,
     EmptyBind,
     EmptyScreen,
     LocateService<Off>,
     CatalogService,
     TermsService,
-    ryo_symbols::DictionaryFactory<Off>,
+    D,
     ryo_tree::FileTreeFactory<Off>,
     Off,
 >;
-fn dispatch_visit() -> DispatchVisit {
+fn dispatch_visit()
+-> DispatchVisit<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
     FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
@@ -330,6 +329,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let nodes = RuleEvalService::new(
         InterruptRunner(&calls),
         crate::scan::service_test::test_catalog(),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let (findings, counters, frontiers) = run_turns(nodes, &loop_ctx, &mut core);
@@ -371,10 +371,19 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
 }
 
 /// A second node factory that records the requested operation without running an operator.
-struct RefusingNodes<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
+struct RefusingNodes<'a, D>(&'a std::cell::RefCell<Vec<&'static str>>, D);
 struct RefusingWorker<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
 
-impl NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_> {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
+    NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D>
+{
+    fn find_word(
+        &self,
+        words: &ryo_symbols::intern::types::Dictionary,
+        key: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup {
+        self.1.find(words, key)
+    }
     type Worker<'a, 'f, F, Loc>
         = RefusingWorker<'a>
     where
@@ -384,12 +393,17 @@ impl NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_> {
         'f: 'a;
 }
 
-impl<'a, 'f, F: FactAccess<Off>, Loc>
-    NodeWorkerServicePort<'a, 'f, RefusingNodes<'_>, TestStore, F, Loc, Off>
+impl<
+    'a,
+    'f,
+    F: FactAccess<Off>,
+    Loc,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D>, TestStore, F, Loc, Off>
     for RefusingWorker<'a>
 {
     fn new(
-        factory: &'a RefusingNodes<'_>,
+        factory: &'a RefusingNodes<'_, D>,
         ctx: &'a NodeEvalContext<'a, TestStore, Off>,
         _worker_group: &'a mut GroupWorkerState<TestStore>,
         lent: &'a mut Option<LentFile<'f, F, Off>>,
@@ -442,11 +456,13 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(crate::scan::service_test::test_kernels(), Off);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &ryo_symbols::lookup::types::FrozenDictionary::default(),
+    let prepare = PrepareService::new(
+        crate::scan::service_test::test_kernels(),
+        ryo_symbols::factory::new(Off),
+        Off,
     );
+    let mut dict = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let plan = prepare
         .prepare(&logical, &[], &mut dict)
         .expect("base operator");
@@ -706,10 +722,11 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     check_dispatch(RuleEvalService::new(
         InterruptRunner(&calls),
         crate::scan::service_test::test_catalog(),
+        ryo_symbols::factory::new(Off),
         Off,
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
     let recorded = std::cell::RefCell::default();
-    check_dispatch(RefusingNodes(&recorded));
+    check_dispatch(RefusingNodes(&recorded, ryo_symbols::factory::new(Off)));
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
 }

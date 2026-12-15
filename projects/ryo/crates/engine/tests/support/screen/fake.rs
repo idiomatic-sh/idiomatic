@@ -15,7 +15,12 @@ use ryo_relations::{
     CatalogService, DescriptionService,
     catalog::types::{Expansions, Relation},
 };
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{interface::LookupServicePort as _, types::{TextBytes, TextId, TextLookup}}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, RowCount,
     RowNumber, StoreFactory as _, StoredRead as _, TableColumns as _, TableFill as _, Tables as _,
@@ -50,12 +55,14 @@ impl IdentifierTest for DemoIdentifiers {
 pub(crate) static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 
 /// Concrete `ScreenEnv` wired to `I`.
-pub(crate) struct RecordedScreenEnv<I>(std::marker::PhantomData<I>);
+pub(crate) struct RecordedScreenEnv<I, D>(std::marker::PhantomData<(I, D)>);
 
-impl<I> ScreenEnv for RecordedScreenEnv<I>
+impl<I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> ScreenEnv
+    for RecordedScreenEnv<I, D>
 where
     I: Instruments + Clone,
 {
+    type Dictionaries = D;
     type Price = PriceService<I>;
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
@@ -66,11 +73,27 @@ where
 }
 
 /// Builds a real `ScreenService` wired to `instruments`.
-pub(crate) fn screen_service<I>(instruments: I) -> ScreenService<RecordedScreenEnv<I>>
+pub(crate) fn screen_service<I>(
+    instruments: I,
+) -> ScreenService<
+    RecordedScreenEnv<I, impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>>,
+>
 where
+    I: Instruments,
+{
+    screen_with(instruments.clone(), ryo_symbols::factory::new(instruments))
+}
+/// Screen with the selected dictionary worker.
+pub(crate) fn screen_with<I, D>(
+    instruments: I,
+    dictionaries: D,
+) -> ScreenService<RecordedScreenEnv<I, D>>
+where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     ScreenService::new(ScreenParts {
+        dictionaries,
         price: PriceService::new(instruments.clone()),
         clauses: ClausesService::new(instruments.clone()),
         witness_run: WitnessRunService::new(instruments.clone()),
@@ -158,7 +181,7 @@ pub(crate) fn build_tree(
 }
 
 /// Real `ScreenFile` double backed by `FileTree`, `Dictionary`, and pooled local fake tables.
-pub(crate) struct FakeScreenFile<C = NoCount>
+pub(crate) struct FakeScreenFile<D, C = NoCount>
 where
     C: CrossingCounter,
 {
@@ -174,30 +197,33 @@ where
     pub tables: HashMap<Relation, TestTable<C>>,
     pub rows_known: HashMap<Relation, RowsKnown>,
     pub dict: Dictionary,
+    pub dictionaries: D,
     pub field_words: Cow<'static, [CellWord]>,
     pub domain_demand: DomainDemand,
     pub text_probes: std::cell::Cell<usize>,
 }
 
-impl FakeScreenFile<NoCount> {
+impl<D> FakeScreenFile<D, NoCount> {
     /// Creates a complete `FakeScreenFile` with `tree`, `source`, `path`, and `dict`.
     pub(crate) fn new(
+        dictionaries: D,
         tree: FileTree<Off>,
         source: &[u8],
         path: &str,
         dict: Dictionary,
         words: Option<Vec<TextId>>,
     ) -> Self {
-        Self::with_counter(tree, source, path, dict, words, NoCount)
+        Self::with_counter(dictionaries, tree, source, path, dict, words, NoCount)
     }
 }
 
-impl<C> FakeScreenFile<C>
+impl<D, C> FakeScreenFile<D, C>
 where
     C: CrossingCounter,
 {
     /// Creates a complete `FakeScreenFile` backed by a local store observing `counter`.
     pub(crate) fn with_counter(
+        dictionaries: D,
         tree: FileTree<Off>,
         source: &[u8],
         path: &str,
@@ -231,6 +257,7 @@ where
             tables: HashMap::new(),
             rows_known: HashMap::new(),
             dict,
+            dictionaries,
             field_words: Cow::Borrowed(&[]),
             domain_demand: DomainDemand::Unneeded,
             text_probes: std::cell::Cell::new(0_usize),
@@ -266,7 +293,8 @@ where
     }
 }
 
-impl<C> ScreenFile for FakeScreenFile<C>
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, C> ScreenFile
+    for FakeScreenFile<D, C>
 where
     C: CrossingCounter,
 {
@@ -350,13 +378,13 @@ where
         test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
     ) -> WordMatch {
         self.text_probes.set(self.text_probes.get() + 1_usize);
-        test(self.dict.text(word))
+        test(self.dictionaries.text(&self.dict, word))
     }
     fn field_words(&self) -> &[CellWord] {
         self.field_words.as_ref()
     }
     fn find(&self, spelling: TextBytes<'_>) -> TextLookup {
-        self.dict.find(spelling)
+        self.dictionaries.find(&self.dict, spelling)
     }
     fn projection_domain(&self, _binding: BindingNumber, _place: FrontierPlace) -> DomainDemand {
         self.domain_demand
@@ -369,13 +397,14 @@ pub(crate) fn project_words(
     source: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> Vec<TextId> {
+    let dictionaries = ryo_symbols::factory::new(Off);
     let mut out = Vec::with_capacity(tokens.len() + 1_usize);
-    out.push(dict.intern(TextBytes::from(&b""[..])));
+    out.push(dictionaries.intern(dict, TextBytes::from(&b""[..])));
     for &(_, _, start, end) in tokens {
         let lo = usize::try_from(start).unwrap_or(0_usize);
         let hi = usize::try_from(end).unwrap_or(lo);
         let slice = source.get(lo..hi).unwrap_or(&[]);
-        out.push(dict.intern(TextBytes::from(slice)));
+        out.push(dictionaries.intern(dict, TextBytes::from(slice)));
     }
     out
 }

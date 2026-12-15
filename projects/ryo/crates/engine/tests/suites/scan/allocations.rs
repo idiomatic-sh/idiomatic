@@ -55,14 +55,18 @@ fn build_source_with_rows(row_count: usize) -> Vec<u8> {
     out
 }
 
-fn measure_scan_file<'a>(
-    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off>>,
-    scratch: &mut <crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off>> as ScanWorkers>::Scratch<'a>,
+fn measure_scan_file<'a, D, O>(
+    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O>>,
+    scratch: &mut <crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off,D,O>> as ScanWorkers>::Scratch<'a>,
     file_id: u32,
     path: SourcePath<'_>,
     source: &[u8],
     place: BindingPlace,
-) -> u64 {
+) -> u64
+where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+{
     let (observe, root, projects) = (
         DemoFileProject(ProjectSearchScope::Undeclared),
         RootPath::from("/repo".to_owned()),
