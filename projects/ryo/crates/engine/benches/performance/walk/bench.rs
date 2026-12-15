@@ -28,7 +28,7 @@ use ryo_language::{
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};
 use ryo_tree::tree_write;
 use std::collections::HashMap;
@@ -51,7 +51,7 @@ impl HostTables for EmptyHost {
     fn fill<W, K>(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -81,7 +81,7 @@ impl<K: Instruments> ProjectTables<K> for EmptyHost {
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> WitnessAvailability
     where
@@ -160,7 +160,7 @@ impl<I: Instruments> FillItem for FunctionFill<'_, I> {
         method FunctionFill, self, kit = self.0;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<FunctionRow>,
         ) {
             let Some(tree) = file.2 else {
@@ -199,7 +199,7 @@ impl<I: Instruments> FillItem for TokenLinkFill<'_, I> {
         method TokenLinkFill, self, kit = self.0;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<TokenLinkRow>,
         ) {
             for &(src, dst) in file.1 {
@@ -229,7 +229,7 @@ pub(crate) fn fill_token_links(
     links: &[(u32, u32)],
     store: &mut Store,
     shape: &Shape,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
     let selected = ScanWalk((), Off);
@@ -250,7 +250,7 @@ pub(crate) fn fill_functions(
     source_bytes: &[u8],
     store: &mut Store,
     shape: &Shape,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
     let selected = ScanWalk((), Off);
@@ -295,7 +295,7 @@ where
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -310,7 +310,7 @@ where
     fn token_link(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {

@@ -21,7 +21,7 @@ use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{Compare as _, CompareService, FrontierPlace, Function};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_symbols::{TextBytes, TextId, TextLookup};
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, DirectSlice, RowCount, RowNumber,
     StoredRead, TableColumns,

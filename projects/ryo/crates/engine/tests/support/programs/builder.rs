@@ -33,8 +33,8 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation},
     description::types::{KindVocabulary, KindWord, LanguageName, RelationName},
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{DictionaryFactory, intern::interface::InternServicePort as _};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use std::borrow::Cow;
 
@@ -168,7 +168,7 @@ where
         lower_service(instruments.clone()),
         prepare_service(),
         CatalogService,
-        DictionaryFactory::new(instruments.clone()),
+        ryo_symbols::factory::new(instruments.clone()),
         instruments,
     )
 }
@@ -286,7 +286,7 @@ pub(crate) fn project_planned_rule(
 
 /// Interns `kind_names` into `dict` and returns a `Cow<'static, [CellWord]>` slice.
 pub(crate) fn intern_kind_words(
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
     kind_names: &[&str],
 ) -> Cow<'static, [CellWord]> {
     Cow::Owned(
@@ -350,7 +350,7 @@ pub(crate) fn build_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let plan = Plan {
@@ -430,9 +430,9 @@ pub(crate) fn bind_programs(
     language: Option<&LinkedLanguage>,
     kind_names: &[&str],
     rules: &[(u32, usize)],
-) -> (BoundPrograms, ryo_symbols::Dictionary<Off>) {
+) -> (BoundPrograms, ryo_symbols::intern::types::Dictionary) {
     let mut dict =
-        DictionaryFactory::new(Off).layer(ryo_programs::load::service::symbols(programs));
+        ryo_symbols::factory::new(Off).layer(ryo_programs::load::service::symbols(programs));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let workers: Vec<WorkerRule> = rules
         .iter()

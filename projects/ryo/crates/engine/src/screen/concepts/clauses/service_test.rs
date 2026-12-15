@@ -27,8 +27,8 @@ use ryo_operators::{
 };
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_symbols::{intern::interface::InternServicePort as _};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
     RowNumber, Shape, ShapeColumn, StoredRead, TableColumns,
@@ -278,7 +278,7 @@ fn prepare_chain(
         );
     }
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut dict)
         .expect("prepare graph");
@@ -328,7 +328,7 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
         Some(Presence::Present)
     );
 
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let (mut word_clauses, mut word_dedup) = (Vec::new(), FxHashMap::default());
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
@@ -516,7 +516,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let mut table = ClauseTable::default();
     let mut shape_dedup = FxHashMap::default();
     let mut word_dedup = FxHashMap::default();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
 
@@ -791,7 +791,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         }],
         insertions: Count::from(0_usize),
     };
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
     let plan = prepared
         .table
@@ -886,7 +886,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         }],
         insertions: Count::from(0_usize),
     };
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
     let plan = prepared
         .table

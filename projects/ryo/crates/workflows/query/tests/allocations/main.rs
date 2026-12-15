@@ -65,7 +65,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes, TextId}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -296,7 +296,7 @@ impl AllocCrossFile {
                 ryo_relations::RowWriterService::new(AllocOff),
                 AllocOff,
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(AllocOff),
+            dictionaries: ryo_symbols::factory::new(AllocOff),
             trees: ryo_tree::FileTreeFactory::new(AllocOff),
             instruments: AllocOff,
         })
@@ -338,16 +338,16 @@ impl CrossFile for AllocCrossFile {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         Self::backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
 
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store, Self::Instruments>,
+        _handed: Handovers<Self::Store>,
         _retained: &mut ClosedPopulations<AllocAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -467,8 +467,8 @@ impl Load for AllocProgramsLoad {
             ),
             AllocOff,
         );
-        let mut dictionary = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(AllocOff),
+        let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(AllocOff),
             &FrozenDictionary::default(),
         );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));

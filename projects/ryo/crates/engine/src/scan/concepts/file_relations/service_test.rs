@@ -25,7 +25,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{LanguageName, RelationName},
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -46,7 +46,7 @@ impl HostTables for StaticHost {
     fn fill<W, K>(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -80,7 +80,7 @@ impl FactSource for MockFacts {
         &mut self,
         _relation: Relation,
         _demand: &Demand,
-        _words: &mut Dictionary<instrumentation::Off>,
+        _words: &mut Dictionary,
         _out: &mut dyn TableFill,
     ) -> FactAnswer {
         FactAnswer::Answered(ryo_language::FillExtent::Whole)
@@ -90,7 +90,7 @@ impl FactSource for MockFacts {
     }
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_, instrumentation::Off>,
+        _request: NamedRequest<'_, '_>,
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         if self.wrong_count {
@@ -113,7 +113,7 @@ impl FactSource for MockFacts {
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary<instrumentation::Off>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -173,8 +173,8 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let missing_err = InputReadFailure::from("gone".to_owned());
@@ -246,8 +246,8 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
 
@@ -424,8 +424,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let shape = Shape::from(vec![ShapeColumn {
@@ -458,8 +458,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         "host error message must be non-empty"
     );
 
-    let mut named_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut named_dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));

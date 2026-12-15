@@ -26,9 +26,9 @@ use ryo_relations::{
     CatalogService, catalog::interface::Catalog as _, catalog::interface::RelationsItem as _,
     catalog::types::FilesystemFile, cells::types::FileId, description::types::RelationName,
 };
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
@@ -266,9 +266,9 @@ fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
     )
 }
 
-fn empty_joined() -> JoinedHandovers<TestStore, Off> {
+fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),

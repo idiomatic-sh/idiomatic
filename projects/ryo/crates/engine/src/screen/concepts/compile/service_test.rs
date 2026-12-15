@@ -21,8 +21,8 @@ use ryo_programs::LoadEntry;
 use ryo_relations::{
     CatalogService, DescriptionService, catalog::interface::Catalog as _, catalog::types::Relation,
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::interface::InternServicePort as _};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::{KindBits, Presence};
 
@@ -362,7 +362,7 @@ fn build_b3_plan() -> (
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let programs = ryo_programs::programs(
@@ -487,7 +487,7 @@ fn build_executable_plan() -> (
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let programs = ryo_programs::programs(
@@ -681,7 +681,7 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
     let n_multi_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
     let n_field = add_per_file_node(&mut logical, &sel_field, &from_edge);
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let programs = ryo_programs::programs(
@@ -934,7 +934,7 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
     let n_lines_gte = add_per_file_node(&mut logical, &sel_lines_gte, &from_lines);
     let n_exec_true = add_per_file_node(&mut logical, &sel_exec_true, &from_exec);
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let programs = ryo_programs::programs(
