@@ -79,3 +79,79 @@ pub(crate) struct SelectScratch<'a> {
     /// Lock-free 2-bit answer pages owned by the worker.
     pub answers: &'a mut crate::compare::types::AnswerBank,
 }
+
+use crate::kernels::concepts::{execute::schema::KernelProgress, keyed::schema::NullKeyPolicy};
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::BoundNode;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+/// Result of advancing a two-source `Select` keyed partner pushdown state machine.
+pub(super) enum PairProbeOutcome<T> {
+    /// Suspended awaiting upstream node execution.
+    NeedNode(PlanNodeId),
+    /// Completed with a restricted owned partner table.
+    Restricted(T),
+    /// Partner could not be restricted; fall back to standard pull.
+    Fallback,
+}
+
+/// Outcome of resolving a two-source `Select` partner reader.
+pub(super) enum PairPartner<'r, Store>
+where
+    Store: Tables + 'r,
+{
+    /// Partner reader is ready with an optional pre-bucketed column.
+    Ready {
+        /// Opened partner reader.
+        reader: Store::Reader<'r>,
+        /// Optional bucketed column ordinal on the partner reader.
+        bucket: Option<ColumnNumber>,
+    },
+    /// Evaluation must suspend or finish immediately.
+    Suspend(KernelProgress),
+}
+
+/// Descent inputs shared by `descend_pair_anti` and `descend_pair_select`.
+pub(super) struct PairDescent<'r, S>
+where
+    S: Tables,
+{
+    /// Target derived node ID.
+    pub(super) target_id: PlanNodeId,
+    /// Bound target node metadata.
+    pub(super) target_node: &'r BoundNode,
+    /// Output column on `target_node` restricted to `keys`.
+    pub(super) target_col: ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    pub(super) keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    pub(super) policy: NullKeyPolicy,
+}
+
+/// Descent inputs for `descend_partition_subgraph`.
+pub(super) struct SubgraphDescent<S>
+where
+    S: Tables,
+{
+    /// Output node ID of the closed partition-keyed subgraph.
+    pub(super) target_id: PlanNodeId,
+    /// Output column on `target_id` restricted to `keys`.
+    pub(super) target_col: ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    pub(super) keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    pub(super) policy: NullKeyPolicy,
+}
+
+/// Metadata identifying one unwinding restricted two-source select frame.
+#[derive(Clone, Copy)]
+pub(super) struct RestrictedSelectFrame<'r> {
+    /// Plan node ID of this derived select.
+    pub(super) id: PlanNodeId,
+    /// Bound node of this derived select.
+    pub(super) node: &'r BoundNode,
+    /// Authored arguments of this derived select.
+    pub(super) args: &'r SelectArguments,
+    /// Companion input ordinal to resolve next.
+    pub(super) other_source: SourceOrdinal,
+}

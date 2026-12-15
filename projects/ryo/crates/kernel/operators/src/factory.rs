@@ -254,3 +254,25 @@ impl<
         )
     }
 }
+
+impl<O> crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort for O
+where
+    O: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::kernels::concepts::binding::interface::KernelPrepare
+        + crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort
+        + PairedBindingServicePort
+        + crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort,
+{
+    fn execution<'scope, 'r, D, Store, P, R>(
+        &'scope self,
+        run: &'scope mut crate::kernels::types::Evaluation<'r, D, Store, P, R>,
+    ) -> impl crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort + 'scope
+    where
+        Store: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'r,
+        D: crate::run::interface::Run<Store>,
+        P: PlanInputs<Store>,
+        R: crate::run::concepts::resources::interface::Resources,
+    {
+        crate::kernels::factory::new(self, run)
+    }
+}

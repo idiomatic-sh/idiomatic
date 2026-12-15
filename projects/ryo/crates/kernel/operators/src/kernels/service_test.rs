@@ -292,3 +292,69 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
         }
     }
 }
+
+fn check(
+    service: impl super::concepts::kernel_execution::interface::KernelExecutionServicePort,
+    step: &PreparedStep,
+    expected: &Result<(), OperatorFault>,
+) {
+    assert_eq!(service.execute(step), *expected);
+}
+
+#[test]
+fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
+    use super::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+    use crate::run::concepts::writers::service::ensure_output_slot;
+    use crate::run::types::{TableHandle, WriterSlot};
+    let (shape, project, _) = unary();
+    let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
+    let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [crate::PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape),
+        vec![input],
+        Off,
+    )
+    .unwrap();
+    let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let mut frame = super::types::Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    check(
+        worker.execution(&mut frame),
+        step,
+        &Err(OperatorFault::NotRun),
+    );
+    assert!(matches!(frame.output, NodeTable::Absent));
+    let _slot = ensure_output_slot(
+        &mut frame.buffers.store,
+        &mut frame.buffers.scratch,
+        WriterSlot::Output(frame.node),
+        &shape,
+    );
+    check(worker.execution(&mut frame), step, &Ok(()));
+    let NodeTable::Materialized(TableHandle::Owned(result)) = frame.output else {
+        panic!("the projection must own its prepared output")
+    };
+    // Project keeps the first occurrence of each tuple in encounter order.
+    assert_eq!(result.rows_as_words(), [vec![43], vec![41]]);
+    let snapshot = kit.snapshot().expect("both invocations closed");
+    let dispatch = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::service::kernel"];
+    assert_eq!(dispatch.calls, 2);
+    assert_eq!(dispatch.outcomes["Failed"], 1);
+    assert_eq!(dispatch.outcomes["Succeeded"], 1);
+}
