@@ -9,6 +9,7 @@ use crate::{builder, fixtures};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
@@ -42,6 +43,26 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
+    let compiler = builder::prefix_compiler(dictionaries.clone(), kit.clone());
+    compile_with(file_tree, dictionaries, input, kit, compiler, false)
+}
+
+/// Bind the captured graph with the selected prefix stages.
+pub(super) fn compile_with<Tree, Words, K, D, G>(
+    file_tree: (Tree, Services<K, D, G>),
+    dictionaries: Words,
+    input: &PrefixInput,
+    kit: ComponentKit,
+    compiler: impl PrefixCompilationServicePort + Sync,
+    extend: bool,
+) -> Result<Work<Tree, Words, D>, OperatorFault>
+where
+    K: KernelPrepareServicePort,
+    G: LogicalProgramServicePort,
+    D: RunServicePort<Store>,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+{
     let (mut dictionary, grammar_kinds, grammar_fields) = input.grammar();
     let columns = [0.into(), 1.into(), 2.into(), 3.into(), 4.into()];
     let source = PlanInput::Tree(TreeInput {
@@ -59,7 +80,10 @@ where
         columns: &columns,
     });
     let shape = operator_catalog::prefix_shape(TreeForm::Elements);
-    let steps = operator_catalog::prefix_steps(&input.query, source, edges);
+    let mut steps = operator_catalog::prefix_steps(&input.query, source, edges);
+    if extend {
+        super::prefix_stages::extend_edge(&mut steps);
+    }
     let builder = &file_tree.1.builder;
     let mut logical = LogicalProgram::default();
     builder.input(&mut logical, source, shape.clone());
@@ -98,7 +122,7 @@ where
         kernels,
         dictionaries.clone(),
         builder::relation_catalog(kit.clone()),
-        builder::prefix_compiler(dictionaries.clone(), kit.clone()),
+        compiler,
         kit,
     )
     .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;

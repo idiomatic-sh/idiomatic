@@ -5,10 +5,11 @@ use crate::projection::ProjectionKit;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
-use glob_matching::interface::GlobMatchingServicePort;
+use glob_matching::interface::GlobMatchingServicePort as _;
 use glob_pattern::interface::GlobPatternServicePort;
 use glob_pattern::types::{GlobText, TextGlobProgram};
 use instrumentation::Off;
+use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use op::compare::concepts::{glob_matching, glob_pattern};
 use op::match_binding::interface::MatchBindingServicePort;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
@@ -257,18 +258,17 @@ struct PredicateInput {
 struct PredicateReplay<T>(PhantomData<T>);
 impl<
     T: ScalarCase,
-    C: CompareServicePort + 'static,
+    C: CompareServicePort + GlobCompilerServicePort + 'static,
     P: GlobPatternServicePort + 'static,
-    M: GlobMatchingServicePort + 'static,
-> ReplayCase<RecordingKit, (C, P, M)> for PredicateReplay<T>
+> ReplayCase<RecordingKit, (C, P)> for PredicateReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (C, P, M, PredicateInput);
+    type Prepared = (C, P, PredicateInput);
     type Expected = Vec<bool>;
     type Output<'a> = Result<Vec<bool>, OperatorFault>;
     fn prepare(
         capture: &Capture,
-        (service, patterns, compiler): (C, P, M),
+        (service, patterns): (C, P),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input: PredicateInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -280,20 +280,22 @@ impl<
             ));
         }
         Ok(Preparation {
-            prepared: (service, patterns, compiler, input),
+            prepared: (service, patterns, input),
             expected,
         })
     }
-    fn run((service, patterns, compiler, input): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((service, patterns, input): &mut Self::Prepared) -> Self::Output<'_> {
         let bound = match T::BINDING {
             Binding::Scalar => service.bind(T::FUNCTION, input.right.as_bytes().into())?,
             Binding::Interpreted => {
                 let pattern = patterns.prepare_pattern(GlobText(&input.right));
                 BoundComparison::from(TextGlobProgram::from(pattern))
             }
-            Binding::Compiled => {
-                BoundComparison::from(compiler.compile_globs([GlobText(&input.right)]))
-            }
+            Binding::Compiled => BoundComparison::from(
+                service
+                    .glob_compiler()
+                    .compile_globs([GlobText(&input.right)]),
+            ),
         };
         Ok(input
             .subjects
@@ -455,9 +457,8 @@ impl<
 fn predicate<T>(
     kit: &RecordingKit,
 ) -> (
-    impl CompareServicePort + use<T>,
+    impl CompareServicePort + GlobCompilerServicePort + use<T>,
     impl GlobPatternServicePort + use<T>,
-    impl GlobMatchingServicePort + use<T>,
 )
 where
     T: ScalarCase,
@@ -473,8 +474,8 @@ where
     };
     let patterns = glob_pattern::factory::new(observer.clone());
     let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
-    let service = op::compare::factory::new(FunctionItems, compiler.clone(), observer);
-    (service, patterns, compiler)
+    let service = op::compare::factory::new(FunctionItems, compiler, observer);
+    (service, patterns)
 }
 
 /// Each selected operation has a distinct typed case and digest-pinned input/output.

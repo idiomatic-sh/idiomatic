@@ -212,7 +212,7 @@ pub(crate) enum SyntaxQuery {
 }
 
 /// Rebuild the captured syntax query using the original source and output columns.
-fn prefix_call(kind: &str, text: Option<&str>) -> OperatorCall {
+pub(super) fn prefix_call(kind: &str, text: Option<&str>) -> OperatorCall {
     let equal = |column: &str, value: &str| {
         fixtures::cmp_expr(
             Equal,

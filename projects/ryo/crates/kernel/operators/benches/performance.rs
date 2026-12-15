@@ -25,6 +25,7 @@ use suites::kernels::{
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
+use suites::prefix_stages::StagesReplay;
 use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
@@ -455,6 +456,13 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
 /// Check each stage of the captured edge query against its ordered answer.
 fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let edge = Capture::manifest(&directory.join("prefix-edge"));
+    suite.run_with::<StagesReplay, _>(&edge, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services,
+        )
+    })?;
     syntax_case!(suite;
         HitReplay,
         SelectAnchor,
