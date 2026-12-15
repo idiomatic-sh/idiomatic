@@ -287,7 +287,7 @@ fn multi_threaded_concurrent_share_take_give_list_reclaims_cleanly() {
 
 #[test]
 fn shares_bind_batches_to_the_worker_and_recycle_buffers() {
-    check(&crate::factory::new(Off));
+    check(&super::factory::new(Off));
 }
 fn check(pool: &impl ColumnPoolServicePort) {
     let guard = pool.share(WorkerShare(2.into()));
@@ -305,11 +305,50 @@ fn check(pool: &impl ColumnPoolServicePort) {
     assert!(reused.0.iter().all(Vec::is_empty));
     assert!(reused.0.iter().any(|col| col.as_ptr() == ptr));
     worker.give(reused);
-    let mut retained = worker.list(1.into());
+    let mut retained = pool.list(1.into());
+    assert_eq!(retained.0.len(), 0);
     assert_eq!(
-        worker.take_retained(7.into(), 1.into(), &mut retained),
+        pool.take_retained(7.into(), 1.into(), &mut retained),
         Count::from(7)
     );
-    assert_eq!(worker.recharge_retained(7.into(), 9.into()), Count::from(9));
-    worker.give_retained(9.into(), retained);
+    assert_eq!(pool.recharge_retained(7.into(), 9.into()), Count::from(9));
+    pool.give_retained(9.into(), retained);
+}
+
+#[test]
+fn nested_shares_restore_the_budget_without_discarding_existing_stock() {
+    let pool = ColumnPoolService::new(Off);
+    let zero = pool.share(WorkerShare(0.into()));
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS));
+    drop(zero);
+    let outer = pool.share(WorkerShare(1.into()));
+    let half = POOL_CELLS / 2;
+    let chunk = 65_536_usize;
+    let columns = std::iter::repeat_with(|| Vec::with_capacity(chunk))
+        .take(half / chunk + 1)
+        .collect();
+    pool.give(PoolColumns(columns));
+    let stocked = pool.current_pooled_cells();
+    assert!(stocked.0 > half, "stock warmed above half of the budget");
+    let first = pool.share(WorkerShare(2.into()));
+    let second = pool.share(WorkerShare(2.into()));
+    assert_eq!(pool.current_limit(), CellBudget(half));
+    assert_eq!(pool.current_pooled_cells(), stocked);
+    pool.give(PoolColumns(vec![Vec::with_capacity(1024)]));
+    assert_eq!(pool.current_pooled_cells(), stocked);
+    drop(second);
+    assert_eq!(pool.current_limit(), CellBudget(half));
+    drop(first);
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS));
+    drop(outer);
+}
+
+#[test]
+fn root_exposes_a_shareable_pool() {
+    let pool = crate::factory::new(Off);
+    let guard = pool.share(WorkerShare(1.into()));
+    let mut columns = pool.for_share(&guard).list(2.into());
+    pool.take(8.into(), 2.into(), &mut columns);
+    assert_eq!(columns.0.len(), 2);
+    pool.give(columns);
 }

@@ -2,10 +2,10 @@
 
 use crate::builder::{check_operation_count, decode_capture};
 use divan::Bencher;
-use instrumentation::Instruments;
+use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
-use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::tables::types::WorkerShare;
@@ -30,7 +30,7 @@ struct PoolIndex {
 /// Prepared state for one `ColumnPoolReplay` iteration.
 pub(crate) struct PoolPrepared<I> {
     /// Configured `ColumnPoolService` bound to the replay's measuring adapter.
-    kit: I,
+    pool: I,
     /// Real column widths captured from the corpus run.
     widths: Vec<Count>,
     /// Real row count captured from the corpus run.
@@ -44,7 +44,7 @@ fn prepare_pool<I>(
     operation: OperationId,
 ) -> Result<PoolPrepared<I>, ReplayError>
 where
-    I: Instruments,
+    I: ColumnPoolServicePort,
 {
     let fixture: PoolFixture = decode_capture(capture)?;
     check_operation_count(capture, operation, fixture.columns.len())?;
@@ -54,13 +54,17 @@ where
         .map(|(names, _, _, _)| Count::from(names.len()))
         .collect();
     let rows = RowCount::from(fixture.index.keys.len());
-    Ok(PoolPrepared { kit, widths, rows })
+    Ok(PoolPrepared {
+        pool: kit,
+        widths,
+        rows,
+    })
 }
 
 /// Replay `ColumnPoolService` `list` -> `take` -> `give` across captured corpus schemas.
 pub(crate) struct ColumnPoolReplay;
 
-impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
+impl<I: ColumnPoolServicePort + 'static> ReplayCase<RecordingKit, I> for ColumnPoolReplay {
     const OPERATION: OperationId = OperationId::new("store.column_pool.round");
     type Prepared = (PoolPrepared<I>, Vec<Count>);
     type Expected = Vec<Count>;
@@ -70,7 +74,11 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
+        let prepared = prepare_pool(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, I>>::OPERATION,
+        )?;
         let text = std::str::from_utf8(capture.file("pool-expected-widths.txt")?)
             .map_err(|error| ReplayError::new(format!("invalid pool width text: {error}")))?;
         let expected = text
@@ -86,7 +94,7 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
     }
 
     fn run((state, output): &mut Self::Prepared) -> Self::Output<'_> {
-        let pool = ryo_column_pool::factory::new(state.kit.clone());
+        let pool = &state.pool;
         let widths = &state.widths;
         let rows = state.rows;
         let mut observed = std::mem::take(output);
@@ -136,7 +144,7 @@ pub(crate) fn pool_round(bencher: Bencher<'_, '_>, count: u32) {
 
 /// Allocate, recharge and return retained columns for each captured input shape.
 pub(crate) struct RetainedPoolReplay;
-impl<I: Instruments> ReplayCase<I> for RetainedPoolReplay {
+impl<I: ColumnPoolServicePort + 'static> ReplayCase<RecordingKit, I> for RetainedPoolReplay {
     const OPERATION: OperationId = OperationId::new("store.column_pool.retained");
     type Prepared = PoolPrepared<I>;
     type Expected = Vec<Count>;
@@ -146,7 +154,11 @@ impl<I: Instruments> ReplayCase<I> for RetainedPoolReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
+        let prepared = prepare_pool(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, I>>::OPERATION,
+        )?;
         let expected = prepared
             .widths
             .iter()
@@ -161,7 +173,7 @@ impl<I: Instruments> ReplayCase<I> for RetainedPoolReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let pool = ryo_column_pool::factory::new(state.kit.clone());
+        let pool = &state.pool;
         let share = pool.share(WorkerShare(Count::from(1)));
         let bound = pool.for_share(&share);
         state
