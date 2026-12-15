@@ -88,8 +88,8 @@ The lock resolves **537 zero-minimum placements and 56 conditional placements**.
 | [hex-replays@0.1.0](../../../../projects/ryo/tastemaker/specs/hex-replays/0.1.0/spec.toml) | 9 | 0 | Independent expectations and executable evidence for selected workloads |
 | [injected-components@0.2.24](../../../../projects/ryo/tastemaker/specs/injected-components/0.2.24/spec.toml) | 1 | 0 | Checks or packaging without independent production construction |
 | [kernel@0.1.30](../../../../projects/ryo/tastemaker/specs/kernel/0.1.30/spec.toml) | 0 | 0 | Discover domain and adapter packages under the kernel group. |
-| [language@0.5.64](../../../../projects/ryo/tastemaker/specs/language/0.5.64/spec.toml) | 15 | 8 | Discover features and require their complete child roles |
-| [language-crate@0.4.68](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.68/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
+| [language@0.5.65](../../../../projects/ryo/tastemaker/specs/language/0.5.65/spec.toml) | 15 | 8 | Discover features and require their complete child roles |
+| [language-crate@0.4.69](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.69/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
 | [provider-adapter@0.1.2](../../../../projects/ryo/tastemaker/specs/provider-adapter/0.1.2/spec.toml) | 0 | 0 | Construction, private implementation and proof for every discovered role |
 | [provider-implementation@0.1.4](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.4/spec.toml) | 4 | 0 | Require the factory, measured operations and shared behavioral test for every selected adapter. |
 | [provider-imports@0.2.0](../../../../projects/ryo/tastemaker/specs/provider-imports/0.2.0/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |

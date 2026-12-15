@@ -23766,7 +23766,7 @@ then.findings = [{ rule = 'idiomatic.ryo/language/fixture-registration', path = 
 id = "provider-settings-blank"
 scenario = "A provider that selects configuration must fill its settings scaffold."
 given.files.'demo/src/settings.rs' = '''
-compile_error!("TM: supply typed Settings fields, declare pub mod settings and pass settings: crate::settings::Settings to factory::new");
+compile_error!("TM: supply typed Settings fields, declare pub mod settings and select crate::settings::Settings as the final TextRoles type in D::Worker for new and build_walk");
 '''
 then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "demo/src/settings.rs", line = 1 }]
