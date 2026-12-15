@@ -6,14 +6,16 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
+    FileCompleteness, FileId, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols,
-    SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
-    WalkRequest, WordRequest,
+    SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
+    WordRequest,
 };
-use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{Shape, StoredRead as _, Tables as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::schema::Shape,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 use std::collections::HashMap;
 use std::hint::black_box;
 
@@ -37,10 +39,10 @@ fn check_fixture_reset_guard() -> Result<(), ReplayError> {
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    let cols: Vec<ryo_table::ShapeColumn> = ryo_language::CatalogService
+    let cols: Vec<ryo_table::table::types::ShapeColumn> = ryo_language::CatalogService
         .columns(Relation::TokenLink)
         .iter()
-        .map(|&column| ryo_table::ShapeColumn {
+        .map(|&column| ryo_table::table::types::ShapeColumn {
             name: <&str>::from(ryo_language::CatalogService.column_name(column))
                 .to_owned()
                 .into(),
@@ -51,9 +53,7 @@ fn token_link_shape() -> Shape {
 }
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
-struct StoreWalkConsumer<'s, I> {
-    /// Ties the consumer to the kit used by its typed reader.
-    worker: std::marker::PhantomData<I>,
+struct StoreWalkConsumer<'s> {
     /// Pooled worker store accepting filled columns.
     store: &'s mut Store<Off>,
     /// Prepared 5-column `token-link` shape.
@@ -64,14 +64,16 @@ struct StoreWalkConsumer<'s, I> {
     observed: WalkObserved,
 }
 
-impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
-    type Instruments = I;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, _symbols: &mut Symbols)
+impl NumberedConsumer for StoreWalkConsumer<'_> {
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
-        let elems = u64::try_from(usize::from(file.tree.element_count())).unwrap_or(u64::MAX);
+        let elems = u64::try_from(usize::from(
+            ryo_language::FileSummary::from(file.tree).elements,
+        ))
+        .unwrap_or(u64::MAX);
         self.observed.elements = self.observed.elements.saturating_add(elems);
         let non_empty = file.words.iter().filter(|&&word| word != NO_SYMBOL).count();
         self.observed.token_words = self
@@ -84,7 +86,7 @@ impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
             .facts
             .fill(Relation::TokenLink, self.demand, file.fact_words, &mut sink);
         if matches!(answer, FactAnswer::Answered(_))
-            && let Ok(slot) = self.store.filled(sink)
+            && let Ok(slot) = sink.filled()
         {
             let table = self.store.bound(&slot);
             let rows =
@@ -110,14 +112,14 @@ pub(crate) struct WalkObserved {
 }
 
 /// Prepared state for one `WalkReplay` iteration.
-pub(crate) struct WalkPrepared<I, D>
+pub(crate) struct WalkPrepared<I, D, T>
 where
     I: Instruments,
+    T: ryo_language::FileTrees,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalkFactory<I>, I, D, SymbolTableService>,
-    /// Worker factory for each replay tree.
-    trees: FileTreeFactory<I>,
+    walk: NumberedWalk<BatchWalkFactory<I>, I, D, SymbolTableService, T>,
+
     /// Multi-file batch descriptors (`path`, `source`).
     inputs: Vec<(String, Vec<u8>)>,
 }
@@ -125,23 +127,23 @@ where
 /// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
-impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ReplayCase<I, (I, D)>
-    for WalkReplay
+impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_language::FileTrees>
+    ReplayCase<I, (I, D, T)> for WalkReplay
 {
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
-    type Prepared = WalkPrepared<I, D>;
+    type Prepared = WalkPrepared<I, D, T>;
     type Expected = WalkObserved;
     type Output<'a> = Result<WalkObserved, ReplayError>;
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (I, D),
+        (kit, dictionaries, trees): (I, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_fixture_reset_guard()?;
         let fixture: LanguageFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
-            <Self as ReplayCase<I, (I, D)>>::OPERATION,
+            <Self as ReplayCase<I, (I, D, T)>>::OPERATION,
             fixture.files.len(),
         )?;
         let (files, elements, token_words, filled_rows) = fixture.expected.walk();
@@ -164,20 +166,16 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ReplayCase<
             dictionaries,
             || SymbolTableService,
             kit.clone(),
+            trees,
         ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
-            prepared: WalkPrepared {
-                walk,
-                inputs,
-                trees: FileTreeFactory::new(kit),
-            },
+            prepared: WalkPrepared { walk, inputs },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let trees = &state.trees;
         let walk = &state.walk;
         let projections_ok =
             walk.projections() == [Relation::SemanticSyntax, Relation::SemanticChild];
@@ -189,10 +187,8 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ReplayCase<
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
-                    let mut tree = trees.empty();
                     let mut symbols = Symbols::default();
                     let mut consumer = StoreWalkConsumer {
-                        worker: std::marker::PhantomData,
                         store: &mut store,
                         shape: &shape,
                         demand: &demand,
@@ -214,7 +210,6 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ReplayCase<
                                     notes: NoteRequest::Wanted,
                                     words: WordRequest::Wanted,
                                 },
-                                &mut tree,
                                 &mut symbols,
                                 &mut consumer,
                             )
@@ -314,6 +309,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         ryo_symbols::factory::new(Off),
         || SymbolTableService,
         Off,
+        crate::fixture_trees::new(Off),
     )) else {
         return;
     };
@@ -322,7 +318,6 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {
-        let mut probe_tree = FileTreeFactory::new(Off).empty();
         let mut probe_symbols = Symbols::default();
         let mut visited_elements = 0_usize;
         let probe_req = WalkRequest {
@@ -338,10 +333,9 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             },
-            &mut probe_tree,
             &mut probe_symbols,
             &mut |file, _symbols| {
-                visited_elements = usize::from(file.tree.element_count());
+                visited_elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
             },
         );
         assert_eq!(
@@ -355,12 +349,10 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         );
     }
     let mut reader = walk.open_typed();
-    let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
 
     bencher.bench_local(|| {
         let mut consumer = StoreWalkConsumer {
-            worker: std::marker::PhantomData,
             store: &mut store,
             shape: &shape,
             demand: &demand,
@@ -380,7 +372,6 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                     notes: NoteRequest::Wanted,
                     words: WordRequest::Wanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut consumer,
             );
@@ -396,6 +387,8 @@ use ryo_replay::{ComponentKit, RecordingKit};
 /// Owned observation buffers reserved before the numbered reader runs.
 #[derive(Default)]
 struct NumberedObservation {
+    /// Element values borrowed only during delivery.
+    rows: Vec<(u16, ryo_language::ByteSpan)>,
     /// One entry per tree element, including the no-symbol slots.
     words: Vec<Symbol>,
     /// The requested per-file project notes.
@@ -405,14 +398,20 @@ struct NumberedObservation {
 }
 
 impl NumberedConsumer for NumberedObservation {
-    type Instruments = ComponentKit;
-    fn consume<'file, F>(
-        &mut self,
-        file: NumberedFile<'file, ComponentKit, F>,
-        _symbols: &mut Symbols,
-    ) where
-        F: FactSource<Instruments = ComponentKit> + ?Sized + 'file,
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource + ?Sized + 'file,
     {
+        self.rows.extend(
+            (0_u32..)
+                .zip(ryo_language::FileSummary::from(file.tree).kinds)
+                .map(|(id, kind)| {
+                    (
+                        u16::from(*kind),
+                        ryo_language::Element::from((file.tree, Position::from(id))).span,
+                    )
+                }),
+        );
         self.words.extend_from_slice(file.words);
         self.notes
             .extend_from_slice(<&[u8]>::from(file.notes.as_slice()));
@@ -421,15 +420,14 @@ impl NumberedConsumer for NumberedObservation {
 }
 
 /// Own the source and the reader's output so all spelling lookups happen after timing.
-pub(crate) struct SingleVisit<D> {
+pub(crate) struct SingleVisit<D, T: ryo_language::FileTrees> {
     /// Worker-bound numbered walker.
-    walk: NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, SymbolTableService>,
+    walk: NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, SymbolTableService, T>,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
     source: Vec<u8>,
-    /// Tree receiving the captured event stream.
-    tree: FileTree<ComponentKit>,
+
     /// File-local symbol table for resolving observed spellings.
     symbols: Symbols,
     /// Outputs captured by the consumer.
@@ -438,22 +436,23 @@ pub(crate) struct SingleVisit<D> {
 
 /// Replay the first file's complete numbered tree and word sequence.
 pub(crate) struct NumberedReplay;
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
-    ReplayCase<RecordingKit, (ComponentKit, D)> for NumberedReplay
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+    ReplayCase<RecordingKit, (ComponentKit, D, T)> for NumberedReplay
 {
     const OPERATION: OperationId = OperationId::new("language.walk");
-    type Prepared = SingleVisit<D>;
+    type Prepared = SingleVisit<D, T>;
     type Expected = (String, Vec<String>);
-    type Output<'a> = (&'a SingleVisit<D>, Result<(), WalkError>);
+    type Output<'a> = (&'a SingleVisit<D, T>, Result<(), WalkError>);
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (ComponentKit, D),
+        (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         SingleVisit::prepare(
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             capture,
             kit,
             dictionaries,
+            trees,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -469,12 +468,10 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
             notes: NoteRequest::Wanted,
             words: WordRequest::Wanted,
         };
-        let result = state.walk.open_typed().visit(
-            visit,
-            &mut state.tree,
-            &mut state.symbols,
-            &mut state.observed,
-        );
+        let result = state
+            .walk
+            .open_typed()
+            .visit(visit, &mut state.symbols, &mut state.observed);
         (state, result)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -495,14 +492,11 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
             .iter()
             .enumerate()
             .map(|(index, &word)| {
-                if index >= usize::from(file.tree.element_count()) {
-                    return Err(ReplayError::new("word vector exceeds element count"));
-                }
-                let at = Position::from(
-                    u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?,
-                );
-                let kind = u16::from(file.tree.kind_of(at));
-                let span = file.tree.span_of(at);
+                let &(kind, span) = file
+                    .observed
+                    .rows
+                    .get(index)
+                    .ok_or_else(|| ReplayError::new("word vector exceeds element count"))?;
                 let spelling = if word == NO_SYMBOL {
                     "-".to_owned()
                 } else {
@@ -525,7 +519,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
             ("path-notes", file.observed.notes == expected.0.as_bytes()),
             (
                 "numbered-elements",
-                usize::from(file.tree.element_count()) == expected.1.len()
+                file.observed.rows.len() == expected.1.len()
                     && ordered.as_ref().is_ok_and(|values| values == &expected.1),
             ),
         ] {
@@ -539,13 +533,16 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>> SingleVisit<D> {
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+    SingleVisit<D, T>
+{
     /// Prepare the first file with a selected worker clock.
     fn prepare(
         operation: OperationId,
         capture: &Capture,
         kit: ComponentKit,
         dictionaries: D,
+        trees: T,
     ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
         check_operation_count(capture, operation, 1)?;
         let record = decode_capture(capture)?
@@ -571,10 +568,12 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>> SingleVisit<D> {
             BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
             dictionaries,
             || SymbolTableService,
-            kit.clone(),
+            kit,
+            trees,
         ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let observed = NumberedObservation {
+            rows: Vec::with_capacity(elements.len()),
             words: Vec::with_capacity(elements.len()),
             notes: Vec::with_capacity(notes.len()),
             visits: Vec::with_capacity(1),
@@ -584,7 +583,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>> SingleVisit<D> {
                 walk,
                 path,
                 source,
-                tree: FileTreeFactory::new(kit).empty(),
+
                 symbols: Symbols::default(),
                 observed,
             },
@@ -595,36 +594,40 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>> SingleVisit<D> {
 
 /// Measure either word interning or the complete numbered visitor during the same typed visit.
 pub(crate) struct VisitReplay<const NUMBERED_VISIT: bool>;
-impl<const NUMBERED_VISIT: bool, D: ryo_language::Dictionaries<Instruments = ComponentKit>>
-    ReplayCase<RecordingKit, (ComponentKit, D)> for VisitReplay<NUMBERED_VISIT>
+impl<
+    const NUMBERED_VISIT: bool,
+    D: ryo_language::Dictionaries<Instruments = ComponentKit>,
+    T: ryo_language::FileTrees,
+> ReplayCase<RecordingKit, (ComponentKit, D, T)> for VisitReplay<NUMBERED_VISIT>
 {
     const OPERATION: OperationId = OperationId::new(if NUMBERED_VISIT {
         "language.numbered_visit"
     } else {
         "language.token_words"
     });
-    type Prepared = SingleVisit<D>;
+    type Prepared = SingleVisit<D, T>;
     type Expected = (String, Vec<String>);
-    type Output<'a> = (&'a SingleVisit<D>, Result<(), WalkError>);
+    type Output<'a> = (&'a SingleVisit<D, T>, Result<(), WalkError>);
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (ComponentKit, D),
+        (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         SingleVisit::prepare(
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             capture,
             kit,
             dictionaries,
+            trees,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D)>>::run(state)
+        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D)>>::verify(
+        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::verify(
             expected, actual, checks,
         );
     }
@@ -647,14 +650,15 @@ impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
-    ReplayCase<RecordingKit, (ComponentKit, D)> for VocabularyReplay
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+    ReplayCase<RecordingKit, (ComponentKit, D, T)> for VocabularyReplay
 {
     const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
     type Prepared = (
         BatchWalkFactory<ComponentKit>,
         ComponentKit,
         D,
+        T,
         String,
         Vec<u8>,
     );
@@ -662,11 +666,11 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
     type Output<'a> = Result<crate::numbered_fake::LayerObservation<D>, ReplayError>;
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (ComponentKit, D),
+        (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(
             capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             1,
         )?;
         let record = decode_capture(capture)?
@@ -687,18 +691,22 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
                 BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)])),
                 kit,
                 dictionaries,
+                trees,
                 path,
                 source,
             ),
             expected: FrozenSlots(expected),
         })
     }
-    fn run((factory, kit, dictionaries, path, source): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run(
+        (factory, kit, dictionaries, trees, path, source): &mut Self::Prepared,
+    ) -> Self::Output<'_> {
         let walk = NumberedWalk::try_from((
             factory.clone(),
             dictionaries.clone(),
             || SymbolTableService,
             kit.clone(),
+            trees.clone(),
         ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let request = WalkRequest {
@@ -720,12 +728,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
             independent: false,
         };
         walk.open_typed()
-            .visit(
-                visit,
-                &mut FileTreeFactory::new(kit.clone()).empty(),
-                &mut Symbols::default(),
-                &mut observed,
-            )
+            .visit(visit, &mut Symbols::default(), &mut observed)
             .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(observed)
     }
@@ -773,20 +776,19 @@ impl crate::walk_requests::ParseMemoryReplay {
         (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
-            .check_multiplier(
-                linked,
-                ParseMemorySample {
-                    path: SourcePath::from("contract.fixture"),
-                    source: ByteSlice::from(source.as_slice()),
-                    max_multiplier: *ceiling,
-                },
-                || {
-                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
-                    calls += 1;
-                    HeapBytes::from(bytes)
-                },
-            );
+        let result = ParseMemoryService::new(kit).check_multiplier(
+            linked,
+            ParseMemorySample {
+                path: SourcePath::from("contract.fixture"),
+                source: ByteSlice::from(source.as_slice()),
+                max_multiplier: *ceiling,
+            },
+            || {
+                let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+                calls += 1;
+                HeapBytes::from(bytes)
+            },
+        );
         (result, calls)
     }
 }
@@ -797,21 +799,22 @@ impl crate::walk_requests::ScratchReplay {
         (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
-            .check_scratch_high_water_shrink(
-                linked,
-                ScratchShrinkSample {
-                    path: SourcePath::from("contract.fixture"),
-                    large_source: ByteSlice::from(large.as_slice()),
-                    tiny_source: ByteSlice::from(tiny.as_slice()),
-                    max_retained_bytes: *limit,
-                },
-                || {
-                    let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
-                    calls += 1;
-                    HeapBytes::from(bytes)
-                },
-            );
+        let result = ParseMemoryService::new(kit).check_scratch_high_water_shrink(
+            linked,
+            ScratchShrinkSample {
+                path: SourcePath::from("contract.fixture"),
+                large_source: ByteSlice::from(large.as_slice()),
+                tiny_source: ByteSlice::from(tiny.as_slice()),
+                max_retained_bytes: *limit,
+            },
+            || {
+                let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+                calls += 1;
+                HeapBytes::from(bytes)
+            },
+        );
         (result, calls)
     }
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

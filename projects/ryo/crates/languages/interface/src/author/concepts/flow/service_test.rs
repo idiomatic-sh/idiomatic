@@ -7,7 +7,7 @@ use super::types::{
     FlowStepFact, FlowStepKind, StepOrdinal,
 };
 use ryo_relations::cells::types::Flag;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 #[test]
 fn a_cleared_graph_writes_no_row() {

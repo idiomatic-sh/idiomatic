@@ -55,8 +55,8 @@ where
             fields,
             state,
             consume,
-            lookup,
             tokens,
+            lookup,
             instruments,
         }
     }

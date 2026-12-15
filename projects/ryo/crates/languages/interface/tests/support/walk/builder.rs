@@ -145,7 +145,7 @@ pub(crate) struct ParseMemoryReplay;
 impl ReplayCase<RecordingKit> for ParseMemoryReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.parse_memory");
     type Prepared = (
-        LanguageConnection<ComponentKit>,
+        LanguageConnection,
         Vec<u8>,
         ParseMemoryMultiplier,
         [usize; 2],
@@ -190,7 +190,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
@@ -241,7 +241,7 @@ pub(crate) struct ScratchReplay;
 impl ReplayCase<RecordingKit> for ScratchReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.scratch_shrink");
     type Prepared = (
-        LanguageConnection<ComponentKit>,
+        LanguageConnection,
         Vec<u8>,
         Vec<u8>,
         HeapBytes,
@@ -286,7 +286,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)

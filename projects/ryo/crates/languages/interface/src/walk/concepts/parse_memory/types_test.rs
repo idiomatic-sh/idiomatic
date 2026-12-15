@@ -1,7 +1,7 @@
 //! Unit tests for parse-memory value types and report calculations.
 
 use super::types::{HeapBytes, ParseMemoryMultiplier, ParseMemoryReport};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn heap_bytes_and_multiplier_round_trip_and_display() {

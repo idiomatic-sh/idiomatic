@@ -16,7 +16,7 @@ use ryo_symbols::intern::types::Dictionary;
 pub struct OrdinaryRegistration<S, Trees>(
     /// Symbol policy selected by the caller for each registered language.
     pub S,
-    /// Type selected by the owner of the file buffers.
+    /// Factory selected by the owner of the file buffers.
     pub Trees,
 );
 
@@ -41,9 +41,9 @@ where
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
     pub(super) walk: &'a NumberedWalk<W, I, D, S, Trees>,
-    /// Per-reader parser or the reason this factory produced an incompatible worker.
+    /// Reusable syntax columns, staging buffers and posting indexes.
     pub(super) tree: Trees::File,
-    /// Active parser.
+    /// Per-reader parser or the reason this factory produced an incompatible worker.
     pub(super) worker: Result<W::Worker, WalkError>,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: <W::Worker as WalkProviderServicePort>::Scratch,

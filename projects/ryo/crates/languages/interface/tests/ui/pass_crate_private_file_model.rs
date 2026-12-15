@@ -6,7 +6,7 @@ mod private_language {
     use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
     use ryo_language::{
         AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
-        FileRelation, FileTree, FileTreeWriter, FillCompleteness, Fillers, KindBits,
+        FileRelation,   FillCompleteness, Fillers, KindBits,
         LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
         ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole, ProjectError,
         ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
@@ -29,7 +29,7 @@ mod private_language {
     }
 
     struct HiddenFileModel<'f> {
-        _tree: &'f FileTree<instrumentation::Off>,
+        _tree: &'f ryo_language::FileColumns,
     }
 
     struct HiddenWalk;
@@ -90,9 +90,9 @@ mod private_language {
     }
 
     impl WalkProviderServicePort for HiddenWalk {
-        type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
             &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Tree,
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
@@ -138,10 +138,10 @@ mod private_language {
         }
     }
 
-    impl<V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
+    impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
         for WalkUseCaseImpl<(
             &HiddenWalk,
-            &mut FileTreeWriter<'_, instrumentation::Off>,
+            &mut Tree,
             &mut (),
             &mut V,
         )>
@@ -183,14 +183,17 @@ mod private_language {
         ryo_language::each_relation!(no_manifests);
     }
 
-    pub fn connection() -> LanguageConnection<instrumentation::Off> {
+    pub fn connection() -> LanguageConnection {
+        use ryo_table::table::interface::TableServicePort as _;
+        let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+        let trees = ryo_tree::factory::new(Off, tables.row_lookup());
         ryo_language::link!(
             "private-model",
             walk: || HiddenWalk,
             project: HiddenProject,
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
         )
         .expect("private model links")
     }

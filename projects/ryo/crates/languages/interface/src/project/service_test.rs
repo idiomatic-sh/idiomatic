@@ -212,7 +212,7 @@ fn build_model_with_symbols(
     let interned = SymbolTableService.intern_derived(
         symbols,
         ByteSlice::default(),
-        ryo_table::NameText::from("model-symbol"),
+        ryo_table::table::types::NameText::from("model-symbol"),
     );
     InternedModel {
         workspace: input.derived.0,

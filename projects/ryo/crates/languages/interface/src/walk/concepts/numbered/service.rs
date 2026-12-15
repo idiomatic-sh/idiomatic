@@ -32,7 +32,7 @@ use crate::walk::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {

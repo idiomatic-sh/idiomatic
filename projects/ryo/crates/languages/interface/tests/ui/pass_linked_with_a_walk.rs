@@ -5,7 +5,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
-    FileTreeWriter, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
+     FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
     OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
     ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory,
     SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
@@ -84,9 +84,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for WordsWalk {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Tree,
         &'a mut Self::Scratch,
         &'a mut V,
     )>;
@@ -132,8 +132,8 @@ impl WalkProviderServicePort for WordsWalk {
     }
 }
 
-impl<V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
-    for WalkUseCaseImpl<(&WordsWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
+    for WalkUseCaseImpl<(&WordsWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
@@ -173,13 +173,16 @@ impl ProjectUseCase for WordsProject {
 }
 
 fn main() {
+    use ryo_table::table::interface::TableServicePort as _;
+    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let linked = ryo_language::link!(
         "words",
         walk: || WordsWalk,
         project: WordsProject,
         dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
     )
     .expect("words links");
     assert_eq!(linked.name().as_ref(), "words");

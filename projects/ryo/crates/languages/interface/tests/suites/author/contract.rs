@@ -2,12 +2,12 @@
 
 use crate::recorder::PointLog;
 use crate::subject::{
-    Bytes, DependencyFingerprint, FieldCode, FileTree, Instruments as _, KeyWordPush, Keys as _,
-    KeysService, KindBits, NO_FIELD, Offset, ParseConfigurationIdentity, PointName, Position,
-    RetainedKeyIndex, ShapeWord, Symbol, TreeRead as _, TreeWrite as _,
+    Bytes, DependencyFingerprint, FieldCode, Instruments as _, KeyWordPush, Keys as _, KeysService,
+    KindBits, Offset, ParseConfigurationIdentity, PointName, Position, RetainedKeyIndex, ShapeWord,
+    Symbol, TreeRead as _, TreeWrite as _,
 };
 use instrumentation::point_literal;
-use ryo_language::{FileTreeFactory, FileTrees as _};
+use ryo_language::FileTrees as _;
 
 /// Static configuration identity constructed via `ParseConfigurationIdentity::literal`.
 const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
@@ -122,18 +122,21 @@ fn external_author_contract() {
     // Exercise public tree and instrumentation paths as an external author.
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
-    let mut tree: FileTree<instrumentation::Off> =
-        FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer = ryo_tree::writer(&mut tree, 4_usize.into());
-    writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+    let mut tree = crate::fixture_trees::new(instrumentation::Off).empty();
+    let writer = tree.writer(4_usize.into());
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     writer.token(
         KindBits::from(2_u16),
-        NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
-    let finished = ryo_tree::finished(&mut writer);
+    let finished = writer.finished();
     assert_eq!(
         usize::from(finished.element_count()),
         2_usize,

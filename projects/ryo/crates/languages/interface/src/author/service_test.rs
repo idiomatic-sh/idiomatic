@@ -28,8 +28,8 @@ use super::types::{
 use crate::Dictionaries as _;
 use crate::{ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::{CellWord, NameText, Offset, Position};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{CellWord, NameText, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn author_service_composes_all_author_concepts() {

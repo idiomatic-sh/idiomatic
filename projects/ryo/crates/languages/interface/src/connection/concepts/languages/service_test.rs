@@ -29,8 +29,8 @@ use ryo_relations::{
     description::types::LanguageName,
     terms::types::{AbsenceCause, UnknownName},
 };
-use ryo_table::Count;
-use ryo_tree::{FileTree, KindBits};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 
 struct ExtWalk {
     extension: &'static str,
@@ -40,20 +40,18 @@ struct ExtWalk {
 struct EmptyReader;
 
 impl NumberedReader for EmptyReader {
-    type Instruments = Off;
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree<Off>,
+
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_, Off>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 impl WalkEngine for ExtWalk {
-    type Instruments = Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -72,7 +70,7 @@ impl WalkEngine for ExtWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
         Box::new(EmptyReader)
     }
     fn projections(&self) -> &'static [Relation] {
@@ -106,7 +104,7 @@ impl WalkEngine for ExtWalk {
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: crate::connection::concepts::vocabulary::types::WalkKinds(vec![
-                ryo_table::NameText::from(self.extension),
+                ryo_table::table::types::NameText::from(self.extension),
             ]),
             ..WalkVocabulary::default()
         }
@@ -252,6 +250,6 @@ fn reads_and_skipped_over_linked_languages() {
 
 #[test]
 fn default_languages_have_no_providers() {
-    let languages = Languages::<Off>::default();
+    let languages = Languages::default();
     assert!(languages.0.is_empty());
 }

@@ -363,10 +363,7 @@ pub(crate) fn origin_at(
     elements: &Elements,
     at: Position,
 ) -> ryo_tree::tree_read::types::ElementOrigin {
-    if u16::from(ElementReadsService.flags_at(elements, at))
-        & u16::from(ryo_tree::tree_read::types::Flags::IMPLIED)
-        != 0_u16
-    {
+    if u16::from(ElementReadsService.flags_at(elements, at)) & u16::from(Flags::IMPLIED) != 0_u16 {
         return ryo_tree::tree_read::types::ElementOrigin::Implied;
     }
     if let Some(embedded) = embedded_source_at(elements, at) {
