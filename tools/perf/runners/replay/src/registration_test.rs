@@ -499,3 +499,20 @@ fn listing_and_filtering_skip_binding_and_registration_tracks_the_input_type() {
         .expect("skip unrelated case");
     assert!(selected.finish().is_err());
 }
+
+#[test]
+fn binding_failure_is_reported_before_sampling() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point/case.toml");
+    let mut output = Vec::new();
+    let mut suite = Suite::from_args(["--samples", "1"], &mut output).expect("sample");
+    suite
+        .run_with::<BoundRead, Reader<1>>(path, |_| panic!("fixture unavailable"))
+        .expect("write preparation failure");
+    assert!(suite.finish().is_err());
+    let report = str::from_utf8(&output).expect("text");
+    assert!(
+        report.contains("FAIL\tsample.outcomes\tprepare"),
+        "{report}"
+    );
+    assert!(!report.contains("REPLAY\t"), "{report}");
+}

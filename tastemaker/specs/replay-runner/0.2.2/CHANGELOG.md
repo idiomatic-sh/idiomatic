@@ -1,3 +1,7 @@
+## 0.2.2
+
+Bind each service to a fresh recording session before measurement and again before the wrong-answer challenge. Require a regression for disconnected bindings.
+
 # 0.2.1
 
 Require the answer challenge and its regression against a length-only verifier.

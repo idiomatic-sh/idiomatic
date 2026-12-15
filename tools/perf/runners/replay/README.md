@@ -5,6 +5,14 @@ the pinned manifest and payloads, restores fresh state before every sample, time
 its independent answer and point counts. Its report contains monotonic wall time and current-thread CPU time.
 Production packages use this tool through a development dependency.
 
+For a factory that returns an opaque service, implement `ReplayCase<RecordingKit, S>` on the case with
+`S` bounded by the service port. Register it once with `suite.run_corpus_matrix_with::<Case, _>(&dir, factory::new)`
+or `suite.run_with::<Case, _>(&manifest, factory::new)`. A closure can bind additional dependencies.
+Return an owned service and use the supplied recorder. The runner calls the factory before each sample
+and again for the wrong-answer audit. Only the operation contributes to the measured interval.
+A disconnected service fails when the runner checks its required points. Cases that take the recorder
+directly keep their existing registration.
+
 The tool owns the Django span used to verify the Ryo adapter. Table and symbols own their own production workload
 fixtures. During preparation, the case binds the suite’s recorder to an `IndexSpan` and verifies the audit against the captured point. The timed workload binds `Off` at construction. Each dispatch takes only the captured input.
 Run the span verification from the repository root:

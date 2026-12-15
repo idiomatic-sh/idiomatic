@@ -16,7 +16,8 @@ pub struct Preparation<State, Oracle> {
 ///
 /// `Input` is the state supplied by the composition root before timing. The
 /// default passes the recorder directly. A caller can instead bind its concrete
-/// services to the same recorder and supply the inferred service type.
+/// services and supply the inferred service type. The binding must use the
+/// supplied recorder. The runner checks the declared observations at runtime.
 pub trait ReplayCase<I: Instruments, Input = I> {
     /// Name used for selection and comparison.
     const OPERATION: OperationId;

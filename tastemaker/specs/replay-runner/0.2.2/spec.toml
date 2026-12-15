@@ -12,10 +12,10 @@ templates = [
   { alias = "instrumentation-replay", template = "role", file = "benches/instrumentation.rs", description = "Run the production Off adapter with the frozen Django span.", params = { declaration = "struct SpanReplay;" } },
   { alias = "arguments", template = "role", file = "src/arguments.rs", description = "Decode the package bench command line into workload selection and sampling controls.", params = { declaration = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}" } },
   { alias = "artifacts", file = "src/artifacts.rs", template = "role", description = "Represent verified captures and independently recorded counts.", params = { declaration = "pub(crate) struct RecordedOperation(pub String);" } },
-  { alias = "answer-audit", template = "role", file = "src/audit.rs", description = "Challenge the verifier with a changed answer after restoring the recorded reference.", params = { declaration = "pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit>, {}" } },
+  { alias = "answer-audit", template = "role", file = "src/audit.rs", description = "Challenge the verifier with a changed answer after restoring the recorded reference.", params = { declaration = "pub(crate) fn challenge<C, Input>(capture: &Capture, baseline: &C::Expected, bind: &impl Fn(RecordingKit) -> Input,) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit, Input>, {}" } },
   { alias = "answer-audit-proof", template = "role", file = "src/audit_test.rs", description = "Reject a verifier that only checks the number of values.", params = { declaration = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}" } },
   { alias = "capture", template = "role", file = "src/capture.rs", description = "Read-only handle to the verified capture.", params = { declaration = "pub struct Capture(Artifacts);" } },
-  { alias = "protocol", template = "role", file = "src/case.rs", description = "Every released domain replay contract requires the actual measurement trait.", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" } },
+  { alias = "protocol", template = "role", file = "src/case.rs", description = "Every released domain replay contract requires the actual measurement trait.", params = { declaration = "pub trait ReplayCase<I: Instruments, Input = I> {}" } },
   { alias = "clock", template = "role", file = "src/collector.rs", description = "Monotonic wall and current-thread CPU intervals.", params = { declaration = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }" } },
   { alias = "clock-proof", template = "role", file = "src/collector_test.rs", description = "Executes real work and samples both clocks.", params = { declaration = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}" } },
   { alias = "composition", template = "role", file = "src/composition.rs", description = "Chooses the TOML input adapter at the public capture loading boundary.", params = { declaration = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}" } },
@@ -32,7 +32,7 @@ templates = [
   { alias = "rows", file = "src/rows.rs", template = "role", description = "Verify typed provider results and component ownership.", params = { declaration = "pub trait RowProvider {}" } },
   { alias = "row-proofs", file = "src/rows_test.rs", template = "role", description = "Reject altered values and missing registrations.", params = { declaration = "#[test] fn an_empty_registry_fails_before_loading_inputs() {}" } },
   { alias = "recording", file = "src/recording.rs", template = "role", description = "Collect the shared recorder plus Ryo sample timings.", params = { declaration = "impl Instruments for RecordingKit {}" } },
-  { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {}" } },
+  { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {} #[test] fn detached_service_cannot_supply_recording_evidence_even_on_the_audit_rerun() {}" } },
   { alias = "stock-entry", template = "role", file = "src/benches.rs", description = "Expose paired native qualification and its worker.", params = { declaration = "pub mod worker;" } },
   { alias = "stock-comparison", template = "role", file = "src/benches/comparison.rs", description = "Preserve resident input sizes and check matched native measurements.", params = { declaration = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}" } },
   { alias = "stock-process", template = "role", file = "src/benches/process.rs", description = "Bound native subprocess resources and retain complete stdout and diagnostics.", params = { declaration = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}" } },
@@ -66,10 +66,10 @@ given.files."runner/benches/archive/process.rs" = "pub(super) fn claim(path: &Pa
 given.files."runner/benches/instrumentation.rs" = "struct SpanReplay;"
 given.files."runner/src/arguments.rs" = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}"
 given.files."runner/src/artifacts.rs" = "pub(crate) struct RecordedOperation(pub String);"
-given.files."runner/src/audit.rs" = "pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit>, {}"
+given.files."runner/src/audit.rs" = "pub(crate) fn challenge<C, Input>(capture: &Capture, baseline: &C::Expected, bind: &impl Fn(RecordingKit) -> Input,) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit, Input>, {}"
 given.files."runner/src/audit_test.rs" = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}"
 given.files."runner/src/capture.rs" = "pub struct Capture(Artifacts);"
-given.files."runner/src/case.rs" = "pub trait ReplayCase<I: Instruments> {}"
+given.files."runner/src/case.rs" = "pub trait ReplayCase<I: Instruments, Input = I> {}"
 given.files."runner/src/collector.rs" = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }"
 given.files."runner/src/collector_test.rs" = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}"
 given.files."runner/src/composition.rs" = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}"
@@ -86,7 +86,7 @@ given.files."runner/src/outbound/capture/adapters/toml/schemas.rs" = "pub(super)
 given.files."runner/src/rows.rs" = "pub trait RowProvider {}"
 given.files."runner/src/rows_test.rs" = "#[test] fn an_empty_registry_fails_before_loading_inputs() {}"
 given.files."runner/src/recording.rs" = "impl Instruments for RecordingKit {}"
-given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {}"
+given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {} #[test] fn detached_service_cannot_supply_recording_evidence_even_on_the_audit_rerun() {}"
 given.files."runner/src/benches.rs" = "pub mod worker;"
 given.files."runner/src/benches/comparison.rs" = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}"
 given.files."runner/src/benches/process.rs" = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}"
@@ -119,4 +119,13 @@ then.only = ["idiomatic.arch/replay-runner/role(answer-audit)#template", "idioma
 then.findings = [
   { rule = "idiomatic.arch/replay-runner/role(answer-audit)#template", path = "runner/src/audit.rs" },
   { rule = "idiomatic.arch/replay-runner/role(answer-audit-proof)#template", path = "runner/src/audit_test.rs" },
+]
+
+[[scenarios]]
+id = "detached-service"
+scenario = "The registration suite must include the disconnected service regression."
+given.files.'runner/src/registration_test.rs' = '#[test] fn binds_the_real_instruments_contract() {}'
+then.only = ["idiomatic.arch/replay-runner/role(proof)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(proof)#template", path = "runner/src/registration_test.rs" },
 ]

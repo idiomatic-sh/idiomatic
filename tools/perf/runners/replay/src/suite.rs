@@ -130,6 +130,9 @@ impl<W: Write> ReplaySuite<W> {
 
     /// Bind the selected service to a fresh recorder for every sample and audit.
     /// Construction and restoration both finish before the timing interval.
+    /// Registration identifies a case by its case and input types. The input
+    /// must own its dependencies or borrow static data. Reuse one binding
+    /// across all captures of a given operation.
     ///
     /// # Errors
     ///
@@ -168,6 +171,7 @@ impl<W: Write> ReplaySuite<W> {
 
     /// Bind services outside each measured interval for the entire corpus.
     /// Audits use the same binding with an independent recording session.
+    /// The input ownership and registration rules are those of [`Self::run_with`].
     ///
     /// # Errors
     ///
