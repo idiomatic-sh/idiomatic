@@ -5,7 +5,7 @@ use crate::operator_catalog::collections::operators::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::ColumnNumber;
 
 /// Data a row operation needs after resolving its names once.

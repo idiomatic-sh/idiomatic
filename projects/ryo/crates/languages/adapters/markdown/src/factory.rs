@@ -8,12 +8,16 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Cells as _, Instruments};
 
 /// Bind the worker's file operations to the catalog cell codec and target policy.
-pub(crate) fn build_view<I>(instruments: I) -> impl FileViewServicePort<I>
+pub(crate) fn build_view<I>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+) -> impl FileViewServicePort<I>
 where
     I: Instruments,
 {
     crate::domain::file_view::factory::new(
         instruments,
+        dictionaries.clone(),
         |file, at| ryo_language::CellsService.node_id(file, at),
         ryo_language::TargetsService,
     )
@@ -37,6 +41,7 @@ where
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -48,8 +53,9 @@ where
     move || {
         build_worker(
             instruments.clone(),
+            dictionaries.clone(),
             language(instruments.clone()),
-            build_view(instruments.clone()),
+            build_view(instruments.clone(), dictionaries.clone()),
         )
     }
 }
@@ -57,6 +63,7 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     view: impl FileViewServicePort<I>,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
@@ -90,13 +97,17 @@ where
         scope: relations::scope::factory::new(instruments.clone(), view.clone(), model, scopes),
         source_location: relations::source_location::factory::new(instruments.clone(), view),
         string_literal: relations::string_literal::factory::new(instruments.clone(), prose),
-        syntax_error: relations::syntax_error::factory::new(instruments),
+        syntax_error: relations::syntax_error::factory::new(
+            instruments.clone(),
+            ryo_language::DiagnosticRowsService::new(instruments, dictionaries),
+        ),
     }
 }
 
 /// Builds the concrete Markdown walk wired with its parser and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     views: impl FileViewServicePort<I>,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
@@ -106,7 +117,7 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let readers = build_readers(instruments.clone(), views.clone());
+    let readers = build_readers(instruments.clone(), dictionaries.clone(), views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
     walk::factory::new(instruments, syntax, language, views, fills)
@@ -145,7 +156,11 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        dictionaries.clone(),
+        crate::domain::language::factory::new,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

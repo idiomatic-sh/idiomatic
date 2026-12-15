@@ -2,23 +2,28 @@
 //! as a document, so the one error is bytes that are not UTF-8 text.
 
 use crate::domain::file_view::types::MarkdownFile;
-use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
+use ryo_language::SyntaxError;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
-pub(super) struct SyntaxErrorItem<I> {
+pub(super) struct SyntaxErrorItem<I, D> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Projects diagnostics using this worker’s dictionary service.
+    diagnostics: D,
 }
 
-impl<I> SyntaxErrorItem<I> {
+impl<I, D> SyntaxErrorItem<I, D> {
     /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, diagnostics: D) -> Self {
+        Self {
+            instruments,
+            diagnostics,
+        }
     }
 }
 
-impl<I> FillItem for SyntaxErrorItem<I>
+impl<I, D: ryo_language::DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
 where
     I: Instruments,
 {
@@ -30,10 +35,10 @@ where
         method SyntaxErrorItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+            self.diagnostics.write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
         }
     }
 }

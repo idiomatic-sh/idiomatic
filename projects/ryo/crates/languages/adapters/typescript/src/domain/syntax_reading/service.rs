@@ -13,44 +13,43 @@ use crate::domain::syntax::service::exactness_of;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    Dictionary, Flag, Intern as _, KindBits, Lookup as _, NameText, Offset, ParameterKind,
-    Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
+    Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId,
+    PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
 };
 
 /// Reads syntax reading with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct SyntaxReadingService<I, V> {
+pub(super) struct SyntaxReadingService<I, V, D> {
+    /// Resolve worker-local spellings.
+    dictionaries: D,
     /// Recorder selected when constructing the worker.
     instruments: I,
     /// Worker-bound file view operations.
     views: V,
 }
 
-impl<I, V> SyntaxReadingService<I, V>
+impl<D: ryo_language::Dictionaries, I, V> SyntaxReadingService<I, V, D>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, views: V) -> Self {
-        Self { instruments, views }
+    pub(super) const fn new(instruments: I, dictionaries: D, views: V) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+            views,
+        }
     }
 }
 
-impl<I, V> SyntaxReadingServicePort for SyntaxReadingService<I, V>
+impl<D: ryo_language::Dictionaries, I, V> SyntaxReadingServicePort for SyntaxReadingService<I, V, D>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
 
-    fn word_sink<'w, K>(
-        &self,
-        words: &'w mut Dictionary<K>,
-        built: &'w mut WordBuffer,
-    ) -> WordSink<'w, K>
-    where
-        K: ryo_language::Instruments,
-    {
+    fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w> {
         built.0.clear();
         WordSink { words, built }
     }
@@ -232,7 +231,7 @@ where
     fn spelling(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         let text = self.written(file, at);
@@ -242,7 +241,7 @@ where
     fn kind_symbol(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         let element = self.kind(file, at);
@@ -273,23 +272,15 @@ where
         }
     }
 
-    fn derived(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let id = words
-            .words
-            .intern(TextBytes::from(<&str>::from(text).as_bytes()));
+    fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol {
+        let id = self
+            .dictionaries
+            .intern(words.words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 
-    fn text_of<'a>(
-        &self,
-        words: &'a WordSink<'_, impl ryo_language::Instruments>,
-        symbol: Symbol,
-    ) -> Option<NameText<'a>> {
-        let bytes = words.words.text(TextId::from(u32::from(symbol)));
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>> {
+        let bytes = TextBytes::from(&words.words[TextId::from(u32::from(symbol))]);
         match std::str::from_utf8(<&[u8]>::from(bytes)) {
             Ok(spelling) => Some(NameText::from(spelling)),
             Err(_invalid_utf8) => None,
@@ -299,7 +290,7 @@ where
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
         let start = self

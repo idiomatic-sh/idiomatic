@@ -6,7 +6,7 @@ use crate::connection::interface::FactSource;
 use crate::connection::types::FileCompleteness;
 use core::fmt;
 use ryo_relations::terms::types::Symbol;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::FileTree;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
@@ -20,9 +20,9 @@ where
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
-    pub fact_words: &'a mut Dictionary<I>,
+    pub fact_words: &'a mut Dictionary,
     /// Independent per-file dictionary for named relation rows.
-    pub named_words: &'a mut Dictionary<I>,
+    pub named_words: &'a mut Dictionary,
     /// Field names of the language's tree vocabulary.
     pub fields: &'a FieldNames,
     /// Syntax and lexical completeness of the walk.

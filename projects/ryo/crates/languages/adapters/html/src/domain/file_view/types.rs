@@ -32,7 +32,9 @@ pub(crate) struct HtmlFile<'f, I> {
 
 /// Collaborators retained by a view worker between files.
 #[derive(Clone, Debug)]
-pub(super) struct ViewPorts<C> {
+pub(super) struct ViewPorts<C, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
     /// Encode a file and position as a catalog node.
     pub(super) node_id: C,
 }

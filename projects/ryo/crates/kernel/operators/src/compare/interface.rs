@@ -1,7 +1,7 @@
 //! Literal predicate binding for plans that examine many words.
 use crate::compare::types::{BoundComparison, Function, LiteralText};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 /// Compile the constant operand once for repeated tests.
 pub trait Compare {
     /// Bind one literal as the right operand, refusing text makers.

@@ -1,7 +1,7 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
 
 use super::types::{FileParts, RustFile, VisitScope};
-use ryo_language::{ByteSlice, Dictionary, Elements, Instruments, Position, Symbol, Symbols};
+use ryo_language::{ByteSlice, Dictionary, Elements, Position, Symbol, Symbols};
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
@@ -33,7 +33,7 @@ pub(crate) trait FileViewServicePort {
         value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> Symbol;
 
     /// Lend a split view to one relation and measure its lifetime through the last row.

@@ -52,7 +52,7 @@ where
     fn call_argument_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {
         let start = self
@@ -100,7 +100,7 @@ where
     fn passed(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         argument: Position,
     ) -> Symbol {
         let mut current = argument;

@@ -7,7 +7,7 @@ use ryo_relations::{
     catalog::types::NameRef, cells::types::FileId, row_writer::types::Missing,
     terms::types::AbsenceCause,
 };
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::CellKind;
 
 /// Explanatory sentence attached to a partial fill report.
@@ -207,14 +207,14 @@ pub struct WalkRequest<'a> {
 }
 
 /// Request passed to `FactSource::named` and the provider selected by `Fillers::named`.
-pub struct NamedRequest<'a, 'w, I> {
+pub struct NamedRequest<'a, 'w> {
     /// Surviving named schemas requested in name order.
     pub relations: &'a [&'a FileRelation],
     /// Dedicated per-file dictionary for named relation symbol cells.
-    pub words: &'w mut Dictionary<I>,
+    pub words: &'w mut Dictionary,
 }
 
-impl<I> fmt::Debug for NamedRequest<'_, '_, I> {
+impl fmt::Debug for NamedRequest<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(NamedRequest))
             .field(stringify!(relations), &self.relations)

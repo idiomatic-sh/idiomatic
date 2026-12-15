@@ -9,7 +9,7 @@ pub(crate) trait ImportsServicePort {
     fn static_import_rows(
         &self,
         file: crate::domain::file_view::types::FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
     ) -> impl Iterator<Item = ryo_language::StaticImportRow>;
 
     /// The leaves of the `use` tree at `use_tree`, in source order: the trees that name what they bring in, none of the groups above them.

@@ -14,7 +14,7 @@ pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     );
 
@@ -23,7 +23,7 @@ pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()>;
 }

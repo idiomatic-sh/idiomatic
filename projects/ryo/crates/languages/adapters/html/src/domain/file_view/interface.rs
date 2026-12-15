@@ -45,7 +45,7 @@ where
     fn node_cell(&self, file: FileId, at: Position) -> NodeId;
 
     /// A text as a row's text cell: a word interned in the file dictionary.
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 }
 
 /// Opens one file with the worker and reusable buffers bound at construction.

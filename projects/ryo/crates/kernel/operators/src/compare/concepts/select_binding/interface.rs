@@ -11,6 +11,6 @@ pub(crate) trait SelectBinding {
         binder: &mut SelectBinder<'_>,
         compiled: Option<Result<BoundComparison, OperatorFault>>,
         shapes: &[&ryo_table::Shape],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<SelectBindStep, OperatorFault>;
 }

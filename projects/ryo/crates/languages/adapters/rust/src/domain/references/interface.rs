@@ -57,24 +57,24 @@ pub(crate) trait ReferencesServicePort {
     fn reference_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = ReferenceRow>;
     /// Written call targets in unexpanded syntax.
     fn static_call_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = StaticCallRow>;
     /// Arguments in parameter order, including each method receiver.
     fn call_argument_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = CallArgumentRow>;
     /// Attributes of named declarations in declaration order.
     fn decorates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = DecoratesRow>;
 }

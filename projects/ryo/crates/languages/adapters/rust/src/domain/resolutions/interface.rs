@@ -8,7 +8,7 @@ pub(crate) trait ResolutionsServicePort {
     fn resolves_rows(
         &self,
         file: crate::domain::file_view::types::FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
     ) -> impl Iterator<Item = ryo_language::ResolvesRow>;
 
     /// The one name the path type at `at` writes: a type of a path of a single name, with no qualifier before it.

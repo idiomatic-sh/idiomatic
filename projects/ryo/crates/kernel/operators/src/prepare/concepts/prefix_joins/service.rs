@@ -28,7 +28,7 @@ use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use ryo_symbols::Lookup;
+
 use ryo_table::Count;
 use ryo_tree::Presence;
 
@@ -496,7 +496,7 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
 /// Finish compiling an inner 2-source `Select` join via register unification.
 fn compile_inner_join_pair(
     inputs: &InnerJoinInputs<'_>,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
     let left = inputs.left;
@@ -605,7 +605,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn compile_select_pair(
         &self,
         ctx: &PairSelectCtx<'_>,
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         use instrumentation::Instruments as _;
@@ -633,7 +633,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         ctx: &PairSelectCtx<'_>,
         [left_res, right_res]: [ResolvedInputChain; 2],
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         let left = left_res.chain;

@@ -143,7 +143,7 @@ where
     fn function_name(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         match self.function_form(tree, at) {
@@ -213,7 +213,7 @@ where
     fn function_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
     ) {
         let start = self

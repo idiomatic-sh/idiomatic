@@ -202,7 +202,7 @@ where
     fn reference_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
     ) {
         let _span = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -240,7 +240,7 @@ where
     fn static_import_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
         let _span = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -271,7 +271,7 @@ where
     fn string_literal_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let _span = self.instruments.span(ryo_language::PointName::from(concat!(

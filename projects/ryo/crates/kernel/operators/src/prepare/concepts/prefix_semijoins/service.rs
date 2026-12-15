@@ -21,7 +21,7 @@ use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
 use crate::steps::types::SourceOrdinal;
-use ryo_symbols::Lookup;
+
 use ryo_tree::Presence;
 
 /// Partitioned conjuncts of a `ProbeMark::Probed` semijoin.
@@ -288,7 +288,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn compile_probed_semijoin(
         &self,
         spec: &ProbedJoinSpec<'_>,
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         let kept_idx = 1 - usize::from(spec.probed_side);

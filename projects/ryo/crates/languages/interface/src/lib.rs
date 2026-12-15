@@ -219,10 +219,13 @@ pub use ryo_relations::{
         ParameterKind, ReasonName, Symbol, UnknownName, UnknownReason, ValueKind,
     },
 };
-pub use ryo_symbols::intern::service::{base, clear, freeze, share};
+
 pub use ryo_symbols::{
-    BodyMatch, Dictionaries, Dictionary, DictionaryFactory, FrozenDictionary, Intern, Lookup,
-    TextBytes, TextCount, TextId, TextLookup,
+    intern::{interface::InternServicePort as Dictionaries, types::Dictionary},
+    lookup::{
+        interface::LookupServicePort as Lookup,
+        types::{BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup},
+    },
 };
 pub use ryo_table::table::service::{
     cell_word_from_le_bytes, count_from_le_bytes, name_literal, position_from_le_bytes,

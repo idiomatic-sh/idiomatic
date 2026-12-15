@@ -146,7 +146,9 @@ pub(crate) struct CssScratch {
 
 /// Collaborators retained by a view worker between files.
 #[derive(Clone, Debug)]
-pub(super) struct ViewPorts<C> {
+pub(super) struct ViewPorts<C, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
     /// Encodes file-local positions as node identifiers.
     pub(super) node_id: C,
 }

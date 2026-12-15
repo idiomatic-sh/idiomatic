@@ -8,29 +8,45 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, Intern as _, NameText, NodeId, Position,
-    Symbol, TextBytes, TreeRead as _,
+    ByteSpan, Cells as _, CellsService, Dictionary, NameText, NodeId, Position, Symbol, TextBytes,
+    TreeRead as _,
 };
-use ryo_language::{ChildOrdinal, DiagnosticRows as _, DiagnosticRowsService, TreeText as _};
+use ryo_language::{ChildOrdinal, TreeText as _};
 
 /// Reads file view with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct FileViewService<I> {
+pub(super) struct FileViewService<I, D, A> {
+    /// Projects parser diagnostics for this worker.
+    diagnostics: A,
+    /// Resolve worker-local spellings.
+    dictionaries: D,
     /// Recorder selected when constructing the worker.
     instruments: I,
 }
 
-impl<I> FileViewService<I>
+impl<
+    D: ryo_language::Dictionaries,
+    A: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
+    I,
+> FileViewService<I, D, A>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, dictionaries: D, diagnostics: A) -> Self {
+        Self {
+            dictionaries,
+            diagnostics,
+            instruments,
+        }
     }
 }
 
-impl<I> FileViewServicePort for FileViewService<I>
+impl<
+    D: ryo_language::Dictionaries,
+    A: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
+    I,
+> FileViewServicePort for FileViewService<I, D, A>
 where
     I: ryo_language::Instruments,
 {
@@ -70,12 +86,10 @@ where
         file.table.span_of(at)
     }
 
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        let id = self
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
     fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
@@ -93,7 +107,7 @@ where
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     ) {
         let start = self
@@ -103,7 +117,7 @@ where
                 stringify!(::),
                 stringify!(DiagnosticWriter.syntax_error_rows)
             )));
-        DiagnosticRowsService::new(&self.instruments)
+        self.diagnostics
             .write_diagnostics(file.table, file.file, words, rows);
         if let Some(semantics) = file.semantics {
             let base = usize::from(file.table.syntax_error_count());
@@ -112,16 +126,20 @@ where
                     u32::try_from(base.saturating_add(offset)).unwrap_or(u32::MAX),
                 );
                 let message = Symbol::from(u32::from(
-                    words.intern(TextBytes::from(diag.message.0.as_bytes())),
+                    self.dictionaries
+                        .intern(words, TextBytes::from(diag.message.0.as_bytes())),
                 ));
                 let phase = Symbol::from(u32::from(
-                    words.intern(TextBytes::from(DIAGNOSTIC_PHASE_PARSE)),
+                    self.dictionaries
+                        .intern(words, TextBytes::from(DIAGNOSTIC_PHASE_PARSE)),
                 ));
                 let impact = Symbol::from(u32::from(
-                    words.intern(TextBytes::from(DIAGNOSTIC_IMPACT_INCOMPLETE)),
+                    self.dictionaries
+                        .intern(words, TextBytes::from(DIAGNOSTIC_IMPACT_INCOMPLETE)),
                 ));
                 let code = Symbol::from(u32::from(
-                    words.intern(TextBytes::from(DIAGNOSTIC_CODE_UNSPECIFIED)),
+                    self.dictionaries
+                        .intern(words, TextBytes::from(DIAGNOSTIC_CODE_UNSPECIFIED)),
                 ));
                 rows.write(ryo_language::SyntaxErrorRow {
                     id: CellsService.diagnostic_id(file.file, ordinal),

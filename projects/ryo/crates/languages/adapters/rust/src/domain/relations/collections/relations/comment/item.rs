@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, W: SyntaxRowsServicePort> FillItem for Commen
         method CommentItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<CommentRow>,
         ) {
             for row in self.writer.comment_rows(file.into(), words) { rows.write(row); }

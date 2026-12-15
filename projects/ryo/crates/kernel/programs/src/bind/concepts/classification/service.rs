@@ -5,10 +5,12 @@ use super::types::{
     TailTreeSplit,
 };
 use crate::bind::concepts::merge::service::{
-    effective_cut, engine_supply, intern_crossings, relation_index, step_phase,
+    effective_cut, engine_supply, relation_index, step_phase,
 };
 use crate::bind::concepts::merge::types::{BindingSlot, EngineSupply, StepPhase};
-use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
+use crate::bind::types::{
+    BindLanguage, BindRequest, BoundCrossing, BoundKey, InputSource, TreeNeed,
+};
 use crate::load::service::{PlannedEntry, compact_step_call, load_refusal, planned_rule};
 use crate::load::types::{
     CompactCatalog, CompactPlannedRule, Programs, ProgramsPoint, RuleRefusal, Supply,
@@ -23,7 +25,7 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope, TreeReading},
     description::types::RelationName,
 };
-use ryo_symbols::Intern;
+use ryo_symbols::intern::interface::InternServicePort as Intern;
 use ryo_table::Count;
 
 /// Stack capacity for inline step-reach classification before falling back to reusable heap buffers.
@@ -495,18 +497,48 @@ fn scan_non_catalog_base_step(
 
 /// Classifies a binding batch against one installed relations catalog.
 #[derive(Debug)]
-pub(crate) struct BindingClassifier<C, I> {
+pub(crate) struct BindingClassifier<C, I, D> {
     /// Catalog resolving built-in relation facts.
     catalog: C,
     /// Recorder shared by the enclosing binding service.
     instruments: I,
+    /// Assign IDs for split-cut keys.
+    dictionaries: D,
 }
-impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
+impl<C: Catalog, I: instrumentation::Instruments, D: Intern> BindingClassifier<C, I, D> {
+    /// Intern every crossing key of a split cut into the lent owner dictionary.
+    fn intern_crossings(
+        &self,
+        cut: &RuleCut,
+        words: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Box<[BoundCrossing]> {
+        match cut {
+            RuleCut::FileLocal | RuleCut::ProjectOnly => Box::new([]),
+            RuleCut::Split(split) => split
+                .crossing
+                .iter()
+                .map(|crossing| BoundCrossing {
+                    keys: crossing
+                        .keys
+                        .iter()
+                        .map(|key| BoundKey {
+                            column: key.column,
+                            word: self
+                                .dictionaries
+                                .intern(words, ryo_plan::partition::service::bytes(&key.text)),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
     /// Bind a catalog and recorder at construction.
-    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+    pub(crate) const fn new(catalog: C, dictionaries: D, instruments: I) -> Self {
         Self {
             catalog,
             instruments,
+            dictionaries,
         }
     }
     /// Look up catalog facts for one built-in relation via `&self.catalog`.
@@ -634,7 +666,7 @@ impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
         programs: &'a Programs,
         worker: &WorkerRule,
         language: BindLanguage<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
         accum: &mut BindAccum<'a>,
     ) -> Result<PreparedAttempt, RuleRefusal> {
         if let Some(refusal) = load_refusal(programs, worker.rule) {
@@ -675,7 +707,7 @@ impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
                 tail_tree,
             })
         };
-        let crossings = intern_crossings(&cut, words);
+        let crossings = self.intern_crossings(&cut, words);
         Ok(PreparedAttempt {
             rule: worker.rule,
             binding: worker.binding,
@@ -731,7 +763,7 @@ impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
         &self,
         programs: &'a Programs,
         request: &BindRequest<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> ClassifiedBindings<'a> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_bindings)).into(),

@@ -11,14 +11,14 @@ where
     fn defines_rows(
         &self,
         file: &mut HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DefinesRow>,
     );
     /// Write prose rows from the completed HTML tree.
     fn prose_rows(
         &self,
         file: &mut HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ProseRow>,
     );
     /// Write scope rows from the completed HTML tree.
@@ -31,7 +31,7 @@ where
     fn reference_rows(
         &self,
         file: &HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
     );
 }

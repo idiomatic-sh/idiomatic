@@ -14,7 +14,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     fn pattern_parse_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
     );
 
@@ -22,7 +22,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     fn pattern_syntax_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
     );
 
@@ -30,7 +30,7 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     fn pattern_child_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
     );
 
@@ -38,15 +38,11 @@ pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     fn text(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         element: &PatternElementFact,
     ) -> Symbol;
     /// Role of `element` under its parent pattern node.
     fn role(&self, element: &PatternElementFact) -> PatternRole;
     /// Interned field name for `element`'s role under its parent pattern node.
-    fn field(
-        &self,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-        element: &PatternElementFact,
-    ) -> Symbol;
+    fn field(&self, symbols: &mut WordSink<'_>, element: &PatternElementFact) -> Symbol;
 }

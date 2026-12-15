@@ -25,7 +25,7 @@ use ryo_plan::{
 };
 use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::Parse;
-use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::Count;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +41,7 @@ pub trait LoadEnv: Send + Sync {
     /// The declared terms used to seed ordinary public words.
     type Terms: Terms + Send + Sync;
     /// Opens writable symbol layers with the worker kit.
-    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// The measuring adapter.
     type Instruments: Instruments;
 }

@@ -25,7 +25,7 @@ use crate::prepare::concepts::prefix_predicates::service::{
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use ryo_symbols::Lookup;
+
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
@@ -306,7 +306,7 @@ pub(crate) fn apply_one_conjunct(
     chain: &mut ChainState,
     conjunct: &Scalar,
     cols: PrefixColMap<'_>,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<()> {
     match conjunct {
@@ -331,7 +331,7 @@ pub(crate) fn apply_one_conjunct(
         | Scalar::Call(..) => {}
     }
 
-    if let Some(rf) = compile_field_scalar(conjunct, cols, symbols) {
+    if let Some(rf) = compile_field_scalar(conjunct, cols, compiler.empty_word) {
         let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
         slot.field = and_field(slot.field.clone(), rf.cond);
         if field_is_false(&slot.field) == Presence::Present {
@@ -364,7 +364,7 @@ pub(crate) fn apply_one_conjunct(
 pub(crate) fn compile_multi_reg_select(
     prev: &ChainState,
     selection: &Selection,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
     if selection.admission.is_some() {

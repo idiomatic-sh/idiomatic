@@ -13,7 +13,7 @@ use instrumentation::Instruments;
 pub(crate) fn new<'a, 'buffers, W, I, C>(
     provider: &'a W,
     fields: &'a FieldNames,
-    state: &'a mut NumberedVisitState<'buffers, I>,
+    state: &'a mut NumberedVisitState<'buffers>,
     consume: &'a mut C,
     tokens: &'a impl TokenWordsServicePort,
     instruments: &'a I,

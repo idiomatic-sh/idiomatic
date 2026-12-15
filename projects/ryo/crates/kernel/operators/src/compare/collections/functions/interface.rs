@@ -5,7 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 /// Borrowed argument of the selected predicate binder.
 pub(crate) enum PredicateInput<'a> {
     /// A single scalar spelling, including a single glob.
-    Single(ryo_symbols::TextBytes<'a>),
+    Single(ryo_symbols::lookup::types::TextBytes<'a>),
     /// Alternatives supplied together by a glob-list expression.
     Alternatives(&'a [crate::compare::types::LiteralText]),
 }
@@ -16,7 +16,7 @@ pub(crate) enum FunctionInput<'a> {
     Bind(PredicateInput<'a>),
     /// Render the complete operand sequence into reusable storage.
     Write(
-        &'a [ryo_symbols::TextBytes<'a>],
+        &'a [ryo_symbols::lookup::types::TextBytes<'a>],
         &'a mut crate::compare::types::MadeText,
     ),
 }
@@ -94,7 +94,7 @@ pub(crate) trait KernelBinding {
     fn bind(
         &self,
         function: Function,
-        right: ryo_symbols::TextBytes<'_>,
+        right: ryo_symbols::lookup::types::TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault>;
     /// Bind all alternatives of a glob list.
     fn bind_globs(

@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillI
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
         ) {
             self.reader.assigns_rows(&file.tree, rows);

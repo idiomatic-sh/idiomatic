@@ -115,15 +115,12 @@ macro_rules! dispatch {
             fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
                 match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).shape(inputs),)+ }
             }
-            fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape], symbols: &mut impl ryo_symbols::Intern)
-                -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault> {
+            fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape])
+                -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
                 match call {
                     $(OperatorCall::$variant(arguments) => {
                         let item = operators::$module::factory::new(arguments);
-                        let data = item.prepare(inputs, symbols)?;
-                        Ok(crate::kernels::concepts::select::service::wrap_step(
-                            item.name(), data,
-                        ))
+                        item.prepare(inputs)
                     },)+
                 }
             }

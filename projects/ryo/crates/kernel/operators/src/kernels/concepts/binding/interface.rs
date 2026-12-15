@@ -18,7 +18,7 @@ pub trait KernelPrepare:
         node: crate::steps::types::PlanNodeId,
         inputs: &[&ryo_table::Shape],
         kind_words: &[ryo_table::CellWord],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         crate::kernels::concepts::recipe::types::PreparedStep,
         crate::operator_catalog::errors::OperatorFault,

@@ -72,7 +72,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, L: ReadLines, E: Elem
         method SourceLocationItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<SourceLocationRow>,
         ) {
             let FileParts {

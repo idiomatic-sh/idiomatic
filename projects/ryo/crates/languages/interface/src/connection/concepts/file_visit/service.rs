@@ -22,7 +22,7 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
     /// Field vocabulary checked at registration.
     fields: &'a FieldNames,
     /// Reader storage and callback counts.
-    state: &'a mut NumberedVisitState<'buffers, I>,
+    state: &'a mut NumberedVisitState<'buffers>,
     /// Downstream typed consumer.
     consume: &'a mut C,
     /// Spelling collector bound before this visit.
@@ -41,7 +41,7 @@ where
     pub(super) fn new(
         provider: &'a W,
         fields: &'a FieldNames,
-        state: &'a mut NumberedVisitState<'buffers, I>,
+        state: &'a mut NumberedVisitState<'buffers>,
         consume: &'a mut C,
         tokens: &'a T,
         instruments: &'a I,

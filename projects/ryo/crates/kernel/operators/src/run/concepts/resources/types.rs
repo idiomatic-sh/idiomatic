@@ -24,7 +24,7 @@ pub enum RenderOutcome {
     /// This node does not render in this context.
     NotApplicable,
     /// ID of the rendered spelling.
-    Rendered(ryo_symbols::TextId),
+    Rendered(ryo_symbols::lookup::types::TextId),
     /// The renderer rejected this context.
     Unsupported(RenderReason),
 }
