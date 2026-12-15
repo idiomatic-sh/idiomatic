@@ -1,7 +1,6 @@
 //! Scoped provider borrows for rendering and the no-lend fact source.
 
-use super::interface::FactAccess;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use std::cell::RefCell;
 
 /// Zero-sized uninhabited fact provider used on the no-lend path instead of `dyn FactSource`.
@@ -9,14 +8,13 @@ use std::cell::RefCell;
 pub struct NoFactSource;
 
 /// Step-scoped syntax renderer returned by `FileResources::renderer`.
-pub(crate) struct StepRenderer<'a, 'f, F, I>
-where
-    F: FactAccess<I>,
-{
+pub(crate) struct StepRenderer<'a, 'f, F, I> {
+    /// Resolve rendered spellings.
+    pub dictionaries: &'a I,
     /// Disjoint mutable borrow of the run dictionary for spelling translation.
-    pub run_words: &'a mut Dictionary<I>,
+    pub run_words: &'a mut Dictionary,
     /// Scoped borrow of the concrete `FactSource`.
     pub facts: Option<&'a RefCell<&'f mut F>>,
     /// Scoped borrow of the file dictionary used by `FactSource::render`.
-    pub file_words: Option<&'a RefCell<&'f mut Dictionary<I>>>,
+    pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
 }

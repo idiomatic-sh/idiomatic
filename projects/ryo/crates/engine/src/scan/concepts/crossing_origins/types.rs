@@ -13,7 +13,7 @@ use ryo_relations::{
     catalog::types::{NodeExtent, Relation},
     cells::types::FileId,
 };
-use ryo_symbols::{Dictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{ColumnNumber, Count, Tables};
 
 /// Whether a stored project part can decide a pre-screen witness.
@@ -35,7 +35,7 @@ pub struct ProjectFileRead {
 }
 
 /// Borrowed per-file inputs and output fills passed to [`super::interface::ProjectTables::file_tables`].
-pub struct FileTablesRequest<'a, O, W, K> {
+pub struct FileTablesRequest<'a, O, W> {
     /// File identifier within the current run.
     pub file: FileId,
     /// Relative source path for the file.
@@ -49,12 +49,12 @@ pub struct FileTablesRequest<'a, O, W, K> {
     /// Ordered list of layout relations to fill.
     pub wanted: &'a [Relation],
     /// Worker symbol dictionary for interning filled text cells.
-    pub words: &'a mut Dictionary<K>,
+    pub words: &'a mut Dictionary,
     /// Output table fills matching `wanted` in length and order.
     pub fills: &'a mut [W],
 }
 
-impl<O, W, K> fmt::Debug for FileTablesRequest<'_, O, W, K> {
+impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FileTablesRequest))
             .field(stringify!(file), &self.file)
@@ -67,11 +67,11 @@ impl<O, W, K> fmt::Debug for FileTablesRequest<'_, O, W, K> {
 }
 
 /// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
-pub struct CarrySource<'a, K> {
+pub struct CarrySource<'a> {
     /// Run-wide paths for decoding source file numbers.
     pub paths: &'a [SourcePath<'a>],
     /// Dictionary that produced the carried blocks.
-    pub symbols: &'a Dictionary<K>,
+    pub symbols: &'a Dictionary,
     /// Reserved reason word IDs in canonical order for the source language.
     pub reserved: &'a [TextId],
     /// Source absent word identity before spelling lookup.
@@ -80,13 +80,13 @@ pub struct CarrySource<'a, K> {
     pub language: FileLanguage,
 }
 
-impl<K> Copy for CarrySource<'_, K> {}
-impl<K> Clone for CarrySource<'_, K> {
+impl Copy for CarrySource<'_> {}
+impl Clone for CarrySource<'_> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<K> fmt::Debug for CarrySource<'_, K> {
+impl fmt::Debug for CarrySource<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CarrySource))
             .field(stringify!(paths), &self.paths)

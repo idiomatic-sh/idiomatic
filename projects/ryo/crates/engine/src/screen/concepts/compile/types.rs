@@ -10,8 +10,8 @@ use ryo_operators::{
 };
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{ColumnNumber, Count};
 use ryo_tree::{FieldCode, KindBits, Presence};
 use std::sync::Arc;

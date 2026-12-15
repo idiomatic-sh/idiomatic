@@ -55,7 +55,7 @@ where
     pub(crate) fn count_readers<S>(
         &self,
         items: &[ReaderItem<'_>],
-        joined: &JoinedHandovers<S, I>,
+        joined: &JoinedHandovers<S>,
     ) -> ReaderTracker
     where
         S: Tables,
@@ -122,7 +122,7 @@ where
         &self,
         tracker: &ReaderTracker,
         work_index: Count,
-        joined: &JoinedHandovers<S, I>,
+        joined: &JoinedHandovers<S>,
     ) where
         S: Tables,
     {
@@ -158,7 +158,7 @@ where
     }
 
     /// Final cleanup releasing any unvisited work entries and orphan tables once shards finish.
-    pub(crate) fn release_all<S>(&self, tracker: &ReaderTracker, joined: &JoinedHandovers<S, I>)
+    pub(crate) fn release_all<S>(&self, tracker: &ReaderTracker, joined: &JoinedHandovers<S>)
     where
         S: Tables,
     {

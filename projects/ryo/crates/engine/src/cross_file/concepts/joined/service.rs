@@ -27,7 +27,10 @@ use ryo_operators::{
 };
 use ryo_plan::partition::types::Cut;
 use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{TextBytes, TextId},
+};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, Half, RowCount, Shape, ShapeColumn, StoredRead as _,
     TableError, TableWrite as _, Tables,
@@ -92,12 +95,12 @@ impl<'a> ShardPaths<'a> {
     }
 }
 
-impl<S, I: Instruments> JoinedHandovers<S, I>
+impl<S> JoinedHandovers<S>
 where
     S: Tables,
 {
     /// Constructs an empty joined handover seeded with coordinator dictionary `words`.
-    pub(crate) fn with_words(words: Dictionary<I>) -> Self {
+    pub(crate) fn with_words(words: Dictionary) -> Self {
         Self {
             words,
             paths: Vec::new(),
@@ -312,7 +315,7 @@ where
         _relation: RelationInput,
         _demand: &Demand,
         _buffers: &mut FileBuffers<S>,
-        _symbols: &mut Dictionary<I>,
+        _symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -387,7 +390,7 @@ impl RenderRows for PhaseRender {
     }
 }
 
-impl<I: Instruments> PhaseResources<'_, I> {
+impl<I> PhaseResources<'_, I> {
     /// Resolves a dense file ordinal across shared base paths and shard-local overlay paths.
     fn resolve_path(&self, file: CellWord) -> Option<&FilePath> {
         let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
@@ -399,8 +402,8 @@ impl<I: Instruments> PhaseResources<'_, I> {
     }
 }
 
-impl<I: Instruments> Resources for PhaseResources<'_, I> {
-    type Instruments = I;
+impl<I: ryo_symbols::intern::interface::InternServicePort> Resources for PhaseResources<'_, I> {
+    type Instruments = I::Instruments;
     type Render<'a>
         = PhaseRender
     where
@@ -433,7 +436,16 @@ impl<I: Instruments> Resources for PhaseResources<'_, I> {
         OpenFileBytes::from(EMPTY_BYTES)
     }
 
-    fn symbols(&mut self) -> &mut Dictionary<I> {
+    fn words(&self) -> &Dictionary {
+        self.symbols
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
+        self.dictionaries.intern(self.symbols, text)
+    }
+    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+        self.dictionaries.find(&*self.symbols, text)
+    }
+    fn symbols(&mut self) -> &mut Dictionary {
         self.symbols
     }
 }
@@ -445,16 +457,15 @@ impl<I: Instruments> Resources for PhaseResources<'_, I> {
 ///
 /// Returns [`FileRefusal::Project`] when a frontier is missing/incomplete or [`FileRefusal::Table`]
 /// on provider/step shape mismatch or row-count overflow.
-pub(crate) fn build_joined_frontiers<S, I>(
+pub(crate) fn build_joined_frontiers<S>(
     cut: &Cut,
     files: &[FileId],
     binding: BindingPlace,
     request: RequestPlace,
-    joined: &JoinedHandovers<S, I>,
+    joined: &JoinedHandovers<S>,
     buffers: &mut FileBuffers<S>,
 ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>
 where
-    I: Instruments,
     S: Tables,
 {
     let crossing_count = cut.crossing.len();
@@ -576,22 +587,25 @@ where
 
 /// Sub-service owning the injected catalog for materializing packed closed project relations.
 #[derive(Debug)]
-pub(crate) struct JoinedService<Cat, I> {
+pub(crate) struct JoinedService<Cat, I, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
+    /// Resolve collected spelling IDs.
+    dictionaries: D,
     /// Production measurement adapter.
     instruments: I,
 }
 
-impl<Cat, I> JoinedService<Cat, I>
+impl<Cat, I, D: ryo_symbols::intern::interface::InternServicePort> JoinedService<Cat, I, D>
 where
     Cat: Catalog,
     I: Instruments,
 {
     /// Constructs a joined table materialization service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>, instruments: I) -> Self {
+    pub(crate) const fn new(catalog: Arc<Cat>, dictionaries: D, instruments: I) -> Self {
         Self {
             catalog,
+            dictionaries,
             instruments,
         }
     }
@@ -608,7 +622,7 @@ where
         collected: &CollectedPopulation<S::Packed>,
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         buffers: &mut FileBuffers<S>,
     ) -> Result<S::Table, FileRefusal>
     where
@@ -627,7 +641,7 @@ where
         collected: &CollectedPopulation<S::Packed>,
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         buffers: &mut FileBuffers<S>,
     ) -> Result<S::Table, FileRefusal>
     where
@@ -658,12 +672,15 @@ where
         for path in &collected.paths {
             file_map.push(Half::from(u32::from(shard_paths.intern_path(path)?)));
         }
-        let word_count = usize::try_from(u64::from(collected.words.count())).unwrap_or(0_usize);
+        let word_count = usize::try_from(u64::from(ryo_symbols::lookup::types::TextCount::from(
+            &collected.words,
+        )))
+        .unwrap_or(0_usize);
         let mut word_map = Vec::with_capacity(word_count);
         for slot in 0_usize..word_count {
             if let Ok(raw) = u32::try_from(slot) {
-                let bytes = collected.words.text(TextId::from(raw));
-                let dst = words.intern(bytes);
+                let bytes = TextBytes::from(&collected.words[TextId::from(raw)]);
+                let dst = self.dictionaries.intern(words, bytes);
                 word_map.push(Half::from(u32::from(dst)));
             }
         }

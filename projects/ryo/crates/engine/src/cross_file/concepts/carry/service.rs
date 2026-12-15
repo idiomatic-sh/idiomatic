@@ -24,7 +24,8 @@ use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::FileBuffers;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::{
-    Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup},
 };
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, FileRenumbering, Half, PackTables,
@@ -32,14 +33,14 @@ use ryo_table::{
     WordRenumbering,
 };
 
-impl<S: Tables, I: Instruments> Handover<S, I> {
+impl<S: Tables> Handover<S> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
     #[must_use = "Pass FileHandover from Handover::file to Scan::scan and finalize with CrossFile::receive."]
     pub(crate) fn new(
         prefix: &FrozenDictionary,
         absent: AbsentWord,
         vocabularies: &[TransferVocabulary<'_>],
-        dictionaries: &impl ryo_symbols::Dictionaries<Instruments = I>,
+        dictionaries: &impl ryo_symbols::intern::interface::InternServicePort,
     ) -> Self {
         let mut words = dictionaries.seeded(prefix);
         let mut reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>> = FxHashMap::default();
@@ -47,11 +48,13 @@ impl<S: Tables, I: Instruments> Handover<S, I> {
             let mut ids = Vec::with_capacity(vocab.reasons.len());
             for reason in vocab.reasons {
                 let spelling: &'static str = reason.text.into();
-                ids.push(words.reserve(TextBytes::from(spelling.as_bytes())));
+                ids.push(dictionaries.reserve(&mut words, TextBytes::from(spelling.as_bytes())));
             }
             let _prev = reserved_reasons.insert(vocab.language, ids);
         }
-        let prefix_count = WordSlot(u64::from(words.count()));
+        let prefix_count = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
+            &words,
+        )));
         Self {
             prefix: prefix.clone(),
             words,
@@ -65,29 +68,6 @@ impl<S: Tables, I: Instruments> Handover<S, I> {
             reserved_prefix: PackedSuffix::default(),
             finalized_suffix: PackedSuffix::default(),
             finalized: FinalizeState::Open,
-        }
-    }
-
-    /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
-    ///
-    /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
-    /// refuses `carry` calls and commits nothing on drop.
-    #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
-    pub fn file(&mut self) -> FileHandover<'_, S, I> {
-        let intake = match self.finalized {
-            FinalizeState::Open => IntakeState::Open,
-            FinalizeState::Finalized => IntakeState::Finalized,
-        };
-        FileHandover {
-            handover: self,
-            intake,
-            file: None,
-            blocks: Vec::new(),
-            block_positions: FxHashMap::default(),
-            frontiers: Vec::new(),
-            notes: None,
-            manifest: None,
-            last_dispatched_request: None,
         }
     }
 
@@ -243,8 +223,9 @@ where
 /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
 /// reserved vocabulary for `source.language` differ in length.
 pub(crate) fn source_numbers<'a, S, I>(
-    source: CarrySource<'a, I>,
-    handover: &'a mut Handover<S, I>,
+    dictionaries: &'a I,
+    source: CarrySource<'a>,
+    handover: &'a mut Handover<S>,
 ) -> Result<SourceNumbers<'a, S, I>, TableError>
 where
     S: Tables,
@@ -272,6 +253,7 @@ where
         }
     }
     Ok(SourceNumbers {
+        dictionaries,
         source,
         handover,
         files: FxHashMap::default(),
@@ -279,7 +261,9 @@ where
     })
 }
 
-impl<S: Tables, I: Instruments> CarryNumbers for SourceNumbers<'_, S, I> {
+impl<S: Tables, I: ryo_symbols::intern::interface::InternServicePort> CarryNumbers
+    for SourceNumbers<'_, S, I>
+{
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
@@ -312,21 +296,30 @@ impl<S: Tables, I: Instruments> CarryNumbers for SourceNumbers<'_, S, I> {
         if let Some(&cached) = self.words.get(&src_id) {
             return Ok(cached);
         }
-        if u64::from(raw) >= u64::from(self.source.symbols.count()) {
+        if u64::from(raw)
+            >= u64::from(ryo_symbols::lookup::types::TextCount::from(
+                self.source.symbols,
+            ))
+        {
             return Err(TableError::UnboundWord { word });
         }
-        let spelling = self.source.symbols.text(src_id);
-        let dst_id = self.handover.words.intern(spelling);
+        let spelling = TextBytes::from(&self.source.symbols[src_id]);
+        let dst_id = self.dictionaries.intern(&mut self.handover.words, spelling);
         let mapped = CellWord::from(u64::from(u32::from(dst_id)));
         let _prev = self.words.insert(src_id, mapped);
         Ok(mapped)
     }
 }
 
-impl<S: Tables, I: Instruments> CrossFileSink<S, I> for FileHandover<'_, S, I> {
+impl<
+    S: Tables,
+    I: Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> CrossFileSink<S, I> for FileHandover<'_, S, D>
+{
     fn carry<'t>(
         &mut self,
-        source: CarrySource<'_, I>,
+        source: CarrySource<'_>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
@@ -341,7 +334,7 @@ impl<S: Tables, I: Instruments> CrossFileSink<S, I> for FileHandover<'_, S, I> {
         }
         self.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
-        let mut mapper = source_numbers(source, self.handover)?;
+        let mut mapper = source_numbers(self.dictionaries, source, self.handover)?;
         let mut transfer = WorkerTransfer::new(buffers, &mut mapper);
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,
@@ -422,7 +415,7 @@ impl<S: Tables, I: Instruments> CrossFileSink<S, I> for FileHandover<'_, S, I> {
 
 impl PackedSuffix {
     /// Captures all word spellings in `start..end` from `words` into one contiguous buffer.
-    fn capture_range(words: &Dictionary<impl Instruments>, start: WordSlot, end: WordSlot) -> Self {
+    fn capture_range(words: &Dictionary, start: WordSlot, end: WordSlot) -> Self {
         if end.0 <= start.0 {
             return Self::default();
         }
@@ -430,7 +423,7 @@ impl PackedSuffix {
         let mut total_bytes = 0_usize;
         for slot in start.0..end.0 {
             if let Ok(raw) = u32::try_from(slot) {
-                let bytes: &[u8] = words.text(TextId::from(raw)).into();
+                let bytes: &[u8] = &words[TextId::from(raw)];
                 total_bytes = total_bytes.saturating_add(bytes.len());
             }
         }
@@ -438,7 +431,7 @@ impl PackedSuffix {
         let mut ends = Vec::with_capacity(count);
         for slot in start.0..end.0 {
             if let Ok(raw) = u32::try_from(slot) {
-                let bytes: &[u8] = words.text(TextId::from(raw)).into();
+                let bytes: &[u8] = &words[TextId::from(raw)];
                 raw_bytes.extend_from_slice(bytes);
                 ends.push(SuffixEnd(raw_bytes.len()));
             }
@@ -466,189 +459,6 @@ impl PackedSuffix {
     }
 }
 
-/// Interns all distinct suffix words and paths across every worker handover in deterministic
-/// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
-fn intern_canonical_vocabulary<S, I>(
-    handed: &[Handover<S, I>],
-    joined: &mut JoinedHandovers<S, I>,
-) -> Result<(), TableError>
-where
-    S: Tables,
-    I: Instruments,
-{
-    let total_words: usize = handed
-        .iter()
-        .map(|handover| usize::from(handover.finalized_suffix.len()))
-        .sum();
-    let total_paths: usize = handed.iter().map(|handover| handover.paths.len()).sum();
-    let mut distinct_words: Vec<&[u8]> = Vec::with_capacity(total_words);
-    let mut distinct_paths: Vec<&str> = Vec::with_capacity(total_paths);
-    for handover in handed {
-        distinct_words.extend(handover.finalized_suffix.iter().map(<&[u8]>::from));
-        for path in &handover.paths {
-            distinct_paths.push(path.as_ref());
-        }
-    }
-    distinct_words.sort_unstable();
-    distinct_words.dedup();
-    distinct_paths.sort_unstable();
-    distinct_paths.dedup();
-
-    for word_bytes in distinct_words {
-        let _id = joined.words.intern(TextBytes::from(word_bytes));
-    }
-    for path in distinct_paths {
-        let _id = joined.intern_path(SourcePath::from(path))?;
-    }
-    Ok(())
-}
-
-/// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
-fn fill_worker_maps<S, I>(
-    handover: &Handover<S, I>,
-    joined: &JoinedHandovers<S, I>,
-    wmap: &mut Vec<Half>,
-    fmap: &mut Vec<Half>,
-) -> Result<(), TableError>
-where
-    S: Tables,
-    I: Instruments,
-{
-    let prefix = handover.prefix_count.0;
-    let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
-    wmap.clear();
-    wmap.reserve(prefix_usize.saturating_add(usize::from(handover.finalized_suffix.len())));
-    for slot in 0_u64..prefix {
-        let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
-        wmap.push(Half::from(raw));
-    }
-    for (offset, word_bytes) in handover.finalized_suffix.iter().enumerate() {
-        let TextLookup::Found(dst) = joined.words.find(word_bytes) else {
-            let slot = prefix.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-            return Err(TableError::UnboundWord {
-                word: CellWord::from(slot),
-            });
-        };
-        wmap.push(Half::from(u32::from(dst)));
-    }
-
-    fmap.clear();
-    fmap.reserve(handover.paths.len());
-    for (file_idx, path) in handover.paths.iter().enumerate() {
-        let Some(&dst) = joined.path_ids.get(path) else {
-            return Err(TableError::UnboundFile {
-                file: CellWord::from(u64::try_from(file_idx).unwrap_or(u64::MAX)),
-            });
-        };
-        fmap.push(Half::from(u32::from(dst)));
-    }
-    Ok(())
-}
-
-/// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
-/// blocks immediately as its records are renumbered and folded into `joined`.
-fn consume_renumbered_handovers<S, I>(
-    handed: Handovers<S, I>,
-    store: &mut S,
-    joined: &mut JoinedHandovers<S, I>,
-) -> Result<BlockCount, TableError>
-where
-    S: Tables,
-    I: Instruments,
-{
-    let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
-    let (mut total_blocks, mut total_frontiers, mut total_dispatched) = (0_usize, 0_usize, 0_usize);
-    for handover in &handed.0 {
-        total_dispatched += handover.dispatched_requests.len();
-        for rec in &handover.records {
-            total_blocks += rec.blocks.len();
-            total_frontiers += rec
-                .frontiers
-                .iter()
-                .filter(|frontier| {
-                    !matches!(
-                        &frontier.part,
-                        OwnedCutFrontier::Empty { partial } if partial.is_empty()
-                    )
-                })
-                .count();
-        }
-    }
-    let reserve_dispatched = if handed.0.len() > 1_usize {
-        total_dispatched
-    } else {
-        0_usize
-    };
-    joined.reserve_for_join(
-        Count::from(total_blocks),
-        Count::from(total_frontiers),
-        Count::from(reserve_dispatched),
-    );
-
-    let mut wmap: Vec<Half> = Vec::new();
-    let mut fmap: Vec<Half> = Vec::new();
-    let mut joined_blocks = 0_u64;
-
-    for handover in handed.0 {
-        fill_worker_maps(&handover, joined, &mut wmap, &mut fmap)?;
-        let Handover {
-            records,
-            dispatched_requests,
-            finalized_suffix,
-            reserved_prefix,
-            paths,
-            ..
-        } = handover;
-        drop(finalized_suffix);
-        drop(reserved_prefix);
-        drop(paths);
-        if joined.dispatched_requests.is_empty() {
-            joined.dispatched_requests = dispatched_requests;
-        } else {
-            joined.dispatched_requests.extend(dispatched_requests);
-        }
-
-        let f_renum = FileRenumbering(&fmap);
-        let w_renum = WordRenumbering(&wmap);
-        for rec in records {
-            for entry in rec.blocks {
-                let renumbered = store.renumber(entry.packed, f_renum, w_renum);
-                let key = BlockKey {
-                    file: rec.file,
-                    block: entry.block,
-                };
-                joined.insert_block(key, renumbered);
-                joined_blocks = joined_blocks.saturating_add(1_u64);
-            }
-            for frontier in rec.frontiers {
-                let key = FrontierSlotKey {
-                    file: frontier.file,
-                    binding: frontier.binding,
-                    request: frontier.request,
-                };
-                match frontier.part {
-                    OwnedCutFrontier::Empty { partial } if partial.is_empty() => {}
-                    OwnedCutFrontier::SyntaxRejected => {
-                        joined.insert_frontier_arc(key, std::sync::Arc::clone(&shared_rejected));
-                    }
-                    other @ (OwnedCutFrontier::Rows { .. }
-                    | OwnedCutFrontier::Empty { .. }
-                    | OwnedCutFrontier::Refused(_)) => joined.insert_frontier(key, other),
-                }
-            }
-            if let Some(notes) = rec.notes {
-                let _prev = joined.notes.insert(rec.file, notes);
-            }
-            if let Some(manifest) = rec.manifest {
-                let _prev = joined.manifests.insert(rec.file, manifest);
-            }
-        }
-    }
-    joined.dispatched_requests.sort_unstable();
-    joined.dispatched_requests.dedup();
-    Ok(BlockCount(joined_blocks))
-}
-
 /// Sub-service owning instrumentation for handover suffix finalization and coordinator join.
 #[derive(Clone, Debug)]
 pub(crate) struct CarryService<I, D> {
@@ -658,7 +468,9 @@ pub(crate) struct CarryService<I, D> {
     instruments: I,
 }
 
-impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService<I, D> {
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    CarryService<I, D>
+{
     /// Constructs a carry service instrumented with `instruments`.
     pub(crate) const fn new(instruments: I, dictionaries: D) -> Self {
         Self {
@@ -667,12 +479,226 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
         }
     }
 
+    /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
+    ///
+    /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
+    /// refuses `carry` calls and commits nothing on drop.
+    #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
+    pub(crate) fn file<'a, S: Tables>(
+        &'a self,
+        handover: &'a mut Handover<S>,
+    ) -> FileHandover<'a, S, D> {
+        let intake = match handover.finalized {
+            FinalizeState::Open => IntakeState::Open,
+            FinalizeState::Finalized => IntakeState::Finalized,
+        };
+        FileHandover {
+            handover,
+            dictionaries: &self.dictionaries,
+            intake,
+            file: None,
+            blocks: Vec::new(),
+            block_positions: FxHashMap::default(),
+            frontiers: Vec::new(),
+            notes: None,
+            manifest: None,
+            last_dispatched_request: None,
+        }
+    }
+
+    /// Interns all distinct suffix words and paths across every worker handover in deterministic
+    /// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
+    fn intern_canonical_vocabulary<S>(
+        &self,
+        handed: &[Handover<S>],
+        joined: &mut JoinedHandovers<S>,
+    ) -> Result<(), TableError>
+    where
+        S: Tables,
+    {
+        let total_words: usize = handed
+            .iter()
+            .map(|handover| usize::from(handover.finalized_suffix.len()))
+            .sum();
+        let total_paths: usize = handed.iter().map(|handover| handover.paths.len()).sum();
+        let mut distinct_words: Vec<&[u8]> = Vec::with_capacity(total_words);
+        let mut distinct_paths: Vec<&str> = Vec::with_capacity(total_paths);
+        for handover in handed {
+            distinct_words.extend(handover.finalized_suffix.iter().map(<&[u8]>::from));
+            for path in &handover.paths {
+                distinct_paths.push(path.as_ref());
+            }
+        }
+        distinct_words.sort_unstable();
+        distinct_words.dedup();
+        distinct_paths.sort_unstable();
+        distinct_paths.dedup();
+
+        for word_bytes in distinct_words {
+            let _id = self
+                .dictionaries
+                .intern(&mut joined.words, TextBytes::from(word_bytes));
+        }
+        for path in distinct_paths {
+            let _id = joined.intern_path(SourcePath::from(path))?;
+        }
+        Ok(())
+    }
+
+    /// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
+    fn fill_worker_maps<S>(
+        &self,
+        handover: &Handover<S>,
+        joined: &JoinedHandovers<S>,
+        wmap: &mut Vec<Half>,
+        fmap: &mut Vec<Half>,
+    ) -> Result<(), TableError>
+    where
+        S: Tables,
+    {
+        let prefix = handover.prefix_count.0;
+        let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
+        wmap.clear();
+        wmap.reserve(prefix_usize.saturating_add(usize::from(handover.finalized_suffix.len())));
+        for slot in 0_u64..prefix {
+            let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
+            wmap.push(Half::from(raw));
+        }
+        for (offset, word_bytes) in handover.finalized_suffix.iter().enumerate() {
+            let TextLookup::Found(dst) = self.dictionaries.find(&joined.words, word_bytes) else {
+                let slot = prefix.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                return Err(TableError::UnboundWord {
+                    word: CellWord::from(slot),
+                });
+            };
+            wmap.push(Half::from(u32::from(dst)));
+        }
+
+        fmap.clear();
+        fmap.reserve(handover.paths.len());
+        for (file_idx, path) in handover.paths.iter().enumerate() {
+            let Some(&dst) = joined.path_ids.get(path) else {
+                return Err(TableError::UnboundFile {
+                    file: CellWord::from(u64::try_from(file_idx).unwrap_or(u64::MAX)),
+                });
+            };
+            fmap.push(Half::from(u32::from(dst)));
+        }
+        Ok(())
+    }
+
+    /// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
+    /// blocks immediately as its records are renumbered and folded into `joined`.
+    fn consume_renumbered_handovers<S>(
+        &self,
+        handed: Handovers<S>,
+        store: &mut S,
+        joined: &mut JoinedHandovers<S>,
+    ) -> Result<BlockCount, TableError>
+    where
+        S: Tables,
+    {
+        let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
+        let (mut total_blocks, mut total_frontiers, mut total_dispatched) =
+            (0_usize, 0_usize, 0_usize);
+        for handover in &handed.0 {
+            total_dispatched += handover.dispatched_requests.len();
+            for rec in &handover.records {
+                total_blocks += rec.blocks.len();
+                total_frontiers += rec
+                    .frontiers
+                    .iter()
+                    .filter(|frontier| {
+                        !matches!(
+                            &frontier.part,
+                            OwnedCutFrontier::Empty { partial } if partial.is_empty()
+                        )
+                    })
+                    .count();
+            }
+        }
+        let reserve_dispatched = if handed.0.len() > 1_usize {
+            total_dispatched
+        } else {
+            0_usize
+        };
+        joined.reserve_for_join(
+            Count::from(total_blocks),
+            Count::from(total_frontiers),
+            Count::from(reserve_dispatched),
+        );
+
+        let mut wmap: Vec<Half> = Vec::new();
+        let mut fmap: Vec<Half> = Vec::new();
+        let mut joined_blocks = 0_u64;
+
+        for handover in handed.0 {
+            self.fill_worker_maps(&handover, joined, &mut wmap, &mut fmap)?;
+            let Handover {
+                records,
+                dispatched_requests,
+                finalized_suffix,
+                reserved_prefix,
+                paths,
+                ..
+            } = handover;
+            drop(finalized_suffix);
+            drop(reserved_prefix);
+            drop(paths);
+            if joined.dispatched_requests.is_empty() {
+                joined.dispatched_requests = dispatched_requests;
+            } else {
+                joined.dispatched_requests.extend(dispatched_requests);
+            }
+
+            let f_renum = FileRenumbering(&fmap);
+            let w_renum = WordRenumbering(&wmap);
+            for rec in records {
+                for entry in rec.blocks {
+                    let renumbered = store.renumber(entry.packed, f_renum, w_renum);
+                    let key = BlockKey {
+                        file: rec.file,
+                        block: entry.block,
+                    };
+                    joined.insert_block(key, renumbered);
+                    joined_blocks = joined_blocks.saturating_add(1_u64);
+                }
+                for frontier in rec.frontiers {
+                    let key = FrontierSlotKey {
+                        file: frontier.file,
+                        binding: frontier.binding,
+                        request: frontier.request,
+                    };
+                    match frontier.part {
+                        OwnedCutFrontier::Empty { partial } if partial.is_empty() => {}
+                        OwnedCutFrontier::SyntaxRejected => {
+                            joined
+                                .insert_frontier_arc(key, std::sync::Arc::clone(&shared_rejected));
+                        }
+                        other @ (OwnedCutFrontier::Rows { .. }
+                        | OwnedCutFrontier::Empty { .. }
+                        | OwnedCutFrontier::Refused(_)) => joined.insert_frontier(key, other),
+                    }
+                }
+                if let Some(notes) = rec.notes {
+                    let _prev = joined.notes.insert(rec.file, notes);
+                }
+                if let Some(manifest) = rec.manifest {
+                    let _prev = joined.manifests.insert(rec.file, manifest);
+                }
+            }
+        }
+        joined.dispatched_requests.sort_unstable();
+        joined.dispatched_requests.dedup();
+        Ok(BlockCount(joined_blocks))
+    }
+
     /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
     fn seed_joined_words<S>(
         &self,
-        handed: &[Handover<S, I>],
+        handed: &[Handover<S>],
         base_prefix: Option<&FrozenDictionary>,
-    ) -> Dictionary<I>
+    ) -> Dictionary
     where
         S: Tables,
     {
@@ -680,7 +706,7 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
             Some(first) => {
                 let mut words = self.dictionaries.seeded(&first.prefix);
                 for reserved_bytes in first.reserved_prefix.iter() {
-                    let _id = words.reserve(reserved_bytes);
+                    let _id = self.dictionaries.reserve(&mut words, reserved_bytes);
                 }
                 words
             }
@@ -694,15 +720,19 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
     /// Extracts reserved prefix and suffix word spellings past `handover.prefix_count`, drops
     /// transfer-time dictionaries and lookup maps immediately, and marks the handover finalized.
     /// Idempotent when `handover` is already finalized.
-    fn freeze_suffix<S>(&self, handover: &mut Handover<S, I>)
+    fn freeze_suffix<S>(&self, handover: &mut Handover<S>)
     where
         S: Tables,
     {
         if handover.finalized == FinalizeState::Finalized {
             return;
         }
-        let frozen_count = WordSlot(u64::from(handover.prefix.count()));
-        let total_words = WordSlot(u64::from(handover.words.count()));
+        let frozen_count = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
+            &handover.prefix,
+        )));
+        let total_words = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
+            &handover.words,
+        )));
         handover.reserved_prefix =
             PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
         handover.finalized_suffix =
@@ -718,7 +748,7 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
     }
 
     /// Ensures `handover` has a finalized suffix even if a caller omitted an explicit `receive` call.
-    fn ensure_suffix<S>(&self, handover: &mut Handover<S, I>)
+    fn ensure_suffix<S>(&self, handover: &mut Handover<S>)
     where
         S: Tables,
     {
@@ -727,7 +757,7 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
         }
     }
     /// Finalizes one shard's transfer-world suffix once after all file sinks have dropped.
-    pub(crate) fn finalize_handover<S>(&self, handover: &mut Handover<S, I>)
+    pub(crate) fn finalize_handover<S>(&self, handover: &mut Handover<S>)
     where
         S: Tables,
     {
@@ -754,10 +784,10 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
     /// Returns [`TableError::TooManyRows`] if combined distinct paths exceed `u32::MAX`.
     pub(crate) fn join_handovers<S>(
         &self,
-        mut handed: Handovers<S, I>,
+        mut handed: Handovers<S>,
         base_prefix: Option<&FrozenDictionary>,
         store: &mut S,
-    ) -> Result<JoinedHandovers<S, I>, TableError>
+    ) -> Result<JoinedHandovers<S>, TableError>
     where
         S: Tables,
     {
@@ -769,12 +799,12 @@ impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService
         let mut joined =
             JoinedHandovers::with_words(self.seed_joined_words(&handed.0, base_prefix));
 
-        if let Err(err) = intern_canonical_vocabulary(&handed.0, &mut joined) {
+        if let Err(err) = self.intern_canonical_vocabulary(&handed.0, &mut joined) {
             self.instruments.leave(start, &[]);
             return Err(err);
         }
 
-        let joined_blocks = match consume_renumbered_handovers(handed, store, &mut joined) {
+        let joined_blocks = match self.consume_renumbered_handovers(handed, store, &mut joined) {
             Ok(blocks) => blocks,
             Err(err) => {
                 self.instruments.leave(start, &[]);

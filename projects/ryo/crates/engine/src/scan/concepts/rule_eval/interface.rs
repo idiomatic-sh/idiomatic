@@ -29,6 +29,12 @@ pub(crate) trait RuleEvalServicePort<S: Tables> {
 /// Select the scoped execution type at scan construction. A worker must be
 /// constructible for every provider loan and locator the scan can encounter.
 pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
+    /// Resolve a crossing key in this worker's dictionary.
+    fn find_word(
+        &self,
+        words: &ryo_symbols::intern::types::Dictionary,
+        key: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup;
     /// Execution specialized to this provider, locator and borrow window.
     type Worker<'a, 'f, F, Loc>: RuleEvalServicePort<S>
         + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I>
@@ -47,7 +53,7 @@ pub(crate) trait NodeWorkerServicePort<'a, 'f, Factory, S: Tables, F: FactAccess
     fn new(
         factory: &'a Factory,
         ctx: &'a NodeEvalContext<'a, S, I>,
-        worker_group: &'a mut GroupWorkerState<S, I>,
+        worker_group: &'a mut GroupWorkerState<S>,
         lent: &'a mut Option<LentFile<'f, F, I>>,
         locate: &'a mut Loc,
     ) -> Self;

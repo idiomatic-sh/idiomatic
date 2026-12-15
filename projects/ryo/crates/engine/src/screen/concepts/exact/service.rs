@@ -42,7 +42,7 @@ use ryo_relations::{
         Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
     },
 };
-use ryo_symbols::{FrozenDictionary, Lookup as _};
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
@@ -536,7 +536,7 @@ where
 
 /// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
 fn plain_prefixed_clause(
-    literals: &[ryo_symbols::TextId],
+    literals: &[ryo_symbols::lookup::types::TextId],
     symbols: &FrozenDictionary,
     tag: ShapePrefix,
 ) -> Option<RawClause> {
@@ -546,7 +546,7 @@ fn plain_prefixed_clause(
     };
     let mut alts = BTreeSet::new();
     for &word_id in literals {
-        let text = symbols.text(word_id);
+        let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
         let bytes: &[u8] = text.into();
         let Ok(spelling) = core::str::from_utf8(bytes) else {
             return None;
@@ -1358,12 +1358,12 @@ impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
     fn plain_spelled_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::TextId],
+        literals: &[ryo_symbols::lookup::types::TextId],
         spelling: Spelling,
     ) -> Option<RawClause> {
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = symbols.text(word_id);
+            let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;
@@ -1384,8 +1384,9 @@ impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
                         raw.rsplit(sep_char).next().unwrap_or(raw)
                     } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
                         && !last.is_empty()
-                        && is_wildcard_free(ryo_symbols::TextBytes::from(last.as_bytes()))
-                            == ryo_tree::Presence::Present
+                        && is_wildcard_free(ryo_symbols::lookup::types::TextBytes::from(
+                            last.as_bytes(),
+                        )) == ryo_tree::Presence::Present
                         && !prefix
                             .bytes()
                             .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
@@ -1412,13 +1413,13 @@ impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
     fn ends_with_last_segment_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::TextId],
+        literals: &[ryo_symbols::lookup::types::TextId],
         sep: ryo_language::SegmentSeparator,
     ) -> Option<RawClause> {
         let sep_char = char::from(sep);
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = symbols.text(word_id);
+            let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;

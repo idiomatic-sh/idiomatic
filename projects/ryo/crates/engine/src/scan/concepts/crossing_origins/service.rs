@@ -220,10 +220,10 @@ where
 }
 
 /// Column header bytes for a [`NodeColumnRole`].
-fn node_column_role_bytes(role: NodeColumnRole) -> ryo_symbols::TextBytes<'static> {
+fn node_column_role_bytes(role: NodeColumnRole) -> ryo_symbols::lookup::types::TextBytes<'static> {
     match role {
-        NodeColumnRole::Id => ryo_symbols::TextBytes::from(NODE_COL_ID_BYTES),
-        NodeColumnRole::Child => ryo_symbols::TextBytes::from(NODE_COL_CHILD_BYTES),
+        NodeColumnRole::Id => ryo_symbols::lookup::types::TextBytes::from(NODE_COL_ID_BYTES),
+        NodeColumnRole::Child => ryo_symbols::lookup::types::TextBytes::from(NODE_COL_CHILD_BYTES),
     }
 }
 

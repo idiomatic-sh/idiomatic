@@ -33,7 +33,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::RelationName,
 };
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
     ByteSpan, CellKind, ColumnNumber, ColumnRead as _, Offset, Position, RowNumber, Shape,
     StoredRead as _, TableColumns as _, Tables,
@@ -163,29 +163,37 @@ where
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
-pub(crate) struct RuleEvalService<Runner, Op, I> {
+pub(crate) struct RuleEvalService<Runner, Op, I, D> {
+    /// Word operations used for catalog and renderer data.
+    pub(super) catalog_words: crate::scan::concepts::file_inputs::service::CatalogWords<D>,
     /// Completeness service owning the operator runner and operator catalog.
     completeness: CompletenessService<Runner, Op>,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Runner, Op, I> core::fmt::Debug for RuleEvalService<Runner, Op, I> {
+impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    core::fmt::Debug for RuleEvalService<Runner, Op, I, D>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(RuleEvalService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Runner, Op, I> RuleEvalService<Runner, Op, I>
+impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    RuleEvalService<Runner, Op, I, D>
 where
     Op: OperatorCatalog,
     I: Instruments,
 {
     /// Constructs a [`RuleEvalService`] owning `runner`, `operators`, and `instruments`.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
-    pub(crate) fn new(runner: Runner, operators: Op, instruments: I) -> Self {
+    pub(crate) fn new(runner: Runner, operators: Op, dictionaries: D, instruments: I) -> Self {
         Self {
+            catalog_words: crate::scan::concepts::file_inputs::service::CatalogWords::new(
+                dictionaries,
+            ),
             completeness: CompletenessService::new(runner, operators),
             instruments,
         }
@@ -328,7 +336,7 @@ where
         req: LocalEmitRequest<'_>,
         ctx: &NodeEvalContext<'_, S, I>,
         buffers: &mut FileBuffers<S>,
-        dictionary: &Dictionary<I>,
+        dictionary: &Dictionary,
         answer_words: &AnswerWords,
         place_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> RuleAnswer<S>
@@ -389,20 +397,28 @@ where
 }
 
 /// Short-lived exclusive access to the current node's execution resources.
-pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I> {
+pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I, D> {
     /// Shared execution and profiling services.
-    pub(super) eval: &'a RuleEvalService<Runner, Op, I>,
+    pub(super) eval: &'a RuleEvalService<Runner, Op, I, D>,
     /// Active rule's input views.
     pub(super) ctx: &'a NodeEvalContext<'a, S, I>,
     /// Worker buffers and dictionary.
-    pub(super) worker_group: &'a mut GroupWorkerState<S, I>,
+    pub(super) worker_group: &'a mut GroupWorkerState<S>,
     /// Provider loan for lazy fills.
     pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
     /// Worker locator for published spans.
     pub(super) locate: &'a mut Loc,
 }
 
-impl<Runner, Op, S, F, Loc, I> NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I>
+impl<
+    Runner,
+    Op,
+    S,
+    F,
+    Loc,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D>
 where
     S: Tables,
     Runner: Run<S>,
@@ -424,7 +440,7 @@ where
         self,
         node: PlanNodeId,
         partials: &mut Vec<PartialRead>,
-        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary<I>, &[PartialRead], &mut Loc) -> T,
+        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead], &mut Loc) -> T,
     ) -> Result<T, FileRefusal> {
         let Self {
             eval,
@@ -435,7 +451,7 @@ where
         } = self;
         let absent_id = match ctx.group.absent {
             AbsentWord::Known(id) => id,
-            AbsentWord::Missing => ryo_symbols::TextId::from(0_u32),
+            AbsentWord::Missing => ryo_symbols::lookup::types::TextId::from(0_u32),
         };
         let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
         let refusal_cell = RefCell::new(None);
@@ -465,6 +481,7 @@ where
             ProjectionCoverage::Complete
         };
         let inputs = FileInputs {
+            catalog_words: &eval.catalog_words,
             file: ctx.file,
             path: ctx.path,
             source: ctx.source_bytes,
@@ -497,6 +514,7 @@ where
             demanded_catalog: RefCell::new(Vec::new()),
         };
         let resources = FileResources {
+            dictionaries: &eval.catalog_words.relations.dictionaries,
             symbols: &mut worker_group.dictionary,
             paths: ctx.paths,
             absent: absent_id,
@@ -521,8 +539,16 @@ where
     }
 }
 
-impl<Runner, Op, S, F, Loc, I> super::interface::RuleEvalServicePort<S>
-    for NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I>
+impl<
+    Runner,
+    Op,
+    S,
+    F,
+    Loc,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> super::interface::RuleEvalServicePort<S>
+    for NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D>
 where
     S: Tables,
     Runner: Run<S>,
@@ -587,22 +613,31 @@ where
 
 /// The live operator frame owns both views of the same provider loan and
 /// consumes the result before the restricted buffers go out of scope.
-struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I, Finish> {
+struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I, Finish, D> {
     /// Shared operator and completeness services.
-    eval: &'a RuleEvalService<Runner, Op, I>,
+    eval: &'a RuleEvalService<Runner, Op, I, D>,
     /// File-local operator memo and table storage.
     buffers: &'a mut FileBuffers<S>,
     /// Current file's plan inputs.
-    inputs: FileInputs<'a, 'f, S, F, I>,
+    inputs: FileInputs<'a, 'f, S, F, I, D>,
     /// Render resources borrowing the same facts as the inputs.
-    resources: FileResources<'a, 'f, F, I>,
+    resources: FileResources<'a, 'f, F, D>,
     /// Worker span locator.
     locate: &'a mut Loc,
     /// Cut materialization or local publication.
     after: Finish,
 }
 
-impl<Runner, Op, S, F, Loc, I, Finish> NodeFrameService<'_, '_, Runner, Op, S, F, Loc, I, Finish>
+impl<
+    Runner,
+    Op,
+    S,
+    F,
+    Loc,
+    I,
+    Finish,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> NodeFrameService<'_, '_, Runner, Op, S, F, Loc, I, Finish, D>
 where
     S: Tables,
     Runner: Run<S>,
@@ -619,7 +654,7 @@ where
         partials: &mut Vec<PartialRead>,
     ) -> Result<T, OperatorFault>
     where
-        Finish: FnOnce(&mut FileBuffers<S>, &Dictionary<I>, &[PartialRead], &mut Loc) -> T,
+        Finish: FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead], &mut Loc) -> T,
     {
         let Self {
             eval,
@@ -643,7 +678,7 @@ where
                 .runner()
                 .run(plan, node, buffers, &mut inputs, &mut resources)?;
             let demanded = inputs.take_demanded_catalog();
-            if RuleEvalService::<Runner, Op, I>::collect_demanded_partials(
+            if RuleEvalService::<Runner, Op, I, D>::collect_demanded_partials(
                 cache, &demanded, partials,
             ) == Presence::Present
             {
@@ -667,7 +702,7 @@ where
                     })
                     .map(|()| {
                         let demanded = inputs.take_demanded_catalog();
-                        if RuleEvalService::<Runner, Op, I>::collect_demanded_partials(
+                        if RuleEvalService::<Runner, Op, I, D>::collect_demanded_partials(
                             cache, &demanded, partials,
                         ) == Presence::Present
                         {

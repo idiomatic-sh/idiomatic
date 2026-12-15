@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Spelling;
 use ryo_operators::{PlanNodeId, RuleOrdinal};
 use ryo_programs::Programs;
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 /// Rule-level clause collection and caching.
 pub(crate) trait RuleClauses: WordClauses {
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
@@ -35,7 +35,7 @@ pub(crate) trait WordClauses {
     fn plain_spelled_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::TextId],
+        literals: &[ryo_symbols::lookup::types::TextId],
         spelling: Spelling,
     ) -> Option<RawClause>;
     /// Builds one word clause from `EndsWith` `literals` for a `Spelling::LastSegment(sep)` column
@@ -43,7 +43,7 @@ pub(crate) trait WordClauses {
     fn ends_with_last_segment_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::TextId],
+        literals: &[ryo_symbols::lookup::types::TextId],
         sep: ryo_language::SegmentSeparator,
     ) -> Option<RawClause>;
 }
