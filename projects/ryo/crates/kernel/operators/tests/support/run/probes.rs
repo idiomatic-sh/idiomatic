@@ -1,6 +1,8 @@
 //! The original paired Defines file and physical wide tree used by the probe contracts.
 #![cfg(test)]
-use crate::test_streams::{all_selected, column, file, join, literal, node, relation, select};
+use crate::test_streams::{
+    all_selected, column, definitions, join, literal, node, relation, select, with_definitions,
+};
 use crate::test_worker::{self, Work};
 use crate::{
     Function, FunctionCall, OperatorCall, PlanExpression, PlanInput, SetArguments, StepInputs,
@@ -15,18 +17,21 @@ pub(crate) fn paired(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let names = (0..size.div_ceil(2))
         .map(|i| format!("n{i}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    file(
+    let words = ryo_symbols::factory::new(Off);
+    let (physical, dictionary) = definitions(&words, &names, (0..size).map(|i| (names[i / 2], 1)));
+    with_definitions(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        words,
         calls,
-        &names,
-        (0..size).map(|i| (names[i / 2], 1)),
+        &physical,
         Off,
+        dictionary,
     )
     .unwrap()
 }
@@ -67,6 +72,7 @@ pub(crate) fn wide_tree() -> Work<
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     use crate::test_tables::TestTable;
     use crate::{NativeExtent, TreeForm, TreeInput};
@@ -235,6 +241,7 @@ pub(crate) fn indexed_worker(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::table::{
@@ -317,6 +324,7 @@ pub(crate) fn populated(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> usize {
     let mut separate = std::collections::HashSet::new();
@@ -357,6 +365,7 @@ pub(crate) fn plant_foreign_postings(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     shape: &ryo_table::table::schema::Shape,
 ) {

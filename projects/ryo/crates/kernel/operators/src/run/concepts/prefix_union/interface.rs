@@ -2,15 +2,15 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixScratch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
-use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
-use crate::run::types::TableHandle;
+
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -36,7 +36,7 @@ pub(crate) trait PrefixUnionServicePort {
         raw_table: S::Table,
         rows_emitted: Result<Count, OperatorFault>,
         skip_dedup: Presence,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables;
     /// Resolve and materialize a `MatcherPlan::Union` node across all branches with full fault parity.
@@ -46,7 +46,7 @@ pub(crate) trait PrefixUnionServicePort {
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,

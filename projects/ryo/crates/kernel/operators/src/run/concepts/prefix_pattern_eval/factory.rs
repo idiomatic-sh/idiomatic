@@ -1,12 +1,17 @@
-//! Construct the component behind its contract.
+//! Bind the worker's prefix pattern eval operations.
 use super::interface::PrefixPatternEvalServicePort;
-use super::service::PrefixPatternEvalService;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-
-/// Bind the selected collaborators for the current syntax pass.
-pub(crate) fn new<M>(pass: &M) -> impl PrefixPatternEvalServicePort + '_
+use crate::run::concepts::prefix_pattern_walk::interface::PrefixPatternWalkServicePort;
+/// Keep the supplied components for this worker.
+pub(crate) fn new<I, M, W>(
+    instruments: I,
+    pass: M,
+    walk: W,
+) -> impl PrefixPatternEvalServicePort + Clone + Send + Sync
 where
-    M: PrefixMatchServicePort,
+    I: instrumentation::Instruments,
+    M: PrefixMatchServicePort + Clone + Send + Sync,
+    W: PrefixPatternWalkServicePort + Clone + Send + Sync,
 {
-    PrefixPatternEvalService { pass }
+    super::service::PrefixPatternEvalService::new(instruments, pass, walk)
 }

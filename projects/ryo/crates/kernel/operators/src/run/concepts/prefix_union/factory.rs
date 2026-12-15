@@ -1,23 +1,17 @@
-//! Construct the component behind its contract.
+//! Bind the worker's prefix union operations.
 use super::interface::PrefixUnionServicePort;
-use super::service::PrefixUnionService;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-
-/// Bind the selected collaborators for the current syntax pass.
-pub(crate) fn new<'a, I, P, U>(
-    instruments: &'a I,
-    patterns: &'a P,
-    tables: &'a U,
-) -> impl PrefixUnionServicePort + 'a
+/// Keep the supplied components for this worker.
+pub(crate) fn new<I, P, U>(
+    instruments: I,
+    patterns: P,
+    tables: U,
+) -> impl PrefixUnionServicePort + Clone + Send + Sync
 where
     I: instrumentation::Instruments,
-    P: PrefixPatternEvalServicePort,
-    U: PrefixMaterializeServicePort,
+    P: PrefixPatternEvalServicePort + Clone + Send + Sync,
+    U: PrefixMaterializeServicePort + Clone + Send + Sync,
 {
-    PrefixUnionService {
-        instruments,
-        patterns,
-        tables,
-    }
+    super::service::PrefixUnionService::new(instruments, patterns, tables)
 }

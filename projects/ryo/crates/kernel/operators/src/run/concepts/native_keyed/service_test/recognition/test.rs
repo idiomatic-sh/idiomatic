@@ -152,6 +152,7 @@ fn bucket_worker() -> crate::test_worker::Work<
     instrumentation::Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     use crate::{OperatorCall, PlanInput, TreeInput, test_worker};
     let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);

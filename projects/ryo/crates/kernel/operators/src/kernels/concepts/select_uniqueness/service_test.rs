@@ -112,12 +112,17 @@ fn work_from_prepared(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
-            crate::stops::service::StopsService::new(crate::FunctionItems::all(), Off),
+            crate::stops::service::StopsService::new(
+                crate::FunctionItems::all(),
+                crate::builder::prefix(Off, &crate::builder::empty_tree()),
+                Off,
+            ),
             Off,
         ),
         plan,

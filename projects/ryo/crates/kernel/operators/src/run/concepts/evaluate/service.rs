@@ -3,11 +3,11 @@ use super::interface::EvaluateServicePort;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::interface::Kernels;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
 };
-use crate::run::concepts::prefix::interface::PrefixServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
 use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
@@ -291,9 +291,17 @@ macro_rules! evaluate_demanded {
                 return Ok(());
             }
             if excluded.is_none()
-                && let Some(output) =
-                    $self.try_materialize($program, $node, $buffers, $inputs, $resources)?
+                && let Some(output) = stops_of($self)
+                    .prefix()
+                    .try_materialize($program, $node, $buffers, $inputs, $resources)?
             {
+                let output = match output {
+                    NodeTable::Materialized(table) => {
+                        NodeTable::Materialized(TableHandle::Owned(table))
+                    }
+                    NodeTable::Empty => NodeTable::Empty,
+                    NodeTable::Absent => NodeTable::Absent,
+                };
                 $self.install($buffers, $node, output, lifetime);
                 counted($buffers, $node);
                 return Ok(());
@@ -405,6 +413,10 @@ macro_rules! evaluate_demanded {
 impl<Store: Tables, K: Kernels<Store>, T: Stops<Store>, I: Instruments> Run<Store>
     for crate::run::service::RunService<K, T, I>
 {
+    type Prefix = T::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        stops_of(self).prefix()
+    }
     fn run(
         &self,
         program: &PreparedProgram,

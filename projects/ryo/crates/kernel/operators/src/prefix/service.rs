@@ -2,22 +2,22 @@
 
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
-use crate::run::concepts::prefix::interface::PrefixServicePort;
-use crate::run::concepts::prefix_eval::{self, interface::PrefixEvalServicePort as _};
-use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort as _;
-use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort as _;
+use crate::run::concepts::prefix_eval::{self, interface::PrefixEvalServicePort};
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::{prefix_match, prefix_materialize, prefix_pattern_eval, prefix_union};
+use crate::run::concepts::{prefix_materialize, prefix_pattern_eval, prefix_union};
 use crate::run::interface::PlanInputs;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput};
 use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::tree_read::types::Presence;
@@ -38,54 +38,6 @@ impl<T, P> crate::run::types::WorkerStorage<T, P> {
             scratch
         })
     }
-}
-
-/// Whether `program` contains at least one compiled kind-dispatched syntax prefix matcher.
-#[must_use = "Check whether any prefix matchers exist before running a prefix pass."]
-pub fn has_matchers(program: &PreparedProgram) -> Presence {
-    if program.as_ref().prefix.matchers.is_empty() {
-        Presence::Absent
-    } else {
-        Presence::Present
-    }
-}
-
-/// Number of deduplicated prefix matchers compiled into `program`.
-#[must_use = "Inspect compiled matcher count for diagnostics or verification."]
-pub fn compiled_matcher_count(program: &PreparedProgram) -> Count {
-    Count::from(program.as_ref().prefix.matchers.len())
-}
-
-/// Number of `PlanNodeId`s bound to a syntax prefix matcher in `program`.
-#[must_use = "Inspect compiled prefix node count for diagnostics or verification."]
-pub fn compiled_node_count(program: &PreparedProgram) -> Count {
-    Count::from(
-        program
-            .as_ref()
-            .prefix
-            .node_to_matcher
-            .iter()
-            .filter(|entry| entry.is_some())
-            .count(),
-    )
-}
-
-/// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-pub fn begin_active_selection<S>(buffers: &mut FileBuffers<S>)
-where
-    S: Tables,
-{
-    let Some(scratch) = buffers.scratch.prefix.as_deref_mut() else {
-        return;
-    };
-    let next = scratch.active_epoch.0.wrapping_add(1);
-    if next == 0 {
-        scratch.active_marks.fill(PrefixEpoch(0));
-        scratch.active_epoch = PrefixEpoch(1);
-    } else {
-        scratch.active_epoch = PrefixEpoch(next);
-    }
-    scratch.active_list.clear();
 }
 
 /// Mark one [`PrefixMatcherId`] active in disjoint active-set fields for the current file.
@@ -192,120 +144,33 @@ fn discover_root_matchers(
     found.into_boxed_slice()
 }
 
-/// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-pub fn activate_root<S>(buffers: &mut FileBuffers<S>, program: &PreparedProgram, root: PlanNodeId)
-where
-    S: Tables,
-{
-    let prefix = &program.as_ref().prefix;
-    if prefix.matchers.is_empty() {
-        return;
-    }
-    let scratch = buffers.scratch.prefix_mut();
-    if scratch.root_cache_fp != prefix.fingerprint {
-        scratch.root_matchers.clear();
-        scratch.root_cache_fp = prefix.fingerprint;
-    }
-    if let Some(cached) = scratch.root_matchers.get(&root) {
-        for &mid in cached {
-            mark_matcher_active_fields(
-                &mut scratch.active_marks,
-                &mut scratch.active_list,
-                scratch.active_epoch,
-                mid,
-            );
-        }
-        return;
-    }
-    let discovered = discover_root_matchers(program, root, scratch);
-    for &mid in &discovered {
-        mark_matcher_active(scratch, mid);
-    }
-    let _old = scratch.root_matchers.insert(root, discovered);
-}
-
 /// Fused syntax scan shared by the prepared groups in a worker.
-#[derive(Clone, Debug)]
-pub struct PrefixService<I, T> {
-    /// Recorder selected by the worker's composition root.
+#[derive(Clone)]
+pub(super) struct PrefixService<I, A, P, U, B> {
+    /// Worker recorder.
     instruments: I,
-    /// Selected syntax lookup.
-    reader: T,
+    /// Fused scan of active syntax matchers.
+    scan: A,
+    /// Evaluation of deferred patterns.
+    patterns: P,
+    /// Projection and deduplication of resolved hits.
+    tables: U,
+    /// Materialization of alternative matchers.
+    unions: B,
 }
-
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    ObservationServicePort for PrefixService<I, T>
+impl<I, A, P, U, B> PrefixService<I, A, P, U, B>
+where
+    I: instrumentation::Instruments,
 {
-    type Kit = I;
-    fn operation_observer(&self) -> &I {
-        &self.instruments
-    }
-}
-
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    PrefixService<I, T>
-{
-    /// Install the worker recorder once for every active pass.
-    #[must_use = "Keep the service for syntax scans."]
-    pub const fn new(instruments: I, reader: T) -> Self {
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, scan: A, patterns: P, tables: U, unions: B) -> Self {
         Self {
             instruments,
-            reader,
+            scan,
+            patterns,
+            tables,
+            unions,
         }
-    }
-
-    /// Run the single-pass syntax prefix scan for all matchers previously activated via [`activate_root`].
-    pub fn execute_active_pass<S>(
-        &self,
-        program: &PreparedProgram,
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables,
-    {
-        if program.as_ref().prefix.matchers.is_empty() {
-            return;
-        }
-        let pass = prefix_match::factory::new(&self.instruments, &self.reader);
-        let patterns = prefix_pattern_eval::factory::new(&pass);
-        let scan = prefix_eval::factory::new(&pass, &patterns);
-        scan.run_active_pass(
-            &program.as_ref().prefix,
-            input,
-            resolve_extent,
-            buffers.scratch.prefix_mut(),
-        );
-    }
-
-    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    pub fn run_prefix_pass<S>(
-        &self,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables,
-    {
-        let prefix = &program.as_ref().prefix;
-        if prefix.matchers.is_empty() || active_nodes.is_empty() {
-            return;
-        }
-        begin_active_selection(buffers);
-        let scratch = buffers.scratch.prefix_mut();
-        for &node in active_nodes {
-            if let Some(mid) = prefix
-                .node_to_matcher
-                .get(plan_index(node).0)
-                .copied()
-                .flatten()
-            {
-                mark_matcher_active(scratch, mid);
-            }
-        }
-        self.execute_active_pass(program, input, resolve_extent, buffers);
     }
 }
 
@@ -376,7 +241,143 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
     scratch.dispatch_cache = PrefixKindDispatch::default();
 }
 
-impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
+impl<
+    I: instrumentation::Instruments,
+    A: PrefixEvalServicePort + Clone + Send + Sync,
+    P: PrefixPatternEvalServicePort + Clone + Send + Sync,
+    U: PrefixMaterializeServicePort + Clone + Send + Sync,
+    B: PrefixUnionServicePort + Clone + Send + Sync,
+> PrefixServicePort for PrefixService<I, A, P, U, B>
+{
+    /// Whether `program` contains at least one compiled kind-dispatched syntax prefix matcher.
+    fn has_matchers(&self, program: &PreparedProgram) -> Presence {
+        if program.as_ref().prefix.matchers.is_empty() {
+            Presence::Absent
+        } else {
+            Presence::Present
+        }
+    }
+
+    /// Number of deduplicated prefix matchers compiled into `program`.
+    fn compiled_matcher_count(&self, program: &PreparedProgram) -> Count {
+        Count::from(program.as_ref().prefix.matchers.len())
+    }
+
+    /// Number of `PlanNodeId`s bound to a syntax prefix matcher in `program`.
+    fn compiled_node_count(&self, program: &PreparedProgram) -> Count {
+        Count::from(
+            program
+                .as_ref()
+                .prefix
+                .node_to_matcher
+                .iter()
+                .filter(|entry| entry.is_some())
+                .count(),
+        )
+    }
+
+    /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
+    fn begin_active_selection<S>(&self, buffers: &mut FileBuffers<S>)
+    where
+        S: Tables,
+    {
+        let Some(scratch) = buffers.scratch.prefix.as_deref_mut() else {
+            return;
+        };
+        let next = scratch.active_epoch.0.wrapping_add(1);
+        if next == 0 {
+            scratch.active_marks.fill(PrefixEpoch(0));
+            scratch.active_epoch = PrefixEpoch(1);
+        } else {
+            scratch.active_epoch = PrefixEpoch(next);
+        }
+        scratch.active_list.clear();
+    }
+    /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
+    fn activate_root<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        program: &PreparedProgram,
+        root: PlanNodeId,
+    ) where
+        S: Tables,
+    {
+        let prefix = &program.as_ref().prefix;
+        if prefix.matchers.is_empty() {
+            return;
+        }
+        let scratch = buffers.scratch.prefix_mut();
+        if scratch.root_cache_fp != prefix.fingerprint {
+            scratch.root_matchers.clear();
+            scratch.root_cache_fp = prefix.fingerprint;
+        }
+        if let Some(cached) = scratch.root_matchers.get(&root) {
+            for &mid in cached {
+                mark_matcher_active_fields(
+                    &mut scratch.active_marks,
+                    &mut scratch.active_list,
+                    scratch.active_epoch,
+                    mid,
+                );
+            }
+            return;
+        }
+        let discovered = discover_root_matchers(program, root, scratch);
+        for &mid in &discovered {
+            mark_matcher_active(scratch, mid);
+        }
+        let _old = scratch.root_matchers.insert(root, discovered);
+    }
+    /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
+    fn execute_active_pass<S>(
+        &self,
+        program: &PreparedProgram,
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        buffers: &mut FileBuffers<S>,
+    ) where
+        S: Tables,
+    {
+        if program.as_ref().prefix.matchers.is_empty() {
+            return;
+        }
+        self.scan.run_active_pass(
+            &program.as_ref().prefix,
+            input,
+            resolve_extent,
+            buffers.scratch.prefix_mut(),
+        );
+    }
+
+    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
+    fn run_prefix_pass<S>(
+        &self,
+        program: &PreparedProgram,
+        active_nodes: &[PlanNodeId],
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        buffers: &mut FileBuffers<S>,
+    ) where
+        S: Tables,
+    {
+        let prefix = &program.as_ref().prefix;
+        if prefix.matchers.is_empty() || active_nodes.is_empty() {
+            return;
+        }
+        self.begin_active_selection(buffers);
+        let scratch = buffers.scratch.prefix_mut();
+        for &node in active_nodes {
+            if let Some(mid) = prefix
+                .node_to_matcher
+                .get(plan_index(node).0)
+                .copied()
+                .flatten()
+            {
+                mark_matcher_active(scratch, mid);
+            }
+        }
+        self.execute_active_pass(program, input, resolve_extent, buffers);
+    }
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
     /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
     /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
@@ -430,23 +431,19 @@ impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
                 let budget = Some(Count::from(
                     prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
                 ));
-                let pass =
-                    prefix_match::factory::new(self.operation_observer(), inputs.tree_reader());
-                let patterns = prefix_pattern_eval::factory::new(&pass);
-                let tables = prefix_materialize::factory::new(&pass, &patterns);
+
                 match &matcher.plan {
                     MatcherPlan::Union(_) => {
-                        prefix_union::factory::new(self.operation_observer(), &patterns, &tables)
-                            .eval_pending_union(
-                                prefix,
-                                mid,
-                                &pass_in,
-                                budget,
-                                buffers.scratch.prefix_mut(),
-                            );
+                        self.unions.eval_pending_union(
+                            prefix,
+                            mid,
+                            &pass_in,
+                            budget,
+                            buffers.scratch.prefix_mut(),
+                        );
                     }
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
-                        patterns.eval_pending_matcher(
+                        self.patterns.eval_pending_matcher(
                             prefix,
                             mid,
                             &pass_in,
@@ -482,11 +479,10 @@ impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         let crate::run::types::RunPhase::File(file) = inputs.phase() else {
             return Ok(None);
         };
@@ -505,11 +501,9 @@ impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
         else {
             return Ok(None);
         };
-        let kit = self.operation_observer();
-        let pass = prefix_match::factory::new(kit, inputs.tree_reader());
-        let patterns = prefix_pattern_eval::factory::new(&pass);
-        let tables = prefix_materialize::factory::new(&pass, &patterns);
-        let point = concat!(module_path!(), stringify!(::try_materialize)).into();
+        let kit = &self.instruments;
+
+        let point = super::constants::TRY_MATERIALIZE.into();
         let start = kit.enter(point);
         let answer = (|| {
             let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
@@ -563,7 +557,8 @@ impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
                     extent,
                     file,
                 };
-                return prefix_union::factory::new(kit, &patterns, &tables)
+                return self
+                    .unions
                     .materialize_union(&ctx, buffers, &columns, resources);
             }
             let source = prefix_materialize::types::MatchSource {
@@ -572,7 +567,8 @@ impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
                 columns,
                 initial: entry,
             };
-            tables.materialize_prefix(program, node, buffers, source, resources)
+            self.tables
+                .materialize_prefix(program, node, buffers, source, resources)
         })();
         let outcome = match &answer {
             Ok(None) => stringify!(Fallback),

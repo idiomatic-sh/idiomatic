@@ -4,6 +4,7 @@ use super::types::{AnchorChoice, AnchorSource, SeedStatus};
 use super::types::{ChildCountOutcome, EvalOutcome, GuardEvalCtx};
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::PrefixPatternBytes;
 use crate::prepare::concepts::prefix::types::{
@@ -11,7 +12,6 @@ use crate::prepare::concepts::prefix::types::{
     PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixReg, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
-use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
@@ -345,21 +345,37 @@ pub(crate) fn inspect_seed(
 }
 
 /// Checks syntax predicates and chooses anchors.
-pub(super) struct PrefixMatchService<'a, I, T> {
+#[derive(Clone)]
+pub(super) struct PrefixMatchService<I, T> {
     /// Worker recorder.
-    pub(super) instruments: &'a I,
-    /// Syntax lookup selected for this file.
-    pub(super) reader: &'a T,
+    instruments: I,
+    /// Syntax lookup selected for this worker.
+    reader: T,
 }
-impl<I: instrumentation::Instruments, T> ObservationServicePort for PrefixMatchService<'_, I, T> {
-    type Kit = I;
-    fn operation_observer(&self) -> &I {
-        self.instruments
+impl<I, T> PrefixMatchService<I, T>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, reader: T) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
     }
 }
 
 impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PrefixMatchServicePort for PrefixMatchService<'_, I, T>
+    ObservationServicePort for PrefixMatchService<I, T>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
+
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    super::interface::PrefixMatchServicePort for PrefixMatchService<I, T>
 {
     fn select_rarest_anchor<'a>(
         &self,
@@ -426,7 +442,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     type Reader = T;
     /// Resolve syntax positions through the reader selected by the worker.
     fn reader(&self) -> &T {
-        self.reader
+        &self.reader
     }
     /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
     fn eval_pattern_guards(

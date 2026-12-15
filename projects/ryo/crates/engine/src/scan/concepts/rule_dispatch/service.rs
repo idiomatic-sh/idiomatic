@@ -182,6 +182,15 @@ impl<Nodes, I> RuleDispatchService<Nodes, I>
 where
     I: Instruments,
 {
+    /// Use the same syntax worker for selection and deferred materialization.
+    pub(crate) fn prefix<S>(&self) -> &Nodes::Prefix
+    where
+        S: Tables,
+        Nodes: NodeFactoryServicePort<S, I>,
+    {
+        self.eval.prefix()
+    }
+
     /// Constructs a [`RuleDispatchService`] owning `nodes`, and `instruments`.
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
     pub(crate) fn new(nodes: Nodes, instruments: I) -> Self {

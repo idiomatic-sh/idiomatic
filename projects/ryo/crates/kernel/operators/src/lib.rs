@@ -105,7 +105,8 @@ pub use prepare::concepts::snapshot::types::{
 };
 
 pub use prepare::service::{PrepareService, emit, input, logical_program, node};
-pub use run::concepts::prefix::service as prefix;
+/// Fused syntax execution selected by the worker.
+pub mod prefix;
 pub use run::concepts::resources::service::{bytes, capture_path};
 pub use run::service::RunService;
 #[cfg(test)]

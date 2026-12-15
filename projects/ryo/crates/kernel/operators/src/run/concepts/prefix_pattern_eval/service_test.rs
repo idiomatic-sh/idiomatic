@@ -3,15 +3,15 @@
 
 use super::interface::PrefixPatternEvalServicePort as _;
 use crate::compare::types::LiteralWord;
+use crate::prefix::types::{
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
+};
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, FieldCondition, HopOp, MatcherPlan, NodeCheck, PatternKindDispatch,
     PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
-use crate::run::concepts::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
-};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -129,8 +129,9 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = instrumentation::recording::Recorder::default();
-    let pass = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
-    let owner = super::factory::new(&pass);
+    let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+    let owner = super::factory::new(kit.clone(), pass.clone(), walk);
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
@@ -166,7 +167,8 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let tree = crate::builder::empty_tree();
-    let owner = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
+    let owner =
+        crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner

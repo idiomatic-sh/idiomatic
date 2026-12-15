@@ -46,6 +46,10 @@ where
     Op: OperatorCatalog,
     I: Instruments,
 {
+    type Prefix = Runner::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        self.completeness.runner().prefix()
+    }
     /// Resolve a crossing key in this worker's dictionary.
     fn find_word(
         &self,

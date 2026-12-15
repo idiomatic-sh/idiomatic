@@ -19,6 +19,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let schema = Shape::from(vec![
         ShapeColumn {

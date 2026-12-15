@@ -54,6 +54,7 @@ fn output(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
@@ -153,6 +154,7 @@ pub(in crate::run::service_test) fn joined(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
         impl ryo_symbols::intern::interface::InternServicePort + use<>,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {

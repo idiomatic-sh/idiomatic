@@ -1,6 +1,6 @@
 //! Resolve deferred syntax patterns on demand.
+use crate::prefix::types::PrefixScratch;
 use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
-use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::Presence;

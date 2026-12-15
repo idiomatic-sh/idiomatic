@@ -2,14 +2,14 @@
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
+use crate::prefix::types::PrefixKindDispatch;
+use crate::prefix::types::{MatcherFileState, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, ChildCountSpec, ExistentialCheck, NodeCheck, PatternGuard, PrefixMatcherId,
     TreePattern,
 };
 use crate::prepare::concepts::prefix::types::{PatternKindDispatch, SyntaxPrefixProgram};
-use crate::run::concepts::prefix::types::PrefixKindDispatch;
-use crate::run::concepts::prefix::types::{MatcherFileState, SpanEpochs};
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{Count, Position};
@@ -25,6 +25,11 @@ pub(crate) trait PrefixPatternWalkServicePort {
         kind_words: &[CellWord],
         cache: &'a mut PrefixKindDispatch,
     ) -> &'a PatternKindDispatch;
+    /// Bind a traversal to one immutable file extent.
+    fn walk<'a>(&'a self, frame: PatternEvalCtx<'a>) -> impl PatternCursorServicePort + 'a;
+}
+/// Traversal for the current extent. The cursor borrows the worker lookup.
+pub(crate) trait PatternCursorServicePort {
     /// The active limits and borrowed file data.
     fn frame(&self) -> &PatternEvalCtx<'_>;
     /// Restrict sorted postings to the current file's visible tree positions.

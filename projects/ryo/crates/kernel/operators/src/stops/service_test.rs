@@ -56,9 +56,15 @@ fn stop(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> StopAnswer {
-    StopsService::new(crate::FunctionItems::all(), Off).stopped(
+    StopsService::new(
+        crate::FunctionItems::all(),
+        crate::builder::prefix(Off, &work.input.tree),
+        Off,
+    )
+    .stopped(
         &work.plan,
         work.node,
         &mut work.worker,
@@ -518,7 +524,12 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     .unwrap();
     // Both relations start unfilled, so both nodes cache `Proceed`.
     assert_eq!(
-        StopsService::new(crate::FunctionItems::all(), Off).stopped(
+        StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &work.input.tree),
+            Off
+        )
+        .stopped(
             &work.plan,
             0.into(),
             &mut work.worker,
@@ -528,7 +539,12 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Proceed
     );
     assert_eq!(
-        StopsService::new(crate::FunctionItems::all(), Off).stopped(
+        StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &work.input.tree),
+            Off
+        )
+        .stopped(
             &work.plan,
             1.into(),
             &mut work.worker,
@@ -556,7 +572,12 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     );
     // Node 1 still hits its cached `Proceed`; a dependent consumer of relation 0 transitions to Empty.
     assert_eq!(
-        StopsService::new(crate::FunctionItems::all(), Off).stopped(
+        StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &work.input.tree),
+            Off
+        )
+        .stopped(
             &work.plan,
             1.into(),
             &mut work.worker,
@@ -568,7 +589,12 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
     crate::run::service::clear_temporary_subgraph(&mut work.worker, &[0.into()]);
     assert_eq!(
-        StopsService::new(crate::FunctionItems::all(), Off).stopped(
+        StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &work.input.tree),
+            Off
+        )
+        .stopped(
             &work.plan,
             0.into(),
             &mut work.worker,

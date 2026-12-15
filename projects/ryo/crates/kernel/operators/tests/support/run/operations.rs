@@ -344,6 +344,7 @@ pub(crate) fn workload<I>(
         I,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     ops::OperatorFault,
 >

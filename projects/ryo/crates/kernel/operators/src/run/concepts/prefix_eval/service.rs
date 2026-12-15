@@ -4,21 +4,21 @@ use super::types::{
     CachedRelationExtent, ExtentScope, KindBucketSlice, KindDispatchView, KindSlice, SeededCounts,
 };
 use crate::compare::types::LiteralWord;
+use crate::prefix::types::{
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
+    PrefixKindDispatch, PrefixScratch,
+};
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
 };
 use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
-use crate::run::concepts::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
-    PrefixKindDispatch, PrefixScratch,
-};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::{SpanBytes, eval_condition, resolve_span};
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
-use instrumentation::Instruments as _;
+
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
@@ -336,14 +336,31 @@ fn collect_kind_active(
 }
 
 /// Scans active syntax matchers in a single pass.
-pub(super) struct PrefixEvalService<'a, M, P> {
-    /// Syntax operations for this file.
-    pub(super) pass: &'a M,
+#[derive(Clone)]
+pub(super) struct PrefixEvalService<I, M, P> {
+    /// Worker recorder.
+    instruments: I,
+    /// Syntax operations for this worker.
+    pass: M,
     /// Evaluation of deferred patterns.
-    pub(super) patterns: &'a P,
+    patterns: P,
 }
-impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
-    super::interface::PrefixEvalServicePort for PrefixEvalService<'_, M, P>
+impl<I, M, P> PrefixEvalService<I, M, P>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
+        Self {
+            instruments,
+            pass,
+            patterns,
+        }
+    }
+}
+
+impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+    super::interface::PrefixEvalServicePort for PrefixEvalService<I, M, P>
 {
     fn run_active_pass(
         &self,
@@ -352,7 +369,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         scratch: &mut PrefixScratch,
     ) {
-        self.pass.operation_observer().measure(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
                 let file_epoch = bump_file_epoch(scratch);
@@ -411,7 +428,9 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         );
     }
 }
-impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixEvalService<'_, M, P> {
+impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+    PrefixEvalService<I, M, P>
+{
     /// Scan all present kind buckets with the active single-node matchers.
     fn scan_kind_buckets(
         &self,
@@ -529,10 +548,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixEvalServi
             any_needs_text,
             any_needs_span,
         };
-        let ctx = KindSliceCtx {
-            pass: self.pass,
-            slice: active,
-        };
+        let ctx = KindSliceCtx::new(&self.pass, active);
         if let &[mid] = scratch.kind_active.as_slice() {
             let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
             if let (Some(matcher), Some(state)) =
@@ -598,7 +614,12 @@ struct KindSliceCtx<'a, M> {
     /// Borrowed kind-specific input.
     slice: KindSlice<'a>,
 }
-impl<M: PrefixMatchServicePort> KindSliceCtx<'_, M> {
+impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
+    /// Borrow one active bucket for dispatch.
+    pub(super) const fn new(pass: &'a M, slice: KindSlice<'a>) -> Self {
+        Self { pass, slice }
+    }
+
     /// Evaluate multiple active matchers on the same kind in one fused pass over `slice`.
     fn eval_multi_matchers(
         &self,

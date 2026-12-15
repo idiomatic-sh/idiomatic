@@ -4,24 +4,22 @@ use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
     ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol,
 };
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::{ChildCountOutcome, GuardEvalCtx};
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::{
-    FileBuffers, NativeExtent, NodeTable, TableHandle, TextCarriage, WriterSlot,
-};
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TextCarriage, WriterSlot};
 use crate::steps::types::PlanNodeId;
-use instrumentation::Instruments as _;
+
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::FileSummary;
@@ -73,14 +71,31 @@ pub(crate) fn matcher_child_counts(
 }
 
 /// Projects resolved matches into worker tables.
-pub(super) struct PrefixMaterializeService<'a, M, P> {
-    /// Syntax operations for this file.
-    pub(super) pass: &'a M,
+#[derive(Clone)]
+pub(super) struct PrefixMaterializeService<I, M, P> {
+    /// Worker recorder.
+    instruments: I,
+    /// Syntax operations for this worker.
+    pass: M,
     /// Evaluation of deferred patterns.
-    pub(super) patterns: &'a P,
+    patterns: P,
 }
-impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMaterializeServicePort
-    for PrefixMaterializeService<'_, M, P>
+impl<I, M, P> PrefixMaterializeService<I, M, P>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
+        Self {
+            instruments,
+            pass,
+            patterns,
+        }
+    }
+}
+
+impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+    PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P>
 {
     fn child_count_word(
         &self,
@@ -281,7 +296,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
         spec: &WriteSpec<'_>,
         raw_table: S::Table,
         room: RowCount,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables,
     {
@@ -316,7 +331,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
             buffers.store.release(dedup_table);
             return Ok(NodeTable::Empty);
         }
-        Ok(NodeTable::Materialized(TableHandle::Owned(dedup_table)))
+        Ok(NodeTable::Materialized(dedup_table))
     }
     /// Write packed hit tuples (`stride` positions per row) into a new `S::Table`, optionally deduplicating.
     fn write_hit_tuples<S>(
@@ -326,11 +341,11 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
         resources: &mut impl Resources,
         spec: &WriteSpec<'_>,
         positions: &[Position],
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables,
     {
-        self.pass.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
             || {
                 let stride = usize::from(spec.stride);
@@ -398,7 +413,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
                 if needs_dedup {
                     return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
                 }
-                Ok(NodeTable::Materialized(TableHandle::Owned(raw_table)))
+                Ok(NodeTable::Materialized(raw_table))
             },
         )
     }
@@ -411,7 +426,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
         spec: &WriteSpec<'_>,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables,
     {
@@ -467,7 +482,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
     {
@@ -528,7 +543,7 @@ impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMateriali
         buffers: &mut FileBuffers<S>,
         source: super::types::MatchSource<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
     {

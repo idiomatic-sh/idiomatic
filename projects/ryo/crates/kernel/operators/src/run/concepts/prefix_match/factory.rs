@@ -1,16 +1,14 @@
-//! Construct the component behind its contract.
-
+//! Bind the worker's prefix match operations.
 use super::interface::PrefixMatchServicePort;
-use super::service::PrefixMatchService;
 
-/// Bind the selected collaborators for the current syntax pass.
-pub(crate) fn new<'a, I, T>(instruments: &'a I, reader: &'a T) -> impl PrefixMatchServicePort + 'a
+/// Keep the supplied components for this worker.
+pub(crate) fn new<I, T>(
+    instruments: I,
+    reader: T,
+) -> impl PrefixMatchServicePort + Clone + Send + Sync
 where
     I: instrumentation::Instruments,
     T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    PrefixMatchService {
-        instruments,
-        reader,
-    }
+    super::service::PrefixMatchService::new(instruments, reader)
 }

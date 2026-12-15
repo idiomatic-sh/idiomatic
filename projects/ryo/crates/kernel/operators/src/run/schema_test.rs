@@ -13,7 +13,11 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let kit = instrumentation::recording::Recorder::default();
     let driver = crate::RunService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
-        crate::StopsService::new(crate::FunctionItems::all(), kit.clone()),
+        crate::StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(kit.clone(), &crate::builder::empty_tree()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let node = 4.into();

@@ -18,7 +18,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
     use ryo_table::table::types::CellWord;
     use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let raw = "a\r\nβ\rc".as_bytes();
-    let spell = |work: &mut builder::Work<Off, _, _>, word: &[u8]| {
+    let spell = |work: &mut builder::Work<Off, _, _, _>, word: &[u8]| {
         u64::from(u32::from(work.context.intern_word(word.into())))
     };
     for (form, width) in [

@@ -13,15 +13,12 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, ProjectArguments, SelectArguments, SourceMatchesArguments,
 };
+use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
+use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
-};
-use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
-use crate::run::concepts::prefix::service::{
-    PrefixService, activate_root, begin_active_selection, compiled_matcher_count,
-    compiled_node_count, has_matchers,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
@@ -589,9 +586,10 @@ fn extract_decoded_rows(
 fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let prefix = builder::prefix(Off, run.tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), Off),
+        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
         Off,
     );
     let shape = preparing::shape(run.program, run.root);
@@ -614,9 +612,9 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec.clone(),
     };
-    begin_active_selection(&mut buf_on);
-    activate_root(&mut buf_on, run.program, run.root);
-    PrefixService::new(Off, run.tree.lookup().clone()).execute_active_pass(
+    prefix.begin_active_selection(&mut buf_on);
+    prefix.activate_root(&mut buf_on, run.program, run.root);
+    prefix.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -1021,10 +1019,11 @@ fn run_differential_case(
     ];
     let (program, root_id, prep_frozen, antijoin_table) =
         prepare_differential_case(case_idx, rng, frozen, kind_words, prep, coverage);
-    if has_matchers(&program) == Presence::Present {
+    let scan = builder::prefix(Off, &tree);
+    if scan.has_matchers(&program) == Presence::Present {
         coverage.compiled += 1;
-        assert!(usize::from(compiled_matcher_count(&program)) >= 1);
-        assert!(usize::from(compiled_node_count(&program)) >= 1);
+        assert!(usize::from(scan.compiled_matcher_count(&program)) >= 1);
+        assert!(usize::from(scan.compiled_node_count(&program)) >= 1);
     }
     match assert_prefix_parity(&ParityRun {
         program: &program,
@@ -1362,9 +1361,10 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
+    let prefix = builder::prefix(Off, &tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), Off),
+        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
         Off,
     );
     let mut buffers = crate::FileBuffers::from(Store::<false>::default());
@@ -1377,7 +1377,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             slot_count: Count::from(2_usize),
         })),
     );
-    PrefixService::new(Off, tree.lookup().clone()).run_prefix_pass(
+    prefix.run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {

@@ -183,7 +183,11 @@ fn swapped_kernel_answers_its_operator() {
         .unwrap();
     let driver = RunService::new(
         swapped,
-        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        crate::StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            Off,
+        ),
         Off,
     );
     assert_eq!(

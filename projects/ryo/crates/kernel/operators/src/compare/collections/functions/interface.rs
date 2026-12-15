@@ -72,8 +72,8 @@ pub(crate) enum FunctionKind {
 /// use instrumentation::Off;
 /// use ryo_operators::{FunctionItems, KernelPrepare, RunService, ScalarFamily, StopsService};
 /// struct OtherSelection;
-/// fn mismatched<K: KernelPrepare + ScalarFamily<Selection = OtherSelection>>(kernels: K) {
-///     let stops = StopsService::new(FunctionItems::all(), Off);
+/// fn mismatched<K: KernelPrepare + ScalarFamily<Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
+///     let stops = StopsService::new(FunctionItems::all(),prefix, Off);
 ///     let _ = RunService::new(kernels, stops, Off);
 /// }
 /// ```

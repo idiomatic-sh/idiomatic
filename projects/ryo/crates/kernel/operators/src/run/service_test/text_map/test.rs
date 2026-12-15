@@ -53,6 +53,7 @@ fn work(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape: Shape = [
@@ -101,6 +102,7 @@ fn single(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     work(&[(call, &[PlanInput::Relation(0.into())])], input)
 }
@@ -109,6 +111,7 @@ fn rows(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
@@ -123,6 +126,7 @@ fn spelling(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Vec<u8> {
     let id = u32::try_from(id).unwrap().into();

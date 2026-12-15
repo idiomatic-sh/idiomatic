@@ -43,6 +43,7 @@ fn worker(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
         impl ryo_symbols::intern::interface::InternServicePort + use<>,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {
@@ -78,6 +79,7 @@ fn emitted(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
         impl ryo_symbols::intern::interface::InternServicePort + use<>,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {

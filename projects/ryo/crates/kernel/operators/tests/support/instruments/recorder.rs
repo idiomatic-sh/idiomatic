@@ -232,7 +232,11 @@ pub(crate) fn empty_observed() {
         builder::at(&mut worker, 0.into()).unwrap(),
         ops::NodeTable::Empty
     ));
-    let service = ops::StopsService::new(ryo_operators::FunctionItems::all(), kit.clone());
+    let service = ops::StopsService::new(
+        ryo_operators::FunctionItems::all(),
+        builder::prefix(kit.clone(), &builder::empty_tree()),
+        kit.clone(),
+    );
     let answer = service.stopped(
         &worker.plan,
         worker.node,

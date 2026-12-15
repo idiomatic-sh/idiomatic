@@ -309,7 +309,7 @@ pub(crate) struct WorkerStorage<T, P> {
     pub temporaries: Vec<T>,
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
     /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
-    pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,
+    pub prefix: Option<Box<crate::prefix::types::PrefixScratch>>,
 }
 
 pub use crate::run::concepts::resources::types::{

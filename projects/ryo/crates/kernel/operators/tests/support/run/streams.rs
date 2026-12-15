@@ -29,13 +29,31 @@ pub(crate) fn file<'a, Tree, I, Words, Rows>(
     vocabulary: &[&str],
     rows: Rows,
     kit: I,
-) -> Result<Work<I, Tree, Words>, OperatorFault>
+) -> Result<
+    Work<
+        I,
+        Tree,
+        Words,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words, Rows>,
+    >,
+    OperatorFault,
+>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Rows: IntoIterator<Item = (&'a str, u64)>,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
+    let (physical, dictionary) = definitions(&fixture_words, vocabulary, rows);
+    with_definitions(file_tree, fixture_words, calls, &physical, kit, dictionary)
+}
+
+/// Encode rows while the caller's vocabulary is borrowed.
+pub(crate) fn definitions<'a>(
+    fixture_words: &impl ryo_symbols::intern::interface::InternServicePort,
+    vocabulary: &[&str],
+    rows: impl IntoIterator<Item = (&'a str, u64)>,
+) -> (Vec<[u64; 7]>, ryo_symbols::intern::types::Dictionary) {
     let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
         .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for word in vocabulary {
@@ -52,7 +70,7 @@ where
             [at, id, id, id, at, 0, span]
         })
         .collect::<Vec<_>>();
-    with_definitions(file_tree, fixture_words, calls, &physical, kit, dictionary)
+    (physical, dictionary)
 }
 
 pub(crate) fn with_definitions<Tree, I, Words>(
@@ -62,7 +80,15 @@ pub(crate) fn with_definitions<Tree, I, Words>(
     physical: &[[u64; 7]],
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<Work<I, Tree, Words>, OperatorFault>
+) -> Result<
+    Work<
+        I,
+        Tree,
+        Words,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
+    >,
+    OperatorFault,
+>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
@@ -177,6 +203,7 @@ pub(crate) fn faulting(
     instrumentation::recording::Recorder,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     fault_program(total, map_fault, filter_fault, false)
 }
@@ -190,6 +217,7 @@ pub(crate) fn fault_program(
     instrumentation::recording::Recorder,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     let filter = select(PlanExpression::Call(crate::FunctionCall {
         function: crate::Function::Matches,
@@ -204,7 +232,7 @@ pub(crate) fn fault_program(
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &["a", "["],
-        (0..total).map(|i| {
+        (0..total).map(move |i| {
             (
                 if i == filter_fault { "[" } else { "a" },
                 if i == map_fault {
@@ -223,6 +251,7 @@ pub(crate) fn output<I>(
         I,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     ordinal: u32,
 ) -> Result<Vec<Vec<u64>>, OperatorFault>
@@ -240,6 +269,7 @@ pub(crate) fn text<I>(
         I,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     id: u64,
 ) -> Vec<u8>

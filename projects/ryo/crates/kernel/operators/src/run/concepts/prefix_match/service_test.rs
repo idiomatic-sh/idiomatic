@@ -24,7 +24,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     sink.leave_node(3.into());
     let read = sink.finished();
 
-    let omitted = super::factory::new(&instrumentation::Off, read.lookup())
+    let omitted = super::factory::new(instrumentation::Off, read.lookup().clone())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),
@@ -33,7 +33,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
         )
         .expect("omitted");
     assert_eq!(<&[u8]>::from(omitted), b"");
-    let decoded = super::factory::new(&instrumentation::Off, read.lookup())
+    let decoded = super::factory::new(instrumentation::Off, read.lookup().clone())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),

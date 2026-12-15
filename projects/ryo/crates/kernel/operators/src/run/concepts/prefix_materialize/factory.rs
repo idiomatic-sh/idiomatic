@@ -1,14 +1,17 @@
-//! Construct the component behind its contract.
+//! Bind the worker's prefix materialize operations.
 use super::interface::PrefixMaterializeServicePort;
-use super::service::PrefixMaterializeService;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-
-/// Bind the selected collaborators for the current syntax pass.
-pub(crate) fn new<'a, M, P>(pass: &'a M, patterns: &'a P) -> impl PrefixMaterializeServicePort + 'a
+/// Keep the supplied components for this worker.
+pub(crate) fn new<I, M, P>(
+    instruments: I,
+    pass: M,
+    patterns: P,
+) -> impl PrefixMaterializeServicePort + Clone + Send + Sync
 where
-    M: PrefixMatchServicePort,
-    P: PrefixPatternEvalServicePort,
+    I: instrumentation::Instruments,
+    M: PrefixMatchServicePort + Clone + Send + Sync,
+    P: PrefixPatternEvalServicePort + Clone + Send + Sync,
 {
-    PrefixMaterializeService { pass, patterns }
+    super::service::PrefixMaterializeService::new(instruments, pass, patterns)
 }

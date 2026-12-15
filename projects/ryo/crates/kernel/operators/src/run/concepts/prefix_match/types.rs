@@ -1,7 +1,7 @@
 //! Candidate positions for a syntax pattern anchor.
+use crate::prefix::types::PrefixHitOffset;
 use crate::prepare::concepts::prefix::types::AnchorPlan;
 use crate::prepare::concepts::prefix::types::BytePredicate;
-use crate::run::concepts::prefix::types::PrefixHitOffset;
 use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::Position;

@@ -17,7 +17,7 @@ sha256 = "ab77ee23c212dd2712b25c96c2d1ef5ae805c880f686b4accae355a391dbc044"
 
 [components]
 "prepare.bind-kinds" = "src/prepare/concepts/prefix_predicates/service.rs"
-"run.materialize-prefix" = "src/run/concepts/prefix/service.rs"
+"run.materialize-prefix" = "src/prefix/service.rs"
 "prepare.index-prefix" = "src/prepare/concepts/prefix_anchors/service.rs"
 "run.write-prefix-hits" = "src/run/concepts/prefix_materialize/service.rs"
 "prepare.compile-prefix" = "src/prepare/concepts/prefix/service.rs"

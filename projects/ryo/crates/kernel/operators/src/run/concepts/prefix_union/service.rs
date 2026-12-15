@@ -3,12 +3,12 @@
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixDedup, PrefixMatcher, PrefixOutCol, PrefixPhysicalCol, SyntaxPrefixProgram,
     UnionBranch,
 };
-use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::types::PrefixPassInput;
 
@@ -21,7 +21,7 @@ use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord}
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::temporary_writer;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot};
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, WriterSlot};
 use crate::steps::types::RelationInput;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::{
@@ -268,19 +268,34 @@ fn unique_branch(resolved: &ResolvedUnion) -> Presence {
 }
 
 /// Resolves alternative syntax branches.
-pub(super) struct PrefixUnionService<'a, I, P, U> {
+#[derive(Clone)]
+pub(super) struct PrefixUnionService<I, P, U> {
     /// Worker recorder.
-    pub(super) instruments: &'a I,
+    instruments: I,
     /// Evaluation of deferred patterns.
-    pub(super) patterns: &'a P,
+    patterns: P,
     /// Projection and deduplication of resolved hits.
-    pub(super) tables: &'a U,
+    tables: U,
 }
+impl<I, P, U> PrefixUnionService<I, P, U>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, patterns: P, tables: U) -> Self {
+        Self {
+            instruments,
+            patterns,
+            tables,
+        }
+    }
+}
+
 impl<
     I: instrumentation::Instruments,
     P: PrefixPatternEvalServicePort,
     U: PrefixMaterializeServicePort,
-> PrefixUnionServicePort for PrefixUnionService<'_, I, P, U>
+> PrefixUnionServicePort for PrefixUnionService<I, P, U>
 {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
@@ -368,7 +383,7 @@ impl<
         raw_table: S::Table,
         rows_emitted: Result<Count, OperatorFault>,
         skip_dedup: Presence,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables,
     {
@@ -384,7 +399,7 @@ impl<
             return Ok(NodeTable::Empty);
         }
         if skip_dedup == Presence::Present || count == 1 {
-            return Ok(NodeTable::Materialized(TableHandle::Owned(raw_table)));
+            return Ok(NodeTable::Materialized(raw_table));
         }
         let dedup_spec = WriteSpec {
             program: &ctx.program.as_ref().prefix,
@@ -411,7 +426,7 @@ impl<
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
     {

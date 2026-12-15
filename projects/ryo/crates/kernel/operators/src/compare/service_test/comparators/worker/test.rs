@@ -43,6 +43,7 @@ pub(in super::super) fn worker(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     prepared_select(names, pattern, Function::GlobAny, false)
 }
@@ -57,6 +58,7 @@ pub(in super::super) fn prepared_select(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     select_with(names, pattern, function, join, std::convert::identity)
 }
@@ -71,6 +73,7 @@ fn select_with<F>(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<F>,
     impl ryo_symbols::intern::interface::InternServicePort + use<F>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<F>,
 >
 where
     F: FnOnce(PlanExpression) -> PlanExpression,
@@ -142,6 +145,7 @@ pub(in super::super) fn measured(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> usize {
     let bound = worker.worker.scratch.steps[0]
@@ -166,6 +170,7 @@ pub(in super::super) fn kept(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Vec<Vec<u64>> {
     let NodeTable::Materialized(result) = test_worker::execute(worker).expect("valid select")

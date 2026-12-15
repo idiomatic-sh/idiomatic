@@ -185,6 +185,7 @@ pub(crate) fn execute_with_driver_cursors<I>(
         I,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Result<crate::NodeTable<crate::test_tables::TestTable>, crate::OperatorFault>
 where
@@ -218,11 +219,19 @@ where
 }
 
 /// Default-independent policy for measuring the decisions made within the frame.
-pub(crate) struct Proceed;
-impl crate::ScalarFamily for Proceed {
+pub(crate) struct Proceed<P>(pub(crate) P);
+impl<P> crate::ScalarFamily for Proceed<P> {
     type Selection = crate::FunctionItems;
 }
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> crate::Stops<S> for Proceed {
+impl<
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
+> crate::Stops<S> for Proceed<Prefix>
+{
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.0
+    }
     fn stopped<P, R>(
         &self,
         _: &crate::PreparedProgram,

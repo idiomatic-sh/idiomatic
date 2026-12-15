@@ -230,16 +230,25 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Con
     }
 }
 /// Compile the caller's real operation and run it on its borrowed tables using an injected observer.
-pub(crate) fn restore<Tree, I, Words>(
+pub(crate) fn restore<Tree, I, Words, Inputs>(
     file_tree: Tree,
     dictionaries: Words,
     op: &ops::OperatorCall,
-    inputs: impl IntoIterator<Item = ops::PlanInput<'static>>,
+    inputs: Inputs,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
+) -> Result<
+    Work<
+        I,
+        Tree,
+        Words,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words, Inputs>,
+    >,
+    ops::OperatorFault,
+>
 where
+    Inputs: IntoIterator<Item = ops::PlanInput<'static>>,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -262,7 +271,15 @@ pub(crate) fn restore_graph<'plan, Tree, I, Words>(
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
+) -> Result<
+    Work<
+        I,
+        Tree,
+        Words,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
+    >,
+    ops::OperatorFault,
+>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
@@ -280,14 +297,23 @@ pub(crate) fn using_dictionary<'plan, Tree, I, Words>(
     tables: Vec<TestTable>,
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
+) -> Result<
+    Work<
+        I,
+        Tree,
+        Words,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
+    >,
+    ops::OperatorFault,
+>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
+    let scan = prefix(kit.clone(), &file_tree);
     with_selection(
-        (file_tree, dictionaries),
+        (file_tree, dictionaries, scan),
         steps,
         shapes,
         tables,
@@ -297,19 +323,20 @@ where
     )
 }
 /// Prepare and execute with the same configured scalar selection.
-pub(crate) fn with_selection<'plan, Tree, I, Fns, Words>(
-    (file_tree, dictionaries): (Tree, Words),
+pub(crate) fn with_selection<'plan, Tree, I, Fns, Words, Prefix>(
+    (file_tree, dictionaries, prefix): (Tree, Words, Prefix),
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
     items: Fns,
-) -> Result<Work<I, Tree, Words, Fns>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words, Prefix, Fns>, ops::OperatorFault>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     use ops::{prepare::service as preparing, run::service as running};
@@ -384,7 +411,7 @@ where
     Ok(Work {
         driver: running::RunService::new(
             kernels,
-            ops::stops::service::StopsService::new(items, kit.clone()),
+            ops::stops::service::StopsService::new(items, prefix, kit.clone()),
             kit,
         ),
         plan,
@@ -406,16 +433,16 @@ where
     })
 }
 /// A test worker with the same scalar selection type at each boundary.
-type Driver<I, Words, Fns> = ops::RunService<
+type Driver<I, Words, Prefix, Fns> = ops::RunService<
     ops::KernelsService<ops::CompareService<I, Fns>, I, Words, ops::OperatorItems, Fns>,
-    ops::StopsService<I, Fns>,
+    ops::StopsService<I, Prefix, Fns>,
     I,
 >;
 
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments, Tree, Words, Fns = ops::FunctionItems> {
+pub(crate) struct Work<I: Instruments, Tree, Words, Prefix, Fns = ops::FunctionItems> {
     /// Execution services built with the caller’s observer.
-    pub driver: Driver<I, Words, Fns>,
+    pub driver: Driver<I, Words, Prefix, Fns>,
     /// Retained file-local tables and intermediate results.
     pub worker: ops::FileBuffers<Store>,
     /// Compiled logical program.
@@ -428,26 +455,28 @@ pub(crate) struct Work<I: Instruments, Tree, Words, Fns = ops::FunctionItems> {
     pub node: ops::PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
-pub(crate) fn execute<Tree, I, Fns, Words>(
-    work: &mut Work<I, Tree, Words, Fns>,
+pub(crate) fn execute<Tree, I, Fns, Words, Prefix>(
+    work: &mut Work<I, Tree, Words, Prefix, Fns>,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
-pub(crate) fn at<Tree, I, Fns, Words>(
-    work: &mut Work<I, Tree, Words, Fns>,
+pub(crate) fn at<Tree, I, Fns, Words, Prefix>(
+    work: &mut Work<I, Tree, Words, Prefix, Fns>,
     node: ops::PlanNodeId,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     work.driver.run(
@@ -470,4 +499,17 @@ pub(crate) fn empty_tree() -> impl ryo_tree::tree_read::interface::TreeReadServi
     )
     .row_lookup();
     ryo_tree::factory::new(instrumentation::Off, lookup).empty()
+}
+
+/// Bind the recorder and the lookup belonging to this fixture's file.
+pub(crate) fn prefix<I, Tree>(
+    kit: I,
+    tree: &Tree,
+) -> impl ryo_operators::prefix::interface::PrefixServicePort + use<I, Tree>
+where
+    I: Instruments,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+{
+    use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+    ops::factory::new(kit).prefix(tree.lookup().clone())
 }

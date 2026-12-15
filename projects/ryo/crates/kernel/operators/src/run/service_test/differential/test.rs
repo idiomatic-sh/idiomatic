@@ -1321,7 +1321,11 @@ fn run_real_plan(
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let driver = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), Off),
+        StopsService::new(
+            crate::FunctionItems::all(),
+            builder::prefix(Off, &builder::empty_tree()),
+            Off,
+        ),
         Off,
     );
     let mut worker = crate::FileBuffers::from(Store::<false>::default());

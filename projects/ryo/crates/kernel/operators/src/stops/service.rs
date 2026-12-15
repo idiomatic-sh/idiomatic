@@ -1,6 +1,7 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
 use crate::compare::types::Comparator;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::stop_meta::service::{frame_gate_producer, has_stop_flag};
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
@@ -8,7 +9,6 @@ use crate::prepare::constants::{
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::Producer;
 use crate::prepare::types::{BoundSource, StepScope, StopDeps, StopFlags, TreeForm};
-use crate::run::concepts::prefix::interface::PrefixServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
@@ -47,29 +47,34 @@ struct FactProbe<'a> {
 
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
-pub struct StopsService<I, Fns = crate::compare::service::FunctionItems> {
+pub struct StopsService<I, Prefix, Fns = crate::compare::service::FunctionItems> {
     /// Observer supplied by the composition root.
     functions: ScalarFunctions<I, Fns>,
+    /// Shared matcher for this worker.
+    prefix: Prefix,
 }
-impl<I: Instruments, Fns: ScalarSelectionServicePort>
+impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-    for StopsService<I, Fns>
+    for StopsService<I, Prefix, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         self.functions.instruments()
     }
 }
-impl<I, Fns> crate::compare::collections::functions::interface::ScalarFamily
-    for StopsService<I, Fns>
+impl<I, Prefix, Fns> crate::compare::collections::functions::interface::ScalarFamily
+    for StopsService<I, Prefix, Fns>
 {
     type Selection = Fns;
 }
-impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
+impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
+    StopsService<I, Prefix, Fns>
+{
     /// Observe each stop decision through the same worker recorder.
-    pub fn new(items: Fns, instruments: I) -> Self {
+    pub fn new(items: Fns, prefix: Prefix, instruments: I) -> Self {
         Self {
             functions: ScalarFunctions::new(items, instruments),
+            prefix,
         }
     }
 
@@ -130,7 +135,10 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             return StopAnswer::Empty;
         }
         if try_prefix
-            && self.is_known_empty(program, node, buffers, inputs, resources) == Presence::Present
+            && self
+                .prefix
+                .is_known_empty(program, node, buffers, inputs, resources)
+                == Presence::Present
         {
             return StopAnswer::Empty;
         }
@@ -619,9 +627,18 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         }
     }
 }
-impl<S: Tables, I: Instruments, Fns: ScalarSelectionServicePort + Send + Sync> Stops<S>
-    for StopsService<I, Fns>
+impl<
+    S: Tables,
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Fns: ScalarSelectionServicePort + Send + Sync,
+> Stops<S> for StopsService<I, Prefix, Fns>
 {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.prefix
+    }
+
     fn stopped<P, R>(
         &self,
         program: &PreparedProgram,

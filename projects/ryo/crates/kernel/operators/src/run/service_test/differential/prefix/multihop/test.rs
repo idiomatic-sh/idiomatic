@@ -13,13 +13,11 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
     AntijoinArguments, AxisArguments, OperatorCall, ProjectArguments, SelectArguments,
 };
+use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
-};
-use crate::run::concepts::prefix::service::{
-    PrefixService, activate_root, begin_active_selection, compiled_matcher_count,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
@@ -490,10 +488,10 @@ fn assert_multihop_parity_with_instruments(
     run: &MultiParityRun<'_, impl TreeReadServicePort>,
     instruments: impl instrumentation::Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let prefix = PrefixService::new(instruments.clone(), run.tree.lookup().clone());
+    let prefix = builder::prefix(instruments.clone(), run.tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), Off),
+        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
         instruments,
     );
     let shape = preparing::shape(run.program, run.root);
@@ -514,8 +512,8 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    begin_active_selection(&mut buf_on);
-    activate_root(&mut buf_on, run.program, run.root);
+    prefix.begin_active_selection(&mut buf_on);
+    prefix.activate_root(&mut buf_on, run.program, run.root);
     prefix.execute_active_pass(
         run.program,
         &PrefixPassInput {
@@ -554,7 +552,7 @@ fn assert_multihop_parity_with_instruments(
     };
     let fallback = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), Off),
+        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
         Off,
     );
     let out_off = fallback
@@ -1181,10 +1179,14 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
 
         let program = plan.prepare(&[root], kind_words, &mut dict);
         assert!(
-            usize::from(compiled_matcher_count(&program)) > 0,
+            usize::from(
+                builder::prefix(Off, &builder::empty_tree()).compiled_matcher_count(&program)
+            ) > 0,
             "case {case_idx} failed to compile any prefix matcher"
         );
-        total_compiled += usize::from(compiled_matcher_count(&program));
+        total_compiled += usize::from(
+            builder::prefix(Off, &builder::empty_tree()).compiled_matcher_count(&program),
+        );
         let frozen = fixture_words.freeze(dict);
         let out = assert_multihop_parity(&MultiParityRun {
             program: &program,
@@ -1558,7 +1560,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
 
     let program = plan.prepare(&[has_later_sib], kind_words, &mut dict);
     assert!(
-        crate::run::concepts::prefix::service::compiled_node_count(&program)
+        builder::prefix(Off, &builder::empty_tree()).compiled_node_count(&program)
             >= Count::from(2_usize),
         "expected both probed Base unification and sibling semijoin to compile"
     );

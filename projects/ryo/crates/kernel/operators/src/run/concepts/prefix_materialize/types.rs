@@ -68,7 +68,7 @@ pub(crate) struct MatchSource<'a> {
     /// Visibility agreed by the matcher and its sources.
     pub extent: NativeExtent,
     /// Epoch-checked initial matcher state.
-    pub initial: crate::run::concepts::prefix::types::MatcherFileState,
+    pub initial: crate::prefix::types::MatcherFileState,
     /// Data borrowed from the same input that supplied the syntax reader.
     pub columns: HitColumns<'a>,
 }

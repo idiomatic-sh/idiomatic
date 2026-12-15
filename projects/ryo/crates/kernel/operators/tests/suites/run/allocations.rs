@@ -260,7 +260,7 @@ struct ScaleMetrics {
     total_blocks: u64,
 }
 
-/// Build an emitted `Work<Off,impl ryo_tree::tree_read::interface::TreeReadServicePort,impl ryo_symbols::intern::interface::InternServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
+/// Build an emitted `Work<Off,impl ryo_tree::tree_read::interface::TreeReadServicePort,impl ryo_symbols::intern::interface::InternServicePort, impl ryo_operators::prefix::interface::PrefixServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
 /// enables `MultiplicityBlindness::Blind` and static `HeavyPartition` pushdown precomputation.
 fn build_declared_work<'plan>(
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
@@ -271,6 +271,7 @@ fn build_declared_work<'plan>(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     use ops::{Prepare as _, prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
@@ -314,7 +315,11 @@ fn build_declared_work<'plan>(
     builder::Work {
         driver: running::RunService::new(
             kernels,
-            ops::StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            ops::StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                builder::prefix(Off, &builder::empty_tree()),
+                Off,
+            ),
             Off,
         ),
         plan,
@@ -343,6 +348,7 @@ fn measure_declared_run(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     expected_rows: usize,
 ) -> ScaleMetrics {

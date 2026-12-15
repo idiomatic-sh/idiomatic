@@ -221,7 +221,7 @@ where
     state.released_nodes.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
     if let Some(prefix) = state.prefix.as_deref_mut() {
-        crate::run::concepts::prefix::service::clear_file(prefix);
+        crate::prefix::service::clear_file(prefix);
     }
     let target_len = match &coloring {
         FrameColoring::Identity => 0_usize,
@@ -289,7 +289,7 @@ where
     shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
     clear_known(&mut state.known, &mut state.known_epoch);
     if let Some(prefix) = state.prefix.as_deref_mut() {
-        crate::run::concepts::prefix::service::end_file_and_shrink(prefix);
+        crate::prefix::service::end_file_and_shrink(prefix);
     }
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
@@ -311,7 +311,7 @@ where
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     clear_known(&mut state.known, &mut state.known_epoch);
     if let Some(prefix) = state.prefix.as_deref_mut() {
-        crate::run::concepts::prefix::service::clear_file(prefix);
+        crate::prefix::service::clear_file(prefix);
     }
 }
 /// Release request-wide seeded and constant results, plus per-program node bindings.
@@ -326,7 +326,7 @@ where
     state.prepared.clear();
     state.steps.clear();
     if let Some(prefix) = state.prefix.as_deref_mut() {
-        crate::run::concepts::prefix::service::clear_request(prefix);
+        crate::prefix::service::clear_request(prefix);
     }
     crate::compare::service::clear_local(&mut state.answers);
 }

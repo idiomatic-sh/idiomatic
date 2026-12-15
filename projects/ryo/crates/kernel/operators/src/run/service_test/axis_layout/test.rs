@@ -58,6 +58,7 @@ fn prepared(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -170,6 +171,7 @@ fn shape(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     n: u32,
 ) -> Vec<CellKind> {

@@ -571,6 +571,7 @@ fn scalar_work<Fns>(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
     Fns,
 >
 where
@@ -588,6 +589,7 @@ fn predicate_work<Fns>(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
     Fns,
 >
 where
@@ -619,8 +621,10 @@ where
         fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
     ));
     let table = TestTable::from_rows(&shape, &[&[word]]);
+    let tree = builder::empty_tree();
+    let prefix = builder::prefix(Off, &tree);
     builder::with_selection(
-        (builder::empty_tree(), ryo_symbols::factory::new(Off)),
+        (tree, ryo_symbols::factory::new(Off), prefix),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -653,7 +657,12 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     use ops::Stops as _;
     let mut control = scalar_work(literal("aZ"), lower("z"), ops::FunctionItems::all());
     assert_eq!(
-        ops::StopsService::new(ops::FunctionItems::all(), Off).stopped(
+        ops::StopsService::new(
+            ops::FunctionItems::all(),
+            builder::prefix(Off, &builder::empty_tree()),
+            Off
+        )
+        .stopped(
             &control.plan,
             control.node,
             &mut control.worker,
@@ -664,7 +673,11 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
-    let stops = ops::StopsService::new(items.clone(), Off);
+    let stops = ops::StopsService::new(
+        items.clone(),
+        builder::prefix(Off, &builder::empty_tree()),
+        Off,
+    );
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
         stops.stopped(
@@ -786,7 +799,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        ops::StopsService::new(items, Off).stopped(
+        ops::StopsService::new(items, builder::prefix(Off, &builder::empty_tree()), Off).stopped(
             &file.plan,
             file.node,
             &mut file.worker,

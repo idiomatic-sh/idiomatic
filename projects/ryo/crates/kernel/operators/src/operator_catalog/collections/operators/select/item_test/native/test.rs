@@ -48,6 +48,7 @@ fn open(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> [u32; 4] {
     let ids = hierarchy(&mut work.input.tree);

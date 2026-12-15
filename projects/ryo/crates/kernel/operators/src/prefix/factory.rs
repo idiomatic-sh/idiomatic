@@ -1,0 +1,23 @@
+//! Bind the worker's prefix operations.
+use super::interface::PrefixServicePort;
+use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
+/// Keep the supplied components for this worker.
+pub(crate) fn new<I, A, P, U, B>(
+    instruments: I,
+    scan: A,
+    patterns: P,
+    tables: U,
+    unions: B,
+) -> impl PrefixServicePort
+where
+    I: instrumentation::Instruments,
+    A: PrefixEvalServicePort + Clone + Send + Sync,
+    P: PrefixPatternEvalServicePort + Clone + Send + Sync,
+    U: PrefixMaterializeServicePort + Clone + Send + Sync,
+    B: PrefixUnionServicePort + Clone + Send + Sync,
+{
+    super::service::PrefixService::new(instruments, scan, patterns, tables, unions)
+}

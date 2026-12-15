@@ -177,7 +177,7 @@ pub(crate) struct RuleEvalService<Runner, Op, I, D, Tab, Lookup> {
     pub(super) catalog_words:
         crate::scan::concepts::file_inputs::service::CatalogWords<D, Tab, Lookup>,
     /// Completeness service owning the operator runner and operator catalog.
-    completeness: CompletenessService<Runner, Op>,
+    pub(super) completeness: CompletenessService<Runner, Op>,
     /// Measuring adapter.
     instruments: I,
 }

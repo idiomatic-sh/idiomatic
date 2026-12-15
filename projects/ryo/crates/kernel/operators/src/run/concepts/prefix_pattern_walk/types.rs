@@ -1,6 +1,6 @@
 //! Per-pattern inputs and outcomes for syntax traversal.
+use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::BytePredicate;
-use crate::run::concepts::prefix::types::PrefixEpoch;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.

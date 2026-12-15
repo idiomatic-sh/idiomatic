@@ -45,6 +45,7 @@ use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
+use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
 use ryo_relations::{
@@ -425,8 +426,6 @@ pub(crate) struct EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup> {
     pass: Pass,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Nodes, I>,
-    /// Fused syntax pass shared by prepared groups.
-    prefix: ryo_operators::prefix::PrefixService<I, Lookup>,
     /// Measuring adapter.
     instruments: I,
     /// Marker tying this evaluation service to its scan environment's `Locate` type.
@@ -713,9 +712,8 @@ where
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
-            upfront: UpfrontWords::new(dictionaries, table, lookup.clone()),
+            upfront: UpfrontWords::new(dictionaries, table, lookup),
             dispatch,
-            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone(), lookup),
             instruments,
             _locate: core::marker::PhantomData,
         }
@@ -730,6 +728,7 @@ where
     ) where
         S: Tables,
         F: FactAccess,
+        Nodes: NodeFactoryServicePort<S, I>,
     {
         if loop_ctx.syntax_rejected == Presence::Present {
             return;
@@ -737,6 +736,7 @@ where
         let Some(lent_file) = lent else {
             return;
         };
+        let prefix = self.dispatch.prefix::<S>();
         let shared = state.shared.state();
         let mut any_matchers = Presence::Absent;
         for (key, worker_group) in state.groups.iter_mut() {
@@ -744,17 +744,16 @@ where
                 continue;
             }
             if let Some(group) = shared.groups.get(key)
-                && ryo_operators::prefix::has_matchers(ryo_programs::bound_plan(&group.bound))
-                    == Presence::Present
+                && prefix.has_matchers(ryo_programs::bound_plan(&group.bound)) == Presence::Present
             {
-                ryo_operators::prefix::begin_active_selection(&mut worker_group.buffers);
+                prefix.begin_active_selection(&mut worker_group.buffers);
                 any_matchers = Presence::Present;
             }
         }
         if any_matchers == Presence::Absent {
             return;
         }
-        activate_surviving_prefix_roots(loop_ctx, state);
+        self.activate_surviving_prefix_roots(loop_ctx, state);
         for (key, worker_group) in state.groups.iter_mut() {
             if key.language != loop_ctx.file.language {
                 continue;
@@ -763,11 +762,11 @@ where
                 continue;
             };
             let plan = ryo_programs::bound_plan(&group.bound);
-            if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
+            if prefix.has_matchers(plan) == Presence::Absent {
                 continue;
             }
             let fact_cache = &worker_group.fact_cache;
-            self.prefix.execute_active_pass(
+            prefix.execute_active_pass(
                 plan,
                 &PrefixPassInput {
                     tree: lent_file.tree,
@@ -789,6 +788,88 @@ where
                 },
                 &mut worker_group.buffers,
             );
+        }
+    }
+
+    /// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
+    fn activate_surviving_prefix_roots<S, H, P, O>(
+        &self,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+        state: &mut RuleDispatchState<'_, '_, S, H>,
+    ) where
+        S: Tables,
+        Nodes: NodeFactoryServicePort<S, I>,
+    {
+        let prefix = self.dispatch.prefix::<S>();
+        let shared = state.shared.state();
+        for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+            if loop_ctx
+                .initial_refusals
+                .contains_key(&Count::from(rule_idx))
+            {
+                continue;
+            }
+            let verdict = loop_ctx
+                .verdicts
+                .get(rule_idx)
+                .copied()
+                .unwrap_or(Verdict::Run);
+            if verdict == Verdict::Skip {
+                continue;
+            }
+            let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
+                continue;
+            };
+            let key = GroupKey {
+                load: spec.load,
+                language: loop_ctx.file.language,
+            };
+            let has_layout_partials = matches!(spec.layout, BindingLayout::Selected(layout_idx)
+            if loop_ctx
+                .populated
+                .partials
+                .get(&GroupLayoutKey {
+                    group: key,
+                    layout: layout_idx,
+                })
+                .is_some_and(|list| !list.is_empty()));
+            let has_named_partials = loop_ctx
+                .group_named
+                .get(&key)
+                .is_some_and(|res| !res.partials.is_empty());
+            if has_layout_partials || has_named_partials || verdict == Verdict::DeferredEmpty {
+                continue;
+            }
+            let (Some(group), Some(worker_group)) =
+                (shared.groups.get(&key), state.groups.get_mut(&key))
+            else {
+                continue;
+            };
+            let plan = ryo_programs::bound_plan(&group.bound);
+            if prefix.has_matchers(plan) == Presence::Absent {
+                continue;
+            }
+            let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+                continue;
+            };
+            match ryo_programs::bound_cut(&group.bound, binding_num) {
+                ryo_plan::partition::types::RuleCut::FileLocal => {
+                    if verdict == Verdict::ExactCandidate
+                        && spec.layout == BindingLayout::NoneNeeded
+                    {
+                        continue;
+                    }
+                    let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
+                    prefix.activate_root(&mut worker_group.buffers, plan, root);
+                }
+                ryo_plan::partition::types::RuleCut::Split(cut) => {
+                    for crossing in &cut.crossing {
+                        let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
+                        prefix.activate_root(&mut worker_group.buffers, plan, root);
+                    }
+                }
+                ryo_plan::partition::types::RuleCut::ProjectOnly => {}
+            }
         }
     }
 
@@ -1296,83 +1377,6 @@ where
                 return NativeExtent::Filled;
             }
             resolve_tree_extent(rel)
-        }
-    }
-}
-
-/// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
-fn activate_surviving_prefix_roots<S, H, P, O>(
-    loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    state: &mut RuleDispatchState<'_, '_, S, H>,
-) where
-    S: Tables,
-{
-    let shared = state.shared.state();
-    for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
-        if loop_ctx
-            .initial_refusals
-            .contains_key(&Count::from(rule_idx))
-        {
-            continue;
-        }
-        let verdict = loop_ctx
-            .verdicts
-            .get(rule_idx)
-            .copied()
-            .unwrap_or(Verdict::Run);
-        if verdict == Verdict::Skip {
-            continue;
-        }
-        let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
-            continue;
-        };
-        let key = GroupKey {
-            load: spec.load,
-            language: loop_ctx.file.language,
-        };
-        let has_layout_partials = matches!(spec.layout, BindingLayout::Selected(layout_idx)
-            if loop_ctx
-                .populated
-                .partials
-                .get(&GroupLayoutKey {
-                    group: key,
-                    layout: layout_idx,
-                })
-                .is_some_and(|list| !list.is_empty()));
-        let has_named_partials = loop_ctx
-            .group_named
-            .get(&key)
-            .is_some_and(|res| !res.partials.is_empty());
-        if has_layout_partials || has_named_partials || verdict == Verdict::DeferredEmpty {
-            continue;
-        }
-        let (Some(group), Some(worker_group)) =
-            (shared.groups.get(&key), state.groups.get_mut(&key))
-        else {
-            continue;
-        };
-        let plan = ryo_programs::bound_plan(&group.bound);
-        if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
-            continue;
-        }
-        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
-            continue;
-        };
-        match ryo_programs::bound_cut(&group.bound, binding_num) {
-            ryo_plan::partition::types::RuleCut::FileLocal => {
-                if verdict == Verdict::ExactCandidate && spec.layout == BindingLayout::NoneNeeded {
-                    continue;
-                }
-                let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
-                ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
-            }
-            ryo_plan::partition::types::RuleCut::Split(cut) => {
-                for crossing in &cut.crossing {
-                    let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
-                    ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
-                }
-            }
-            ryo_plan::partition::types::RuleCut::ProjectOnly => {}
         }
     }
 }

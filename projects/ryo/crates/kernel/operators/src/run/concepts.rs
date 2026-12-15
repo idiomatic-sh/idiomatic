@@ -2,7 +2,6 @@ pub(crate) mod evaluate;
 pub(crate) mod inputs;
 pub(crate) mod native_keyed;
 pub(crate) mod native_tables;
-pub(crate) mod prefix;
 pub(crate) mod prefix_eval;
 pub(crate) mod prefix_match;
 pub(crate) mod prefix_materialize;

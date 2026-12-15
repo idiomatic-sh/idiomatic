@@ -30,6 +30,7 @@ fn read(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> (u64, usize, Vec<Vec<u64>>) {
     let before = dhat::HeapStats::get().total_blocks;
@@ -212,6 +213,7 @@ pub(crate) fn all_emitted(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),

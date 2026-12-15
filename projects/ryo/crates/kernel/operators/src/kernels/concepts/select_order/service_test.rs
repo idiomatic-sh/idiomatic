@@ -74,6 +74,7 @@ fn unfilled_join() -> crate::test_worker::Work<
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),

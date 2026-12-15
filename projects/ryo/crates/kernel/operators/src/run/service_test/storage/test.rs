@@ -299,7 +299,10 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                         ryo_symbols::factory::new(instrumentation::Off),
                         instrumentation::Off,
                     ),
-                    crate::test_dispatch::Proceed,
+                    crate::test_dispatch::Proceed(crate::builder::prefix(
+                        instrumentation::Off,
+                        &crate::builder::empty_tree(),
+                    )),
                     instrumentation::Off,
                 )
                 .run(

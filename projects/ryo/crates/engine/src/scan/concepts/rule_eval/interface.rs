@@ -31,6 +31,10 @@ pub(crate) trait RuleEvalServicePort<S: Tables> {
 /// Select the scoped execution type at scan construction. A worker must be
 /// constructible for every provider loan and locator the scan can encounter.
 pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
+    /// Syntax worker installed on the same runner that materializes deferred hits.
+    type Prefix: ryo_operators::prefix::interface::PrefixServicePort;
+    /// Borrow this runner's selected syntax worker.
+    fn prefix(&self) -> &Self::Prefix;
     /// Resolve a crossing key in this worker's dictionary.
     fn find_word(
         &self,

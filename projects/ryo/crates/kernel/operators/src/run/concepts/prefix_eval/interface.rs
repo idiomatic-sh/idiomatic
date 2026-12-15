@@ -1,6 +1,6 @@
 //! Fused syntax pass over a worker's current selection.
+use crate::prefix::types::PrefixScratch;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
-use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::types::{NativeExtent, PrefixPassInput};
 use crate::steps::types::RelationInput;
 

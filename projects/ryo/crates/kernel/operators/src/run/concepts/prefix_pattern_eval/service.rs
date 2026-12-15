@@ -1,20 +1,22 @@
 //! O(1) kind-presence prescreening and lazy rarest-kind anchor evaluation of [`TreePattern`] matchers.
 
+use crate::prefix::types::{MatcherEvalStatus, PrefixHitOffset, PrefixScratch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, HopOp, MatcherPlan, PatternAxisSpec, PatternKindDispatch, PrefixMatcherId,
     PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
-use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixHitOffset, PrefixScratch};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::inspect_seed;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{AnchorChoice, AnchorSource, SeedStatus};
-use crate::run::concepts::prefix_pattern_walk::interface::PrefixPatternWalkServicePort;
+use crate::run::concepts::prefix_pattern_walk::interface::{
+    PatternCursorServicePort, PrefixPatternWalkServicePort,
+};
+use crate::run::concepts::prefix_pattern_walk::service::pattern_node_codes;
 use crate::run::concepts::prefix_pattern_walk::types::{PatternEvalCtx, WalkOutcome};
-use crate::run::concepts::prefix_pattern_walk::{factory, service::pattern_node_codes};
 use crate::run::types::PrefixPassInput;
-use instrumentation::Instruments as _;
+
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::FileSummary;
@@ -81,12 +83,31 @@ fn commit_pattern_outcome(
 }
 
 /// Evaluates deferred pattern matches.
-pub(super) struct PrefixPatternEvalService<'a, M> {
-    /// Syntax operations for this file.
-    pub(super) pass: &'a M,
+#[derive(Clone)]
+pub(super) struct PrefixPatternEvalService<I, M, W> {
+    /// Worker recorder.
+    instruments: I,
+    /// Syntax operations for this worker.
+    pass: M,
+    /// Traversal over active pattern extents.
+    walk: W,
 }
-impl<M: PrefixMatchServicePort> super::interface::PrefixPatternEvalServicePort
-    for PrefixPatternEvalService<'_, M>
+impl<I, M, W> PrefixPatternEvalService<I, M, W>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, pass: M, walk: W) -> Self {
+        Self {
+            instruments,
+            pass,
+            walk,
+        }
+    }
+}
+
+impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
+    super::interface::PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
 {
     fn eval_pending_matcher(
         &self,
@@ -96,7 +117,7 @@ impl<M: PrefixMatchServicePort> super::interface::PrefixPatternEvalServicePort
         max_anchor_count: Option<Count>,
         scratch: &mut PrefixScratch,
     ) {
-        let kit = self.pass.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
         let previous = scratch.hit_positions.len();
@@ -132,23 +153,18 @@ impl<M: PrefixMatchServicePort> super::interface::PrefixPatternEvalServicePort
         let Some(extent) = pending_extent(input.tree, state.status) else {
             return;
         };
-        let ctx = HopEvaluator {
-            walker: factory::new(
-                self.pass,
-                PatternEvalCtx {
-                    predicates: &program.predicates,
-                    input,
-                    is_own: extent.is_own,
-                    limit: extent.limit,
-                    has_embedded: extent.has_embedded,
-                    file_epoch: scratch.file_epoch,
-                },
-            ),
-        };
+        let ctx = HopEvaluator::new(self.walk.walk(PatternEvalCtx {
+            predicates: &program.predicates,
+            input,
+            is_own: extent.is_own,
+            limit: extent.limit,
+            has_embedded: extent.has_embedded,
+            file_epoch: scratch.file_epoch,
+        }));
         let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
         {
             let pat_dispatch =
-                ctx.walker
+                self.walk
                     .resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
@@ -249,17 +265,15 @@ impl<M: PrefixMatchServicePort> super::interface::PrefixPatternEvalServicePort
                 has_embedded,
                 file_epoch: scratch.file_epoch,
             };
-            let whole = factory::new(self.pass, frame);
-            let own = factory::new(
-                self.pass,
-                PatternEvalCtx {
-                    is_own: Presence::Present,
-                    limit: own_end,
-                    ..frame
-                },
-            );
+            let whole = self.walk.walk(frame);
+            let own = self.walk.walk(PatternEvalCtx {
+                is_own: Presence::Present,
+                limit: own_end,
+                ..frame
+            });
             let pat_dispatch =
-                whole.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+                self.walk
+                    .resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
             for &mid in &active {
                 let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
                 let (Some(matcher), Some(&state)) =
@@ -363,7 +377,12 @@ struct HopEvaluator<W> {
     /// Worker that enumerates candidates within the selected extent.
     walker: W,
 }
-impl<W: PrefixPatternWalkServicePort> HopEvaluator<W> {
+impl<W: PatternCursorServicePort> HopEvaluator<W> {
+    /// Bind hop expansion to the current cursor.
+    pub(super) const fn new(walker: W) -> Self {
+        Self { walker }
+    }
+
     /// Run the selected anchor scan (`SeedSlice` or `KindCodes`) and expand hops for each matching root.
     fn scan_chosen_anchor(
         &self,

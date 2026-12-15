@@ -7,16 +7,17 @@ use instrumentation::Off;
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
-    fn check_types<Tree, Words>(_: Tree, _: Words)
+    fn check_types<Tree, Words, Prefix>(_: Tree, _: Words, _: Prefix)
     where
         Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+        Prefix: ryo_operators::prefix::interface::PrefixServicePort,
         Words: ryo_symbols::intern::interface::InternServicePort,
     {
-        type Eval<'a, D, Tree> = crate::kernels::types::Evaluation<
+        type Eval<'a, D, Tree, Prefix> = crate::kernels::types::Evaluation<
             'a,
             crate::RunService<
                 crate::KernelsService<crate::CompareService<Off>, Off, D>,
-                crate::StopsService<Off>,
+                crate::StopsService<Off, Prefix>,
                 Off,
             >,
             crate::test_tables::Store,
@@ -24,7 +25,10 @@ fn runs_ordered_and_set_kernels_end_to_end() {
             crate::test_worker::Context<D>,
         >;
         assert_ne!(
-            std::any::type_name_of_val(&|run: &mut Eval<'_, Words, Tree>, node, step, sources| {
+            std::any::type_name_of_val(&|run: &mut Eval<'_, Words, Tree, Prefix>,
+                                         node,
+                                         step,
+                                         sources| {
                 crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
                     .union_many(run, node, step, sources)
             }),
@@ -32,7 +36,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         );
         assert_ne!(
             std::any::type_name_of_val(
-                &|run: &mut Eval<'_, Words, Tree>,
+                &|run: &mut Eval<'_, Words, Tree, Prefix>,
                   node,
                   args,
                   left: &crate::test_tables::TestReader<'_>,
@@ -44,7 +48,9 @@ fn runs_ordered_and_set_kernels_end_to_end() {
             ""
         );
     }
-    check_types(crate::builder::empty_tree(), ryo_symbols::factory::new(Off));
+    let tree = crate::builder::empty_tree();
+    let prefix = crate::builder::prefix(Off, &tree);
+    check_types(tree, ryo_symbols::factory::new(Off), prefix);
     for name in [
         OperatorName::Union,
         OperatorName::Antijoin,

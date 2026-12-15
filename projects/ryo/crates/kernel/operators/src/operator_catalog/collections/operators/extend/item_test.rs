@@ -52,6 +52,7 @@ fn appending(
         instrumentation::Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
         impl ryo_symbols::intern::interface::InternServicePort + use<>,
+        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
     >,
     crate::OperatorFault,
 > {
@@ -76,7 +77,7 @@ fn extend_succeeds() -> Result<(), crate::OperatorFault> {
         crate::test_streams::number(1),
         crate::test_streams::number(7),
     )?;
-    let schema = |work: &crate::test_worker::Work<instrumentation::Off, _, _>| {
+    let schema = |work: &crate::test_worker::Work<instrumentation::Off, _, _, _>| {
         crate::prepare::service::shape(&work.plan, work.node)
             .as_ref()
             .iter()

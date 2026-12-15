@@ -42,6 +42,7 @@ fn matching_files(
     instrumentation::recording::Recorder,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     use ryo_symbols::intern::interface::InternServicePort as _;
 

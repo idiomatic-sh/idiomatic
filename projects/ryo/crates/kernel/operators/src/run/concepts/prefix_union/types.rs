@@ -18,8 +18,8 @@ pub(crate) struct UnionMaterialize<'a> {
     pub file: CellWord,
 }
 
+use crate::prefix::types::MatcherFileState;
 use crate::prepare::concepts::prefix::types::PrefixDedup;
-use crate::run::concepts::prefix::types::MatcherFileState;
 /// Resolved per-branch states and deduplication requirement for a union node.
 pub(crate) struct ResolvedUnion {
     /// Resolved state for each branch in `branches` order.

@@ -3,12 +3,12 @@
 use super::service::prescreen_union_matchers;
 use crate::PlanInputs as _;
 use crate::compare::types::LiteralWord;
+use crate::prefix::types::{
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
+};
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PatternKindDispatch, PrefixCondition, PrefixDedup, PrefixFingerprint,
     PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram, UnionBranch,
-};
-use crate::run::concepts::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
 use ryo_tree::tree_read::types::Presence;
 
@@ -120,10 +120,16 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         ..Default::default()
     });
     let kit = instrumentation::recording::Recorder::default();
-    let pass = crate::run::concepts::prefix_match::factory::new(&kit, work.input.tree_reader());
-    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(&pass);
-    let tables = crate::run::concepts::prefix_materialize::factory::new(&pass, &patterns);
-    let owner = super::factory::new(&kit, &patterns, &tables);
+    let pass = crate::run::concepts::prefix_match::factory::new(
+        kit.clone(),
+        work.input.tree_reader().clone(),
+    );
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+    let patterns =
+        crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
+    let tables =
+        crate::run::concepts::prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+    let owner = super::factory::new(kit.clone(), patterns, tables);
     let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
@@ -168,8 +174,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         Err(OperatorFault::ShapeMismatch)
     ));
     assert_eq!(work.worker.scratch.prefix_mut().hit_positions, [1.into()]);
-    let Ok(Some(NodeTable::Materialized(crate::run::types::TableHandle::Owned(table)))) =
-        run(&mut work.worker, &mut work.context, 0)
+    let Ok(Some(NodeTable::Materialized(table))) = run(&mut work.worker, &mut work.context, 0)
     else {
         panic!("expected original hit after retry")
     };

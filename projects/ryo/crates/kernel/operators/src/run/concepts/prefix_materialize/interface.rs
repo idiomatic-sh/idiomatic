@@ -3,15 +3,15 @@
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::MatcherFileState;
 use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixOutCol};
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix::types::MatcherFileState;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
-use crate::run::types::TableHandle;
+
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Position;
@@ -38,7 +38,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         spec: &WriteSpec<'_>,
         raw_table: S::Table,
         room: RowCount,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables;
     /// Write packed hit tuples (`stride` positions per row) into a new `S::Table`, optionally deduplicating.
@@ -49,7 +49,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         resources: &mut impl Resources,
         spec: &WriteSpec<'_>,
         positions: &[Position],
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables;
     /// Materialize a pure kind-only single-node matcher directly from `FileTree::ids_of_kind`.
@@ -61,7 +61,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
         spec: &WriteSpec<'_>,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
     where
         S: Tables;
     /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or `Ok(None)` on fallback).
@@ -73,7 +73,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;
     /// Lazily materialize a single-node or tree-pattern `node` from `PrefixScratch` if evaluated.
@@ -84,7 +84,7 @@ pub(crate) trait PrefixMaterializeServicePort {
         buffers: &mut FileBuffers<S>,
         source: super::types::MatchSource<'_>,
         resources: &mut impl Resources,
-    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;
     /// Evaluate the visible child count for one matched register.

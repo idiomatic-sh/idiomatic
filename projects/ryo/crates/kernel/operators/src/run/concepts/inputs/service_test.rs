@@ -21,7 +21,11 @@ fn reads_lent_relation_inputs_for_union() {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let driver = crate::RunService::new(
         kernels,
-        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        crate::StopsService::new(
+            crate::FunctionItems::all(),
+            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            Off,
+        ),
         Off,
     );
     driver

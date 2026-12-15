@@ -1,9 +1,10 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
 
-use super::interface::PrefixPatternWalkServicePort as _;
+use super::interface::PatternCursorServicePort as _;
 use super::types::{AxisRequest, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
+use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,
@@ -14,9 +15,6 @@ use crate::prepare::concepts::prefix_anchors::service::{
     build_kind_dispatch, build_pattern_dispatch,
 };
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
-use crate::run::concepts::prefix::types::{
-    MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs,
-};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::{
     eval_field_condition, eval_ordinal_cmp, inspect_seed,
@@ -24,7 +22,7 @@ use crate::run::concepts::prefix_match::service::{
 use crate::run::concepts::prefix_match::types::SeedStatus;
 use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx};
 use crate::run::types::TextCarriage;
-use instrumentation::Instruments as _;
+
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
@@ -72,14 +70,84 @@ fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
     }
 }
 
-/// Traverses the syntax axes within one extent.
-pub(super) struct PrefixPatternWalkService<'a, M> {
-    /// Syntax operations for this file.
-    pub(super) pass: &'a M,
-    /// Extent and file data of the current evaluation.
-    pub(super) frame: PatternEvalCtx<'a>,
+/// Measured dispatch and traversal for a worker's selected lookup.
+#[derive(Clone)]
+pub(super) struct PrefixPatternWalkService<I, M> {
+    /// Worker recorder.
+    instruments: I,
+    /// Syntax operations for this worker.
+    pass: M,
 }
-impl<M: PrefixMatchServicePort> PrefixPatternWalkService<'_, M> {
+impl<I, M> PrefixPatternWalkService<I, M>
+where
+    I: instrumentation::Instruments,
+{
+    /// Install the recorder and collaborators before any file is scanned.
+    pub(super) const fn new(instruments: I, pass: M) -> Self {
+        Self { instruments, pass }
+    }
+}
+impl<I: instrumentation::Instruments, M: PrefixMatchServicePort>
+    super::interface::PrefixPatternWalkServicePort for PrefixPatternWalkService<I, M>
+{
+    fn resolve_pattern_dispatch<'a>(
+        &self,
+        program: &'a SyntaxPrefixProgram,
+        kind_words: &[CellWord],
+        cache: &'a mut PrefixKindDispatch,
+    ) -> &'a PatternKindDispatch {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::resolve_pattern_dispatch)).into(),
+            || {
+                if !program.pattern_dispatch.matcher_node_base.is_empty()
+                    && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
+                {
+                    return &program.pattern_dispatch;
+                }
+                if cache.fingerprint != program.fingerprint
+                    || words_match(&cache.kind_words, kind_words) == Presence::Absent
+                    || cache.pattern_dispatch.matcher_node_base.is_empty()
+                {
+                    if cache.fingerprint != program.fingerprint
+                        || words_match(&cache.kind_words, kind_words) == Presence::Absent
+                    {
+                        cache.fingerprint = program.fingerprint;
+                        cache.kind_words.clear();
+                        cache
+                            .kind_words
+                            .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
+                        build_kind_dispatch(
+                            &program.matchers,
+                            kind_words,
+                            &mut cache.kind_offsets,
+                            &mut cache.kind_entries,
+                        );
+                    }
+                    cache.pattern_dispatch = build_pattern_dispatch(&program.matchers, kind_words);
+                }
+                &cache.pattern_dispatch
+            },
+        )
+    }
+
+    fn walk<'a>(
+        &'a self,
+        frame: PatternEvalCtx<'a>,
+    ) -> impl super::interface::PatternCursorServicePort + 'a {
+        PatternCursor {
+            pass: &self.pass,
+            frame,
+        }
+    }
+}
+/// Traverses the syntax axes within one extent.
+struct PatternCursor<'a, M> {
+    /// Syntax operations for this file.
+    pass: &'a M,
+    /// Extent and file data of the current evaluation.
+    frame: PatternEvalCtx<'a>,
+}
+impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
     /// Validate spans for one `KindBits` bucket, caching per `(kind, is_own)` in `epochs`.
     fn validate_kind_spans(&self, kind: KindBits, epochs: &mut SpanEpochs) -> WalkOutcome {
         let kind_code = usize::from(u16::from(kind));
@@ -320,48 +388,9 @@ impl<M: PrefixMatchServicePort> PrefixPatternWalkService<'_, M> {
     }
 }
 
-impl<M: PrefixMatchServicePort> super::interface::PrefixPatternWalkServicePort
-    for PrefixPatternWalkService<'_, M>
+impl<M: PrefixMatchServicePort> super::interface::PatternCursorServicePort
+    for PatternCursor<'_, M>
 {
-    fn resolve_pattern_dispatch<'a>(
-        &self,
-        program: &'a SyntaxPrefixProgram,
-        kind_words: &[CellWord],
-        cache: &'a mut PrefixKindDispatch,
-    ) -> &'a PatternKindDispatch {
-        self.pass.operation_observer().measure(
-            concat!(module_path!(), stringify!(::resolve_pattern_dispatch)).into(),
-            || {
-                if !program.pattern_dispatch.matcher_node_base.is_empty()
-                    && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
-                {
-                    return &program.pattern_dispatch;
-                }
-                if cache.fingerprint != program.fingerprint
-                    || words_match(&cache.kind_words, kind_words) == Presence::Absent
-                    || cache.pattern_dispatch.matcher_node_base.is_empty()
-                {
-                    if cache.fingerprint != program.fingerprint
-                        || words_match(&cache.kind_words, kind_words) == Presence::Absent
-                    {
-                        cache.fingerprint = program.fingerprint;
-                        cache.kind_words.clear();
-                        cache
-                            .kind_words
-                            .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-                        build_kind_dispatch(
-                            &program.matchers,
-                            kind_words,
-                            &mut cache.kind_offsets,
-                            &mut cache.kind_entries,
-                        );
-                    }
-                    cache.pattern_dispatch = build_pattern_dispatch(&program.matchers, kind_words);
-                }
-                &cache.pattern_dispatch
-            },
-        )
-    }
     /// The active limits and borrowed file data.
     fn frame(&self) -> &PatternEvalCtx<'_> {
         &self.frame
@@ -576,14 +605,14 @@ impl<M: PrefixMatchServicePort> super::interface::PrefixPatternWalkServicePort
                 exists,
             },
             desc_stack,
-            PrefixPatternWalkService::visible_children,
+            PatternCursor::visible_children,
         )
     }
     fn children(&self, parent: Position) -> impl Iterator<Item = Position> + '_ {
         self.visible_children(parent)
     }
 }
-impl<'tree, M: PrefixMatchServicePort> PrefixPatternWalkService<'tree, M> {
+impl<'tree, M: PrefixMatchServicePort> PatternCursor<'tree, M> {
     /// Child iterators borrow only the immutable file and lookup.
     fn visible_children(
         &self,
@@ -632,17 +661,12 @@ struct AxisTraversal<'a, W, C, F> {
     /// Whether traversal has reached its stopping condition.
     done: Presence,
 }
-impl<
-    'a,
-    'tree,
-    M: PrefixMatchServicePort,
-    C,
-    F: Fn(&PrefixPatternWalkService<'tree, M>, Position) -> C,
-> AxisTraversal<'a, &'a PrefixPatternWalkService<'tree, M>, C, F>
+impl<'a, 'tree, M: PrefixMatchServicePort, C, F: Fn(&PatternCursor<'tree, M>, Position) -> C>
+    AxisTraversal<'a, &'a PatternCursor<'tree, M>, C, F>
 {
     /// Bind one lazy traversal to the selected lookup, recorder and file.
     pub(super) fn new(
-        walker: &'a PrefixPatternWalkService<'tree, M>,
+        walker: &'a PatternCursor<'tree, M>,
         request: AxisRequest<'a>,
         desc_stack: &'a mut Vec<Position>,
         descend: F,
@@ -689,8 +713,8 @@ impl<
     'tree,
     M: PrefixMatchServicePort,
     C: Iterator<Item = Position>,
-    F: Fn(&PrefixPatternWalkService<'tree, M>, Position) -> C,
-> Iterator for AxisTraversal<'_, &PrefixPatternWalkService<'tree, M>, C, F>
+    F: Fn(&PatternCursor<'tree, M>, Position) -> C,
+> Iterator for AxisTraversal<'_, &PatternCursor<'tree, M>, C, F>
 {
     type Item = ControlFlow<WalkOutcome, Position>;
     fn next(&mut self) -> Option<Self::Item> {

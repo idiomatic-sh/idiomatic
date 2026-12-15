@@ -2,9 +2,9 @@
 #![cfg(test)]
 
 use crate::PlanInputs as _;
+use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix::types::PrefixSuspendDepth;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix::interface::PrefixServicePort as _;
-use crate::run::concepts::prefix::types::PrefixSuspendDepth;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
@@ -36,10 +36,7 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
             .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let owner = builder::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let owner = builder::prefix(instrumentation::Off, &inputs.tree);
     let answer = owner
         .try_materialize(
             &program,
@@ -97,9 +94,14 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         extent: NativeExtent::Own,
         file: 0.into(),
     };
-    let pass = crate::run::concepts::prefix_match::factory::new(&kit, work.input.tree_reader());
-    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(&pass);
-    let owner = super::factory::new(&pass, &patterns);
+    let pass = crate::run::concepts::prefix_match::factory::new(
+        kit.clone(),
+        work.input.tree_reader().clone(),
+    );
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+    let patterns =
+        crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
+    let owner = super::factory::new(kit.clone(), pass, patterns.clone());
     let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
@@ -119,9 +121,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         Err(OperatorFault::InvalidSpan)
     ));
     work.context.bytes.push(b'b');
-    let Ok(NodeTable::Materialized(crate::run::types::TableHandle::Owned(table))) =
-        write(&mut work.context)
-    else {
+    let Ok(NodeTable::Materialized(table)) = write(&mut work.context) else {
         panic!("valid source must produce two rows")
     };
     assert_eq!(table.rows_as_words(), [vec![1], vec![2]]);

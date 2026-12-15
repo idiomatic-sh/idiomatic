@@ -52,6 +52,7 @@ fn projections(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),

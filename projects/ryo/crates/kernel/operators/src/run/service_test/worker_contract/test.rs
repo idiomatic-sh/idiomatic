@@ -25,7 +25,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let driver = RunService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        Proceed,
+        Proceed(crate::builder::prefix(Off, &crate::builder::empty_tree())),
         Off,
     );
     let mut checked = std::collections::HashSet::new();
@@ -57,7 +57,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let driver = RunService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        Proceed,
+        Proceed(crate::builder::prefix(Off, &crate::builder::empty_tree())),
         Off,
     );
     let mut seen = std::collections::HashSet::new();

@@ -1,25 +1,27 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
 
-use super::service::{
-    begin_active_selection, clear_request, compiled_matcher_count, compiled_node_count,
-    end_file_and_shrink, has_matchers,
-};
+use super::interface::PrefixServicePort as _;
+use super::service::{clear_request, end_file_and_shrink};
+use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::test_tables::Store;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
+    let prefix = crate::builder::prefix(instrumentation::Off, &crate::builder::empty_tree());
     let program = PreparedProgram::default();
-    assert_eq!(has_matchers(&program), Presence::Absent);
-    assert_eq!(usize::from(compiled_matcher_count(&program)), 0_usize);
-    assert_eq!(usize::from(compiled_node_count(&program)), 0_usize);
+    assert_eq!(prefix.has_matchers(&program), Presence::Absent);
+    assert_eq!(
+        usize::from(prefix.compiled_matcher_count(&program)),
+        0_usize
+    );
+    assert_eq!(usize::from(prefix.compiled_node_count(&program)), 0_usize);
 
     let mut buffers = crate::FileBuffers::from(Store::<false>::default());
-    begin_active_selection(&mut buffers);
+    prefix.begin_active_selection(&mut buffers);
     let scratch = buffers.scratch.prefix_mut();
     scratch
         .hit_positions
@@ -33,7 +35,6 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
 
 #[test]
 fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults() {
-    use super::interface::PrefixServicePort as _;
     use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset};
     use crate::prepare::concepts::prefix::types::{
         MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
@@ -42,8 +43,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     use crate::{NodeTable, OperatorFault, TextCarriage};
     use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
@@ -74,7 +74,8 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off, _, _>| {
+    let owner = crate::builder::prefix(kit.clone(), &work.input.tree);
+    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off, _, _, _>| {
         owner.try_materialize(
             &state.plan,
             state.node,

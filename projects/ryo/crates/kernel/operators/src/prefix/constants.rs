@@ -6,3 +6,7 @@ pub(crate) const SOFT_CAP_PREFIX_HITS: usize = 4_096;
 
 /// Maximum number of active matcher entries retained in per-file scratch vectors between files.
 pub(crate) const SOFT_CAP_PREFIX_ACTIVE: usize = 1_024;
+
+/// Stable recorder identity for lazy prefix materialization.
+pub(super) const TRY_MATERIALIZE: &str =
+    "ryo_operators::run::concepts::prefix::service::try_materialize";

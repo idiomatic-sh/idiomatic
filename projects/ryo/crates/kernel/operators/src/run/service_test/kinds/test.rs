@@ -58,6 +58,7 @@ fn prepared(
     Off,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let fields = [
         ("id", CellKind::Node),
@@ -117,6 +118,7 @@ fn file(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
     names: &[&str],
     tokens: &[u16],
@@ -155,6 +157,7 @@ fn ids(
         Off,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
     >,
 ) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
@@ -344,7 +347,12 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            StopsService::new(crate::FunctionItems::all(), Off).stopped(
+            StopsService::new(
+                crate::FunctionItems::all(),
+                crate::builder::prefix(Off, &crate::builder::empty_tree()),
+                Off
+            )
+            .stopped(
                 &work.plan,
                 work.node,
                 &mut work.worker,

@@ -250,6 +250,7 @@ pub(crate) fn prepared(
     Recorder,
     impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());

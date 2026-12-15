@@ -1,11 +1,11 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
 
-use super::interface::PrefixPatternWalkServicePort as _;
+use super::interface::{PatternCursorServicePort as _, PrefixPatternWalkServicePort as _};
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::Comparator;
+use crate::prefix::types::{PrefixEpoch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
-use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixScratch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -46,47 +46,41 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    let pass =
-        crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
-    let guard_ctx = super::factory::new(
-        &pass,
-        PatternEvalCtx {
-            predicates: &[],
-            input: &input,
-            is_own: Presence::Present,
-            limit: Position::from(3_u32),
-            has_embedded: Presence::Absent,
-            file_epoch: PrefixEpoch(1),
-        },
+    let pass = crate::run::concepts::prefix_match::factory::new(
+        instrumentation::Off,
+        tree.lookup().clone(),
     );
+    let traversal = super::factory::new(instrumentation::Off, pass);
+    let guard_ctx = traversal.walk(PatternEvalCtx {
+        predicates: &[],
+        input: &input,
+        is_own: Presence::Present,
+        limit: Position::from(3_u32),
+        has_embedded: Presence::Absent,
+        file_epoch: PrefixEpoch(1),
+    });
     assert_eq!(
         guard_ctx.eval_guards(&guards, &[], &regs),
         crate::run::concepts::prefix_match::types::EvalOutcome::Match
     );
-    let restricted = super::factory::new(
-        &pass,
-        PatternEvalCtx {
-            limit: Position::from(2_u32),
-            has_embedded: Presence::Present,
-            ..*guard_ctx.frame()
-        },
-    );
+    let restricted = traversal.walk(PatternEvalCtx {
+        limit: Position::from(2_u32),
+        has_embedded: Presence::Present,
+        ..*guard_ctx.frame()
+    });
     assert_eq!(
         restricted.visible_positions(&regs[..2]),
         &[Position::from(1_u32)]
     );
     assert_eq!(guard_ctx.visible_positions(&regs[..2]), &regs[..2]);
-    let ctx = super::factory::new(
-        &pass,
-        PatternEvalCtx {
-            predicates: &[],
-            input: &input,
-            is_own: Presence::Present,
-            limit: Position::from(3_u32),
-            has_embedded: Presence::Absent,
-            file_epoch: PrefixEpoch(1),
-        },
-    );
+    let ctx = traversal.walk(PatternEvalCtx {
+        predicates: &[],
+        input: &input,
+        is_own: Presence::Present,
+        limit: Position::from(3_u32),
+        has_embedded: Presence::Absent,
+        file_epoch: PrefixEpoch(1),
+    });
     let mut scratch = PrefixScratch {
         file_epoch: PrefixEpoch(1),
         ..PrefixScratch::default()
@@ -101,31 +95,14 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
 #[test]
 fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches() {
     use crate::compare::types::LiteralWord;
+    use crate::prefix::types::PrefixKindDispatch;
     use crate::prepare::concepts::prefix::types::{
         PatternKindDispatch, PrefixDispatchOffset, SyntaxPrefixProgram,
     };
-    use crate::run::concepts::prefix::types::PrefixKindDispatch;
     let kit = instrumentation::recording::Recorder::default();
     let tree = crate::builder::empty_tree();
-    let input = PrefixPassInput {
-        tree: tree.as_ref(),
-        source: OpenFileBytes::from([].as_slice()),
-        kind_words: &[],
-        field_words: &[],
-        text_kinds: &[],
-    };
-    let pass = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
-    let service = super::factory::new(
-        &pass,
-        PatternEvalCtx {
-            predicates: &[],
-            input: &input,
-            is_own: Presence::Present,
-            limit: 0.into(),
-            has_embedded: Presence::Absent,
-            file_epoch: PrefixEpoch(1),
-        },
-    );
+    let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
+    let service = super::factory::new(kit.clone(), pass);
     let program = SyntaxPrefixProgram {
         kind_words_snapshot: Box::from([LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {
@@ -180,19 +157,19 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         field_words: &[],
         text_kinds: &[],
     };
-    let pass =
-        crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
-    let walker = super::factory::new(
-        &pass,
-        PatternEvalCtx {
-            predicates: &[],
-            input: &input,
-            is_own: Presence::Present,
-            limit: Position::from(5_u32),
-            has_embedded: Presence::Absent,
-            file_epoch: PrefixEpoch(1),
-        },
+    let pass = crate::run::concepts::prefix_match::factory::new(
+        instrumentation::Off,
+        tree.lookup().clone(),
     );
+    let traversal = super::factory::new(instrumentation::Off, pass);
+    let walker = traversal.walk(PatternEvalCtx {
+        predicates: &[],
+        input: &input,
+        is_own: Presence::Present,
+        limit: Position::from(5_u32),
+        has_embedded: Presence::Absent,
+        file_epoch: PrefixEpoch(1),
+    });
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
@@ -315,19 +292,19 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
         seed: None,
     };
     let children = |is_own, limit| {
-        let pass =
-            crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
-        let walker = super::factory::new(
-            &pass,
-            PatternEvalCtx {
-                predicates: &[],
-                input: &input,
-                is_own,
-                limit,
-                has_embedded: Presence::Present,
-                file_epoch: PrefixEpoch(1),
-            },
+        let pass = crate::run::concepts::prefix_match::factory::new(
+            instrumentation::Off,
+            tree.lookup().clone(),
         );
+        let traversal = super::factory::new(instrumentation::Off, pass);
+        let walker = traversal.walk(PatternEvalCtx {
+            predicates: &[],
+            input: &input,
+            is_own,
+            limit,
+            has_embedded: Presence::Present,
+            file_epoch: PrefixEpoch(1),
+        });
         walker
             .axis(
                 0.into(),

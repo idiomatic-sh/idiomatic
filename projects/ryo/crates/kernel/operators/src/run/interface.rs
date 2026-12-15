@@ -20,6 +20,10 @@ use crate::steps::types::{PlanNodeId, RelationInput};
 /// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::Run<S> for MissingRunner {}
 /// ```
 pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: Sync {
+    /// Borrow the configured syntax worker shared by active scans and lazy probes.
+    type Prefix: crate::prefix::interface::PrefixServicePort;
+    /// Borrow the configured syntax worker.
+    fn prefix(&self) -> &Self::Prefix;
     /// Make the requested node with the worker’s current inputs, or return its fault.
     ///
     /// # Errors
