@@ -3,7 +3,7 @@
 //! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
 //! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
 
-use super::interface::{BuildPopulation, PopulationFactory};
+use super::interface::PopulationServicePort;
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
     PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
@@ -355,56 +355,49 @@ fn fill_empty_visits<W>(
     }
 }
 
-/// Creates the project population builder selected by the composing edge.
-pub struct ProjectPopulationFactory<B>(core::marker::PhantomData<fn() -> B>);
-
-impl<B> fmt::Debug for ProjectPopulationFactory<B> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(stringify!(ProjectPopulationFactory))
-    }
-}
-
-impl<B> Default for ProjectPopulationFactory<B> {
-    fn default() -> Self {
-        Self(core::marker::PhantomData)
-    }
-}
-
-impl<B, SharedParts> PopulationFactory<SharedParts> for ProjectPopulationFactory<B>
-where
-    B: BuildPopulation + From<SharedParts>,
-{
-    type Builder = B;
-
-    fn create(self, inputs: SharedParts) -> Self::Builder {
-        B::from(inputs)
-    }
-}
-
 /// Collaborators shared between project population and cross-file collection.
 #[derive(Debug)]
-pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+pub struct ProjectSourceParts<L, F, Cat, Sym, I, D> {
     /// Language provider for project facts.
     pub language: Arc<L>,
     /// Worker table factory.
     pub stores: Arc<F>,
     /// Relation catalog for this request.
     pub catalog: Arc<Cat>,
-    /// Relation metadata for project notes.
-    pub description: Desc,
     /// Language symbol decoder.
     pub symbols: Arc<Sym>,
-    /// Typed row projector.
-    pub projector: P,
     /// Measurement adapter for the run.
     pub instruments: I,
     /// Factory for worker dictionaries.
     pub dictionaries: D,
 }
 
+impl<L, F, Cat, Sym, I: Clone, D: Clone> Clone for ProjectSourceParts<L, F, Cat, Sym, I, D> {
+    fn clone(&self) -> Self {
+        Self {
+            language: Arc::clone(&self.language),
+            stores: Arc::clone(&self.stores),
+            catalog: Arc::clone(&self.catalog),
+            symbols: Arc::clone(&self.symbols),
+            instruments: self.instruments.clone(),
+            dictionaries: self.dictionaries.clone(),
+        }
+    }
+}
+/// Dependencies for building per-file project tables.
+#[derive(Debug)]
+pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+    /// Shared handles for this run.
+    pub sources: ProjectSourceParts<L, F, Cat, Sym, I, D>,
+    /// Description metadata for project notes.
+    pub description: Desc,
+    /// Typed row projector.
+    pub projector: P,
+}
+
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
-pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
+pub(super) struct PopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Shared table store factory.
@@ -426,32 +419,15 @@ pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
 }
 
 impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
-    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+    for PopulationService<L, F, Cat, Desc, Sym, I, P, D>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ProjectPopulationService))
+        f.debug_struct(stringify!(PopulationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I, P, D> From<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>
-    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
-where
-    L: LanguagePort<Instruments = I>,
-    F: StoreFactory + Send,
-    Cat: Catalog,
-    Desc: Description,
-    Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    I: Instruments + Clone,
-{
-    fn from(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
-        Self::new(inputs)
-    }
-}
-
-impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+impl<L, F, Cat, Desc, Sym, I, P, D> PopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send,
@@ -463,17 +439,19 @@ where
     I: Instruments + Clone,
 {
     /// Shares the coordinator's inputs and binds the project writer once.
-    pub(super) fn new(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
-        let PopulationParts {
+    pub(super) fn new(
+        sources: ProjectSourceParts<L, F, Cat, Sym, I, D>,
+        description: Desc,
+        projector: P,
+    ) -> Self {
+        let ProjectSourceParts {
             language,
             stores,
             catalog,
-            description,
             symbols,
-            projector,
             instruments,
             dictionaries,
-        } = inputs;
+        } = sources;
         let writers = ProjectWriterService::new(
             Arc::clone(&catalog),
             Arc::clone(&symbols),
@@ -856,8 +834,8 @@ where
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I, P, D> BuildPopulation
-    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+impl<L, F, Cat, Desc, Sym, I, P, D> PopulationServicePort
+    for PopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send,

@@ -1,6 +1,7 @@
 //! Per-file project population (`ProjectPopulation`, `ProjectTables`) and closed population
 //! retention (`ClosedPopulations`).
 
+pub(crate) mod factory;
 pub mod interface;
 pub mod service;
 #[cfg(test)]

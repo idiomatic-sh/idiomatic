@@ -14,6 +14,12 @@
 //! Accept `ScanServicePort` in place of the concrete scanner. Worker state stays
 //! opaque and must be opened, used and closed through that contract.
 //!
+//! For cross-file queries, build one `ProjectSourceParts` and share its handles with
+//! both selections. Select `.population()` with `PopulationParts`, then supply the
+//! resulting `PopulationServicePort` or a replacement in `CrossFileParts` and
+//! select `.cross_file()`. This replaces `ProjectPopulationFactory` and its
+//! implicit builder selection.
+//!
 //! Pattern memoization, witness compilation and root finalization consume private
 //! engine state. Their contracts are selectable inside the engine at its composition
 //! root. Callers supply comparison, exact analysis and description policies through
@@ -38,7 +44,9 @@ use crate::selection::types::ScanParts;
 use crate::selection::types::ScreeningPassInputs;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
+use crate::{PopulationParts, PopulationServicePort, ProjectPopulation};
 use instrumentation::Instruments;
+use ryo_language::{LanguagePort, SymbolTable};
 use ryo_operators::CompareServicePort;
 use ryo_operators::OperatorCatalog;
 use ryo_relations::catalog::interface::Catalog;
@@ -50,8 +58,24 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
-    /// Bind a coordinator to the selected worker graph and project population policy.
-    fn cross_file<E>(
+    /// Bind project table construction to the selected sources and shared catalog.
+    fn population<L, F, Cat, Desc, Sym, I, P, D>(
+        self,
+    ) -> impl PopulationServicePort<Instruments = I, Population = ProjectPopulation<F, I, Sym, P, D>>
+    + Send
+    + Sync
+    where
+        L: LanguagePort<Instruments = I>,
+        F: StoreFactory + Send + Sync,
+        Cat: Catalog + Send + Sync,
+        Desc: Description + Send + Sync,
+        Sym: SymbolTable + Send + Sync,
+        P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        I: Instruments + Clone,
+        Self::Inputs: Into<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>;
+    /// Bind the prepared population service and selected cross-file policies.
+    fn cross_file<E, Population>(
         self,
     ) -> impl CrossFileServicePort<
         Store = <E::Stores as StoreFactory>::Store,
@@ -64,12 +88,23 @@ pub trait SelectionServicePort {
     >
     where
         E: CrossFileEnv,
-        Self::Inputs: Into<CrossFileParts<E>>;
+        Population: PopulationServicePort<
+                Instruments = E::Instruments,
+                Population = ProjectPopulation<
+                    E::Stores,
+                    E::Instruments,
+                    E::Symbols,
+                    E::Projector,
+                    E::Dictionaries,
+                >,
+            > + Send
+            + Sync,
+        Self::Inputs: Into<CrossFileParts<E, Population>>;
     /// Assemble the per-file pass with the supplied screening and lookup policies.
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
     where
         Sc: ScreenServicePort,
-        Sym: ryo_language::SymbolTable + Send + Sync,
+        Sym: SymbolTable + Send + Sync,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
         Tab: ryo_table::table::interface::TableServicePort,
         Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,

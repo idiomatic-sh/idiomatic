@@ -1,8 +1,8 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
-use super::interface::{BuildPopulation as _, PopulationFactory as _};
+use super::interface::PopulationServicePort;
+use super::service::PopulationParts;
 use super::service::ProjectPopulation;
-use super::service::{PopulationParts, ProjectPopulationFactory, ProjectPopulationService};
 use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
@@ -118,25 +118,19 @@ impl FileProject for EmptyObs {
     }
 }
 
-#[test]
-fn refused_project_root_answers_whole_project_and_unwanted_notes() {
-    let factory = Arc::new(Store::default());
-    let svc =
-        ProjectPopulationFactory::<ProjectPopulationService<_, _, _, _, _, _, _, _>>::default()
-            .create(PopulationParts {
-                language: Arc::new(EmptyLang),
-                stores: Arc::clone(&factory),
-                catalog: Arc::new(CatalogService),
-                description: DescriptionService,
-                symbols: Arc::new(SymbolTableService),
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(Off),
-                    ryo_relations::row_writer::service::RowWriterService::new(Off),
-                    Off,
-                ),
-                instruments: Off,
-                dictionaries: ryo_symbols::factory::new(Off),
-            });
+/// Unavailable roots and empty inventory must never start in-visit reads.
+fn check<P>(svc: &impl PopulationServicePort<Instruments = Off, Population = P>) -> P
+where
+    P: crate::scan::concepts::crossing_origins::interface::ProjectTables<Off>,
+{
+    assert_eq!(
+        svc.supports_in_visit(&[], &[Relation::ProjectNamespaceMembership]),
+        ryo_tree::tree_read::types::Presence::Absent
+    );
+    assert_eq!(
+        svc.supports_in_visit(&[FilePath::from("a.py".to_owned())], &[]),
+        ryo_tree::tree_read::types::Presence::Absent
+    );
     let progs = programs(
         FrozenDictionary::default(),
         ryo_symbols::lookup::types::TextId::from(0_u32),
@@ -158,6 +152,29 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     };
     let pop = svc.build_project_population(&progs, &[], &inputs);
     assert_eq!(pop.reads_in_visit(), NoteRequest::Unwanted);
+    pop
+}
+
+#[test]
+fn refused_project_root_answers_whole_project_and_unwanted_notes() {
+    let factory = Arc::new(Store::default());
+    let svc = super::factory::new(PopulationParts {
+        sources: crate::ProjectSourceParts {
+            symbols: Arc::new(SymbolTableService),
+            language: Arc::new(EmptyLang),
+            stores: Arc::clone(&factory),
+            catalog: Arc::new(CatalogService),
+            instruments: Off,
+            dictionaries: ryo_symbols::factory::new(Off),
+        },
+        description: DescriptionService,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
+    });
+    let pop = check(&svc);
     assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
@@ -703,22 +720,27 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         PerFileNamespaceAndWholeAnalyzedProject,
     );
     let factory = Arc::new(Store::default());
-    let svc =
-        ProjectPopulationFactory::<ProjectPopulationService<_, _, _, _, _, _, _, _>>::default()
-            .create(PopulationParts {
-                language: Arc::new(SingleConnLang(vec![conn])),
-                stores: factory,
-                catalog: Arc::new(CatalogService),
-                description: DescriptionService,
-                symbols: Arc::new(SymbolTableService),
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(Off),
-                    ryo_relations::row_writer::service::RowWriterService::new(Off),
-                    Off,
-                ),
-                instruments: Off,
-                dictionaries: ryo_symbols::factory::new(Off),
-            });
+    let svc = super::factory::new(PopulationParts {
+        sources: crate::ProjectSourceParts {
+            symbols: Arc::new(SymbolTableService),
+            language: Arc::new(SingleConnLang(vec![conn])),
+            stores: factory,
+            catalog: Arc::new(CatalogService),
+            instruments: Off,
+            dictionaries: ryo_symbols::factory::new(Off),
+        },
+        description: DescriptionService,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
+    });
+    let refused = check(&svc);
+    assert_eq!(
+        refused.per_file(RuleOrdinal::from(0_u32)),
+        ProjectReach::WholeProject
+    );
     let files = [FilePath::from("a.py".to_owned())];
     assert_eq!(
         svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),

@@ -164,20 +164,7 @@ struct RecordingBuilder<T> {
     builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl<B, F, C, D, S, I, P, W> From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>
-    for RecordingBuilder<B>
-where
-    B: From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>,
-{
-    fn from(parts: crate::PopulationParts<TestLang, F, C, D, S, I, P, W>) -> Self {
-        Self {
-            builds: std::sync::Arc::clone(&parts.language.0),
-            inner: B::from(parts),
-        }
-    }
-}
-
-impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
+impl<T: crate::PopulationServicePort> crate::PopulationServicePort for RecordingBuilder<T> {
     type Population = T::Population;
     type Instruments = T::Instruments;
 
@@ -218,25 +205,10 @@ where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudgetServicePort,
 {
-    type Populations = crate::ProjectPopulationFactory<
-        RecordingBuilder<
-            crate::ProjectPopulationService<
-                Self::Language,
-                Self::Stores,
-                Self::Catalog,
-                Self::Description,
-                Self::Symbols,
-                Self::Instruments,
-                Self::Projector,
-                Self::Dictionaries,
-            >,
-        >,
-    >;
     type Language = TestLang;
     type Stores = TestStores;
     type Host = TestHost;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
@@ -313,35 +285,47 @@ where
     B: RuleBudgetServicePort,
 {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    crate::factory::new(CrossFileParts::<TestEnv<_, Sp, B, _, _>> {
-        populations: crate::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::factory::new(Off),
-        trees: trees.clone(),
-        language: TestLang(populations),
-        stores: Store::default(),
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-            StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+    crate::factory::new({
+        let sources = crate::ProjectSourceParts {
+            language: std::sync::Arc::new(TestLang(populations)),
+            stores: std::sync::Arc::new(Store::default()),
+            catalog: std::sync::Arc::new(CatalogService),
+            symbols: std::sync::Arc::new(SymbolTableService),
+            dictionaries: ryo_symbols::factory::new(Off),
+            instruments: Off,
+        };
+        let population = crate::factory::new(crate::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
                 Off,
             ),
-            Off,
-        ),
-        locate: trees.locate(),
-        spread,
-        budget,
-        missing: TestMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
+        })
+        .population();
+        CrossFileParts::<TestEnv<_, Sp, B, _, _>, _> {
+            population: RecordingBuilder {
+                builds: std::sync::Arc::clone(&sources.language.0),
+                inner: population,
+            },
+            trees: trees.clone(),
+            operators: crate::scan::service_test::test_catalog(),
+            run: RunService::new(
+                crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    Off,
+                ),
+                Off,
+            ),
+            locate: trees.locate(),
+            spread,
+            budget,
+            missing: TestMissing,
+            sources,
+        }
     })
     .cross_file()
 }
@@ -597,23 +581,10 @@ impl<
     B: RuleBudgetServicePort,
 > CrossFileEnv for CountingEnv<Prefix, D, T, B>
 {
-    type Populations = crate::ProjectPopulationFactory<
-        crate::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Language = CountingLang;
     type Stores = TestStores;
     type Host = TestHost;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
@@ -711,38 +682,47 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = crate::factory::new(CrossFileParts::<CountingEnv<_, _, _, _>> {
-        populations: crate::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::factory::new(Off),
-        trees: trees.clone(),
-        language: CountingLang {
-            calls: std::sync::Arc::clone(&calls),
-            refuse_relation,
-        },
-        stores: Store::default(),
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-            StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+    let svc = crate::factory::new({
+        let sources = crate::ProjectSourceParts {
+            language: std::sync::Arc::new(CountingLang {
+                calls: std::sync::Arc::clone(&calls),
+                refuse_relation,
+            }),
+            stores: std::sync::Arc::new(Store::default()),
+            catalog: std::sync::Arc::new(CatalogService),
+            symbols: std::sync::Arc::new(SymbolTableService),
+            dictionaries: ryo_symbols::factory::new(Off),
+            instruments: Off,
+        };
+        let population = crate::factory::new(crate::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
                 Off,
             ),
-            Off,
-        ),
-        locate: trees.locate(),
-        spread: SerialSpread::new(Off),
-        budget: crate::factory::new(Off).budget(),
-        missing: TestMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
+        })
+        .population();
+        CrossFileParts::<CountingEnv<_, _, _, _>, _> {
+            population,
+            trees: trees.clone(),
+            operators: crate::scan::service_test::test_catalog(),
+            run: RunService::new(
+                crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    Off,
+                ),
+                Off,
+            ),
+            locate: trees.locate(),
+            spread: SerialSpread::new(Off),
+            budget: crate::factory::new(Off).budget(),
+            missing: TestMissing,
+            sources,
+        }
     })
     .cross_file();
     (svc, calls)

@@ -215,23 +215,10 @@ where
     B: RuleBudgetServicePort,
     I: Instruments + Clone,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Language = DemoWorkerLanguage<I>;
     type Stores = ProjectStores;
     type Host = DemoHost;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
@@ -268,37 +255,47 @@ where
 {
     let trees = crate::fake_store::trees(instruments.clone());
     let prefix = ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix();
-    crate::subject::factory::new(CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>> {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::factory::new(instruments.clone()),
-        locate: trees.locate(),
-        trees,
-        language: DemoWorkerLanguage(port, PhantomData),
-        stores: Store::default(),
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
+    crate::subject::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: Arc::new(DemoWorkerLanguage(port, PhantomData)),
+            stores: Arc::new(Store::default()),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
+            dictionaries: ryo_symbols::factory::new(instruments.clone()),
+            instruments,
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(sources.instruments.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(
+                    sources.instruments.clone(),
+                ),
+                sources.instruments.clone(),
+            ),
+        })
+        .population();
+        CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>, _> {
+            population,
+            locate: trees.locate(),
+            trees,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            run: RunService::new(
+                KernelsService::new(
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    ryo_symbols::factory::new(Off),
+                    Off,
+                ),
+                StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
                 Off,
             ),
-            StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
-            Off,
-        ),
-
-        spread,
-        budget,
-        missing: DemoMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(instruments.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(instruments.clone()),
-            instruments.clone(),
-        ),
-        instruments,
+            spread,
+            budget,
+            missing: DemoMissing,
+            sources,
+        }
     })
     .cross_file()
 }

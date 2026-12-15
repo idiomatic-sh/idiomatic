@@ -14,9 +14,9 @@ pub mod selection;
 
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
-pub use cross_file::concepts::population::interface::{BuildPopulation, PopulationFactory};
+pub use cross_file::concepts::population::interface::PopulationServicePort;
 pub use cross_file::concepts::population::service::{
-    PopulationParts, ProjectPopulation, ProjectPopulationFactory, ProjectPopulationService,
+    PopulationParts, ProjectPopulation, ProjectSourceParts,
 };
 pub use cross_file::concepts::population::types::ClosedPopulations;
 pub use cross_file::concepts::source_read::interface::CrossFileSource;

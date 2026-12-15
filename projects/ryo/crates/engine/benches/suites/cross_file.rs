@@ -19,9 +19,7 @@ use ryo_engine::{
     MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
     RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
 };
-use ryo_engine::{
-    BuildPopulation as _, PopulationFactory as _, PopulationParts, ProjectPopulationFactory,
-};
+use ryo_engine::{PopulationParts, PopulationServicePort as _};
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
@@ -158,23 +156,10 @@ impl<
 where
     I: Instruments + Clone,
 {
-    type Populations = ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
@@ -282,7 +267,7 @@ fn verify_join<const REQUESTS: usize>(
 }
 
 /// Check the selected builder against the captured reach before timing the coordinator.
-fn check_population<O, T, Prefix, B>(
+fn check_population<O>(
     dictionaries: O,
     programs: &Programs,
     inventory: &[FilePath],
@@ -290,27 +275,26 @@ fn check_population<O, T, Prefix, B>(
     whole: u64,
 ) -> Result<(), ReplayError>
 where
-    Prefix: PrefixServicePort + 'static,
-    B: RuleBudgetServicePort,
-    T: TreesServicePort,
     O: Words<Instruments = Off>,
 {
-    let builder =
-        <BenchCrossFileEnv<Off, O, O, T, Prefix, B> as CrossFileEnv>::Populations::default()
-            .create(PopulationParts {
-                language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
-                stores: Arc::new(Store::default()),
-                catalog: Arc::new(CatalogService),
-                description: DescriptionService,
-                symbols: Arc::new(SymbolTableService),
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(Off),
-                    ryo_relations::row_writer::service::RowWriterService::new(Off),
-                    Off,
-                ),
-                instruments: Off,
-                dictionaries,
-            });
+    let builder = ryo_engine::factory::new(PopulationParts {
+        sources: ryo_engine::ProjectSourceParts {
+            symbols: Arc::new(SymbolTableService),
+            language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
+            stores: Arc::new(Store::default()),
+            catalog: Arc::new(CatalogService),
+
+            instruments: Off,
+            dictionaries,
+        },
+        description: DescriptionService,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
+    })
+    .population();
     if builder.supports_in_visit(
         inventory,
         &[ryo_relations::catalog::types::Relation::WorkspaceMember],
@@ -439,30 +423,38 @@ where
         .iter()
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
-    let svc =
-        ryo_engine::factory::new(CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>> {
-            populations: ProjectPopulationFactory::default(),
+    let svc = ryo_engine::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: Arc::new(BenchLanguagePort(memberships, PhantomData)),
+            stores: Arc::new(Store::default()),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
             dictionaries: dictionaries.clone(),
-            trees: trees.clone(),
-            language: BenchLanguagePort(memberships, PhantomData),
-            stores: Store::default(),
-            catalog: CatalogService,
+            instruments: kit.clone(),
+        };
+        let population = ryo_engine::factory::new(PopulationParts {
+            sources: sources.clone(),
             description: DescriptionService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            symbols: SymbolTableService,
-            run: build_run_service(unmeasured.clone(), prefix),
-            locate: trees.locate(),
-            spread: SerialSpread::new(kit.clone()),
-            budget,
-            missing: BenchMissing,
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(kit.clone()),
                 ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
-            instruments: kit.clone(),
         })
-        .cross_file();
+        .population();
+        CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _> {
+            population,
+            trees: trees.clone(),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            run: build_run_service(unmeasured.clone(), prefix),
+            locate: trees.locate(),
+            spread: SerialSpread::new(kit.clone()),
+            budget,
+            missing: BenchMissing,
+            sources,
+        }
+    })
+    .cross_file();
     CrossFilePrepared {
         service: svc,
         programs,
@@ -656,7 +648,7 @@ where
             fixture.memberships.clone(),
             kit,
         );
-        check_population::<_, T, Prefix, B>(
+        check_population(
             prepared.kit.unmeasured.clone(),
             &prepared.programs,
             &prepared.inventory,

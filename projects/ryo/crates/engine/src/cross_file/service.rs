@@ -13,8 +13,7 @@ use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 
 use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::interface::{BuildPopulation, PopulationFactory};
-use super::concepts::population::service::PopulationParts;
+use super::concepts::population::interface::PopulationServicePort;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
     ProjectPopulationSlot,
@@ -40,7 +39,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
-use ryo_relations::{catalog::interface::Catalog, description::interface::Description};
+use ryo_relations::catalog::interface::Catalog;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
@@ -54,15 +53,6 @@ use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
 pub trait CrossFileEnv: Send + Sync {
-    /// Creates the per-file project population builder from shared collaborators.
-    type Populations: PopulationFactory<
-            PopulationPartsFor<Self>,
-            Builder: BuildPopulation<
-                Instruments = Self::Instruments,
-                Population = PopulationFor<Self>,
-            > + Send
-                         + Sync,
-        >;
     /// Static linked-language port used for pre-file and closed project reads.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Creates the dictionaries used by workers and the coordinator.
@@ -75,8 +65,6 @@ pub trait CrossFileEnv: Send + Sync {
     type Host: HostTables;
     /// Static catalog metadata.
     type Catalog: Catalog + Send + Sync;
-    /// Static relation description metadata (`needs_notes`).
-    type Description: Description + Send + Sync;
     /// Static operator catalog metadata.
     type Operators: OperatorCatalog + Send + Sync;
     /// Language symbol table reader for decoding language symbols during project reads.
@@ -97,31 +85,29 @@ pub trait CrossFileEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
-/// Collaborators injected into [`CrossFileService::new`].
-pub struct CrossFileParts<E>
+/// Shared project sources selected by this cross-file environment.
+type SourcesFor<E> = super::concepts::population::service::ProjectSourceParts<
+    <E as CrossFileEnv>::Language,
+    <E as CrossFileEnv>::Stores,
+    <E as CrossFileEnv>::Catalog,
+    <E as CrossFileEnv>::Symbols,
+    <E as CrossFileEnv>::Instruments,
+    <E as CrossFileEnv>::Dictionaries,
+>;
+
+/// Collaborators supplied to the cross-file selection.
+pub struct CrossFileParts<E, Population>
 where
     E: CrossFileEnv,
 {
-    /// Static linked-language port used for pre-file and closed project reads.
-    pub language: E::Language,
-    /// Factory selected by the edge for per-file project population.
-    pub populations: E::Populations,
-    /// Worker dictionary factory.
-    pub dictionaries: E::Dictionaries,
+    /// Shared sources for both population and coordination.
+    pub sources: SourcesFor<E>,
+    /// Prepared per-file population builder, sharing the selected catalog and stores.
+    pub population: Population,
     /// Worker file tree factory.
     pub trees: E::Trees,
-    /// Table store factory creating one worker store per shard.
-    pub stores: E::Stores,
-    /// Static catalog metadata.
-    pub catalog: E::Catalog,
-    /// Static relation description metadata (`needs_notes`).
-    pub description: E::Description,
     /// Static operator catalog metadata.
     pub operators: E::Operators,
-    /// Language symbol table reader for project symbol decoding.
-    pub symbols: E::Symbols,
-    /// Typed projector and its worker-bound report delivery.
-    pub projector: E::Projector,
     /// Operator graph evaluator.
     pub run: E::Run,
     /// Template line/column locator cloned per file on each shard.
@@ -132,11 +118,9 @@ where
     pub budget: E::Budget,
     /// Late open error lookup for inventory slots missing a contribution.
     pub missing: E::Missing,
-    /// Measuring adapter for `cross_file.*` points and outcomes.
-    pub instruments: E::Instruments,
 }
 
-impl<E> fmt::Debug for CrossFileParts<E>
+impl<E, Population> fmt::Debug for CrossFileParts<E, Population>
 where
     E: CrossFileEnv,
 {
@@ -155,22 +139,13 @@ type PopulationFor<E> = ProjectPopulation<
     <E as CrossFileEnv>::Dictionaries,
 >;
 
-/// Shared project population inputs for this environment.
-type PopulationPartsFor<E> = PopulationParts<
-    <E as CrossFileEnv>::Language,
-    <E as CrossFileEnv>::Stores,
-    <E as CrossFileEnv>::Catalog,
-    <E as CrossFileEnv>::Description,
-    <E as CrossFileEnv>::Symbols,
-    <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Projector,
-    <E as CrossFileEnv>::Dictionaries,
->;
-
 /// Concrete [`CrossFileServicePort`] service owning its constructed sub-services and collaborators.
-pub(super) struct CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
+pub(super) struct CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
+        + Send
+        + Sync,
     Transfer: CarryServicePort<E::Dictionaries>,
     Collect: ProjectCollectServicePort,
     Frame: FramingServicePort<E::Instruments>,
@@ -184,7 +159,7 @@ where
     /// Opens worker handovers and replaces the shared coordinator dictionary.
     dictionaries: E::Dictionaries,
     /// Pre-scan per-file project population sub-service.
-    population: <E::Populations as PopulationFactory<PopulationPartsFor<E>>>::Builder,
+    population: Population,
     /// Closed project population collection and caching sub-service.
     project_collect: Collect,
     /// Work-group planning and framing sub-service.
@@ -199,10 +174,13 @@ where
     instruments: E::Instruments,
 }
 
-impl<E, Transfer, Collect, Frame, Shard, Readers> fmt::Debug
-    for CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
+impl<E, Population, Transfer, Collect, Frame, Shard, Readers> fmt::Debug
+    for CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
+        + Send
+        + Sync,
     Transfer: CarryServicePort<E::Dictionaries>,
     Collect: ProjectCollectServicePort,
     Frame: FramingServicePort<E::Instruments>,
@@ -364,10 +342,13 @@ where
     slots: CollectedRequestSlots<S::Packed>,
 }
 
-impl<E, Transfer, Collect, Frame, Shard, Readers>
-    CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
+impl<E, Population, Transfer, Collect, Frame, Shard, Readers>
+    CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
+        + Send
+        + Sync,
     Transfer: CarryServicePort<E::Dictionaries>,
     Collect: ProjectCollectServicePort,
     Frame: FramingServicePort<E::Instruments>,
@@ -377,7 +358,7 @@ where
     /// Bind the worker roles chosen by the cross-file factory.
     pub(super) fn new(
         stores: Arc<E::Stores>,
-        population: <E::Populations as PopulationFactory<PopulationPartsFor<E>>>::Builder,
+        population: Population,
         super::types::CrossFileWorkers {
             carry,
             project_collect,
@@ -621,10 +602,13 @@ where
     }
 }
 
-impl<E, Transfer, Collect, Frame, Shard, Readers> CrossFileServicePort
-    for CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
+impl<E, Population, Transfer, Collect, Frame, Shard, Readers> CrossFileServicePort
+    for CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
+        + Send
+        + Sync,
     Transfer: CarryServicePort<E::Dictionaries>,
     Collect: ProjectCollectServicePort,
     Frame: FramingServicePort<E::Instruments>,
