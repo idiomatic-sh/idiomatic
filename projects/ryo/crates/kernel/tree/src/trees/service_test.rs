@@ -4,6 +4,13 @@ use crate::{
     tree_read::interface::TreeReadServicePort as _,
 };
 fn check(service: &impl super::interface::TreesServicePort) {
+    use crate::tree_lookup::interface::TreeLookupServicePort as _;
+    let columns = crate::tree_read::types::FileColumns::default();
+    assert_eq!(
+        service.lookup().presence_of(&columns, 0.into()),
+        crate::tree_read::types::Presence::Absent
+    );
+
     assert_eq!(service.empty().element_count(), 0.into());
     assert_eq!(
         service.locate().place_of(b"a".as_slice().into(), 1.into()),
@@ -21,14 +28,20 @@ fn empty_workers_start_before_any_input() {
         ryo_table::row_lookup::types::IndexSpare::default(),
     )
     .row_lookup();
+    let queries = crate::tree_lookup::factory::new(
+        instrumentation::Off,
+        lookup.clone(),
+        crate::numbering::factory::new(instrumentation::Off),
+        crate::tree_text::factory::new(instrumentation::Off),
+    );
     check(&super::factory::new(
         instrumentation::Off,
+        queries.clone(),
         move || {
             crate::tree_read::factory::new(
-                instrumentation::Off,
                 lookup.clone(),
                 crate::numbering::factory::new(instrumentation::Off),
-                crate::tree_text::factory::new(instrumentation::Off),
+                queries.clone(),
                 crate::tree_write::factory::new(instrumentation::Off),
             )
         },

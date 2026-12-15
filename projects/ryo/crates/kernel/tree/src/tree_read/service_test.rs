@@ -523,6 +523,13 @@ use crate::{
 mod events;
 mod reports;
 fn check(service: &mut impl super::interface::TreeReadServicePort) {
+    use crate::tree_lookup::interface::TreeLookupServicePort as _;
+    let columns = crate::tree_read::types::FileColumns::default();
+    assert_eq!(
+        service.lookup().presence_of(&columns, 0.into()),
+        crate::tree_read::types::Presence::Absent
+    );
+
     assert_eq!(
         service
             .structured_writer(4.into(), &[KindSet::default()])
@@ -613,14 +620,22 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
 fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
     use ryo_table::table::interface::TableServicePort as _;
     check(&mut super::factory::new(
-        instrumentation::Off,
         ryo_table::factory::new(
             instrumentation::Off,
             ryo_table::row_lookup::types::IndexSpare::default(),
         )
         .row_lookup(),
         crate::numbering::factory::new(instrumentation::Off),
-        crate::tree_text::factory::new(instrumentation::Off),
+        crate::tree_lookup::factory::new(
+            instrumentation::Off,
+            ryo_table::factory::new(
+                instrumentation::Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )
+            .row_lookup(),
+            crate::numbering::factory::new(instrumentation::Off),
+            crate::tree_text::factory::new(instrumentation::Off),
+        ),
         crate::tree_write::factory::new(instrumentation::Off),
     ));
 }

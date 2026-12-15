@@ -3,7 +3,7 @@ use crate::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent, Pr
 use ryo_table::table::types::Count;
 use ryo_table::table::types::Offset;
 /// Per-worker numbering operations on the parser columns.
-pub trait NumberingServicePort: Send + Sync + 'static {
+pub trait NumberingServicePort: Clone + Send + Sync + 'static {
     /// Append one node in preorder.
     fn attach(
         &self,

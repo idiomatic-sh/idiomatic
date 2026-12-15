@@ -9,14 +9,20 @@ pub fn new(
     indexes: impl RowLookupServicePort + 'static,
 ) -> impl TreesServicePort {
     let kit = instruments.clone();
+    let lookup = crate::tree_lookup::factory::new(
+        kit.clone(),
+        indexes.clone(),
+        numbering::factory::new(kit.clone()),
+        tree_text::factory::new(kit.clone()),
+    );
     crate::trees::factory::new(
         instruments.clone(),
+        lookup.clone(),
         move || {
             tree_read::factory::new(
-                kit.clone(),
                 indexes.clone(),
                 numbering::factory::new(kit.clone()),
-                tree_text::factory::new(kit.clone()),
+                lookup.clone(),
                 tree_write::factory::new(kit.clone()),
             )
         },

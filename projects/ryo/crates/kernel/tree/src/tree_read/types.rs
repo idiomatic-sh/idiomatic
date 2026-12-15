@@ -299,6 +299,8 @@ pub enum NodeColumn {
 #[repr(C)]
 #[derive(Default)]
 pub struct FileColumns {
+    /// File-local posting buffers shared by the two lazy offset columns.
+    pub(crate) postings: std::sync::Mutex<ryo_table::row_lookup::types::IndexSpare>,
     /// Grammar kind by element position.
     pub(crate) kind: Vec<KindBits>,
     /// Grammar field by element.
