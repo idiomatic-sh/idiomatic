@@ -95,10 +95,40 @@ let unused-params = select l.id as id from pat-children as l join unused-pattern
 let typed-checked = antijoin(left=typed-rows,right=unused-params,left-on=["context"],right-on=["id"]);
 let typed-projected = project(from=typed-checked, columns=["file", "span"]);
 let typed = extend(from=typed-projected, values={"problem": "is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells"});
+let pe-path-edges = select l."id" as "pe", r."child" as "child" from path-exprs as l join "syntax-child" as r on l."id" = r."parent";
+let pe-paths = select l."pe" as "pe", r."id" as "path" from pe-path-edges as l join paths as r on l."child" = r."id";
+let edges = select l.parent as parent,r.id as id,r.kind as kind,l.ordinal as ordinal from "syntax-child" as l join tree-nodes as r on l.child=r.id;
+let as-words = select id from tree-tokens where text="as";
+let as-places = select l.parent as anchor,l.ordinal as ordinal from "syntax-child" as l join as-words as r on l.child=r.id;
+let actual-trait-side = select l.parent as anchor,l.id as pt from edges as l join as-places as r on l.parent=r.anchor where l.ordinal>r.ordinal;
+let call-expressions = select id,file from tree-nodes where kind="call-expr";
+let static-invocations = select c.id as call,c.file as file,e.id as expr from call-expressions as c join edges as e on c.id=e.parent where e.kind="path-expr";
+let callee-paths = select c.call as call,c.file as file,p.path as path from static-invocations as c join pe-paths as p on c.expr=p.pe;
+let callee-segments = select c.call as call,c.path as path,e.id as segment from callee-paths as c join edges as e on c.path=e.parent where e.kind="path-segment";
+let called-methods = select c.call as call,c.path as path,n.text as method from callee-segments as c join segment-names as n on c.segment=n.segment;
+let filling-methods = select * from called-methods where method in $fill-methods or method in $sink-methods;
+let port-qualifiers = select c.path as path,c.file as file,e.id as qualifier from callee-paths as c join edges as e on c.path=e.parent where e.kind="path";
+let port-callees = select c.path as path,c.file as file,r.target as target from callee-paths as c join "reference" as r on c.path=r.occurrence;
+let method-targets = select c.path as path,c.file as file,c.target as target,m.method as method from port-callees as c join filling-methods as m on c.path=m.path;
+let method-owners = replace(from=method-targets,text="target",pattern="::[^:]+$",replacement="",output="owner");
+let owner-heads = replace(from=method-owners,text="owner",pattern="::.*$",replacement="",output="head");
+let owner-parts = replace(from=owner-heads,text="owner",pattern="^[^:]+",replacement="",output="suffix");
+let imported-owners = select c.path as path from owner-parts as c join imports as i on c.file=i.file and c.head=i.binding where concat(i.target,c.suffix)="ryo_language::TableFill" or concat(i.target,c.suffix)="ryo_table::table_fill::interface::TableFillServicePort";
+let direct-owners = select path,owner as port from method-owners;
+let qualified-types = select l.anchor as anchor,r.target as port from actual-trait-side as l join pt-targets as r on l.pt=r.pt;
+let qualified-segments = select l.parent as segment,r.port as port from edges as l join qualified-types as r on l.id=r.anchor where l.kind="type-anchor";
+let qualified-paths = select l.parent as qualifier,r.port as port from edges as l join qualified-segments as r on l.id=r.segment;
+let trait-qualifiers = select c.path as path,q.port as port from port-qualifiers as c join qualified-paths as q on c.qualifier=q.qualifier;
+let all-column-owners = union(left=direct-owners,right=trait-qualifiers);
+let spelled-column-ports = select path from all-column-owners where glob_any(port,"{ryo_language::TableFill,ryo_table::table_fill::interface::TableFillServicePort}");
+let column-ports = union(left=spelled-column-ports,right=imported-owners);
+let column-calls = select m.call as call,m.method as method from filling-methods as m join column-ports as p on m.path=p.path;
 let let-owned = select l."context" as "let" from owned-kinds as l where l."context-kind" = "let-stmt";
 let let-edges = select l."id" as "let", r."child" as "child" from let-stmts as l join "syntax-child" as r on l."id" = r."parent";
 let let-inits = select l."let" as "let", r."call" as "call", r."method" as "method" from let-edges as l join calls as r on l."child" = r."call";
-let fill-lets = select l."let" as "let" from let-inits as l where l."method" in $fill-methods;
+let dot-fills = select l."let" as "let" from let-inits as l where l."method" in $fill-methods;
+let static-fills = select l."let" as "let" from let-edges as l join column-calls as r on l.child=r.call where r.method in $fill-methods;
+let fill-lets = union(left=dot-fills,right=static-fills);
 let cell-let-ids = union(left=let-owned, right=fill-lets);
 let cell-lets = project(from=cell-let-ids, columns=["let"]);
 let ident-pats = select * from tree-nodes where kind = "ident-pat";
@@ -111,8 +141,6 @@ let let-sites = select l."id" as "id", l."file" as "file", l."span" as "span" fr
 let let-fns = axis(from=let-sites, relation="syntax-child", direction=nearest-ancestor, domain=fns);
 let let-scopes = select l."id" as "let", l."file" as "file", l."span" as "span", l."related" as "fn", r."binding" as "binding" from let-fns as l join let-names as r on l."id" = r."let";
 let cell-bindings = select l."let" as "let", l."file" as "file", l."span" as "span", l."fn" as "fn", l."binding" as "binding" from let-scopes as l join cell-lets as r on l."let" = r."let";
-let pe-path-edges = select l."id" as "pe", r."child" as "child" from path-exprs as l join "syntax-child" as r on l."id" = r."parent";
-let pe-paths = select l."pe" as "pe", r."id" as "path" from pe-path-edges as l join paths as r on l."child" = r."id";
 let pe-texts = select l."pe" as "id", r."target" as "text" from pe-paths as l join "reference" as r on l."path" = r."occurrence";
 let pe-sites = select l."id" as "id", l."file" as "file", l."span" as "span" from path-exprs as l;
 let pe-fns = axis(from=pe-sites, relation="syntax-child", direction=nearest-ancestor, domain=fns);
@@ -129,8 +157,15 @@ let pushed-projected = project(from=pushed-lent, columns=["file", "span"]);
 let pushed = extend(from=pushed-projected, values={"problem": "moves a cell a table lends into a local cell list: read the cell where it stands"});
 let sink-calls = select * from calls where method in $sink-methods;
 let sink-args = select l."call" as "call", r."args" as "id" from sink-calls as l join mc-args as r on l."call" = r."call";
-let sink-arg-parts = axis(from=sink-args, relation="syntax-child", direction=descendant, domain=path-exprs);
-let sunk = select r."fn" as "fn", r."binding" as "binding" from sink-arg-parts as l join uses as r on l."related" = r."pe";
+let sink-values = select e.id as id,e.kind as kind from sink-args as a join edges as e on a.id=e.parent;
+let sink-direct = select id as related from sink-values where kind="path-expr";
+let sink-borrowed = select e.id as related from sink-values as a join edges as e on a.id=e.parent where a.kind="ref-expr" and e.kind="path-expr";
+let sink-arg-parts = union(left=sink-direct,right=sink-borrowed);
+let dot-handoffs = select r."fn" as "fn", r."binding" as "binding" from sink-arg-parts as l join uses as r on l."related" = r."pe";
+let qualified-sinks = select i.expr as expr from column-calls as c join static-invocations as i on c.call=i.call where c.method in $sink-methods;
+let direct-arguments = select a.expression as id from qualified-sinks as c join "call-argument" as a on c.expr=a.call where a.position=1;
+let static-handoffs = select u."fn" as "fn",u.binding as binding from direct-arguments as c join uses as u on c.id=u.pe;
+let sunk = union(left=dot-handoffs,right=static-handoffs);
 let unsunk = antijoin(left=cell-bindings, right=sunk, left-on=["fn", "binding"], right-on=["fn", "binding"]);
 let unsunk-projected = project(from=unsunk, columns=["file", "span"]);
 let kept = extend(from=unsunk-projected, values={"problem": "is a local cell list that never reaches the store: hand it to a store sink in this function, or read the cells where they stand"});
@@ -195,10 +230,6 @@ let lent-mappings = project(from=lent-mappings-rows, columns=["id", "file", "spa
 let mapping-chain = select l."from" as "outer", l."to" as "id" from chains as l;
 let gathered-outer = select l."outer" as "outer", l."id" as "id" from mapping-chain as l join lent-mappings as r on l."id" = r."id";
 let gathering-calls = select * from calls where glob_any(method, "{collect,extend,push}");
-let edges = select l.parent as parent,r.id as id,r.kind as kind,l.ordinal as ordinal from "syntax-child" as l join tree-nodes as r on l.child=r.id;
-let as-words = select id from tree-tokens where text="as";
-let as-places = select l.parent as anchor,l.ordinal as ordinal from "syntax-child" as l join as-words as r on l.child=r.id;
-let actual-trait-side = select l.parent as anchor,l.id as pt from edges as l join as-places as r on l.parent=r.anchor where l.ordinal>r.ordinal;
 let named-handle-ports = select l.anchor as anchor,r.target as port from actual-trait-side as l join pt-targets as r on l.pt=r.pt where glob_any(r.target, "{ryo_table::table_columns::interface::TableColumnsServicePort,ryo_table::worker_tables::interface::WorkerTablesServicePort}");
 let self-position = select l.parent as anchor,l.id as pt from edges as l join as-places as r on l.parent=r.anchor where l.ordinal<r.ordinal and l.kind="path-type";
 let projection-self = select l.anchor as id,r.target as name from self-position as l join pt-written as r on l.pt=r.pt;
@@ -1119,3 +1150,151 @@ struct Sink(Vec<CellWord>);
 impl TableFill for Sink {}
 '''
 then.findings = [{ path = "packages/accepted/tests/support/sink.rs", line = 2 }]
+
+[[scenarios]]
+id = "qualified-fill-return"
+scenario = "An explicit port can return the spare to its owner."
+given.files.'src/fill.rs' = '''
+use ryo_table::table_fill::interface::TableFillServicePort;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = TableFillServicePort::take(out);
+    TableFillServicePort::column(out, cells);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "qualified-fill-kept"
+scenario = "The qualified filler must return its spare."
+given.files.'src/fill.rs' = '''
+use ryo_table::table_fill::interface::TableFillServicePort;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = TableFillServicePort::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-alias"
+scenario = "A renamed port still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_table::table_fill::interface::TableFillServicePort as Offer;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = Offer::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-language-fill"
+scenario = "A language re-export still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_language::TableFill;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = TableFill::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-path"
+scenario = "A full path still lends storage."
+given.files.'src/fill.rs' = '''
+
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = ryo_table::table_fill::interface::TableFillServicePort::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-projection"
+scenario = "A trait-qualified method still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_language::TableFill;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = <T as TableFill>::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-foreign"
+scenario = "An unrelated method cannot discharge a real loan."
+given.files.'src/fill.rs' = '''
+use ryo_language::TableFill;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = TableFill::take(out);
+    other::TableFill::column(out, cells);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-borrow"
+scenario = "A nested use inside a return expression is not a handoff."
+given.files.'src/fill.rs' = '''
+use ryo_language::TableFill;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = TableFill::take(out);
+    TableFill::column(out, copy(&cells));
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-option"
+scenario = "Taking an optional worker does not acquire a column."
+given.files.'src/fill.rs' = '''
+
+fn lend<T>(out: &mut Option<T>) -> Option<T> {
+    let saved = Option::take(out);
+    saved
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "qualified-fill-project-alias"
+scenario = "A renamed port still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_table::table_fill::interface::TableFillServicePort as Offer;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = <T as Offer>::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-module"
+scenario = "A renamed port still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_table::table_fill::interface;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = interface::TableFillServicePort::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-package"
+scenario = "A renamed port still lends storage."
+given.files.'src/fill.rs' = '''
+use ryo_language as lang;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = lang::TableFill::take(out);
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "qualified-fill-copy"
+scenario = "A nested argument in a method call is not a direct handoff."
+given.files.'src/fill.rs' = '''
+use ryo_language::TableFill;
+fn fill<T: ryo_language::TableFill>(out: &mut T) {
+    let cells = out.take();
+    out.column(copy(&cells));
+}
+'''
+then.findings = [{ path = "src/fill.rs", line = 3 }]

@@ -1,3 +1,7 @@
+## 0.3.39
+
+Resolve qualified fill calls and require the actual lent column at handoff.
+
 ## 0.3.38
 
 Check borrowed operations with role-construction-at-root 0.3.10. Keep concrete role selection at the component factory.

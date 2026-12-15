@@ -432,7 +432,7 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
                 empty,
                 marker,
             );
-            let loan = scratch.core.take();
+            let loan = Option::take(&mut scratch.core);
             let missing = visit_test_reader(
                 &lend_svc,
                 file,
