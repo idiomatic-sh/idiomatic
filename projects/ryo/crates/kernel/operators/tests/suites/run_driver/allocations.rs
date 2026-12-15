@@ -12,7 +12,7 @@ fn memo_hit_allocates_nothing() {
     }
     let _session = Profiler::builder().testing().build();
     let blocks = [256, 4096].map(|rows| {
-        let kit = SpanBudget::new("operators.run");
+        let kit = SpanBudget::new("operators.run", || HeapStats::get().total_blocks);
         let mut work = producer::projection(kit.clone(), rows, true);
         drop(builder::execute(&mut work).unwrap());
         assert!(
@@ -34,7 +34,9 @@ fn memo_hit_allocates_nothing() {
         assert_eq!(kit.last(5), 0);
         assert_eq!(HeapStats::get().curr_bytes, published.curr_bytes);
         work.worker.ended();
-        assert_eq!(HeapStats::get().curr_bytes, before.curr_bytes);
+        let after = HeapStats::get();
+        assert_eq!(after.curr_bytes, before.curr_bytes);
+        assert_eq!(after.total_blocks - before.total_blocks, 2);
         warm
     });
     assert_eq!(blocks, [2, 2]);

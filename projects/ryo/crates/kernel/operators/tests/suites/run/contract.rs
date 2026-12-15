@@ -18,7 +18,6 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
@@ -478,11 +477,11 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
     );
-    let lookup = builder::empty_tree();
-    let swapped = builder::worker(Off, lookup.lookup().clone()).replace::<Store, _, _>(
+    let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         OperatorName::Rows,
         kernels.clone(),
+        Off,
     );
     let prepare = ryo_operators::prepare::factory::new(
         swapped,

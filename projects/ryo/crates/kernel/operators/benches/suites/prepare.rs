@@ -14,7 +14,6 @@ use ryo_operators::prepare::types::PreparedOverview;
 use ryo_operators::prepare::types::RuleDemands;
 use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
@@ -77,13 +76,13 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Install a preparation replacement for projection.
 pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let worker = crate::builder::worker(Off, crate::builder::empty_tree().lookup().clone());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            worker.replace::<Store, _, _>(
+            ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
                 hint::black_box(kernels.clone()),
                 OperatorName::Project,
                 kernels.clone(),
+                Off,
             )
         });
     });
@@ -91,15 +90,19 @@ pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
 /// Install union preparation after an existing replacement.
 pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let worker = crate::builder::worker(Off, crate::builder::empty_tree().lookup().clone());
-    let swapped =
-        worker.replace::<Store, _, _>(kernels.clone(), OperatorName::Project, kernels.clone());
+    let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
+        kernels.clone(),
+        OperatorName::Project,
+        kernels.clone(),
+        Off,
+    );
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            worker.replace::<Store, _, _>(
+            ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
                 hint::black_box(swapped.clone()),
                 OperatorName::Union,
                 kernels.clone(),
+                Off,
             )
         });
     });

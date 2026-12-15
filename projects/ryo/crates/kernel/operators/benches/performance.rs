@@ -11,7 +11,6 @@ use ryo_operators::{
 use ryo_replay::{Capture, ComponentKit, OperationId, RecordingKit, ReplayError, Suite};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
@@ -101,13 +100,14 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
-        let worker = builder::worker(kit.clone(), builder::empty_tree().lookup().clone());
+        let router_kit = kit.clone();
         let (kit, words) = fixtures::bind_words(kit);
         let kernels = builder::kernels(words, kit);
-        worker.replace::<Store, _, _>(
+        ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
             kernels.clone(),
             OperatorName::Project,
             DirectKernel(kernels),
+            router_kit,
         )
     })?;
     suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {

@@ -12,7 +12,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Keep the same scalar vocabulary in both branches of the selected kernel set.
-pub(crate) fn new<S, K, X>(
+pub fn new<S, K, X>(
     primary: K,
     name: OperatorName,
     replacement: X,

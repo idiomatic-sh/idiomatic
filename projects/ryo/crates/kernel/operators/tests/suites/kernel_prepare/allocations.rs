@@ -9,9 +9,7 @@ use ryo_operators::{
         types::{OperatorCall, OperatorName, ProjectArguments},
     },
     prepare::types::PlanInput,
-    worker::interface::WorkerServicePort as _,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[test]
 fn selected_projection_rejects_missing_input_without_allocating() {
@@ -23,10 +21,11 @@ fn selected_projection_rejects_missing_input_without_allocating() {
     }
     let tree = builder::empty_tree();
     let words = ryo_symbols::factory::new(Off);
-    let router = builder::worker(Off, tree.lookup().clone()).replace::<Store, _, _>(
+    let router = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(words.clone(), Off),
         OperatorName::Project,
         builder::kernels(words.clone(), Off),
+        Off,
     );
     let mut work = builder::restore(
         tree,

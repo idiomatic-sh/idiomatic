@@ -1,5 +1,4 @@
 //! Observe allocation counts at one production boundary.
-use dhat::HeapStats;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, PullPoint};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) struct SpanBudget {
     /// Production point under test.
     point: &'static str,
+    /// Counter selected by the allocation test.
+    sample: fn() -> u64,
     /// Completed calls, including the warmup.
     calls: Arc<AtomicU64>,
     /// Blocks allocated by the last completed call.
@@ -17,9 +18,10 @@ pub(crate) struct SpanBudget {
 
 impl SpanBudget {
     /// Watch the specified point across warmup and measured requests.
-    pub(crate) fn new(point: &'static str) -> Self {
+    pub(crate) fn new(point: &'static str, sample: fn() -> u64) -> Self {
         Self {
             point,
+            sample,
             calls: Arc::default(),
             blocks: Arc::default(),
         }
@@ -35,7 +37,7 @@ impl SpanBudget {
 impl Instruments for SpanBudget {
     type Start = Option<u64>;
     fn enter(&self, point: PointName) -> Self::Start {
-        (<&str>::from(point) == self.point).then(|| HeapStats::get().total_blocks)
+        (<&str>::from(point) == self.point).then(self.sample)
     }
     fn enter_pull(&self, _: PullPoint) -> Self::Start {
         None
@@ -43,7 +45,7 @@ impl Instruments for SpanBudget {
     fn leave(&self, start: Self::Start, _: &[MeasurementCount]) {
         if let Some(before) = start {
             self.blocks
-                .store(HeapStats::get().total_blocks - before, Ordering::Relaxed);
+                .store((self.sample)() - before, Ordering::Relaxed);
             let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         }
     }

@@ -4,20 +4,18 @@ use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{
     kernel_prepare::interface::KernelPrepareServicePort as _,
     operator_catalog::{errors::OperatorFault, types::OperatorName},
-    worker::interface::WorkerServicePort as _,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[test]
 fn replacement_binds_only_its_named_operation_and_propagates_faults() {
     let primary = Recorder::default();
     let selected = Recorder::default();
-    let tree = builder::empty_tree();
     let words = ryo_symbols::factory::new(Off);
-    let router = builder::worker(Off, tree.lookup().clone()).replace::<Store, _, _>(
+    let router = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(words.clone(), primary.clone()),
         OperatorName::Project,
         builder::kernels(words, selected.clone()),
+        Off,
     );
     let shape = operations::schema();
     for name in [OperatorName::Base, OperatorName::Project] {

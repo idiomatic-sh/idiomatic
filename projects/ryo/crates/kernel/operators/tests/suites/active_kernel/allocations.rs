@@ -12,7 +12,9 @@ fn warm_projection_budget() {
     }
     let _session = Profiler::builder().testing().build();
     let blocks = [256, 4096].map(|rows| {
-        let kit = SpanBudget::new("ryo_operators::active_kernel::service::kernel");
+        let kit = SpanBudget::new("ryo_operators::active_kernel::service::kernel", || {
+            HeapStats::get().total_blocks
+        });
         let mut work = producer::projection(kit.clone(), rows, false);
         drop(builder::execute(&mut work).unwrap());
         work.worker.ended();
@@ -22,7 +24,9 @@ fn warm_projection_budget() {
             NodeTable::Materialized(_)
         ));
         work.worker.ended();
-        assert_eq!(HeapStats::get().curr_bytes, before.curr_bytes);
+        let after = HeapStats::get();
+        assert_eq!(after.curr_bytes, before.curr_bytes);
+        assert_eq!(after.total_blocks - before.total_blocks, 1);
         kit.last(2)
     });
     assert_eq!(blocks, [1, 1]);
