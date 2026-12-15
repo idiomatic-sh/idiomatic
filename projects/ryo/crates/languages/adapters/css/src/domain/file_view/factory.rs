@@ -5,7 +5,7 @@ pub(crate) fn new<I, C>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     node_id: C,
-) -> impl super::interface::FileViewServicePort<I> + Clone
+) -> impl super::interface::FileViewServicePort<Instruments = I> + Clone
 where
     I: ryo_language::Instruments,
     C: Fn(ryo_language::FileId, ryo_language::Position) -> ryo_language::NodeId

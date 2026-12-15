@@ -56,7 +56,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     use crate::kernels::service::KernelsService;
     use crate::operator_catalog::concepts::select_execution::service as seed;
     use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::Tables as _;
+    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
     let mut work = joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
     let node = &work.plan.as_ref().nodes[1];
     let crate::OperatorCall::Select(args) = &node.call else {

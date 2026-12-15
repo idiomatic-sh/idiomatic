@@ -29,7 +29,7 @@ use ryo_ryoql::{
     ArgumentValue, Attribution, CheckError, CheckedQuery, Expression, Joining, RefusalMessage,
     SourceReference,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
 impl From<LocatedFault> for CheckError {

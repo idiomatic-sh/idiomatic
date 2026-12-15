@@ -7,7 +7,11 @@ use crate::test_streams::{all_selected, file, output, relation};
 use crate::test_tables::{Store, TestTable};
 use crate::{FactRows, NodeRows, OperatorFault, PlanInputs as _};
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, TableRead as _, TableWrite as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table_read::interface::TableReadServicePort as _,
+    table_write::interface::TableWriteServicePort as _,
+};
 
 const BUFFER: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value_test.rs";
@@ -21,6 +25,7 @@ const METER: &str =
 #[test]
 fn lent_and_refused() {
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(all_selected(), vec![relation()])],
         &["one"],
@@ -52,6 +57,7 @@ fn lent_and_refused() {
 #[test]
 fn file_disposes_materialized_nodes() {
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(all_selected(), vec![relation()])],
         &["one"],
@@ -214,6 +220,7 @@ fn whole_chain_and_end() {
             (project(&["node"]), vec![node(0)]),
         ];
         let mut work = file(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
             &["one"],

@@ -51,7 +51,7 @@ fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
     let kernels =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let shapes = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes;
-    let mut bind = |inputs: &[&ryo_table::Shape]| {
+    let mut bind = |inputs: &[&ryo_table::table::schema::Shape]| {
         kernels.prepare(
             &work.plan,
             work.node,
@@ -61,7 +61,7 @@ fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
         )
     };
     assert!(matches!(bind(&[]), Err(OperatorFault::MissingInput)));
-    let empty = ryo_table::Shape::from(Vec::new());
+    let empty = ryo_table::table::schema::Shape::from(Vec::new());
     assert!(matches!(
         bind(&[&empty]),
         Err(OperatorFault::NoColumnNamed(_))

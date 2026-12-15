@@ -19,7 +19,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     TreePatternSnapshot,
 };
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Convert an [`AxisPatternDir`] into its snapshot enum.
 const fn snap_axis_dir(dir: AxisPatternDir) -> AxisPatternDirSnapshot {

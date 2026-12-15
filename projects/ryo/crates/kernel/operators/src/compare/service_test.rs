@@ -216,7 +216,10 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     use crate::prepare::service::{input, logical_program, node};
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
     use ryo_symbols::lookup::types::FrozenDictionary;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -348,21 +351,20 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     };
     use crate::operator_catalog::types::SelectArguments;
     use ryo_symbols::lookup::types::FrozenDictionary;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let set = build_symbol_set(&[0.into(), 63.into(), 64.into(), 1000.into(), u64::MAX.into()]);
-    assert_eq!(symbol_set_contains(&set, 0.into()), MembershipHit::Present);
-    assert_eq!(symbol_set_contains(&set, 63.into()), MembershipHit::Present);
-    assert_eq!(symbol_set_contains(&set, 64.into()), MembershipHit::Present);
-    assert_eq!(
-        symbol_set_contains(&set, 1000.into()),
-        MembershipHit::Present
-    );
-    assert_eq!(symbol_set_contains(&set, 1.into()), MembershipHit::Absent);
-    assert_eq!(
-        symbol_set_contains(&set, u64::MAX.into()),
-        MembershipHit::Absent
-    );
+    for (values, expected) in [
+        (&[0, 63, 64, 1000][..], MembershipHit::Present),
+        (&[1, u64::MAX][..], MembershipHit::Absent),
+    ] {
+        for &value in values {
+            assert_eq!(symbol_set_contains(&set, value.into()), expected);
+        }
+    }
 
     // Verify PlanExpression::In binds to Scalar::MemberSet and numeric_gte(col, 42) hoists to Scalar::Test.
     let shape = Shape::from(vec![ShapeColumn {
@@ -457,11 +459,13 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
     ) -> ryo_symbols::lookup::types::TextId {
         self.dictionaries.intern(&mut self.dict, text)
     }
-    type Instruments = Off;
     fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         &mut self.dict
     }
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    fn path(
+        &self,
+        _file: ryo_table::table::types::CellWord,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
         self.path.as_slice().into()
     }
 }
@@ -473,7 +477,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     use super::types::{AnswerBank, PredicateOutcome};
 
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-    use ryo_table::{CellKind, CellWord};
+    use ryo_table::table::types::{CellKind, CellWord};
 
     let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
@@ -571,7 +575,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     use super::types::{AnswerBank, PredicateOutcome};
 
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
 
     let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
@@ -669,7 +673,7 @@ fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     use super::service::verdict;
     use super::types::AnswerBank;
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
 
     let compare = CompareService::new(DynamicSelection(crate::FunctionItems::all()), Off);
     let mut words = DynamicTestWords {

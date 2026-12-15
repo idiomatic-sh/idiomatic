@@ -1,7 +1,7 @@
 //! Checked spellings for a fixed vocabulary.
 use super::errors::FixedNamesError;
 use super::types::FixedWord;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Validated fixed-name slice where every entry is non-empty and unique.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

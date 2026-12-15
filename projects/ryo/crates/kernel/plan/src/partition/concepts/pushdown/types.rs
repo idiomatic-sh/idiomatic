@@ -1,7 +1,7 @@
 //! Internal types for cut-boundary single-source selection pushdown.
 
 use ryo_operators::{PlanExpression, SelectArguments, SourceAlias, StepNumber};
-use ryo_table::{Count, Shape};
+use ryo_table::table::{schema::Shape, types::Count};
 
 /// Whether all written source aliases on an outer `Select` are pairwise distinct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

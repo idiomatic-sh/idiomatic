@@ -61,7 +61,14 @@ fn succeeds() {
         crate::domain::file_view::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+            crate::domain::syntax::factory::new(
+                QuietKit,
+                ryo_language::CellsService,
+                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                    QuietKit,
+                ))
+                .clone(),
+            ),
         ),
         ryo_language::DecodedService,
     );

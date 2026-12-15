@@ -3,7 +3,7 @@
 use crate::screen::concepts::compile::types::ScopeTag;
 use crate::screen::concepts::evaluate::types::{PreparedTagProbe, SlotVerdict};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Prepare and reuse a predicate probe across subjects.
 pub(crate) trait TagProbe {

@@ -69,6 +69,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
         );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ))
+            .clone(),
             crate::fixtures::contracts::spelling(),
             NodeService,
             crate::fixtures::contract::QuietKit,
@@ -124,6 +128,10 @@ fn preflight() -> Failure {
         );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                probe.clone(),
+            ))
+            .clone(),
             crate::domain::model_names::factory::new(
                 crate::domain::model_names::service::ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(probe.clone()),

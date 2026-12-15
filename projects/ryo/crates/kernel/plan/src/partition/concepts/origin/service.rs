@@ -17,7 +17,10 @@ use ryo_operators::{
     AxisArguments, Direction, OperatorCall, PlanExpression, SelectArguments, StepNumber,
 };
 use ryo_relations::catalog::types::{FactForm, NodeExtent};
-use ryo_table::{CellKind, ColumnNumber, NameText};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, NameText},
+};
 
 /// Maximum recursion depth when tracing a node column's file-local origin.
 const ORIGIN_DEPTH: OriginDepth = OriginDepth(32);

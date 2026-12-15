@@ -9,8 +9,7 @@ use ryo_language::{
     FileProject, LanguageNumber, LanguagePort, NumberedConsumer, NumberedReader, Symbols,
     TypedReader, VisitRequest, WalkError,
 };
-use ryo_table::WorkerShare;
-use ryo_tree::FileTree;
+use ryo_table::tables::types::WorkerShare;
 use std::sync::Arc;
 
 /// Shareable wrapper around a composed [`Scan`] service so both `PipelineParts` and `RowsPorts`
@@ -39,7 +38,7 @@ impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -77,26 +76,24 @@ impl<T: Scan> Scan for SharedScan<T> {
 
 /// Reader adapter bridging an opened per-worker [`NumberedReader`] onto [`TypedReader`], retained
 /// for the lifetime of the worker across all files it scans.
-pub(super) struct WorkerReader<'s, I> {
+pub(super) struct WorkerReader<'s> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by WalkEngine::open
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by WalkEngine::open
-    inner: Option<Box<dyn NumberedReader<Instruments = I> + 's>>,
+    inner: Option<Box<dyn NumberedReader + 's>>,
 }
 
-impl<I: instrumentation::Instruments> TypedReader for WorkerReader<'_, I> {
-    type Instruments = I;
+impl TypedReader for WorkerReader<'_> {
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree<I>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Instruments = I>,
+        consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let Some(reader) = self.inner.as_mut() else {
             return Err(WalkError::Unsupported);
         };
-        reader.visit(visit, tree, symbols, &mut |file, syms| {
+        reader.visit(visit, symbols, &mut |file, syms| {
             consume.consume(file, syms);
         })
     }
@@ -123,7 +120,7 @@ impl<L> RegisteredOpeners<L> {
 impl<L: LanguagePort> WholeFileOpeners for RegisteredOpeners<L> {
     type Instruments = L::Instruments;
     type Reader<'s>
-        = WorkerReader<'s, L::Instruments>
+        = WorkerReader<'s>
     where
         Self: 's;
     fn open(&self, number: LanguageNumber) -> Self::Reader<'_> {

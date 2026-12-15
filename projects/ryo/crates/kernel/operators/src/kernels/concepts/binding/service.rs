@@ -19,7 +19,10 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 
-use ryo_table::{CellWord, Shape, Tables};
+use ryo_table::{
+    table::{schema::Shape, types::CellWord},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Retain the original pattern and parser diagnostic on failure.
 pub(crate) fn compile(pattern: &LiteralText) -> Result<regex::bytes::Regex, OperatorFault> {
@@ -249,7 +252,7 @@ impl<Store: Tables, K: Kernels<Store>, X: Kernels<Store>> Kernels<Store> for Swa
         T: Stops<Store>,
         I: Instruments,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if step.as_ref().name == self.as_ref().name {
             self.as_ref().replacement.kernel(step, run)

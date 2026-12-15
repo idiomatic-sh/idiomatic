@@ -22,7 +22,7 @@ use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, KindWord,
 };
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
-use ryo_table::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count};
 use std::collections::BTreeMap;
 
 /// Builds a valid standalone query for admission tests.
@@ -279,7 +279,7 @@ fn converts_parameter_values_and_classifies_refusals() {
         "unknown kind must map directly to UnknownKind disposition"
     );
 
-    let unlinked: &[ryo_language::LanguageConnection<instrumentation::Off>] = &[];
+    let unlinked: &[ryo_language::LanguageConnection] = &[];
     let missing_lang = resolve_source_language(
         &SourceLanguage::Named(ryo_relations::description::types::LanguageName::from(
             "missing".to_owned(),

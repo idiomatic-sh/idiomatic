@@ -12,7 +12,7 @@ pub(crate) fn new<I>(
     + Sync
     + 'static,
     targets: impl ryo_language::Targets + Clone + Send + Sync + 'static,
-) -> impl FileViewServicePort<I>
+) -> impl FileViewServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
 {

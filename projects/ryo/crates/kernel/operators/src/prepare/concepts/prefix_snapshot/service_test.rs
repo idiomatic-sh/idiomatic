@@ -21,8 +21,8 @@ use crate::prepare::types::{
     StopFlags, SubjectScope,
 };
 use crate::steps::types::RelationInput;
-use ryo_table::{Count, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{schema::Shape, types::Count};
+use ryo_tree::tree_read::types::Presence;
 
 /// Build one minimal [`BoundNode`] so `restore_prefix` can recompute the topology fingerprint.
 fn dummy_bound_node() -> BoundNode {

@@ -8,8 +8,7 @@ use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract::{check, parsed, positions};
 use ryo_language::{
-    FileTree, Instruments, MeasurementCount, OutcomeName, PointName, Position, TreeRead as _,
-    TreeText as _,
+    Instruments, MeasurementCount, OutcomeName, PointName, Position, TreeText as _,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -87,7 +86,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Feed the real streamed adapter with the kit selected by the test.
-fn recorded_tree<I>(source: &str, kit: I) -> (FileTree<I>, ParserScratch)
+fn recorded_tree<I>(source: &str, kit: I) -> (impl ryo_language::TreeRead, ParserScratch)
 where
     I: Instruments + Default,
 {
@@ -110,8 +109,8 @@ fn printed(source: &str) -> String {
         .embedded_segments()
         .next()
         .map(|segment| segment.root);
-    for at in positions(&elements).take_while(|&at| Some(at) != first_expansion) {
-        let parent = elements.parent_of(at);
+    for at in positions(elements.as_ref()).take_while(|&at| Some(at) != first_expansion) {
+        let parent = ryo_language::Element::from((elements.as_ref(), at)).parent;
         let level = if parent == at {
             0
         } else {
@@ -121,7 +120,7 @@ fn printed(source: &str) -> String {
                 .map_or(0, |above| above + 1)
         };
         levels.push(level);
-        let kind = kind_of(elements.kind_of(at));
+        let kind = kind_of(ryo_language::Element::from((elements.as_ref(), at)).kind);
         let name = <&str>::from(kind_name(kind))
             .to_uppercase()
             .replace('-', "_");
@@ -130,8 +129,18 @@ fn printed(source: &str) -> String {
         let index = usize::try_from(u32::from(at)).expect("small sample");
         if scratch.token_bits.get(index / 64).expect("token word").0 & (1_u64 << (index % 64)) != 0
         {
-            let from = usize::try_from(u32::from(elements.span_of(at).start)).unwrap_or(0);
-            let to = usize::try_from(u32::from(elements.span_of(at).end)).unwrap_or(0);
+            let from = usize::try_from(u32::from(
+                ryo_language::Element::from((elements.as_ref(), at))
+                    .span
+                    .start,
+            ))
+            .unwrap_or(0);
+            let to = usize::try_from(u32::from(
+                ryo_language::Element::from((elements.as_ref(), at))
+                    .span
+                    .end,
+            ))
+            .unwrap_or(0);
             let slice = source.get(from..to).unwrap_or_default();
             let _written = std::fmt::Write::write_fmt(&mut out, format_args!(" {slice:?}"));
         }
@@ -253,9 +262,13 @@ fn subject(scenario: Scenario) -> &'static str {
             let (tree, _) = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
             // Source hosts m and n precede generated nodes. FIFO expansion writes the nested
             // host inner, then b from the second source host, and only then inner's argument a.
-            let references: Vec<_> = positions(&tree)
-                .filter(|&at| <&str>::from(kind_name(kind_of(tree.kind_of(at)))) == "name-ref")
-                .map(|at| u32::from(tree.span_of(at).start))
+            let references: Vec<_> = positions(tree.as_ref())
+                .filter(|&at| {
+                    <&str>::from(kind_name(kind_of(
+                        ryo_language::Element::from((tree.as_ref(), at)).kind,
+                    ))) == "name-ref"
+                })
+                .map(|at| u32::from(ryo_language::Element::from((tree.as_ref(), at)).span.start))
                 .collect();
             assert_eq!(references, [0, 15, 3, 18, 10]);
             assert_eq!(log.completed(), [stream, expand, read]);
@@ -275,14 +288,32 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::Utf8BomClean => {
             let source = "\u{feff}fn main() {}";
             let (elements, _) = recorded_tree(source, QuietKit);
-            let diags = usize::from(elements.syntax_error_count());
+            let diags = usize::from(ryo_language::FileSummary::from(elements.as_ref()).errors);
             let first_token = Position::from(1_u32);
-            let fn_start = positions(&elements)
-                .find(|&pos| <&str>::from(kind_name(kind_of(elements.kind_of(pos)))) == "fn-kw")
-                .map(|pos| u32::from(elements.span_of(pos).start));
+            let fn_start = positions(elements.as_ref())
+                .find(|&pos| {
+                    <&str>::from(kind_name(kind_of(
+                        ryo_language::Element::from((elements.as_ref(), pos)).kind,
+                    ))) == "fn-kw"
+                })
+                .map(|pos| {
+                    u32::from(
+                        ryo_language::Element::from((elements.as_ref(), pos))
+                            .span
+                            .start,
+                    )
+                });
             let bom_span = (
-                u32::from(elements.span_of(first_token).start),
-                u32::from(elements.span_of(first_token).end),
+                u32::from(
+                    ryo_language::Element::from((elements.as_ref(), first_token))
+                        .span
+                        .start,
+                ),
+                u32::from(
+                    ryo_language::Element::from((elements.as_ref(), first_token))
+                        .span
+                        .end,
+                ),
             );
             if diags == 0 && bom_span == (0, 3) && fn_start == Some(3) {
                 "clean_bom"
@@ -304,7 +335,7 @@ fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, fl
         QuietKit,
         b"fn f(){let a=0xff_u16;let b=1_0.5f64;}",
     );
-    let numbers = positions(&tree)
+    let numbers = positions(tree.as_ref())
         .filter_map(|at| {
             let PropertyText::Recorded(kind) = tree.property_of(at, NUMERIC_KIND) else {
                 return None;
@@ -341,8 +372,11 @@ fn check_invalid_numbers() {
     ] {
         let source = format!("fn f(){{let x=({raw},7);}}");
         let (tree, _) = recorded_tree(&source, QuietKit);
-        let literals = positions(&tree)
-            .filter(|at| kind_of(tree.kind_of(*at)) == Kind::Node(Node::Literal))
+        let literals = positions(tree.as_ref())
+            .filter(|at| {
+                kind_of(ryo_language::Element::from((tree.as_ref(), *at)).kind)
+                    == Kind::Node(Node::Literal)
+            })
             .collect::<Vec<_>>();
         let [bad, good] = literals[..] else {
             panic!("expected both literal nodes for {raw}")

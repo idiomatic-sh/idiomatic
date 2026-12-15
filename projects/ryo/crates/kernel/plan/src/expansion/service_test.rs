@@ -12,7 +12,7 @@ use ryo_operators::{
     EdgeArguments, ExtendedValue, GroupOrderArguments, LiteralText, OperatorCall, OptionalColumn,
     OrderComparison, OutputColumn, ParameterName, PlanConstant, StepNumber, WholeNumber,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
 fn pack_with_param(

@@ -5,17 +5,16 @@ use super::types::{
     HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
-use instrumentation::Instruments;
 
 /// Checks syntax-only parse budgets and worker scratch retention.
-pub trait ParseMemory<I: Instruments> {
+pub trait ParseMemory {
     /// Check the larger of the in-visit and post-visit heap peaks against the source size.
     ///
     /// # Errors
     /// Returns the sample, walk, completeness or budget error from [`super::service::check_parse_memory_multiplier`].
     fn check_multiplier<P>(
         &self,
-        linked: &LanguageConnection<I>,
+        linked: &LanguageConnection,
         sample: ParseMemorySample<'_>,
         peak_heap_bytes: P,
     ) -> Result<ParseMemoryReport, ParseMemoryError>
@@ -27,7 +26,7 @@ pub trait ParseMemory<I: Instruments> {
     /// retained reader scratch heap bytes (`live_heap_bytes`) shrink back below `sample.max_retained_bytes`.
     ///
     /// An initial warm-up walk of `sample.tiny_source` establishes the baseline so one-time lazy parser
-    /// initialization is excluded. Per-visit `FileTree` and `Symbols` are dropped before sampling so the
+    /// initialization is excluded. Each visit clears file storage and drops its symbols so the
     /// delta isolates retained reader/adapter scratch.
     ///
     /// # Errors
@@ -36,7 +35,7 @@ pub trait ParseMemory<I: Instruments> {
     /// tree, or retained reader heap bytes exceed `sample.max_retained_bytes`.
     fn check_scratch_high_water_shrink<L>(
         &self,
-        linked: &LanguageConnection<I>,
+        linked: &LanguageConnection,
         sample: ScratchShrinkSample<'_>,
         live_heap_bytes: L,
     ) -> Result<ScratchShrinkReport, ScratchShrinkError>

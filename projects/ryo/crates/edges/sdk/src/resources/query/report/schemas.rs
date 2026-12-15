@@ -1,7 +1,7 @@
 //! Checked wire shapes for the `query report` entry.
 
 use super::types::RoundPresence;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]

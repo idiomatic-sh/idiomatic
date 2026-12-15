@@ -43,7 +43,10 @@ use ryo_relations::{
     },
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, ColumnName, Count, NameText},
+};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
@@ -551,7 +554,9 @@ fn plain_prefixed_clause(
         let Ok(spelling) = core::str::from_utf8(bytes) else {
             return None;
         };
-        if spelling.is_empty() || is_wildcard_free(text) != ryo_tree::Presence::Present {
+        if spelling.is_empty()
+            || is_wildcard_free(text) != ryo_tree::tree_read::types::Presence::Present
+        {
             return None;
         }
         let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.len()));
@@ -638,7 +643,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
         let expected = name.as_ref();
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = ryo_table::table::service::columns(
+                let cols = ryo_table::table::schema::Shape::as_ref(
                     ryo_operators::prepare::service::shape(plan, *upstream),
                 );
                 cols.iter().enumerate().find_map(|(idx, col)| {
@@ -716,7 +721,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
         };
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = ryo_table::table::service::columns(
+                let cols = ryo_table::table::schema::Shape::as_ref(
                     ryo_operators::prepare::service::shape(plan, *upstream),
                 );
                 cols.get(idx).map(|col| col.kind)
@@ -1176,8 +1181,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
         let Some(&parent_row) = input_rows.get(usize::from(single_input)) else {
             return Proof::Unproven;
         };
-        let shape_cols =
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
+        let shape_cols = ryo_table::table::schema::Shape::as_ref(
+            ryo_operators::prepare::service::shape(plan, node),
+        );
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         for col_idx in 0_usize..shape_cols.len() {
@@ -1233,8 +1239,9 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
             require_node_id,
         } = spec;
         let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols =
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
+        let shape_cols = ryo_table::table::schema::Shape::as_ref(
+            ryo_operators::prepare::service::shape(plan, node),
+        );
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1277,7 +1284,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
             }
             cols.push(exact_col);
         }
-        if require_node_id == ryo_tree::Presence::Present && !has_depth0_node {
+        if require_node_id == ryo_tree::tree_read::types::Presence::Present && !has_depth0_node {
             return Proof::Unproven;
         }
         Proof::Proven(ExactRowState {
@@ -1302,8 +1309,9 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         extra_facts: Box<[FactSlot]>,
     ) -> Proof<ExactRowState> {
         let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols =
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
+        let shape_cols = ryo_table::table::schema::Shape::as_ref(
+            ryo_operators::prepare::service::shape(plan, node),
+        );
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1373,20 +1381,20 @@ impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
             }
             let word = match spelling {
                 Spelling::Whole => {
-                    if is_wildcard_free(text) != ryo_tree::Presence::Present {
+                    if is_wildcard_free(text) != ryo_tree::tree_read::types::Presence::Present {
                         return None;
                     }
                     raw
                 }
                 Spelling::LastSegment(sep) => {
                     let sep_char = char::from(sep);
-                    if is_wildcard_free(text) == ryo_tree::Presence::Present {
+                    if is_wildcard_free(text) == ryo_tree::tree_read::types::Presence::Present {
                         raw.rsplit(sep_char).next().unwrap_or(raw)
                     } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
                         && !last.is_empty()
                         && is_wildcard_free(ryo_symbols::lookup::types::TextBytes::from(
                             last.as_bytes(),
-                        )) == ryo_tree::Presence::Present
+                        )) == ryo_tree::tree_read::types::Presence::Present
                         && !prefix
                             .bytes()
                             .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))

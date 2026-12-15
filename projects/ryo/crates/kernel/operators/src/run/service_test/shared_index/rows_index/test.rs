@@ -89,7 +89,7 @@ fn whole_rows() {
 fn recycled_membership() {
     use crate::PlanInput;
     use crate::test_tables::TestTable;
-    use ryo_table::{RowHit, TableRead as _};
+    use ryo_table::{table::types::RowHit, table_read::interface::TableReadServicePort as _};
     let shape = crate::test_dispatch::numeric_shape(2);
     let physical = |data: &[[u64; 2]]| {
         TestTable::from_rows(
@@ -100,6 +100,7 @@ fn recycled_membership() {
     let call = OperatorCall::Difference(set());
     let values = (0..64_u64).map(|key| [key, key + 1]).collect::<Vec<_>>();
     let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -180,21 +181,31 @@ fn recycled_membership() {
         &(whole(&last, 7, 10), whole(&last, 7, 99)),
     );
 }
-fn whole(table: &crate::test_tables::TestTable, key: u64, value: u64) -> ryo_table::RowHit {
-    use ryo_table::{CellWord, ColumnRead as _, RowHit, TableColumns as _, TableRead as _};
+fn whole(
+    table: &crate::test_tables::TestTable,
+    key: u64,
+    value: u64,
+) -> ryo_table::table::types::RowHit {
+    use ryo_table::{
+        column_read::interface::ColumnReadServicePort as _,
+        table::types::{CellWord, RowHit},
+        table_columns::interface::TableColumnsServicePort as _,
+        table_read::interface::TableReadServicePort as _,
+    };
     let reader = table.reader();
     let payload = reader.column(1.into());
-    reader.find(0.into(), key.into(), |row| {
-        if payload.at(row) == CellWord::from(value) {
-            RowHit::Hit
-        } else {
-            RowHit::Miss
-        }
-    })
+    if reader
+        .find(0.into(), key.into())
+        .any(|row| payload.at(row) == CellWord::from(value))
+    {
+        RowHit::Hit
+    } else {
+        RowHit::Miss
+    }
 }
 
 fn first_membership(first: &crate::test_tables::TestTable, values: &[[u64; 2]]) -> usize {
-    use ryo_table::RowHit;
+    use ryo_table::table::types::RowHit;
     assert_eq!(
         first.rows_as_words(),
         values.iter().map(|row| row.to_vec()).collect::<Vec<_>>()

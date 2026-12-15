@@ -11,7 +11,7 @@ fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::sided;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     sided(shapes, &arguments.output)
@@ -21,7 +21,7 @@ use super::types::{Input, Pairing};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::TableColumns;
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>

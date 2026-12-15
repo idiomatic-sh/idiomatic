@@ -10,7 +10,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex};
 
 type TestStore = Store;

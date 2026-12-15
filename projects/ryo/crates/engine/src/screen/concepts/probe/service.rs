@@ -28,10 +28,15 @@ use ryo_operators::Comparator;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, Position, RowCount,
-    RowNumber, StoredRead as _, TableColumns as _,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
 };
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
 
 /// Scans up to `row_count` cells of `cursor`, invoking `visit` until it returns `ControlFlow::Break`.
@@ -41,7 +46,7 @@ pub(crate) fn scan_column_cells<C, B>(
     mut visit: impl FnMut(CellWord) -> core::ops::ControlFlow<B>,
 ) -> core::ops::ControlFlow<B>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let total = usize::from(row_count);
     match cursor.direct_slice() {

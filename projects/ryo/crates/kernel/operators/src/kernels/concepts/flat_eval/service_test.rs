@@ -6,7 +6,10 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::service::build_symbol_set;
 use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellKind, CellWord, RowNumber},
+};
 
 #[derive(Clone, Copy)]
 struct SliceCol<'a>(&'a [u64]);
@@ -16,8 +19,8 @@ impl ColumnRead for SliceCol<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         self.0.get(idx).copied().unwrap_or(u64::MAX).into()
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

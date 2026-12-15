@@ -8,8 +8,8 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     PrefixConditionSnapshot, SnapshotWord, TreePatternSnapshot,
 };
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {

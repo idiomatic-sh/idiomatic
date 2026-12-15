@@ -13,8 +13,10 @@ use ryo_operators::FileBuffers;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{CellWord, Tables};
-use ryo_tree::FileTree;
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::FileColumns;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -44,9 +46,9 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
 }
 
 /// Borrowed fields of a walked file lent into [`super::interface::ScreeningPass::pass`].
-pub struct LentWalk<'l, 'a, F, I> {
+pub struct LentWalk<'l, 'a, F> {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
@@ -65,10 +67,7 @@ pub struct LentWalk<'l, 'a, F, I> {
     pub symbols: &'l mut Symbols,
 }
 
-impl<F, I> fmt::Debug for LentWalk<'_, '_, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<F> fmt::Debug for LentWalk<'_, '_, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LentWalk))
             .field(stringify!(fields), &self.fields)
@@ -78,17 +77,14 @@ where
 }
 
 /// Language lend passed into [`super::interface::ScreeningPass::pass`].
-pub enum FileLend<'l, 'a, F, I> {
+pub enum FileLend<'l, 'a, F> {
     /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
-    Lent(LentWalk<'l, 'a, F, I>),
+    Lent(LentWalk<'l, 'a, F>),
     /// No language lend (unclaimed file, failed read, or notes-only path).
     NotLent,
 }
 
-impl<F, I> fmt::Debug for FileLend<'_, '_, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<F> fmt::Debug for FileLend<'_, '_, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),

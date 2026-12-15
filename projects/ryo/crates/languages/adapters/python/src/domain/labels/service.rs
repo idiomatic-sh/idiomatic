@@ -80,7 +80,7 @@ const fn field_index(field: Field) -> ryo_language::FieldCode {
         Field::DefaultValue => 68_u16,
         Field::Asname => 69_u16,
     };
-    ryo_language::field_code_from_le_bytes(raw.to_le_bytes())
+    ryo_language::FieldCode(raw)
 }
 
 /// The `labels` concept's implementation.

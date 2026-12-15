@@ -1,6 +1,17 @@
 //! Observe the operation through its real file-worker and store ports.
 
+use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operands::types::FileDomain;
+use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, KeyReach, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 #[test]
 fn physical_probe() -> Result<(), crate::OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/probe/item_test.rs";
@@ -60,6 +71,7 @@ fn physical_probe_right() -> Result<(), crate::OperatorFault> {
         let left = crate::test_tables::TestTable::from_rows(&shape, &[&[3], &[7]]);
         let right = crate::test_tables::TestTable::from_rows(&shape, &[&[7]]);
         let mut work = crate::test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &call,
             [
@@ -129,6 +141,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
     let left = crate::test_tables::TestTable::from_rows(&shape, &left_refs);
     let right = crate::test_tables::TestTable::from_rows(&shape, &right_refs);
     let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &anti,
         [
@@ -157,6 +170,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
     let left_big = crate::test_tables::TestTable::from_rows(&shape, &left_refs);
     let right_small = crate::test_tables::TestTable::from_rows(&shape, &small_right_refs);
     let mut work_small = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &anti,
         [
@@ -182,7 +196,14 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
 #[test]
 fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
 -> Result<(), crate::OperatorFault> {
-    use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _, Tables as _};
+    use ryo_table::{
+        table::{
+            schema::Shape,
+            types::{CellKind, ShapeColumn},
+        },
+        table_write::interface::TableWriteServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
     let left_shape = Shape::from(vec![
         ShapeColumn {
             name: "node".to_owned().into(),
@@ -226,7 +247,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
             left: &left_shape,
             right: &right_shape,
         },
-        crate::operands::types::FileDomain::SingleFileClean,
+        FileDomain::SingleFileClean,
         &mut writer,
     )?;
     let out = writer.finish();
@@ -246,60 +267,64 @@ struct ProbeCountingReader<'a, R> {
     probes: &'a std::cell::Cell<usize>,
 }
 
-impl<R: ryo_table::StoredRead> ryo_table::StoredRead for ProbeCountingReader<'_, R> {
-    fn width(&self) -> ryo_table::Count {
+impl<R: ryo_table::stored_read::interface::StoredReadServicePort>
+    ryo_table::stored_read::interface::StoredReadServicePort for ProbeCountingReader<'_, R>
+{
+    fn width(&self) -> ryo_table::table::types::Count {
         self.inner.width()
     }
-    fn rows(&self) -> ryo_table::RowCount {
+    fn rows(&self) -> ryo_table::table::types::RowCount {
         self.inner.rows()
     }
-    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+    fn kind(&self, column: ryo_table::table::schema::ColumnNumber) -> CellKind {
         self.inner.kind(column)
     }
     fn cell(
         &self,
-        row: ryo_table::RowNumber,
-        column: ryo_table::ColumnNumber,
-    ) -> ryo_table::CellWord {
+        row: ryo_table::table::types::RowNumber,
+        column: ryo_table::table::schema::ColumnNumber,
+    ) -> ryo_table::table::types::CellWord {
         self.inner.cell(row, column)
     }
 }
 
-impl<R: ryo_table::TableColumns> ryo_table::TableColumns for ProbeCountingReader<'_, R> {
+impl<R: ryo_table::table_columns::interface::TableColumnsServicePort>
+    ryo_table::table_columns::interface::TableColumnsServicePort for ProbeCountingReader<'_, R>
+{
     type Cursor<'a>
         = R::Cursor<'a>
     where
         Self: 'a;
-    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+    fn column(&self, column: ryo_table::table::schema::ColumnNumber) -> Self::Cursor<'_> {
         self.inner.column(column)
     }
 }
 
-impl<R: ryo_table::TableRead> ryo_table::TableRead for ProbeCountingReader<'_, R> {
+impl<R: ryo_table::table_read::interface::TableReadServicePort>
+    ryo_table::table_read::interface::TableReadServicePort for ProbeCountingReader<'_, R>
+{
     fn matching(
         &self,
-        column: ryo_table::ColumnNumber,
-        key: ryo_table::CellWord,
-        into: &mut Vec<ryo_table::RowNumber>,
+        column: ryo_table::table::schema::ColumnNumber,
+        key: ryo_table::table::types::CellWord,
+        into: &mut Vec<ryo_table::table::types::RowNumber>,
     ) {
         self.inner.matching(column, key, into);
     }
     fn rows_of(
         &self,
-        column: ryo_table::ColumnNumber,
-        key: ryo_table::CellWord,
-    ) -> ryo_table::MatchedRows<'_> {
+        column: ryo_table::table::schema::ColumnNumber,
+        key: ryo_table::table::types::CellWord,
+    ) -> ryo_table::table::types::MatchedRows<'_> {
         self.inner.rows_of(column, key)
     }
     fn find(
         &self,
-        column: ryo_table::ColumnNumber,
-        key: ryo_table::CellWord,
-        mut hit: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
-    ) -> ryo_table::RowHit {
-        self.inner.find(column, key, |row| {
+        column: ryo_table::table::schema::ColumnNumber,
+        key: ryo_table::table::types::CellWord,
+    ) -> impl Iterator<Item = ryo_table::table::types::RowNumber> + '_ {
+        self.inner.find(column, key).inspect(|_| {
             self.probes.set(self.probes.get().saturating_add(1));
-            hit(row)
         })
     }
 }
@@ -309,7 +334,6 @@ impl<R: ryo_table::TableRead> ryo_table::TableRead for ProbeCountingReader<'_, R
 #[test]
 fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
 -> Result<(), crate::OperatorFault> {
-    use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _, Tables as _};
     let schema = Shape::from(vec![
         ShapeColumn {
             name: "grp".to_owned().into(),
@@ -388,7 +412,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
                 left: &schema,
                 right: &schema,
             },
-            crate::operands::types::FileDomain::General,
+            FileDomain::General,
             &mut writer,
         )?;
         let out = writer.finish();
@@ -407,77 +431,76 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
 
 /// Minimal contiguous column cursor used to verify tiny-table linear scan fast paths and NULL parity.
 #[derive(Clone, Copy)]
-struct ContigCursor<'a>(&'a [ryo_table::CellWord]);
+struct ContigCursor<'a>(&'a [ryo_table::table::types::CellWord]);
 
-impl ryo_table::ColumnRead for ContigCursor<'_> {
-    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+impl ryo_table::column_read::interface::ColumnReadServicePort for ContigCursor<'_> {
+    fn at(&self, row: ryo_table::table::types::RowNumber) -> ryo_table::table::types::CellWord {
         self.0[usize::try_from(u32::from(row)).unwrap()]
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Contiguous(self.0)
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Contiguous(self.0)
     }
 }
 
 /// Contiguous in-memory table that panics if postings (`rows_of` / `find`) are invoked.
 struct ZeroPostingsContigTable<'a> {
-    kinds: &'a [ryo_table::CellKind],
-    cols: &'a [&'a [ryo_table::CellWord]],
+    kinds: &'a [CellKind],
+    cols: &'a [&'a [ryo_table::table::types::CellWord]],
     rows: usize,
 }
 
-impl ryo_table::StoredRead for ZeroPostingsContigTable<'_> {
-    fn width(&self) -> ryo_table::Count {
+impl ryo_table::stored_read::interface::StoredReadServicePort for ZeroPostingsContigTable<'_> {
+    fn width(&self) -> ryo_table::table::types::Count {
         self.cols.len().into()
     }
-    fn rows(&self) -> ryo_table::RowCount {
+    fn rows(&self) -> ryo_table::table::types::RowCount {
         self.rows.into()
     }
-    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+    fn kind(&self, column: ryo_table::table::schema::ColumnNumber) -> CellKind {
         self.kinds[usize::try_from(u32::from(column)).unwrap()]
     }
     fn cell(
         &self,
-        row: ryo_table::RowNumber,
-        column: ryo_table::ColumnNumber,
-    ) -> ryo_table::CellWord {
+        row: ryo_table::table::types::RowNumber,
+        column: ryo_table::table::schema::ColumnNumber,
+    ) -> ryo_table::table::types::CellWord {
         self.cols[usize::try_from(u32::from(column)).unwrap()]
             [usize::try_from(u32::from(row)).unwrap()]
     }
 }
 
-impl ryo_table::TableColumns for ZeroPostingsContigTable<'_> {
+impl ryo_table::table_columns::interface::TableColumnsServicePort for ZeroPostingsContigTable<'_> {
     type Cursor<'a>
         = ContigCursor<'a>
     where
         Self: 'a;
-    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+    fn column(&self, column: ryo_table::table::schema::ColumnNumber) -> Self::Cursor<'_> {
         ContigCursor(self.cols[usize::try_from(u32::from(column)).unwrap()])
     }
 }
 
-impl ryo_table::TableRead for ZeroPostingsContigTable<'_> {
+impl ryo_table::table_read::interface::TableReadServicePort for ZeroPostingsContigTable<'_> {
     fn matching(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _key: ryo_table::CellWord,
-        _into: &mut Vec<ryo_table::RowNumber>,
+        _column: ryo_table::table::schema::ColumnNumber,
+        _key: ryo_table::table::types::CellWord,
+        _into: &mut Vec<ryo_table::table::types::RowNumber>,
     ) {
         panic!("tiny contiguous table must bypass matching postings build");
     }
     fn rows_of(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _value: ryo_table::CellWord,
-    ) -> ryo_table::MatchedRows<'_> {
+        _column: ryo_table::table::schema::ColumnNumber,
+        _value: ryo_table::table::types::CellWord,
+    ) -> ryo_table::table::types::MatchedRows<'_> {
         panic!("tiny contiguous table must bypass rows_of postings build");
     }
     fn find(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _value: ryo_table::CellWord,
-        _accept: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
-    ) -> ryo_table::RowHit {
-        panic!("tiny contiguous table must bypass find postings build");
+        _column: ryo_table::table::schema::ColumnNumber,
+        _value: ryo_table::table::types::CellWord,
+    ) -> impl Iterator<Item = ryo_table::table::types::RowNumber> + '_ {
+        forbidden_postings("tiny contiguous table must bypass find postings build")
     }
 }
 
@@ -489,7 +512,14 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     use crate::operator_catalog::concepts::select_execution::service::{
         next_candidate, open_candidates,
     };
-    use ryo_table::{CellKind, CellWord, RowHit, Shape, ShapeColumn, TableWrite as _, Tables as _};
+    use ryo_table::{
+        table::{
+            schema::Shape,
+            types::{CellKind, CellWord, RowHit, ShapeColumn},
+        },
+        table_write::interface::TableWriteServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let shape = Shape::from(vec![ShapeColumn {
         name: "k".to_owned().into(),
@@ -534,7 +564,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
             left: &shape,
             right: &shape,
         },
-        crate::operands::types::FileDomain::General,
+        FileDomain::General,
         &mut writer,
     )?;
     assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
@@ -562,88 +592,82 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 #[derive(Clone, Copy)]
 struct RawWordCursor<'a>(&'a [u64]);
 
-impl ryo_table::ColumnRead for RawWordCursor<'_> {
-    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
-        ryo_table::CellWord::from(self.0[usize::try_from(u32::from(row)).unwrap()])
+impl ryo_table::column_read::interface::ColumnReadServicePort for RawWordCursor<'_> {
+    fn at(&self, row: ryo_table::table::types::RowNumber) -> ryo_table::table::types::CellWord {
+        ryo_table::table::types::CellWord::from(self.0[usize::try_from(u32::from(row)).unwrap()])
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 
 /// Raw-word table that panics if postings (`rows_of` / `find` / `matching`) are invoked.
 struct ZeroPostingsRawTable<'a> {
-    kinds: &'a [ryo_table::CellKind],
+    kinds: &'a [CellKind],
     cols: &'a [&'a [u64]],
     rows: usize,
 }
 
-impl ryo_table::StoredRead for ZeroPostingsRawTable<'_> {
-    fn width(&self) -> ryo_table::Count {
+impl ryo_table::stored_read::interface::StoredReadServicePort for ZeroPostingsRawTable<'_> {
+    fn width(&self) -> ryo_table::table::types::Count {
         self.cols.len().into()
     }
-    fn rows(&self) -> ryo_table::RowCount {
+    fn rows(&self) -> ryo_table::table::types::RowCount {
         self.rows.into()
     }
-    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+    fn kind(&self, column: ryo_table::table::schema::ColumnNumber) -> CellKind {
         self.kinds[usize::try_from(u32::from(column)).unwrap()]
     }
     fn cell(
         &self,
-        row: ryo_table::RowNumber,
-        column: ryo_table::ColumnNumber,
-    ) -> ryo_table::CellWord {
-        ryo_table::CellWord::from(
+        row: ryo_table::table::types::RowNumber,
+        column: ryo_table::table::schema::ColumnNumber,
+    ) -> ryo_table::table::types::CellWord {
+        ryo_table::table::types::CellWord::from(
             self.cols[usize::try_from(u32::from(column)).unwrap()]
                 [usize::try_from(u32::from(row)).unwrap()],
         )
     }
 }
 
-impl ryo_table::TableColumns for ZeroPostingsRawTable<'_> {
+impl ryo_table::table_columns::interface::TableColumnsServicePort for ZeroPostingsRawTable<'_> {
     type Cursor<'a>
         = RawWordCursor<'a>
     where
         Self: 'a;
-    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+    fn column(&self, column: ryo_table::table::schema::ColumnNumber) -> Self::Cursor<'_> {
         RawWordCursor(self.cols[usize::try_from(u32::from(column)).unwrap()])
     }
 }
 
-impl ryo_table::TableRead for ZeroPostingsRawTable<'_> {
+impl ryo_table::table_read::interface::TableReadServicePort for ZeroPostingsRawTable<'_> {
     fn matching(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _key: ryo_table::CellWord,
-        _into: &mut Vec<ryo_table::RowNumber>,
+        _column: ryo_table::table::schema::ColumnNumber,
+        _key: ryo_table::table::types::CellWord,
+        _into: &mut Vec<ryo_table::table::types::RowNumber>,
     ) {
         panic!("asymmetric EveryPiece antijoin must bypass matching postings build");
     }
     fn rows_of(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _value: ryo_table::CellWord,
-    ) -> ryo_table::MatchedRows<'_> {
+        _column: ryo_table::table::schema::ColumnNumber,
+        _value: ryo_table::table::types::CellWord,
+    ) -> ryo_table::table::types::MatchedRows<'_> {
         panic!("asymmetric EveryPiece antijoin must bypass rows_of postings build");
     }
     fn find(
         &self,
-        _column: ryo_table::ColumnNumber,
-        _value: ryo_table::CellWord,
-        _accept: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
-    ) -> ryo_table::RowHit {
-        panic!("asymmetric EveryPiece antijoin must bypass find postings build");
+        _column: ryo_table::table::schema::ColumnNumber,
+        _value: ryo_table::table::types::CellWord,
+    ) -> impl Iterator<Item = ryo_table::table::types::RowNumber> + '_ {
+        forbidden_postings("asymmetric EveryPiece antijoin must bypass find postings build")
     }
 }
 
 #[test]
 fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_matches_null()
 -> Result<(), crate::OperatorFault> {
-    use crate::kernels::concepts::band::schema::PairPhase;
-    use crate::operands::types::FileDomain;
-    use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-    use ryo_table::{CellKind, KeyReach, Shape, ShapeColumn, TableWrite as _, Tables as _};
-
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "k".to_owned().into(),
@@ -752,4 +776,9 @@ fn operator_contract() {
         crate::test_operations::schema(),
         crate::cases::Recipe::Read,
     );
+}
+
+/// Fail at cursor creation even when a caller never advances the cursor.
+fn forbidden_postings(reason: &str) -> std::iter::Empty<ryo_table::table::types::RowNumber> {
+    panic!("{reason}")
 }

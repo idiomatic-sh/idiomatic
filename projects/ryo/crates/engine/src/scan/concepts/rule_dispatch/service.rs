@@ -11,8 +11,8 @@ use crate::scan::concepts::answers::service::{CertifiedLocationContext, Location
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service::{
-    FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
-    filter_crossing_table, find_node_column,
+    FilteredCrossing, ancestors_of, extent_limit, extract_filtered_node_ids, filter_crossing_table,
+    find_node_column,
 };
 use crate::scan::concepts::crossing_origins::types::{
     CarriedInput, CarryRestriction, CarryTableOwnership, CrossingSlot, KeyWordTest, NodeColumnRole,
@@ -48,9 +48,14 @@ use ryo_programs::BoundKey;
 use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, Count, Position, Shape, StoredRead as _, Tables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, CellKind, CellWord, Count, Position},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
 /// Whether a split-rule crossing was proved absent by screening.
@@ -97,10 +102,10 @@ where
 }
 
 /// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
-fn resolve_rule_group<'a, 's, S, H, I>(
+fn resolve_rule_group<'a, 's, S, H>(
     enabled: &EnabledRule,
     language: FileLanguage,
-    shared: &'s FrozenScan<'s, H, I>,
+    shared: &'s FrozenScan<'s, H>,
     groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
 ) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
 where
@@ -228,7 +233,7 @@ pub(super) struct FileRuleService<
     'scan,
     Nodes,
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     H,
     P,
     O,
@@ -240,9 +245,9 @@ pub(super) struct FileRuleService<
     /// File inputs and screening verdicts.
     pub(super) loop_ctx: &'a RuleLoopContext<'data, S, P, O>,
     /// Optional provider for lazy fills.
-    pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
+    pub(super) lent: &'a mut Option<LentFile<'f, F>>,
     /// Exclusive loan of the worker and publication destinations.
-    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H, I>,
+    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H>,
     /// Span locator for this file.
     pub(super) locate: &'a mut Loc,
 }
@@ -252,7 +257,7 @@ impl<Nodes, S, F, H, P, O, Loc, I> RuleDispatchServicePort
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -357,13 +362,13 @@ where
 }
 
 /// A resolved binding borrows the worker only until this rule returns.
-struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
     /// Shared dispatch collaborators.
     dispatch: &'a RuleDispatchService<Nodes, I>,
     /// Prepared group and binding identity.
-    target: &'a RuleTarget<'a, S, P, O, I>,
+    target: &'a RuleTarget<'a, S, P, O>,
     /// Optional provider loan for lazy reads.
-    lent: &'a mut Option<LentFile<'f, F, I>>,
+    lent: &'a mut Option<LentFile<'f, F>>,
     /// Worker buffers and screen scratch.
     worker_group: &'a mut GroupWorkerState<S>,
     /// Span locator bound to the file.
@@ -373,11 +378,11 @@ struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc
 }
 
 /// Only a rule that survives screening needs the resolved input tables.
-struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
     /// Resolved rule and its borrowed worker.
     rule: ResolvedRuleService<'a, 'f, Nodes, S, F, P, O, Loc, I>,
     /// Immutable file view shared across recursive demands.
-    eval_ctx: NodeEvalContext<'a, S, I>,
+    eval_ctx: NodeEvalContext<'a, S>,
     /// Merged plan of this binding.
     plan: &'a PreparedProgram,
 }
@@ -386,7 +391,7 @@ impl<Nodes, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Nodes, S, F, P, O, L
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -423,7 +428,9 @@ where
             tree: target.tree_ref,
             bounds: ExtentBounds {
                 home: target.loop_ctx.file.file,
-                elements: Count::from(usize::from(target.tree_ref.element_count())),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(target.tree_ref).elements,
+                )),
                 bytes: Count::from(raw_bytes.len()),
             },
             language_name: target.loop_ctx.language_name,
@@ -567,10 +574,37 @@ impl<Nodes, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Nodes, S, F, P, O, Loc
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
+    /// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
+    #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
+    fn descendants_of(&self, seeds: &[Position], limit: Position) -> Vec<Position> {
+        let limit_raw = u32::from(limit);
+        let mut seen: rustc_hash::FxHashSet<Position> = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Position> = seeds
+            .iter()
+            .copied()
+            .filter(|&pos| u32::from(pos) < limit_raw)
+            .collect();
+        while let Some(parent) = pending.pop() {
+            for child in self
+                .rule
+                .dispatch
+                .eval
+                .child_rows(self.eval_ctx.tree, parent)
+            {
+                if u32::from(child) < limit_raw && seen.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        let mut out: Vec<Position> = seen.into_iter().collect();
+        out.sort_unstable();
+        out
+    }
+
     /// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
     /// was proved absent by screening.
     fn crossing_screened_absent(
@@ -841,7 +875,7 @@ where
                 };
                 let Some(child_col) = find_node_column(crossing_shape, NodeColumnRole::Child)
                     .or_else(|| {
-                        ryo_table::table::service::columns(crossing_shape)
+                        Shape::as_ref(crossing_shape)
                             .get(1_usize)
                             .filter(|col| col.kind == CellKind::Node)
                             .map(|_| ColumnNumber::from(1_u32))
@@ -874,7 +908,7 @@ where
                     &[],
                     limit,
                 );
-                let descendants = descendants_of(self.eval_ctx.tree, &seeds, limit);
+                let descendants = self.descendants_of(&seeds, limit);
                 if descendants.is_empty() {
                     Ok(ResolvedBound::Empty)
                 } else {
@@ -964,7 +998,12 @@ where
                 let limit_raw = u32::from(extent_limit(self.eval_ctx.tree, *extent));
                 let mut rows = Vec::new();
                 for parent in parents {
-                    for child in self.eval_ctx.tree.child_rows(parent) {
+                    for child in self
+                        .rule
+                        .dispatch
+                        .eval
+                        .child_rows(self.eval_ctx.tree, parent)
+                    {
                         if u32::from(child) < limit_raw {
                             rows.push(child);
                         }
@@ -978,7 +1017,7 @@ where
                     return Ok(Vec::new());
                 }
                 let limit = extent_limit(self.eval_ctx.tree, *extent);
-                descendants_of(self.eval_ctx.tree, &from, limit)
+                self.descendants_of(&from, limit)
             }
             NodeDemand::Above(inner, extent) => {
                 let from = self.eval_node_demand(inner, partials)?;

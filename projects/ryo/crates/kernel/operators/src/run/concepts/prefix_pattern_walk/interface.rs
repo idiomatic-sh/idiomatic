@@ -1,7 +1,7 @@
 //! Resolve pattern dispatch against the current vocabulary.
 use crate::prepare::concepts::prefix::types::{PatternKindDispatch, SyntaxPrefixProgram};
 use crate::run::concepts::prefix::types::PrefixKindDispatch;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Resolve reusable pattern indexes for active and deferred scans.
 pub(crate) trait PatternDispatch {

@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::AnnotationEvaluationRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn a_row_holds_its_element_annotation_and_words_beside_its_file() {

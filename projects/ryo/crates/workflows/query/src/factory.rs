@@ -156,7 +156,7 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
 
     fn spread<T, S, I>(self) -> impl ryo_engine::CrossFileSpread<T>
     where
-        T: ryo_table::Tables,
+        T: ryo_table::worker_tables::interface::WorkerTablesServicePort,
         S: SchedulerOutboundPort,
         I: Instruments,
         Inputs: Into<(S, I)>,

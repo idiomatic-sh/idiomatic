@@ -9,7 +9,10 @@ use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
-use ryo_table::{CellKind, Count, Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, Count},
+};
 
 /// Derive the address a persisted group must match on both reads and writes.
 pub(in crate::outbound::load) trait PackKey: Send + Sync {
@@ -66,7 +69,7 @@ fn hash_cell_kind(hasher: &mut blake3::Hasher, kind: CellKind) {
 
 /// Hash every column name and cell kind of `shape`.
 fn hash_shape(hasher: &mut blake3::Hasher, shape: &Shape) {
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = Shape::as_ref(shape);
     hash_len(hasher, Count::from(cols.len()));
     for col in cols {
         hash_str(hasher, KeyText(col.name.as_ref()));

@@ -5,7 +5,7 @@ use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap, PrefixCompiler};
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::RelationInput;
-use ryo_table::{ColumnNumber, Shape};
+use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Resolve both sides of a syntax join with their direct-source flags.
 pub(crate) trait PatternSources {

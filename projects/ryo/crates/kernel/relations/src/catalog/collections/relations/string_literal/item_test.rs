@@ -6,7 +6,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::StringLiteralRow;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> StringLiteralRow {
     StringLiteralRow {

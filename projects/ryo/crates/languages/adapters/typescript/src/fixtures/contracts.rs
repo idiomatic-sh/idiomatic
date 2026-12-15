@@ -8,8 +8,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{FileId, Missing, ReportText, Rows};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked()
--> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
     linked_with(QuietKit, QuietKit)
 }
 
@@ -17,7 +16,7 @@ pub(crate) fn linked()
 fn linked_with<I>(
     worker: I,
     storage: I,
-) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
+) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
 {
@@ -25,12 +24,15 @@ where
         files: ryo_language::factory::new(worker.clone()).files(),
         context: ryo_language::factory::new(worker.clone()).context(),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
     crate::factory::new(
         worker,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(storage),
+        ),
     )
 }
 
@@ -46,6 +48,8 @@ pub(crate) fn walk()
             crate::factory::tree_readers(
                 kit,
                 ryo_language::testing::dictionaries::factory::new(kit),
+                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
+                    .clone(),
             )
         },
     )
@@ -88,6 +92,8 @@ pub(crate) fn selected_walk()
             crate::factory::tree_readers(
                 kit,
                 ryo_language::testing::dictionaries::factory::new(kit),
+                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
+                    .clone(),
             )
         },
     )
@@ -95,14 +101,11 @@ pub(crate) fn selected_walk()
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe<I>
+pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe
 where
     I: ryo_language::Instruments,
 {
-    super::contract::RelationProbe::new(
-        linked_with(worker, storage.clone()).expect("link typescript"),
-        ryo_language::FileTreeFactory::new(storage),
-    )
+    super::contract::RelationProbe::new(linked_with(worker, storage).expect("link typescript"))
 }
 
 /// A minimal tree with source coordinates specified independently of the parser.
@@ -114,20 +117,20 @@ pub(crate) enum Element<'a> {
 }
 
 /// Tree and scratch backing a single service contract.
-pub(crate) struct SyntaxSample {
+pub(crate) struct SyntaxSample<T> {
     source: &'static [u8],
-    table: ryo_language::FileTree<QuietKit>,
+    table: T,
     indexes: crate::domain::model::types::ReadIndexes,
     /// The parser's decoded spellings, indexed by token ordinal.
     pub(crate) decoded: crate::domain::file_view::types::TokenSpellings,
 }
 
-impl SyntaxSample {
+impl<T: ryo_language::TreeRead> SyntaxSample<T> {
     /// Lend a file view with no optional semantic passes attached.
-    pub(crate) fn file(&mut self) -> crate::domain::file_view::types::TypeScriptFile<'_, QuietKit> {
+    pub(crate) fn file(&mut self) -> crate::domain::file_view::types::TypeScriptFile<'_> {
         crate::domain::file_view::types::TypeScriptFile {
             source: self.source.into(),
-            table: &self.table,
+            table: self.table.as_ref(),
             model: &mut self.indexes,
             decoded: &self.decoded,
             file: 0_u32.into(),
@@ -139,15 +142,18 @@ impl SyntaxSample {
 }
 
 /// Build the same numbered table as a walk, with an implicit program root.
-pub(crate) fn sample(source: &'static [u8], elements: &[Element<'_>]) -> SyntaxSample {
+pub(crate) fn sample(
+    source: &'static [u8],
+    elements: &[Element<'_>],
+) -> SyntaxSample<impl ryo_language::TreeRead + use<>> {
     use crate::domain::{
         nodes::types::Node,
         syntax::{service::kind_bits, types::Kind},
         tokens::types::Token,
     };
-    use ryo_language::{FileTrees as _, TreeWrite as _};
+    use ryo_language::FileTrees as _;
     use strum::EnumCount as _;
-    fn emit(writer: &mut ryo_language::FileTreeWriter<'_, QuietKit>, element: &Element<'_>) {
+    fn emit(writer: &mut impl ryo_language::TreeRead, element: &Element<'_>) {
         match element {
             Element::Branch(node, start, end, children) => {
                 writer.enter_node(kind_bits(Kind::Node(*node)), 0.into(), (*start).into());
@@ -164,13 +170,13 @@ pub(crate) fn sample(source: &'static [u8], elements: &[Element<'_>]) -> SyntaxS
             ),
         }
     }
-    let mut table = ryo_language::FileTreeFactory::new(QuietKit).empty();
-    let mut writer = ryo_language::writer(
+    let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
+    let writer = ryo_language::TreeRead::writer(
         &mut table,
         ryo_language::Count::from(Node::COUNT + Token::COUNT),
     );
     emit(
-        &mut writer,
+        writer,
         &Element::Branch(
             Node::Program,
             0,
@@ -178,7 +184,7 @@ pub(crate) fn sample(source: &'static [u8], elements: &[Element<'_>]) -> SyntaxS
             elements,
         ),
     );
-    let _tree = ryo_language::finished(&mut writer);
+    let _tree = ryo_language::TreeRead::finished(writer).as_ref();
     SyntaxSample {
         source,
         table,
@@ -263,6 +269,8 @@ pub(crate) fn names() -> (
     let (views, syntax) = crate::factory::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
     );
     let names = crate::domain::name_facts::factory::new(
         QuietKit,
@@ -285,7 +293,10 @@ pub(crate) fn sink<'a>(
 }
 
 /// A declaration and its use with their semantic link.
-pub(crate) fn linked_type() -> (SyntaxSample, crate::domain::file_view::types::SemanticFacts) {
+pub(crate) fn linked_type() -> (
+    SyntaxSample<impl ryo_language::TreeRead>,
+    crate::domain::file_view::types::SemanticFacts,
+) {
     use crate::domain::{
         file_view::types::{ReferenceFact, SemanticFacts},
         nodes::types::Node,

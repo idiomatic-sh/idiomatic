@@ -7,16 +7,15 @@ use crate::connection::types::FileCompleteness;
 use core::fmt;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_tree::FileTree;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
 // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub struct NumberedFile<'a, I, F = dyn FactSource<Instruments = I> + 'a>
+pub struct NumberedFile<'a, F = dyn FactSource + 'a>
 where
-    F: FactSource<Instruments = I> + ?Sized,
+    F: FactSource + ?Sized,
 {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a ryo_tree::tree_read::types::FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
@@ -33,9 +32,9 @@ where
     pub facts: &'a mut F,
 }
 
-impl<I, F> fmt::Debug for NumberedFile<'_, I, F>
+impl<F> fmt::Debug for NumberedFile<'_, F>
 where
-    F: FactSource<Instruments = I> + ?Sized,
+    F: FactSource + ?Sized,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(NumberedFile))
@@ -47,12 +46,11 @@ where
 
 /// Lend a concrete source to a registry callback without changing the file's
 /// lifetime or rebuilding any buffers. Already registered files use identity.
-impl<'file, I, F> From<NumberedFile<'file, I, F>> for NumberedFile<'file, I>
+impl<'file, F> From<NumberedFile<'file, F>> for NumberedFile<'file>
 where
-    I: instrumentation::Instruments,
-    F: FactSource<Instruments = I>,
+    F: FactSource,
 {
-    fn from(file: NumberedFile<'file, I, F>) -> Self {
+    fn from(file: NumberedFile<'file, F>) -> Self {
         Self {
             tree: file.tree,
             words: file.words,

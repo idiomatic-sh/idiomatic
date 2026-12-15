@@ -34,7 +34,7 @@ impl<
 > FillItem for AnnotatesItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Annotates;
     ryo_language::fills! {
         method AnnotatesItem, self, kit = &self.instruments;

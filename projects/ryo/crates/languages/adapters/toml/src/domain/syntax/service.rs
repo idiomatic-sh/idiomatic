@@ -59,7 +59,7 @@ pub(crate) const fn field_bits(field: Field) -> FieldCode {
         Field::Val => 2_u16,
         Field::SimpleKey => 3_u16,
     };
-    ryo_language::field_code_from_le_bytes(raw.to_le_bytes())
+    FieldCode(raw)
 }
 
 /// A role's name, in kebab case: text that leaves the engine.

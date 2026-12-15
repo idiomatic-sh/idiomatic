@@ -10,7 +10,7 @@ use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, NameText, Offset, Position,
-    SourcePath, TextId, TreeWrite as _, WalkRequest, writer,
+    SourcePath, TextId, TreeWrite as _, WalkRequest,
 };
 
 /// Byte offsets within a comment, including an unreadable range.
@@ -40,11 +40,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check the same decoded span and tree positions against a handwritten stylesheet.
-fn check(view: &impl FileViewServicePort<QuietKit>) {
+fn check(view: &impl FileViewServicePort<Instruments = QuietKit>) {
     let text = b"/* hi */";
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = CssScratch::default();
-    let mut sink = writer(&mut tree, Count::from(64_usize));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     let none = field_bits(Field::None);
     sink.enter_node(
         kind_bits(Kind::Node(Node::Stylesheet)),
@@ -89,7 +90,7 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         file: FileId::from(0_u32),
     };
     let file = crate::fixtures::reading::file_reader(view, &mut scratch)
-        .open(ryo_language::finished(&mut sink), &request);
+        .open(ryo_language::TreeRead::finished(sink).as_ref(), &request);
     let syntax = file.syntax;
     assert_eq!(syntax.file, FileId::from(0_u32));
     assert_eq!(<&[u8]>::from(syntax.text), text);
@@ -111,15 +112,16 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
     assert_eq!(view.decoded(&syntax, child), Some(NameText::from(" hi ")));
     assert_eq!(view.span_at(&syntax, child), span);
     // Opening the next file must take its identity from that request.
-    let mut next = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = writer(&mut next, Count::from(64_usize));
+    let mut next =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut next, Count::from(64_usize));
     writer.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, span.start);
     writer.leave_node(span.end);
     let another = WalkRequest {
         file: FileId::from(27_u32),
         ..request
     };
-    let table = ryo_language::finished(&mut writer);
+    let table = ryo_language::TreeRead::finished(writer).as_ref();
     ryo_language::walk::interface::WalkScratch::reset_after_file(&mut scratch);
     let reopened = crate::fixtures::reading::file_reader(view, &mut scratch).open(table, &another);
     assert_eq!(reopened.syntax.file, FileId::from(27_u32));
@@ -138,10 +140,11 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
 }
 
 /// Read the requested byte range from the comment.
-fn subject(view: &impl FileViewServicePort<QuietKit>, (start, end): Input) -> Value {
-    let tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+fn subject(view: &impl FileViewServicePort<Instruments = QuietKit>, (start, end): Input) -> Value {
+    let tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let syntax = super::types::Syntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(b"/* hi */".as_slice()),
         file: FileId::from(0_u32),
         decodings: &Decodings::default(),

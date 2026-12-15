@@ -16,8 +16,15 @@ use ryo_operators::{
 };
 use ryo_relations::cells::types::FileId;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, Shape,
-    StoredRead as _, TableColumns as _, TableWrite as _, Tables,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 use std::collections::BTreeSet;
 
@@ -126,19 +133,18 @@ where
     /// # Errors
     ///
     /// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
-    pub fn restrict_uncertain<S, Kit>(
+    pub fn restrict_uncertain<S>(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Kit>,
-        resources: &mut impl Resources<Instruments = Kit>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
         R: Run<S>,
-        Kit: instrumentation::Instruments,
     {
         if incomplete.is_empty() {
             return Ok(());
@@ -281,7 +287,7 @@ fn filter_uncertain_output<S>(
         }
         NodeTable::Materialized(table) => table,
     };
-    let columns = ryo_table::table::service::columns(shape);
+    let columns = Shape::as_ref(shape);
     let file_col = columns
         .iter()
         .enumerate()
@@ -326,7 +332,12 @@ fn filter_uncertain_output<S>(
         ryo_operators::run::service::write(buffers, &prepared, RowCount::from(kept_rows.len()));
     {
         let reader = ryo_operators::run::service::read(buffers, &handle);
-        writer.gather(&reader, &kept_rows, &all_cols);
+        writer.gather(
+            all_cols
+                .iter()
+                .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
+            RowCount::from(kept_rows.len()),
+        );
     }
     let filtered = writer.finish();
     ryo_operators::run::service::seed(buffers, node, filtered);

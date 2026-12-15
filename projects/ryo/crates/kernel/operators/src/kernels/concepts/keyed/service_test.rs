@@ -6,7 +6,6 @@ use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn evaluates_antijoin_and_as_of_keyed_paths() {
@@ -91,9 +90,9 @@ fn build_probed_antijoin_calls(
 
 fn prepare_probed_antijoin_plan(
     probe: crate::operands::types::ProbeMark,
-    shape_a: &ryo_table::Shape,
-    shape_b: &ryo_table::Shape,
-    shape_driver: &ryo_table::Shape,
+    shape_a: &ryo_table::table::schema::Shape,
+    shape_b: &ryo_table::table::schema::Shape,
+    shape_driver: &ryo_table::table::schema::Shape,
 ) -> Result<
     (
         crate::PreparedProgram,
@@ -161,7 +160,11 @@ fn open_probed_work(
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+) -> crate::test_worker::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
@@ -177,7 +180,7 @@ fn open_probed_work(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: FileTreeFactory::new(Off).empty(),
+            tree: crate::builder::empty_tree(),
             grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
             grammar_fields: crate::test_tables::TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -196,7 +199,10 @@ fn open_probed_work(
 #[test]
 fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crate::OperatorFault> {
     use crate::operands::types::ProbeMark;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let shape_a = Shape::from(vec![
         ShapeColumn {

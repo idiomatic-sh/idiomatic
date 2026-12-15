@@ -1,10 +1,13 @@
 //! engine's corpus workload.
 
-use ryo_language::{FileTreeWriter, KindBits, NO_FIELD, NameText, Offset, TreeWrite as _};
+use ryo_language::{KindBits, NameText, Offset};
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_replay::{Capture, OperationId, OracleChecks, ReplayError};
-use ryo_table::{ColumnName, Shape, ShapeColumn};
-use ryo_tree::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_table::table::{
+    schema::Shape,
+    types::{ColumnName, ShapeColumn},
+};
+use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// One preorder tree event `(tag, kind, start, end, text)` decoded from `RYOENG01`.
 #[derive(Clone, Debug)]
@@ -154,10 +157,7 @@ pub(crate) fn check_all(checks: &mut OracleChecks, names: &[&str], exp: &[u64], 
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree<I>(writer: &mut FileTreeWriter<'_, I>, events: &[TreeEvent])
-where
-    I: instrumentation::Instruments,
-{
+pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: &[TreeEvent]) {
     let meta = DiagnosticMetadata {
         phase: DiagnosticPhase::Parse,
         impact: TreeImpact::Incomplete,
@@ -170,9 +170,15 @@ where
             Offset::from(*end),
         );
         match *tag {
-            0 => writer.enter_node(kb, NO_FIELD, st),
-            1 => writer.token(kb, NO_FIELD, st, en),
-            2 => writer.decoded_token(kb, NO_FIELD, st, en, NameText::from(text.as_str())),
+            0 => writer.enter_node(kb, ryo_language::FieldCode::NO_FIELD, st),
+            1 => writer.token(kb, ryo_language::FieldCode::NO_FIELD, st, en),
+            2 => writer.decoded_token(
+                kb,
+                ryo_language::FieldCode::NO_FIELD,
+                st,
+                en,
+                NameText::from(text.as_str()),
+            ),
             3 => writer.leave_node(en),
             _ => writer.diagnose_with_metadata(st, en, NameText::from(text.as_str()), meta),
         }

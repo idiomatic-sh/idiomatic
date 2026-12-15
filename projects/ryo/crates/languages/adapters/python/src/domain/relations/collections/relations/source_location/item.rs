@@ -2,7 +2,7 @@
 
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
 use crate::types::IndexedFile;
-use ryo_language::{Integer, Position, TreeRead as _};
+use ryo_language::{Integer, Position};
 
 /// Reads the `source-location` rows of one Python file from its syntax tree.
 pub(super) struct SourceLocationItem<I, G, A> {
@@ -45,7 +45,7 @@ impl<
             type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
             let lines = &mut file.buffers.lines;
             self.layout.line_starts(&file.syntax, lines);
-            let count = u32::try_from(usize::from((file.syntax.table).element_count())).unwrap_or(u32::MAX);
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.syntax.table).elements)).unwrap_or(u32::MAX);
             // Elements come in tree order, so each starts at or after the line the last one did.
             let mut near = 1;
             for id in (0..count).map(Position::from) {

@@ -39,8 +39,14 @@ use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{catalog::interface::Catalog, description::interface::Description};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{Count, PackTables, StoreFactory, StoredRead, Tables, WorkerShare};
-use ryo_tree::Locate;
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::Count,
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::locate::interface::LocateServicePort as Locate;
 use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
@@ -59,7 +65,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Creates the dictionaries used by workers and the coordinator.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Creates the empty semantic tree required by cross-file evaluation.
-    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
     /// Table store factory creating one worker store per shard.
     type Stores: StoreFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.
@@ -139,7 +145,7 @@ where
 
 /// Per-file tables returned by this environment's builder.
 type PopulationFor<E> = ProjectPopulation<
-    <<<E as CrossFileEnv>::Stores as StoreFactory>::Store as PackTables>::Packed,
+    <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Instruments,
     <E as CrossFileEnv>::Symbols,
     <E as CrossFileEnv>::Projector,
@@ -292,7 +298,7 @@ struct CoalescedCollectionGroup {
 /// Mutable accumulators populated while resolving coalesced closed-project populations.
 struct CollectedRequestSlots<P>
 where
-    P: StoredRead + Send + Sync + 'static,
+    P: Send + Sync + 'static,
 {
     /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
     active_populations: Vec<Arc<CollectedPopulation<P>>>,
@@ -306,7 +312,7 @@ where
 
 impl<P> CollectedRequestSlots<P>
 where
-    P: StoredRead + Send + Sync + 'static,
+    P: Send + Sync + 'static,
 {
     /// Allocates empty per-request slots sized for `req_count`.
     fn empty(req_count: Count) -> Self {
@@ -655,6 +661,7 @@ where
     E: CrossFileEnv,
 {
     type Store = <E::Stores as StoreFactory>::Store;
+    type Stores = E::Stores;
     type Host = E::Host;
     type Instruments = E::Instruments;
     type Symbols = E::Symbols;

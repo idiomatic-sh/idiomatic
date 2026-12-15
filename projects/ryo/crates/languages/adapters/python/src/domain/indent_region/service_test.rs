@@ -66,7 +66,7 @@ fn subject(input: Input) -> Value {
         Err(error) => panic!("linked failed: {error}"),
     };
     let mut reader = connection.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let named_refs = [&INDENT_REGION];
     let request = VisitRequest {
@@ -83,7 +83,7 @@ fn subject(input: Input) -> Value {
     let mut complete = None;
     let mut column_count = 0_usize;
     let mut row_count = 0_usize;
-    let visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+    let visited = reader.visit(request, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -177,7 +177,11 @@ fn check(service: &impl super::interface::IndentRegionServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    );
     let mut file = fixture.file();
     let mut words = crate::fixtures::contracts::projection_words();
     let mut sink = ColumnSink::default();

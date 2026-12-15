@@ -4,8 +4,15 @@ use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test::fake_store::Store;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::StoreFactory as _;
-use ryo_table::{CellWord, Count, RowCount, Shape, TableWrite as _, WorkerShare};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellWord, Count, RowCount},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
+};
 
 #[test]
 fn word_slice_and_fact_cache_lifecycle() {

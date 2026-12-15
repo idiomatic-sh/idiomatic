@@ -8,7 +8,7 @@ use super::types::{
     PathPart, ResolvedTarget, ResolvedTargetText, Scheme, TargetReach, WrittenTarget,
 };
 use crate::author::types::SourcePath;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 impl ResolvedTarget {
     /// Creates an empty `ResolvedTarget` with preallocated byte capacity.

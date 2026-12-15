@@ -6,6 +6,6 @@ pub(crate) trait ScopesServicePort {
     /// Stream scope rows from one Go file.
     fn scope_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = ryo_language::ScopeRow> + 'a;
 }

@@ -14,8 +14,8 @@ use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::parse::service::fragments as parsed_fragments;
 use ryo_ryoql::syntax::service::step_spelling_text;
-use ryo_table::Shape;
-use ryo_tree::Presence;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
 
 /// Construct a fresh [`PackExpander`] for one expansion pass.
 pub(crate) fn new_expander<'a>(
@@ -154,7 +154,8 @@ impl<I: Instruments> PackOutputs<I> {
                 .get(usize::from(emit_step))
                 .unwrap_or(&inner.empty_shape);
             let subject_str = program.emit.subject.as_ref();
-            let subject_column = ryo_table::table::service::columns(emit_shape)
+            let subject_column = emit_shape
+                .as_ref()
                 .iter()
                 .position(|col| col.name.as_ref() == subject_str)
                 .map_or_else(

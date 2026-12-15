@@ -20,11 +20,23 @@ use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::{
-    AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber,
-    ColumnRead as _, Half, Offset, Position, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableColumns as _, Tables,
+    answer_write::interface::AnswerWriteServicePort as _,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position,
+            RowCount, RowNumber, ShapeColumn,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{FileTree, Line, LineColumn, TreeRead as _};
+use ryo_tree::{
+    locate::types::{Line, LineColumn},
+    tree_read::types::FileColumns,
+};
 use std::collections::BTreeMap;
 use std::sync::PoisonError;
 
@@ -415,7 +427,7 @@ where
 }
 
 /// Context for direct publication of screen-certified [`LocatedNodes`].
-pub(crate) struct CertifiedLocationContext<'a, I> {
+pub(crate) struct CertifiedLocationContext<'a> {
     /// Proved tree positions and emitted location columns.
     pub located: LocatedNodes<'a>,
     /// Subject column ordinal in the emitted location shape.
@@ -429,7 +441,7 @@ pub(crate) struct CertifiedLocationContext<'a, I> {
     /// Run-wide repository paths.
     pub paths: &'a [SourcePath<'a>],
     /// Lent file syntax tree.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
 }
 
 impl<S> AnswerTable<S>
@@ -459,7 +471,7 @@ where
             paths,
         } = request;
         let shape = ryo_operators::prepare::service::shape(plan, emit.bound.node);
-        let columns = ryo_table::table::service::columns(shape);
+        let columns = Shape::as_ref(shape);
         let handle = match ryo_operators::run::service::table(buffers, emit.bound.node) {
             NodeTable::Absent | NodeTable::Empty => {
                 return emit_candidates(buffers, shape, Vec::new(), place);
@@ -566,7 +578,7 @@ where
         &self,
         words: &AnswerWords,
         buffers: &mut FileBuffers<S>,
-        ctx: &CertifiedLocationContext<'_, I>,
+        ctx: &CertifiedLocationContext<'_>,
         locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> Result<S::Answers, FileRefusal>
     where
@@ -589,18 +601,17 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
-fn publish_locations<S, I>(
+fn publish_locations<S>(
     words: &AnswerWords,
     buffers: &mut FileBuffers<S>,
-    ctx: &CertifiedLocationContext<'_, I>,
+    ctx: &CertifiedLocationContext<'_>,
     mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Result<S::Answers, FileRefusal>
 where
-    I: instrumentation::Instruments,
     S: Tables,
 {
     let shape = location_shape(ctx.located.columns);
-    let shape_columns = ryo_table::table::service::columns(&shape);
+    let shape_columns = Shape::as_ref(&shape);
     let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
     let Some(&path) = ctx.paths.get(file_idx) else {
         return Err(FileRefusal::Answer(ToolMessage::from(
@@ -612,7 +623,7 @@ where
         let mut typed_rows = Vec::new();
         let mut row_spans = Vec::new();
         for pos in ctx.located.nodes.iter() {
-            let span = ctx.tree.span_of(pos);
+            let span = ryo_tree::tree_read::types::Element::from((ctx.tree, pos)).span;
             let mut values = Vec::with_capacity(ctx.located.columns.len());
             for col in ctx.located.columns {
                 let raw = match col {

@@ -2,7 +2,7 @@
 
 use super::types::{HostRowNumber, HostText};
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Why pure request admission refused a request before execution.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

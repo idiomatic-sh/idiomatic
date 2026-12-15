@@ -6,7 +6,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/ordered_match/test.rs";
@@ -72,6 +75,7 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
     let relation = [PlanInput::Relation(0.into())];
     let branches = [PlanInput::Node(0.into()), PlanInput::Node(1.into())];
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&bounds, &relation),

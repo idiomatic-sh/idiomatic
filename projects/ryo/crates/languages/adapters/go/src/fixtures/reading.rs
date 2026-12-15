@@ -7,21 +7,25 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk_with;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};
 use ryo_language::walk::interface::{SyntaxOutboundPort, WalkProviderServicePort};
-use ryo_language::{ByteSlice, FileId, FileTree, Position, TreeRead as _};
+use ryo_language::{ByteSlice, FileColumns, FileId, Position};
 use ryo_language::{CatalogMembership, RelationsItem};
 
 /// Build the production reader with separately measured worker and storage.
 pub(crate) fn new<I>(
     worker: I,
     storage: I,
-) -> Reader<impl WalkProviderServicePort<Instruments = I>, impl ryo_language::Dictionaries>
+) -> Reader<
+    impl WalkProviderServicePort<Instruments = I>,
+    impl ryo_language::Dictionaries,
+    impl ryo_language::FileTrees,
+>
 where
     I: ryo_language::Instruments,
 {
     Reader::new(
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
         walk_with(worker),
-        storage,
+        ryo_language::testing::trees::factory::new(storage),
     )
 }
 
@@ -62,7 +66,7 @@ pub(crate) fn parser_with(
 }
 
 /// The file tree the adapter reads `bytes` into.
-pub(crate) fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
+pub(crate) fn tree_of(bytes: &[u8]) -> impl ryo_language::TreeRead {
     crate::outbound::syntax::fixtures::contract::tree_of(
         &parser_with(ryo_language::TreesService),
         bytes,
@@ -70,10 +74,7 @@ pub(crate) fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
 }
 
 /// Attach the original bytes and a stable file identity.
-pub(crate) fn walked<'a>(
-    table: &'a FileTree<QuietKit>,
-    source: &'a [u8],
-) -> WalkedTree<'a, QuietKit> {
+pub(crate) fn walked<'a>(table: &'a FileColumns, source: &'a [u8]) -> WalkedTree<'a> {
     WalkedTree {
         table,
         source: ByteSlice::from(source),
@@ -81,8 +82,8 @@ pub(crate) fn walked<'a>(
     }
 }
 /// Locate an occurrence without relying on the offsets of whitespace and punctuation.
-pub(crate) fn position(tree: &WalkedTree<'_, QuietKit>, kind: Kind, ordinal: usize) -> Position {
-    let Some(&pos) = tree.table.ids_of_kind(kind_bits(kind)).get(ordinal) else {
+pub(crate) fn position(tree: &WalkedTree<'_>, kind: Kind, ordinal: usize) -> Position {
+    let Some(&pos) = tree.table[kind_bits(kind)].get(ordinal) else {
         panic!("missing {kind:?} in fixture")
     };
     pos

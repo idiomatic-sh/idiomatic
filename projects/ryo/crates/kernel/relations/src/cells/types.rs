@@ -39,7 +39,7 @@ pub enum Value {
     /// Its rows are read for one file at a time.
     File(FileId),
     /// A stretch of a file.
-    Span(ryo_table::ByteSpan),
+    Span(ryo_table::table::types::ByteSpan),
     /// A whole number.
     Number(Integer),
     /// A yes or no.
@@ -128,9 +128,9 @@ pub struct NamePlace {
     /// File containing the spelling.
     pub file: FileId,
     /// Beginning of the spelling, in bytes.
-    pub start: ryo_table::Offset,
+    pub start: ryo_table::table::types::Offset,
     /// Exclusive byte offset after the spelling.
-    pub end: ryo_table::Offset,
+    pub end: ryo_table::table::types::Offset,
 }
 
 /// The number of a place in the log a table of names keeps; a name the steps after the files made has the symbol that holds it, with

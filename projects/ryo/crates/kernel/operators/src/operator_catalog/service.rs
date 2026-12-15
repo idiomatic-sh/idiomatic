@@ -27,7 +27,7 @@ use super::collections::operators;
 use crate::operands::types::StepInputs;
 
 use instrumentation::Instruments;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]
 pub struct OperatorCatalogService<I, Ops = OperatorItems> {

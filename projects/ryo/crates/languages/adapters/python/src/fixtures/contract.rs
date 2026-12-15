@@ -101,17 +101,17 @@ pub(crate) struct ManifestExpected;
 pub(crate) struct Unfilled;
 
 /// Configured Python connection produced by fixture target selection.
-pub(crate) struct ConfiguredFixture<I> {
+pub(crate) struct ConfiguredFixture {
     /// Linked Python language connection under the selected parser settings.
-    pub(crate) language: LanguageConnection<I>,
+    pub(crate) language: LanguageConnection,
 }
 
 /// Outcome of inspecting a fixture source for `# parse_options`.
-pub(crate) enum SelectedFixture<I> {
+pub(crate) enum SelectedFixture {
     /// No target-version option was declared; retain the caller's default.
     Inherit,
     /// Explicit target-version option was declared and linked.
-    Configured(ConfiguredFixture<I>),
+    Configured(ConfiguredFixture),
 }
 
 /// Fixture bundle gathered by `crate::fixtures::expected`.
@@ -190,30 +190,22 @@ pub(crate) struct Key<'a> {
 }
 
 /// Run a relation on an already linked worker with separately instrumented tree storage.
-pub(crate) struct RelationProbe<I, C, D> {
+pub(crate) struct RelationProbe<C, D> {
     /// Storage for fixture key spellings.
     dictionaries: D,
     /// Cell encoder chosen by the test edge.
     cells: C,
     /// The worker chosen at the test edge.
-    language: LanguageConnection<I>,
-    /// Tree construction with its own recorder.
-    trees: ryo_language::FileTreeFactory<I>,
+    language: LanguageConnection,
 }
 
-impl<I: Instruments, C: Cells, D: ryo_language::Dictionaries> RelationProbe<I, C, D> {
+impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
     /// Bind worker and storage before selecting any input.
-    pub(crate) fn new(
-        dictionaries: D,
-        language: LanguageConnection<I>,
-        trees: ryo_language::FileTreeFactory<I>,
-        cells: C,
-    ) -> Self {
+    pub(crate) fn new(dictionaries: D, language: LanguageConnection, cells: C) -> Self {
         Self {
             dictionaries,
             cells,
             language,
-            trees,
         }
     }
 
@@ -279,7 +271,7 @@ impl<I: Instruments, C: Cells, D: ryo_language::Dictionaries> RelationProbe<I, C
         let relation = Item::relation();
         assert_eq!(walk.coverage(relation), ryo_language::Coverage::Answers);
         let mut reader = walk.open();
-        let mut tree = ryo_language::FileTrees::empty(&self.trees);
+
         let mut symbols = ryo_language::Symbols::default();
         let kinds = ryo_language::Catalog::kinds(&ryo_language::CatalogService, relation);
         assert_eq!(kinds, Item::kinds());
@@ -298,7 +290,7 @@ impl<I: Instruments, C: Cells, D: ryo_language::Dictionaries> RelationProbe<I, C
         };
         let mut result = None;
         reader
-            .visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+            .visit(request, &mut symbols, &mut |file, _symbols| {
                 let dfs = dfs_order_map(file.tree);
                 let demand = if let Some(selector) = key {
                     self.demand(selector, file_id, &dfs, file.fact_words)

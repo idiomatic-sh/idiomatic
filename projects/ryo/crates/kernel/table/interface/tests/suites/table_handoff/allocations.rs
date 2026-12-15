@@ -3,7 +3,11 @@ use crate::support::stored_read::fake::StoredColumn;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
 use crate::{blocks, live_bytes};
-use ryo_table::{CellKind, PackTables as _, PackedColumn, StoredRead as _, TableError};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as _,
+    stored_read::interface::StoredReadServicePort as _, table::errors::TableError,
+    table::types::CellKind, table::types::PackedColumn,
+};
 
 #[test]
 fn a_packed_table_reads_as_its_table() {

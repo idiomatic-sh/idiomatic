@@ -36,8 +36,13 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader =
-        crate::inbound::use_cases::walk::fixtures::FillProbe::new(&worker, point.storage());
+    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+        &worker,
+        (point.storage()).clone(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            point.storage(),
+        )),
+    );
     check(source, |path, text| {
         point
             .verify_once(|| reader.read::<StringLiteral>(path, text))

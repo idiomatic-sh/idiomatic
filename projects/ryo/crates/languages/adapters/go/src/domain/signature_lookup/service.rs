@@ -10,20 +10,14 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 
 /// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
-fn bracketed(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    list: Position,
-) -> Option<Position> {
+fn bracketed(tree: &WalkedTree<'_>, list: Position) -> Option<Position> {
     children(tree, list)
         .next()
         .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
 }
 
 /// The parts of the function type at `function_type`.
-fn of_type(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    function_type: Position,
-) -> Signature {
+fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
     let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
     let mut found = Signature::default();
     let mut passed = false;
@@ -49,11 +43,7 @@ fn of_type(
 }
 
 impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLookupService<I> {
-    fn signature(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        function: Position,
-    ) -> Signature {
+    fn signature(&self, tree: &WalkedTree<'_>, function: Position) -> Signature {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -73,11 +63,7 @@ impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLooku
         )
     }
 
-    fn listing(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Listing> {
+    fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Listing> {
         let holder = parent(tree, list);
         match kind(tree, holder) {
             Kind::Node(Node::StructType) => Some(Listing::Members),
@@ -99,11 +85,7 @@ impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLooku
         }
     }
 
-    fn callable(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Callable> {
+    fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Callable> {
         let function_type = parent(tree, list);
         if kind(tree, function_type) != Kind::Node(Node::FuncType) {
             return None;

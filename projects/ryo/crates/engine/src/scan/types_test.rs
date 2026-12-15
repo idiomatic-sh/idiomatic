@@ -15,7 +15,7 @@ use crate::scan::service_test::fake_store::Store;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
 use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn newtype_conversions_roundtrip() {
@@ -176,13 +176,12 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
 }
 
 #[test]
-fn borrowed_scan_handles_do_not_require_a_copyable_or_debug_recorder() {
-    struct Opaque;
+fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
     fn require_traits<T>()
     where
         T: Copy + core::fmt::Debug,
     {
     }
-    require_traits::<super::types::ScanLanguage<'_, Opaque>>();
+    require_traits::<super::types::ScanLanguage<'_>>();
     require_traits::<super::concepts::crossing_origins::types::CarrySource<'_>>();
 }

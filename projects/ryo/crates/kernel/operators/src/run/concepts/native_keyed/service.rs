@@ -11,9 +11,15 @@ use crate::run::types::{NativeExtent, RunPhase};
 use crate::steps::types::SourceOrdinal;
 
 use ryo_table::{
-    CellWord, ColumnNumber, ColumnRead as _, Position, StoredRead as _, TableColumns, Tables,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Position},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::TreeRead as _;
 
 /// An equality between one driver column and a projected native column.
 #[derive(Clone, Copy)]
@@ -23,7 +29,7 @@ struct JoinedColumn {
     /// Ordinal in the original native relation.
     native: ColumnNumber,
     /// Shared cell kind of both columns.
-    kind: ryo_table::CellKind,
+    kind: ryo_table::table::types::CellKind,
 }
 
 /// Resolve one equality between the two sources, including projected native column order.
@@ -89,7 +95,7 @@ pub(crate) fn lookup(
     use crate::operator_catalog::concepts::select_execution::service::{
         Fallibility, flatten_conjuncts, has_fallible,
     };
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
     if has_fallible(condition) == Fallibility::Fallible {
         return None;
     }
@@ -140,7 +146,7 @@ fn positions<S>(
     driver: &impl TableColumns,
     inputs: &impl PlanInputs<S>,
     file: CellWord,
-    limit: ryo_table::Count,
+    limit: ryo_table::table::types::Count,
 ) -> Result<Vec<Position>, OperatorFault>
 where
     S: Tables,
@@ -176,7 +182,12 @@ where
                     continue;
                 }
                 if visited.insert(u64::from(id)) {
-                    matched.extend(tree.child_rows(id.into()).filter_map(visible));
+                    matched.extend(
+                        inputs
+                            .tree_reader()
+                            .child_rows(tree, id.into())
+                            .filter_map(visible),
+                    );
                 }
             }
             Probe::Span { .. } => {
@@ -191,9 +202,20 @@ where
                     .map_err(|_overflow| OperatorFault::InvalidSpan)?;
                 let end = u32::try_from(encoded & u64::from(u32::MAX))
                     .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                matched.extend(tree.starting_at(start.into()).filter_map(|pos| {
-                    visible(pos).filter(|_| u32::from(tree.span_of(pos).end) == end)
-                }));
+                matched.extend(
+                    inputs
+                        .tree_reader()
+                        .starting_at(tree, start.into())
+                        .filter_map(|pos| {
+                            visible(pos).filter(|_| {
+                                u32::from(
+                                    ryo_tree::tree_read::types::Element::from((tree, pos))
+                                        .span
+                                        .end,
+                                ) == end
+                            })
+                        }),
+                );
             }
         }
     }
@@ -219,7 +241,7 @@ struct ResolvedWithBudget<'p> {
     /// Underlying tree projection metadata.
     source: ResolvedTreeSource<'p>,
     /// Row count of an upstream `Base` node when it is already materialized in the per-file frame.
-    materialized_rows: Option<ryo_table::Count>,
+    materialized_rows: Option<ryo_table::table::types::Count>,
 }
 
 /// Resolve either a direct `(BoundSource::Tree, Producer::Relation)` input or a single-hop
@@ -270,7 +292,7 @@ where
                     crate::run::types::NodeTable::Absent => None,
                     crate::run::types::NodeTable::Empty => return None,
                     crate::run::types::NodeTable::Materialized(handle) => {
-                        Some(ryo_table::Count::from(usize::from(
+                        Some(ryo_table::table::types::Count::from(usize::from(
                             buffers.as_ref().store.read(handle.as_ref()).rows(),
                         )))
                     }
@@ -376,7 +398,7 @@ where
     // Text projection can intern new spellings in file order; decline keyed reads for `text`.
     // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
     // once all present grammar kind codes are validated in-bounds.
-    let width = ryo_table::table::service::columns(shape).len();
+    let width = shape.as_ref().len();
     let projects = |physical: ColumnNumber| {
         if columns.is_empty() {
             usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
@@ -390,16 +412,21 @@ where
     let tree = run.inputs.tree();
     if form == TreeForm::Elements
         && projects(1.into())
-        && ryo_tree::tree_read::service::kinds(tree.kinds_present())
+        && run
+            .inputs
+            .tree_reader()
+            .kinds(tree)
             .any(|code| usize::from(u16::from(code)) >= run.inputs.kind_words().len())
     {
         return Err(OperatorFault::Unbound);
     }
     let limit = match run.inputs.native_extent(relation) {
-        NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
-            .map(ryo_table::Count::from)
-            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-        NativeExtent::Whole => tree.element_count(),
+        NativeExtent::Own => usize::try_from(u32::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        ))
+        .map(ryo_table::table::types::Count::from)
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        NativeExtent::Whole => ryo_tree::tree_read::types::FileSummary::from(tree).elements,
         NativeExtent::Filled => return Ok(NativePartner::Declined),
     };
     let matched = positions(&key, driving, run.inputs, file, limit)?;
@@ -497,7 +524,7 @@ where
     };
     let max_bucket_rows = resolved
         .materialized_rows
-        .map(|rows| ryo_table::Count::from(usize::from(rows) / 4));
+        .map(|rows| ryo_table::table::types::Count::from(usize::from(rows) / 4));
     let crate::run::concepts::native_tables::service::BucketedTable { table, column } =
         match crate::run::concepts::native_tables::service::materialize_bucket(
             run.buffers,
@@ -532,3 +559,5 @@ where
     crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
     Ok(BucketedScan::Matched(BucketedReader { reader, column }))
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

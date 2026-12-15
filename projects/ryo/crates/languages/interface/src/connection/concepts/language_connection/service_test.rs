@@ -26,8 +26,8 @@ use ryo_relations::{
     description::types::LanguageName,
     terms::types::{AbsenceCause, UnknownName},
 };
-use ryo_table::Count;
-use ryo_tree::{FileTree, KindBits};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -39,20 +39,20 @@ struct CountingWalk {
 struct StubReader;
 
 impl NumberedReader for StubReader {
-    type Instruments = instrumentation::Off;
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree<instrumentation::Off>,
+
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_, instrumentation::Off>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 impl WalkEngine for CountingWalk {
-    type Instruments = instrumentation::Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -72,7 +72,7 @@ impl WalkEngine for CountingWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
         Box::new(StubReader)
     }
     fn projections(&self) -> &'static [Relation] {

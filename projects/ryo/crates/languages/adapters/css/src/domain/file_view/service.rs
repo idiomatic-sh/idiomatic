@@ -1,4 +1,4 @@
-//! Implementation of `FileViewServicePort` over a walked CSS file's `FileTree` and `Decodings`.
+//! Implementation of `FileViewServicePort` over a walked CSS file's `FileColumns` and `Decodings`.
 
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::ViewPorts;
@@ -7,7 +7,6 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     ByteSpan, Dictionary, FileId, NameText, NodeId, Offset, Position, Symbol, TextBytes,
-    TreeRead as _,
 };
 
 /// Read walked files using the worker's node codec and measuring kit.
@@ -38,36 +37,37 @@ impl<
     D: ryo_language::Dictionaries<Instruments = I>,
     I: ryo_language::Instruments,
     C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static,
-> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, D>>
+> FileViewServicePort for FileViewService<I, ViewPorts<C, D>>
 {
+    type Instruments = I;
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut CssScratch>
     where
         Self: 'worker;
 
-    fn kind(&self, syntax: &Syntax<'_, I>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+    fn kind(&self, syntax: &Syntax<'_>, at: Position) -> Kind {
+        kind_of(ryo_language::Element::from((syntax.table, at)).kind)
     }
 
-    fn children<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> &'f [Position] {
-        syntax.table.children_of(at)
+    fn children<'f>(&self, syntax: &Syntax<'f>, at: Position) -> &'f [Position] {
+        ryo_language::Element::from((syntax.table, at)).children
     }
 
-    fn parent(&self, syntax: &Syntax<'_, I>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+    fn parent(&self, syntax: &Syntax<'_>, at: Position) -> Position {
+        ryo_language::Element::from((syntax.table, at)).parent
     }
 
-    fn between<'f>(&self, syntax: &Syntax<'f, I>, start: Offset, end: Offset) -> NameText<'f> {
+    fn between<'f>(&self, syntax: &Syntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
         syntax.text.row_text(start, end)
     }
 
-    fn written<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> NameText<'f> {
-        let span = syntax.table.span_of(at);
+    fn written<'f>(&self, syntax: &Syntax<'f>, at: Position) -> NameText<'f> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> Option<NameText<'f>> {
-        let span = syntax.table.span_of(at);
+    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         let range = *syntax.decodings.places.get(&span)?;
         syntax
             .decodings
@@ -77,11 +77,11 @@ impl<
             .map(NameText::from)
     }
 
-    fn span_at(&self, syntax: &Syntax<'_, I>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+    fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan {
+        ryo_language::Element::from((syntax.table, at)).span
     }
 
-    fn node_cell(&self, syntax: &Syntax<'_, I>, at: Position) -> NodeId {
+    fn node_cell(&self, syntax: &Syntax<'_>, at: Position) -> NodeId {
         (self.state.node_id)(syntax.file, at)
     }
 
@@ -132,9 +132,9 @@ impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
 {
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> CssFile<'f, I> {
+    ) -> CssFile<'f> {
         let Self {
             instruments,
             state: scratch,

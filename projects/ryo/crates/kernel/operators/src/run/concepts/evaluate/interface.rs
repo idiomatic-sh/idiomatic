@@ -2,7 +2,7 @@
 use crate::prepare::types::StepScope;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Store a worker result in its request or file frame.
 pub(crate) trait OutputInstallation {

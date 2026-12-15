@@ -14,12 +14,14 @@ use ryo_engine::{
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{PlanEmit, RuleId};
 use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::NodeId};
-use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, NO_SPAN, Offset, RowCount, RowNumber,
-    Shape, StoredRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber},
+    },
 };
-use ryo_tree::{Line, LineColumn, Place};
+use ryo_tree::locate::types::{Line, LineColumn, Place};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Decodes one typed [`CellWord`] under an acquired [`AnswerWordsRead`] guard.
@@ -30,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[must_use = "store or inspect the decoded cell slot"]
 fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> Slot {
     let raw = u64::from(word);
-    let no_span_word =
-        (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
+    let no_span_word = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
+        | u64::from(u32::from(ByteSpan::NO_SPAN.end));
     match kind {
         CellKind::File => {
             if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_FILE)) {
@@ -127,7 +129,7 @@ where
     if row_total == 0_usize {
         return Vec::new();
     }
-    let cols = shape_columns(shape);
+    let cols = shape.as_ref();
     let payload_width = cols.len();
     let total_width = usize::from(answers.width());
     let has_location = total_width >= payload_width.saturating_add(2_usize);

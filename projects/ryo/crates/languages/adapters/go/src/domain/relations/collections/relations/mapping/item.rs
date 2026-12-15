@@ -8,7 +8,7 @@ use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{kind_bits, node_cell};
 use crate::domain::syntax::types::Kind;
 use ryo_language::FillItem;
-use ryo_language::{Integer, Mapping, RelationsItem, TreeRead as _};
+use ryo_language::{Integer, Mapping, RelationsItem};
 
 /// The reader the `parse` contract hands the `mapping` relation to, which reads its rows from a file's tree.
 pub(super) struct MappingItem<I> {
@@ -24,7 +24,7 @@ impl<I> MappingItem<I> {
 
 impl<I: ryo_language::Instruments> FillItem for MappingItem<I> {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Mapping;
     ryo_language::fills! {
         method MappingItem, self, kit = &self.instruments;
@@ -37,7 +37,7 @@ impl<I: ryo_language::Instruments> FillItem for MappingItem<I> {
             type Row = <Mapping as RelationsItem>::Row;
             let tree = file.tree;
             for wanted in [Kind::Extra(Extra::ModFile), Kind::Extra(Extra::ModLineBlock)] {
-                for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
+                for &at in &tree.table[kind_bits(wanted)] {
                     let Some(mapping) = ModulesService.mapping_of(&tree, at) else { continue };
                     rows.write(Row {
                         id: node_cell(&tree, at),

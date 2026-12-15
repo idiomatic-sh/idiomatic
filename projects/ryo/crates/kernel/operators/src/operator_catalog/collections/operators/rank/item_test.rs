@@ -5,7 +5,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/rank/test.rs";
@@ -46,6 +49,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
         output: "rank".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],

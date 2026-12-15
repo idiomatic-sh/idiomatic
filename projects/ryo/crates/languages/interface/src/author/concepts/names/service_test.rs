@@ -10,7 +10,7 @@ use ryo_relations::{
     CROSS_FILE, CROSS_PLACE,
     cells::types::{FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber},
 };
-use ryo_table::{Count, NameText, Offset};
+use ryo_table::table::types::{Count, NameText, Offset};
 
 /// Outcome of comparing two logged spellings sharing one hash inside one arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

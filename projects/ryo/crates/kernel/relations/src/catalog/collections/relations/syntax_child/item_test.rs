@@ -6,7 +6,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::SyntaxChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 fn row() -> SyntaxChildRow {
     SyntaxChildRow {

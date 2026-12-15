@@ -1,7 +1,7 @@
 //! Per-file Go views and reusable relation buffers.
 
 use crate::domain::language::types::GoFileKind;
-use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, Dictionary, FileColumns, FileId, Offset};
 use std::cell::RefCell;
 
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
@@ -18,27 +18,21 @@ pub(crate) struct GoFillScratch {
 }
 
 /// A walked file's syntax: its finished file tree in place, and its bytes.
-#[derive(Debug)]
-pub(crate) struct WalkedTree<'f, I> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WalkedTree<'f> {
     /// The file tree, finished.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) source: ByteSlice<'f>,
     /// The number the run gave the file.
     pub(crate) file: FileId,
 }
-impl<I> Copy for WalkedTree<'_, I> {}
-impl<I> Clone for WalkedTree<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 
 /// One walked file as the fillers read it: its syntax in place and its reusable fill buffers.
 #[derive(Debug)]
-pub(crate) struct GoFile<'f, I> {
+pub(crate) struct GoFile<'f> {
     /// The file tree and the text.
-    pub(crate) tree: WalkedTree<'f, I>,
+    pub(crate) tree: WalkedTree<'f>,
     /// Whether the file is a Go source or a module's `go.mod`.
     pub(crate) file_kind: GoFileKind,
     /// Per-worker reusable fill buffers.
@@ -47,9 +41,9 @@ pub(crate) struct GoFile<'f, I> {
 
 /// Walked file lent to `Fillers` for the configured walk, pairing `GoFile` with the injected notes codec.
 #[derive(Debug)]
-pub(crate) struct GoWalkFile<'f, N, I> {
+pub(crate) struct GoWalkFile<'f, N> {
     /// Domain view over the walked file tree and reusable fill buffers.
-    pub(crate) file: GoFile<'f, I>,
+    pub(crate) file: GoFile<'f>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
 }

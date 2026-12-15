@@ -42,7 +42,7 @@ pub struct NamedRelationSchema {
     /// Name.
     pub name: ryo_relations::description::types::RelationName,
     /// Columns.
-    pub columns: Vec<ryo_table::ShapeColumn>,
+    pub columns: Vec<ryo_table::table::types::ShapeColumn>,
 }
 /// Query Summary.
 #[derive(Debug)]
@@ -66,9 +66,9 @@ pub struct BoundObservationInput {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObservationColumn {
     /// Name.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// Kind.
-    pub kind: ryo_table::CellKind,
+    pub kind: ryo_table::table::types::CellKind,
 }
 /// Plan Parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

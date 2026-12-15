@@ -5,7 +5,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Assert original input order as well as every added rank and step.
 fn check_order(
@@ -47,6 +50,7 @@ fn check_order(
         step: "step".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&order, &[PlanInput::Relation(0.into())])],
         &[shape],

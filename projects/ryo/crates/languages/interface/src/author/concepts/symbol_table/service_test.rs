@@ -16,8 +16,8 @@ use ryo_relations::{
     terms::interface::Terms as _,
     terms::types::{DeclarationKind, Symbol},
 };
-use ryo_table::{ByteSpan, Count, NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::cell::RefCell;
 
 /// Shared fixture source containing two occurrences of `main`.

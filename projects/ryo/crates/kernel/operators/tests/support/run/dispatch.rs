@@ -17,6 +17,7 @@ pub(crate) fn hosted_rowset(
     let sources =
         (0..u32::try_from(populations.len()).unwrap()).map(|n| crate::PlanInput::Hosted(n.into()));
     let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         call,
         sources,
@@ -33,12 +34,12 @@ pub(crate) fn hosted_rowset(
 }
 
 /// Schema with one numbered column per input field.
-pub(crate) fn numeric_shape(width: usize) -> ryo_table::Shape {
-    ryo_table::Shape::from(
+pub(crate) fn numeric_shape(width: usize) -> ryo_table::table::schema::Shape {
+    ryo_table::table::schema::Shape::from(
         (0..width)
-            .map(|column| ryo_table::ShapeColumn {
+            .map(|column| ryo_table::table::types::ShapeColumn {
                 name: column.to_string().into(),
-                kind: ryo_table::CellKind::Number,
+                kind: ryo_table::table::types::CellKind::Number,
             })
             .collect::<Vec<_>>(),
     )
@@ -47,7 +48,7 @@ pub(crate) fn numeric_shape(width: usize) -> ryo_table::Shape {
 /// Execute a captured physical lowering and verify its output before inspecting its kernel point.
 pub(crate) fn entered_kernel(
     call: &crate::OperatorCall,
-    populations: &[(&ryo_table::Shape, &[&[u64]])],
+    populations: &[(&ryo_table::table::schema::Shape, &[&[u64]])],
     expected: &[&[u64]],
     point: &str,
 ) -> Result<bool, crate::OperatorFault> {
@@ -63,6 +64,7 @@ pub(crate) fn entered_kernel(
     let sources = (0..u32::try_from(populations.len()).expect("fixture relation count"))
         .map(|id| crate::PlanInput::Relation(id.into()));
     let mut worker = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         call,
         sources,
@@ -179,7 +181,11 @@ pub(crate) fn verify_worker_switches(qualification: &str) {
 /// Run the restored public plan with physical table tracing enabled. The driver
 /// must be opened through the table port and read through its borrowed cursors.
 pub(crate) fn execute_with_driver_cursors<I>(
-    work: crate::test_worker::Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: crate::test_worker::Work<
+        I,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Result<crate::NodeTable<crate::test_tables::TestTable>, crate::OperatorFault>
 where
     I: instrumentation::Instruments,
@@ -188,7 +194,7 @@ where
     use crate::test_tables::{PORTS, PortCall, Store};
     let address = std::sync::Arc::as_ptr(work.input.tables[0].as_ref()).addr();
     let mut buffers = crate::FileBuffers::from(Store::<true>::default());
-    let mut input = crate::test_worker::Inputs::<true>::from(work.input);
+    let mut input = crate::test_worker::Inputs::<_, true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
     let result = work.driver.run(
@@ -216,7 +222,7 @@ pub(crate) struct Proceed;
 impl crate::ScalarFamily for Proceed {
     type Selection = crate::FunctionItems;
 }
-impl<S: ryo_table::Tables> crate::Stops<S> for Proceed {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> crate::Stops<S> for Proceed {
     fn stopped<P, R>(
         &self,
         _: &crate::PreparedProgram,

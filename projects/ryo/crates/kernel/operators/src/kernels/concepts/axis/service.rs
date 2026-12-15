@@ -11,9 +11,16 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, Tables,
+    column_read::interface::ColumnReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_read::interface::TableReadServicePort as TableRead,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::TreeRead as _;
+
 use std::collections::VecDeque;
 use std::hash::Hasher as _;
 use std::ops::ControlFlow;
@@ -397,8 +404,13 @@ where
 {
     let tree = inputs.tree();
     let limit = match extent {
-        NativeExtent::Own => u64::from(u32::from(tree.own_end())),
-        NativeExtent::Whole => u64::try_from(usize::from(tree.element_count())).unwrap_or(u64::MAX),
+        NativeExtent::Own => u64::from(u32::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        )),
+        NativeExtent::Whole => u64::try_from(usize::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).elements,
+        ))
+        .unwrap_or(u64::MAX),
         NativeExtent::Filled => 0,
     };
     Links::Tree(inputs, NodeId::from(limit))
@@ -440,13 +452,10 @@ where
                 (*parent, *child)
             };
             let endpoint = source.column(value);
-            let hit = source.find(key, u64::from(node).into(), |row| {
-                match visit(NodeId::from(u64::from(endpoint.at(row)))) {
-                    ControlFlow::Continue(()) => ryo_table::RowHit::Miss,
-                    ControlFlow::Break(()) => ryo_table::RowHit::Hit,
-                }
-            });
-            if hit == ryo_table::RowHit::Hit {
+            if source
+                .find(key, u64::from(node).into())
+                .any(|row| visit(NodeId::from(u64::from(endpoint.at(row)))).is_break())
+            {
                 return ControlFlow::Break(());
             }
         }
@@ -457,13 +466,16 @@ where
             };
             if u64::from(position) < u64::from(*limit) {
                 if matches!(direction, Direction::Parent | Direction::Ancestor) {
-                    let parent = u32::from(tree.parent_of(position.into()));
+                    let parent = u32::from(
+                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
+                    );
                     if position != 0 && parent != position {
                         visit(NodeId::from(u64::from(parent)))?;
                     }
                 } else {
-                    for child in tree
-                        .child_rows(position.into())
+                    for child in inputs
+                        .tree_reader()
+                        .child_rows(tree, position.into())
                         .map(u32::from)
                         .filter(|id| u64::from(*id) < u64::from(*limit))
                     {
@@ -544,11 +556,11 @@ where
     if id == 0 || u64::from(id) >= u64::from(*limit) {
         return Ok(None);
     }
-    let parent = tree.parent_of(id.into());
+    let parent = ryo_tree::tree_read::types::Element::from((tree, id.into())).parent;
     if u32::from(parent) == id {
         return Ok(None);
     }
-    let children = tree.children_of(parent);
+    let children = ryo_tree::tree_read::types::Element::from((tree, parent)).children;
     let offset = if direction == Direction::NextSibling {
         1
     } else {
@@ -585,18 +597,18 @@ where
     if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
         let cursor = domain.column(domain_id);
         return match cursor.direct_slice() {
-            ryo_table::DirectSlice::Contiguous(slice) => {
+            ryo_table::table::types::DirectSlice::Contiguous(slice) => {
                 let ids = slice.get(..domain_rows).unwrap_or(slice);
                 axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
                     ids.contains(&CellWord::from(u64::from(node)))
                         .then_some(node)
                 })
             }
-            ryo_table::DirectSlice::Translated => {
+            ryo_table::table::types::DirectSlice::Translated => {
                 let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
                 for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
                     if let Ok(row_u32) = u32::try_from(idx) {
-                        *slot = cursor.at(ryo_table::RowNumber::from(row_u32));
+                        *slot = cursor.at(ryo_table::table::types::RowNumber::from(row_u32));
                     }
                 }
                 let slice = ids.get(..domain_rows).unwrap_or(&ids);
@@ -609,9 +621,10 @@ where
         };
     }
     axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-        (domain.find(domain_id, u64::from(node).into(), |_| {
-            ryo_table::RowHit::Hit
-        }) == ryo_table::RowHit::Hit)
+        domain
+            .find(domain_id, u64::from(node).into())
+            .next()
+            .is_some()
             .then_some(node)
     })
 }
@@ -674,7 +687,9 @@ where
                 while let Some(candidate) = stack.pop() {
                     let position = u32::try_from(u64::from(candidate))
                         .map_err(|_overflow| OperatorFault::WrongBinding)?;
-                    if u32::from(tree.parent_of(position.into())) != origin
+                    if u32::from(
+                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
+                    ) != origin
                         && allowed(candidate).is_some()
                     {
                         emit(candidate);
@@ -786,3 +801,5 @@ where
     let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
     axis_run_filtered::<S, P, _>(args, source, s0, &links, out, Some)
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

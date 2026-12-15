@@ -79,11 +79,7 @@ where
         }
     }
 
-    fn enclosing(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn enclosing(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position {
         let mut above = self.syntax.parent(tree, at);
         while above != self.syntax.parent(tree, above)
             && self.opens(self.syntax.kind(tree, above)) == LexicalScope::Continues
@@ -93,19 +89,11 @@ where
         above
     }
 
-    fn owner(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
+    fn owner(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
         CellsService.node_id(tree.file, self.enclosing(tree, at))
     }
 
-    fn function_form(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Declaredness {
+    fn function_form(&self, tree: &TypeScriptFile<'_>, at: Position) -> Declaredness {
         match self.syntax.kind(tree, at) {
             Kind::Node(Node::FunctionDeclaration | Node::TSDeclareFunction) => {
                 Declaredness::Function
@@ -142,7 +130,7 @@ where
 
     fn function_name(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -167,7 +155,7 @@ where
     }
     fn scope_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
     ) {
         let start = self
@@ -212,7 +200,7 @@ where
     }
     fn function_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
     ) {

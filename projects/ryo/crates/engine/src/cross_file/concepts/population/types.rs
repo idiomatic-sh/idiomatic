@@ -21,7 +21,7 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, Count, StoredRead};
+use ryo_table::table::types::{CellKind, Count};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -105,7 +105,7 @@ pub(crate) struct CollectedPartial {
 /// Packed closed project tables, word snapshot, path numbering, partials, refusals, and proof.
 pub(crate) struct CollectedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Packed project tables keyed by catalog [`Relation`].
     pub tables: BTreeMap<Relation, K>,
@@ -125,7 +125,7 @@ where
 
 impl<K> fmt::Debug for CollectedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CollectedPopulation))
@@ -138,7 +138,7 @@ where
 /// One cached closed project population entry keyed by [`ClosedPopulationKey`].
 pub(crate) struct CachedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
     pub key: ClosedPopulationKey,
@@ -159,7 +159,7 @@ pub(crate) enum PartSource {
 /// authority, scope, inventory, and wanted relation set.
 pub struct ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Retained collection entries matched by [`ClosedPopulationKey`].
     pub(crate) entries: Vec<CachedPopulation<K>>,
@@ -167,7 +167,7 @@ where
 
 impl<K> fmt::Debug for ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ClosedPopulations))
@@ -178,7 +178,7 @@ where
 
 impl<K> Default for ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn default() -> Self {
         Self {
@@ -189,7 +189,7 @@ where
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
-pub(crate) struct VisitContext<I> {
+pub(crate) struct VisitContext {
     /// Repository root path.
     pub root: RootPath,
     /// Repository authority kind (`Given` or `Disk`).
@@ -203,7 +203,7 @@ pub(crate) struct VisitContext<I> {
     /// Distinct in-visit project relations requested during file visits.
     pub wanted: Vec<Relation>,
     /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
-    pub connections: Vec<LanguageConnection<I>>,
+    pub connections: Vec<LanguageConnection>,
 }
 
 /// Per-file in-visit project read parameters passed to [`ProjectPopulation::read_visit_tables`].
@@ -237,7 +237,7 @@ pub(crate) struct PrecollectedProviderOutput {
 /// Mutable build accumulator threaded across relation sets during population construction.
 pub(crate) struct PopulationBuild<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Symbol dictionary collecting spellings from precollected tables.
     pub words: Dictionary,
@@ -266,7 +266,7 @@ pub(crate) struct RelationFileSlice<K> {
 /// One relation part inside [`ProjectPopulation`], either precollected per file or read in-visit.
 pub(crate) struct PopulationPart<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Column cell kinds in declared catalog order.
     pub kinds: &'static [CellKind],
@@ -278,21 +278,28 @@ where
 
 /// Owned per-file project population returned by `CrossFile::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<K, I, Sym, P, D>
+pub struct ProjectPopulation<F, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    F: ryo_table::tables::interface::TablesServicePort + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
+    /// Read shared blocks without allocating a new worker.
+    pub(crate) stores: Arc<F>,
     /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
     pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
     /// Relation parts across all per-file-eligible selected layouts.
-    pub(crate) parts: FxHashMap<Relation, PopulationPart<K>>,
+    pub(crate) parts: FxHashMap<
+        Relation,
+        PopulationPart<
+            <F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
+        >,
+    >,
     /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
     pub(crate) words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.
-    pub(crate) visit: Option<VisitContext<I>>,
+    pub(crate) visit: Option<VisitContext>,
     /// Snapshot of relation names and column kinds captured from the injected catalog.
     pub(crate) catalog: PopulationCatalog,
     /// Shared language symbol table reader retained for in-visit project reads.
@@ -304,9 +311,9 @@ where
     pub(crate) instruments: I,
 }
 
-impl<K, I, Sym, P, D> fmt::Debug for ProjectPopulation<K, I, Sym, P, D>
+impl<F, I, Sym, P, D> fmt::Debug for ProjectPopulation<F, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    F: ryo_table::tables::interface::TablesServicePort + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -339,7 +346,7 @@ pub(crate) struct VisitDrainTarget<'a> {
 /// Collected closed project population slots, active handles, dependencies, and unread files.
 pub(crate) struct CollectedRequests<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Run-local handles keeping every population collected in this call alive across evictions.
     pub active_populations: Vec<Arc<CollectedPopulation<K>>>,

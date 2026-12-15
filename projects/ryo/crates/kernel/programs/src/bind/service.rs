@@ -30,7 +30,7 @@ use ryo_plan::{
 };
 use ryo_relations::catalog::interface::Catalog;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -93,7 +93,7 @@ impl<E: BindEnv> BindService<E> {
         &self,
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
-        kind_words: &[ryo_table::CellWord],
+        kind_words: &[ryo_table::table::types::CellWord],
         words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> MergedBuild {
         let temp_plan = materialize_plan_for_workers(compact, merge_rules);

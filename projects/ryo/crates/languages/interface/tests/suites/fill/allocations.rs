@@ -5,21 +5,23 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-    ColumnRead as _, Count, Coverage, Demand, Dictionary, ElementForm, Expansions, FactAnswer,
-    FactSource, FieldNames, FieldRequest, FileCompleteness, FileId, FileRelation, FileTree,
-    FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
-    KindBits, LanguageNaming, Missing, NO_FIELD, NameText, NodeId, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, Position, ProjectUse, Recognition, Relation, ReportText, RowNumber,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
-    TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _, TreeWrite as _,
-    TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
-    WordRequest,
+    ColumnRead as _, Count, Coverage, Demand, Dictionary, Expansions, FactAnswer, FactSource,
+    FieldNames, FieldRequest, FileCompleteness, FileId, FileRelation, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing,
+    NameText, NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
+    ProjectUse, Recognition, Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn,
+    TokenLinkRow, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary, WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Base file count `N` compared against `4N` files.
 const BASE_FILES: usize = 8;
@@ -37,7 +39,7 @@ struct PooledFillWalk;
 /// Per-file state lent to `Function` and `TokenLink` filling.
 struct PooledFillState<'f> {
     /// Finished file tree lent for this visit.
-    tree: &'f FileTree<Off>,
+    tree: &'f ryo_language::FileColumns,
     /// Identifier of the visited file.
     file: FileId,
     /// Extra `partial` / `partial_at` calls to emit after the first (`None` = complete).
@@ -51,16 +53,15 @@ struct PooledFunctionItem<I> {
 
 ryo_language::fills! {
     PooledFunctionItem<I> => Function, file<'f>(<PooledFillWalk as Fillers>::File<'f>) |file, _words, rows| {
-        for index in 0..usize::from(file.tree.element_count()) {
+        for index in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token
-                && file.tree.kind_of(at) == KindBits::from(KIND_FUNC)
+            if ryo_language::Element::from((file.tree,at)).kind == KindBits::from(KIND_FUNC)
             {
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: Symbol::from(1_u32),
                     file: file.file,
-                    span: file.tree.span_of(at),
+                    span: ryo_language::Element::from((file.tree,at)).span,
                 });
             }
         }
@@ -87,7 +88,7 @@ fn write_link(file: &PooledFillState<'_>, src: u32, dst: u32, rows: &mut impl Ro
         target: CellsService.node_id(file.file, end_pos),
         link_kind: Symbol::from(1_u32),
         file: file.file,
-        span: file.tree.span_of(start_pos),
+        span: ryo_language::Element::from((file.tree, start_pos)).span,
     });
 }
 
@@ -194,15 +195,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for PooledFillWalk {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = Count(3_usize);
 
     compact_methods! {
         fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
@@ -217,29 +214,28 @@ impl WalkProviderServicePort for PooledFillWalk {
     }
 }
 
-impl<V: ParsedVisitServicePort<PooledFillWalk>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &PooledFillWalk,
-        &mut FileTreeWriter<'_, Off>,
-        &mut (),
-        &mut V,
-    )>
+impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<PooledFillWalk>> WalkUseCase
+    for WalkUseCaseImpl<(&PooledFillWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
         let end =
             Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
-        tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
+        tree.enter_node(
+            KindBits::from(KIND_ROOT),
+            ryo_language::FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
             tree.token(
                 KindBits::from(KIND_FUNC),
-                NO_FIELD,
+                ryo_language::FieldCode::NO_FIELD,
                 Offset::from(start),
                 Offset::from(stop),
             );
         }
         tree.leave_node(end);
-        let finished = ryo_tree::finished(tree);
+        let finished = tree.finished().as_ref();
         let extra_partials = match request.path.as_ref() {
             "partial_once.lang" => Some(0_usize),
             "partial_many.lang" => Some(EXTRA_PARTIALS),
@@ -293,10 +289,9 @@ impl<T> NumberedConsumer for MeasuringConsumer<'_, T>
 where
     T: Tables,
 {
-    type Instruments = Off;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Off, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         let (relation, shape, demand, expected_rows) = match self.mode {
             MeasureMode::WholeFunction | MeasureMode::PartialFunction => {
@@ -329,7 +324,7 @@ where
             ) => {}
             (_, other) => panic!("unexpected fill answer: {other:?}"),
         }
-        let slot = self.store.filled(filler).expect("validated fill");
+        let slot = filler.filled().expect("validated fill");
         let table = self.store.bound(&slot);
         let reader = self.store.read(&table);
         assert_eq!(reader.rows(), RowCount::from(expected_rows), "row count");
@@ -404,12 +399,13 @@ fn a_second_files_fill_allocates_no_column() {
         ryo_symbols::factory::new(Off),
         || ryo_language::SymbolTableService,
         Off,
+        crate::fixture_trees::new(Off),
     ))
     .expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));
-    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
+    let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {
         store: &mut store,
@@ -442,7 +438,6 @@ fn a_second_files_fill_allocates_no_column() {
                             notes: NoteRequest::Unwanted,
                             words: WordRequest::Unwanted,
                         },
-                        &mut tree,
                         &mut symbols,
                         &mut consumer,
                     )
@@ -473,3 +468,5 @@ fn a_second_files_fill_allocates_no_column() {
         "repeated partial calls allocate zero extra blocks"
     );
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

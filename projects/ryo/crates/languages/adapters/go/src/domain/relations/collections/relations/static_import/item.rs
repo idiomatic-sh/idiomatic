@@ -35,7 +35,7 @@ impl<
 > FillItem for StaticImportItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = StaticImport;
     ryo_language::fills! {
         method StaticImportItem, self, kit = &self.instruments;

@@ -53,7 +53,7 @@ fn subject(text: Input) -> Value {
     );
     let (tree, decodings) = parse(point.storage(), text.as_bytes());
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.md"),
@@ -129,7 +129,7 @@ fn check(service: &impl WalkedModelServicePort<QuietKit>) {
     let source = b"# A\nbody\n";
     let (tree, decodings) = parse(QuietKit, source);
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file: FileId::from(1_u32),
         path: SourcePath::from("a.md"),

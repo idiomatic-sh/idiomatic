@@ -50,6 +50,7 @@ fn appending(
 ) -> Result<
     crate::test_worker::Work<
         instrumentation::Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
         impl ryo_symbols::intern::interface::InternServicePort + use<>,
     >,
     crate::OperatorFault,
@@ -57,6 +58,7 @@ fn appending(
     let schema = crate::test_dispatch::numeric_shape(1);
     let source = crate::test_tables::TestTable::from_rows(&schema, cells);
     let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &crate::test_streams::extend(vec![("literal", left), ("bound", right)]),
         [crate::PlanInput::Hosted(0.into())],
@@ -74,8 +76,9 @@ fn extend_succeeds() -> Result<(), crate::OperatorFault> {
         crate::test_streams::number(1),
         crate::test_streams::number(7),
     )?;
-    let schema = |work: &crate::test_worker::Work<instrumentation::Off, _>| {
-        ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, work.node))
+    let schema = |work: &crate::test_worker::Work<instrumentation::Off, _, _>| {
+        crate::prepare::service::shape(&work.plan, work.node)
+            .as_ref()
             .iter()
             .map(|field| field.kind)
             .collect::<Vec<_>>()
@@ -83,7 +86,10 @@ fn extend_succeeds() -> Result<(), crate::OperatorFault> {
     crate::cases::check(
         ARCHIVE,
         "appends_columns",
-        &(vec![ryo_table::CellKind::Number; 3], vec![vec![1, 1, 7]]),
+        &(
+            vec![ryo_table::table::types::CellKind::Number; 3],
+            vec![vec![1, 1, 7]],
+        ),
         &(schema(&nums), crate::test_streams::output(&mut nums, 0)?),
     );
     let here = PlanConstant::Text("here".to_owned().into());
@@ -107,9 +113,9 @@ fn extend_succeeds() -> Result<(), crate::OperatorFault> {
         "a_text_is_appended_as_a_name",
         &(
             vec![
-                ryo_table::CellKind::Number,
-                ryo_table::CellKind::Symbol,
-                ryo_table::CellKind::Symbol,
+                ryo_table::table::types::CellKind::Number,
+                ryo_table::table::types::CellKind::Symbol,
+                ryo_table::table::types::CellKind::Symbol,
             ],
             vec![(1, true, b"here".to_vec()), (2, true, b"here".to_vec())],
         ),
@@ -140,7 +146,7 @@ fn operator_contract() {
         crate::cases::sample!(Extend, super::factory::new),
         crate::OperatorName::Extend,
         &[0],
-        crate::cases::appended(&[("extra", ryo_table::CellKind::Symbol)]),
+        crate::cases::appended(&[("extra", ryo_table::table::types::CellKind::Symbol)]),
         crate::cases::Recipe::Read,
     );
 }

@@ -38,7 +38,10 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{
     Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
-use ryo_table::{ColumnRead, RowCount, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{RowCount, RowNumber},
+};
 use std::hash::Hasher as _;
 
 /// Hash each column exactly once, then compare collisions against the original first rows.
@@ -107,7 +110,7 @@ pub(crate) fn ordered<T>(groups: Groups<T>) -> impl Iterator<Item = Group<T>> {
 
 /// Counts are number cells. The portable aggregate preserves the signed maximum
 /// when a caller's machine-sized count exceeds the representable number.
-pub(crate) fn count_word(count: RowCount) -> ryo_table::CellWord {
+pub(crate) fn count_word(count: RowCount) -> ryo_table::table::types::CellWord {
     i64::try_from(usize::from(count))
         .unwrap_or(i64::MAX)
         .cast_unsigned()
@@ -119,13 +122,16 @@ pub(crate) const ODD_K_64: u64 = 0xf135_7aea_2e62_a9c5;
 
 /// Bijective 64-bit single-word mix: `mix_word(a) == mix_word(b)` iff `a == b` on all targets.
 #[inline]
-fn mix_word(word: ryo_table::CellWord) -> GroupHash {
+fn mix_word(word: ryo_table::table::types::CellWord) -> GroupHash {
     GroupHash(u64::from(word).wrapping_mul(ODD_K_64).rotate_left(26))
 }
 
 /// Standard two-word `FxHash` without loop overhead.
 #[inline]
-fn hash_pair(first: ryo_table::CellWord, second: ryo_table::CellWord) -> GroupHash {
+fn hash_pair(
+    first: ryo_table::table::types::CellWord,
+    second: ryo_table::table::types::CellWord,
+) -> GroupHash {
     let mut hasher = rustc_hash::FxHasher::default();
     hasher.write_u64(u64::from(first));
     hasher.write_u64(u64::from(second));
@@ -135,9 +141,9 @@ fn hash_pair(first: ryo_table::CellWord, second: ryo_table::CellWord) -> GroupHa
 /// Standard three-word `FxHash` without loop overhead.
 #[inline]
 fn hash_triple(
-    first: ryo_table::CellWord,
-    second: ryo_table::CellWord,
-    third: ryo_table::CellWord,
+    first: ryo_table::table::types::CellWord,
+    second: ryo_table::table::types::CellWord,
+    third: ryo_table::table::types::CellWord,
 ) -> GroupHash {
     let mut hasher = rustc_hash::FxHasher::default();
     hasher.write_u64(u64::from(first));
@@ -164,7 +170,10 @@ pub(crate) fn row_hash(columns: &[impl ColumnRead], row: RowNumber) -> GroupHash
 
 /// Read a cell word from a direct contiguous slice with absent fallback.
 #[inline]
-fn slice_at(slice: &[ryo_table::CellWord], row: RowNumber) -> ryo_table::CellWord {
+fn slice_at(
+    slice: &[ryo_table::table::types::CellWord],
+    row: RowNumber,
+) -> ryo_table::table::types::CellWord {
     let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
     slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
 }
@@ -173,7 +182,7 @@ fn slice_at(slice: &[ryo_table::CellWord], row: RowNumber) -> ryo_table::CellWor
 #[inline]
 fn insert_single_bijective(
     keys: &mut DistinctRows,
-    word: ryo_table::CellWord,
+    word: ryo_table::table::types::CellWord,
     row: RowNumber,
 ) -> Occurrence {
     if keys.slots.is_empty()
@@ -220,7 +229,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         output.clear();
         match columns {
             [c0] => {
-                if let ryo_table::DirectSlice::Contiguous(s0) = c0.direct_slice() {
+                if let ryo_table::table::types::DirectSlice::Contiguous(s0) = c0.direct_slice() {
                     for row in input {
                         if insert_single_bijective(keys, slice_at(s0, row), row)
                             == Occurrence::First
@@ -238,8 +247,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             }
             [c0, c1] => {
                 if let (
-                    ryo_table::DirectSlice::Contiguous(s0),
-                    ryo_table::DirectSlice::Contiguous(s1),
+                    ryo_table::table::types::DirectSlice::Contiguous(s0),
+                    ryo_table::table::types::DirectSlice::Contiguous(s1),
                 ) = (c0.direct_slice(), c1.direct_slice())
                 {
                     for row in input {
@@ -369,9 +378,9 @@ pub(crate) fn membership(
     stored: &[impl ColumnRead],
     probe: &[impl ColumnRead],
     row: RowNumber,
-) -> ryo_table::RowHit {
+) -> ryo_table::table::types::RowHit {
     if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
-        return ryo_table::RowHit::Miss;
+        return ryo_table::table::types::RowHit::Miss;
     }
     let hash = row_hash(probe, row);
     let mask = keys.slots.len() - 1;
@@ -379,7 +388,7 @@ pub(crate) fn membership(
     let mut idx = slot_index(hash, DistinctMask(mask)).0;
     while let Some(slot) = keys.slots.get(idx) {
         if slot.epoch != epoch {
-            return ryo_table::RowHit::Miss;
+            return ryo_table::table::types::RowHit::Miss;
         }
         if slot.hash == hash
             && stored
@@ -387,11 +396,11 @@ pub(crate) fn membership(
                 .zip(probe)
                 .all(|(left, right)| left.at(slot.row) == right.at(row))
         {
-            return ryo_table::RowHit::Hit;
+            return ryo_table::table::types::RowHit::Hit;
         }
         idx = (idx + 1) & mask;
     }
-    ryo_table::RowHit::Miss
+    ryo_table::table::types::RowHit::Miss
 }
 
 /// Keep only the first input row for each projected tuple (bijective 64-bit mixing for 1-column
@@ -492,14 +501,15 @@ pub(crate) fn first(
 pub(crate) fn first_output_fields<C>(
     keys: &mut DistinctRows,
     fields: &[C],
-    active: &[ryo_table::ColumnNumber],
+    active: &[ryo_table::table::schema::ColumnNumber],
     row: RowNumber,
 ) -> Occurrence
 where
-    C: AsRef<[ryo_table::CellWord]>,
+    C: AsRef<[ryo_table::table::types::CellWord]>,
 {
-    let idx_of =
-        |col: ryo_table::ColumnNumber| usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+    let idx_of = |col: ryo_table::table::schema::ColumnNumber| {
+        usize::try_from(u32::from(col)).unwrap_or(usize::MAX)
+    };
     match active {
         [c0] => {
             let word = fields
@@ -585,9 +595,9 @@ where
 /// Keep only the first row for each cell tuple read via `cell_at(col, row)` over `0..width`.
 pub(crate) fn first_by_cell(
     keys: &mut DistinctRows,
-    width: ryo_table::Count,
+    width: ryo_table::table::types::Count,
     row: RowNumber,
-    cell_at: impl Fn(ryo_table::Count, RowNumber) -> ryo_table::CellWord,
+    cell_at: impl Fn(ryo_table::table::types::Count, RowNumber) -> ryo_table::table::types::CellWord,
 ) -> Occurrence {
     let cols = usize::from(width);
     if cols == 1 {
@@ -650,21 +660,24 @@ pub(crate) fn first_by_cell(
 
 /// Publish a group's first key row and its computed number fields in the aggregate's declared order.
 pub(crate) fn write_numbers(
-    source: &impl ryo_table::StoredRead,
+    source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
     first: RowNumber,
-    keys: &[ryo_table::ColumnNumber],
+    keys: &[ryo_table::table::schema::ColumnNumber],
     cursors: &[impl ColumnRead],
-    numbers: &[ryo_table::CellWord],
+    numbers: &[ryo_table::table::types::CellWord],
     writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) {
-    let index =
-        |column: ryo_table::ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+    let index = |column: ryo_table::table::schema::ColumnNumber| {
+        usize::try_from(u32::from(column)).unwrap_or(usize::MAX)
+    };
     crate::operator_catalog::concepts::columns::service::append_row(
         writer,
         (keys.len() + numbers.len()).into(),
         |field| {
             keys.get(index(field))
-                .map_or(ryo_table::CellKind::Number, |&column| source.kind(column))
+                .map_or(ryo_table::table::types::CellKind::Number, |&column| {
+                    source.kind(column)
+                })
         },
         |field| {
             let at = index(field);
@@ -678,7 +691,7 @@ pub(crate) fn write_numbers(
 
 /// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
 #[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::Count) {
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::table::types::Count) {
     let limit = usize::from(cap);
     if vec.capacity() > limit {
         vec.clear();
@@ -690,9 +703,9 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::Count) {
 pub(crate) fn shrink_graph_scratch(graph: &mut crate::kernels::schema::GraphScratch) {
     use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
 
-    let edge_cap = ryo_table::Count::from(SOFT_CAP_GRAPH_EDGES);
-    let graph_cap = ryo_table::Count::from(SOFT_CAP_GRAPH);
-    let adj_cap = ryo_table::Count::from(SOFT_CAP_GRAPH_ADJ);
+    let edge_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH_EDGES);
+    let graph_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH);
+    let adj_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH_ADJ);
 
     if graph.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
         graph.edges.groups.groups.clear();

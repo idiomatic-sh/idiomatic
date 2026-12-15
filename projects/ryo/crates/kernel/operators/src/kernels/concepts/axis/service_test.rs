@@ -27,9 +27,15 @@ fn resolves_axis_extent_and_executes_axis_workload() {
 
 #[test]
 fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
+    check_directions(crate::builder::empty_tree());
+}
+fn check_directions<Tree>(_: Tree)
+where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+{
     use super::interface::MaterializedAxis as _;
     use crate::{Direction, OperatorCall, OperatorFault, test_tables, test_worker};
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let work = workload(OperatorName::Axis, 4, Off).unwrap();
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     let OperatorCall::Axis(args) = &bound.call else {
@@ -38,11 +44,11 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     let tables = &work.input.tables;
     let kit = instrumentation::recording::Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let run = |direction, shapes: &[ryo_table::Shape]| {
+    let run = |direction, shapes: &[ryo_table::table::schema::Shape]| {
         let mut call = *args;
         call.direction = direction;
         let mut out = test_tables::TestWriter::new(&bound.shape);
-        let result = kernels.run_filled::<test_tables::Store, test_worker::Inputs>(
+        let result = kernels.run_filled::<test_tables::Store, test_worker::Inputs<Tree>>(
             &call,
             shapes,
             &tables[0].reader(),
@@ -64,7 +70,7 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     );
     for index in 0..3 {
         let mut malformed = bound.source_shapes.clone();
-        malformed[index] = ryo_table::Shape::from(Vec::new());
+        malformed[index] = ryo_table::table::schema::Shape::from(Vec::new());
         assert!(matches!(
             run(Direction::Child, &malformed),
             Err(OperatorFault::NoColumnNamed(_))

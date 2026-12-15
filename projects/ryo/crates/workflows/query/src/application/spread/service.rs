@@ -10,7 +10,7 @@ use instrumentation::{
 use ryo_engine::{
     CrossFileError, CrossFileJobs, CrossFileSpread, JobAnswers, ShardCount, ShardOrdinal,
 };
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
 /// in deterministic shard order.

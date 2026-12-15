@@ -5,7 +5,7 @@ use ryo_operators::{StepCount, StepScope};
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{description::types::RelationName, terms::types::WordBlock};
 use ryo_ryoql::{Attribution, CheckedQuery, ParameterType, QuerySpan, StepName};
-use ryo_table::{CellKind, ColumnName, NameText};
+use ryo_table::table::types::{CellKind, ColumnName, NameText};
 use std::collections::HashMap;
 /// Why an operator argument cannot be used, displayed inside [`TypingError::BadArgument`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

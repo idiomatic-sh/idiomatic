@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::CompilerFeatureRow;
 use crate::cells::types::{FileId, Flag};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn a_raised_feature_flag_is_one_beside_its_file_and_feature() {

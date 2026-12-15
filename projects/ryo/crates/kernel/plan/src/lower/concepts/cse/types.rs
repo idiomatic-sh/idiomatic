@@ -3,7 +3,10 @@
 use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{OperatorCall, PlanExpression, StepNumber, TreeForm};
-use ryo_table::{ColumnName, ColumnNumber, Shape};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::ColumnName,
+};
 
 /// Cost-isolation bitmask keeping expensive native columns (such as `Elements.text`) in separate widening groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

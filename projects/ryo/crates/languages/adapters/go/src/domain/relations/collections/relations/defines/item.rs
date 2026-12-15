@@ -36,7 +36,7 @@ impl<
 > FillItem for DefinesItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Defines;
     ryo_language::fills! {
         method DefinesItem, self, kit = &self.instruments;

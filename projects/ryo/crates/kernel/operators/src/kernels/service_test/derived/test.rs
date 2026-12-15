@@ -7,7 +7,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{TableRead as _, table::service::columns};
+use ryo_table::table_read::interface::TableReadServicePort as _;
 
 const PREPARATION: &str = "crates/ryo/crates/derived/src/domain/preparation/service_test.rs";
 const METADATA: &str =
@@ -103,6 +103,7 @@ fn borrowed_equality_postings() {
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
     let call = test_streams::project(&["0"]);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -155,6 +156,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
     let two = [one[0], one[0]];
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&first, &one), (&last, &two)],
         &[shape],
@@ -209,6 +211,7 @@ fn positions_of_a_partition_stay_in_source_order() {
     let shape = numeric_shape(2);
     let data = TestTable::from_rows(&shape, &[&[4, 9], &[9, 0], &[9, 1], &[9, 2], &[4, 3]]);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &order,
         [test_streams::relation()],
@@ -217,7 +220,7 @@ fn positions_of_a_partition_stay_in_source_order() {
         Off,
     )
     .unwrap();
-    assert_eq!(columns(service::shape(&work.plan, work.node)).len(), 4);
+    assert_eq!(service::shape(&work.plan, work.node).as_ref().len(), 4);
     let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap() else {
         panic!("expected ordered rows")
     };

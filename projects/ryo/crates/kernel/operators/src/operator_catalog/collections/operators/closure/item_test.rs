@@ -3,7 +3,13 @@ use crate::cases::check;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 /// The writable result is deliberately a different handle from the original rows.
 fn evaluate_at(
@@ -278,7 +284,8 @@ fn closure_partitions_succeeds() {
         &mut scratch,
     )
     .expect("file partitions");
-    let kinds = ryo_table::table::service::columns(&file_shape)
+    let kinds = file_shape
+        .as_ref()
         .iter()
         .map(|column| column.kind)
         .collect::<Vec<_>>();
@@ -301,7 +308,8 @@ fn closure_partitions_succeeds() {
                 evaluate_at(&input, "to", edges, keys, &mut scratch).expect("valid request");
             let output_width = 2 + keys.len();
             assert_eq!(
-                ryo_table::table::service::columns(&shape)
+                shape
+                    .as_ref()
                     .iter()
                     .map(|column| column.kind)
                     .collect::<Vec<_>>(),
@@ -380,7 +388,8 @@ fn domain_closure_service_test_succeeds() {
     let edges: &[&[u64]] = &[&[1, 2, 0, 3], &[2, 4, 0, 8]];
     let (schema, mut rows) = evaluate_at(&input, "to", edges, &["second"], &mut scratch).unwrap();
     assert_eq!(
-        ryo_table::table::service::columns(&schema)
+        schema
+            .as_ref()
             .iter()
             .map(|col| col.name.as_ref())
             .collect::<Vec<_>>(),

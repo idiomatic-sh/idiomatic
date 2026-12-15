@@ -4,19 +4,23 @@ use crate::operator_catalog::errors::OperatorFault;
 
 /// What a kernel borrows from the engine besides rows: the complete inventory.
 pub trait Resources {
-    /// Measurements selected for this worker’s symbol dictionary.
-    type Instruments: instrumentation::Instruments;
     /// Renderer borrowed for one batch of rows.
     type Render<'a>: RenderRows
     where
         Self: 'a;
     /// Borrow the spelling of a file identifier.
-    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_>;
+    fn path(
+        &self,
+        file: ryo_table::table::types::CellWord,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_>;
     /// Resolve a path for matching capture rows.
     ///
     /// # Errors
     /// Returns the provider fault when this file has no readable capture path.
-    fn capture_path(&self, file: ryo_table::CellWord) -> Result<CapturePath, OperatorFault>;
+    fn capture_path(
+        &self,
+        file: ryo_table::table::types::CellWord,
+    ) -> Result<CapturePath, OperatorFault>;
     /// Return the dictionary’s absent-word ID.
     fn absent_word(&self) -> ryo_symbols::lookup::types::TextId;
     /// Borrow the syntax renderer for this batch.

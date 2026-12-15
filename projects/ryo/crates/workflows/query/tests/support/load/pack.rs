@@ -29,8 +29,8 @@ use ryo_replay::{
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{QueryText, RuleText};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::CellKind;
-use ryo_tree::Presence;
+use ryo_table::table::types::CellKind;
+use ryo_tree::tree_read::types::Presence;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

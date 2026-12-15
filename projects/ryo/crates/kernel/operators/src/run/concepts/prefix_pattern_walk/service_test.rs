@@ -9,16 +9,14 @@ use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard,
 use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixScratch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
-use instrumentation::Off;
-use ryo_table::{CellWord, Count, Offset, Position};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
-use ryo_tree::{Presence, TreeWrite as _};
+use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 #[test]
 fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     let source = b"ab".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    let mut tree = crate::builder::empty_tree();
+    let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
     sink.token(
@@ -28,7 +26,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         Offset::from(99),
     );
     sink.leave_node(Offset::from(2));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
 
     let mut regs =
         [Position::from(0_u32); crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS];
@@ -42,11 +40,15 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     let kind_words = [CellWord::from(10_u64), CellWord::from(11_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let input = PrefixPassInput {
-        tree: &tree,
+        tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
         kind_words: &kind_words,
         field_words: &[],
         text_kinds: &text_kinds,
+    };
+    let input = crate::run::concepts::prefix::service::Scan {
+        reader: tree.lookup(),
+        file: &input,
     };
     let guard_ctx = PatternEvalCtx {
         predicates: &[],
@@ -97,7 +99,7 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
     };
     use crate::run::concepts::prefix::types::PrefixKindDispatch;
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::prefix::PrefixService::new(kit.clone());
+    let service = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
     let program = SyntaxPrefixProgram {
         kind_words_snapshot: Box::from([LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {
@@ -131,3 +133,5 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
         "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch";
     assert_eq!(points[point].calls, 4);
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

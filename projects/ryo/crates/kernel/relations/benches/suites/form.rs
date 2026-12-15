@@ -173,7 +173,7 @@ use ryo_relations::{
     row_writer::types::{Missing, ReportText},
 };
 use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_table::{ByteSpan, CellWord};
+use ryo_table::table::types::{ByteSpan, CellWord};
 
 /// Parse a typed source dependency from its separate file, span and symbol fields.
 fn dependency(capture: &Capture) -> Result<SourceDependencyRow, ReplayError> {

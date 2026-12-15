@@ -6,7 +6,7 @@ use super::errors::{
 use ryo_language::{ToolMessage, WalkError};
 use ryo_operators::OperatorFault;
 use ryo_relations::description::types::{LanguageName, RelationName};
-use ryo_table::{ColumnName, Shape, TableError};
+use ryo_table::table::{errors::TableError, schema::Shape, types::ColumnName};
 
 #[test]
 fn provider_fault_covers_all_variants() {

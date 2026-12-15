@@ -299,46 +299,41 @@ fn check_batches<const N: usize>(
     linked
         .walk()
         .open()
-        .visit(
-            request,
-            &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone())),
-            &mut Symbols::default(),
-            &mut |file, _| {
-                for ((relation, ..), count) in batches.into_iter().zip(counts) {
-                    let demand = all_columns(CatalogService.kinds(relation).len());
-                    let mut ordinary = ColumnSink::default();
-                    let answer = file
-                        .facts
-                        .fill(relation, &demand, file.fact_words, &mut ordinary);
-                    assert_eq!(
-                        answer,
-                        FactAnswer::Answered(FillExtent::Asked),
-                        "ordinary {relation:?}"
-                    );
-                    assert_eq!(
-                        ordinary.columns.first().map(Vec::len),
-                        Some(count),
-                        "all sites for {relation:?}"
-                    );
-                    // A module key must still return every row for these whole-only readers.
-                    let key = Demand::Key {
-                        column: ColumnNumber::from(0_u32),
-                        key: CellWord::from(0_u64),
-                    };
-                    let mut keyed = ColumnSink::default();
-                    let fallback = file.facts.fill(relation, &key, file.fact_words, &mut keyed);
-                    assert_eq!(
-                        fallback,
-                        FactAnswer::Answered(FillExtent::Whole),
-                        "keyed fallback for {relation:?}"
-                    );
-                    assert_eq!(
-                        ordinary.columns, keyed.columns,
-                        "keyed rows differ for {relation:?}"
-                    );
-                }
-            },
-        )
+        .visit(request, &mut Symbols::default(), &mut |file, _| {
+            for ((relation, ..), count) in batches.into_iter().zip(counts) {
+                let demand = all_columns(CatalogService.kinds(relation).len());
+                let mut ordinary = ColumnSink::default();
+                let answer = file
+                    .facts
+                    .fill(relation, &demand, file.fact_words, &mut ordinary);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "ordinary {relation:?}"
+                );
+                assert_eq!(
+                    ordinary.columns.first().map(Vec::len),
+                    Some(count),
+                    "all sites for {relation:?}"
+                );
+                // A module key must still return every row for these whole-only readers.
+                let key = Demand::Key {
+                    column: ColumnNumber::from(0_u32),
+                    key: CellWord::from(0_u64),
+                };
+                let mut keyed = ColumnSink::default();
+                let fallback = file.facts.fill(relation, &key, file.fact_words, &mut keyed);
+                assert_eq!(
+                    fallback,
+                    FactAnswer::Answered(FillExtent::Whole),
+                    "keyed fallback for {relation:?}"
+                );
+                assert_eq!(
+                    ordinary.columns, keyed.columns,
+                    "keyed rows differ for {relation:?}"
+                );
+            }
+        })
         .map_err(|err| format!("file batch walk failed: {err:?}"))?;
     let events = log.snapshot()?;
     for ((relation, point, item), count) in batches.into_iter().zip(counts) {
@@ -437,7 +432,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 3] = [
         (
@@ -465,7 +460,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+            .visit(visit, &mut symbols, &mut |file, _syms| {
                 notes.push(file.notes.clone());
             })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
@@ -486,7 +481,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let declined = reader.visit(bad_visit, &mut tree, &mut symbols, &mut |_file, _syms| {});
+    let declined = reader.visit(bad_visit, &mut symbols, &mut |_file, _syms| {});
     assert!(declined.is_err(), "non-Go file must return Err from walk");
     let after_error = log.snapshot()?;
     assert_all_points_paired(&after_error);
@@ -609,14 +604,7 @@ fn check_shape_productions() -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         worker
-            .visit(
-                request,
-                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
-                )),
-                &mut Symbols::default(),
-                &mut |_, _| {},
-            )
+            .visit(request, &mut Symbols::default(), &mut |_, _| {})
             .map_err(|err| format!("shape walk failed {err:?}"))?;
     }
     let events = log

@@ -39,10 +39,15 @@ fn count() -> OperatorCall {
 fn worker(
     steps: &[Step],
 ) -> Result<
-    crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    crate::test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+        impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    >,
     OperatorFault,
 > {
     file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         steps,
         &["alpha", "beta"],
@@ -69,7 +74,11 @@ fn emitted(
     steps: &[Step],
     roots: &[u32],
 ) -> Result<
-    crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    crate::test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+        impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    >,
     OperatorFault,
 > {
     let mut work = worker(steps)?;

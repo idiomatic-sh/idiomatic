@@ -2,8 +2,8 @@
 
 use super::types::{Children, Elements, FirstToken};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{ChildOrdinal, Diagnostic, Flags, KindBits};
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, Flags, KindBits};
 
 /// Read-only access to the columns, children, and diagnostics of an `Elements` table.
 pub trait ElementReads {

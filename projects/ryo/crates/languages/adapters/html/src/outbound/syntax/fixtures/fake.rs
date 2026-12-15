@@ -5,35 +5,29 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    FieldCode, FileTreeWriter, Instruments, Offset, TreeWrite as _, WalkError, WalkRequest,
-};
+use ryo_language::{FieldCode, Instruments, Offset, WalkError, WalkRequest};
 
 /// Read nonempty plain text as one character token.
 pub(crate) struct SyntaxFake;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ();
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// Write the fixture token to the destination selected for this file.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// Destination for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake, &'a mut FileTreeWriter<'tree, I>, &'a mut ())>
-    for SyntaxFakeReader<'a, 'tree, I>
-{
-    fn from(
-        (SyntaxFake, builder, ()): (&'a SyntaxFake, &'a mut FileTreeWriter<'tree, I>, &'a mut ()),
-    ) -> Self {
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ())> for SyntaxFakeReader<'a, Tree> {
+    fn from((SyntaxFake, builder, ()): (&'a SyntaxFake, &'a mut Tree, &'a mut ())) -> Self {
         Self { builder }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let builder = &mut *self.builder;
         let text: &[u8] = request.source.into();

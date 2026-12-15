@@ -3,10 +3,10 @@
 
 use super::tables_fake::Collect;
 use ryo_language::{
-    ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory, Instruments,
-    LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries,
-    OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
-    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Bytes, FieldRequest, FileColumns, FileId, FilePath, GivenProjectInventory,
+    Instruments, LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest,
+    ObservedEntries, OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -150,12 +150,12 @@ fn assert_all_points_paired(events: &[Event]) {
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
 fn check_declined_walk_balanced<R>(
     reader: &mut R,
-    tree: &mut FileTree<PointLog>,
+
     symbols: &mut Symbols,
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader<Instruments = PointLog> + ?Sized,
+    R: ryo_language::NumberedReader + ?Sized,
 {
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -168,7 +168,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let declined = reader.visit(bad_visit, tree, symbols, &mut |_file, _syms| {});
+    let declined = reader.visit(bad_visit, symbols, &mut |_file, _syms| {});
     assert!(declined.is_err(), "non-Rust file must return Err from walk");
     let after_error = log.snapshot()?;
     assert_all_points_paired(&after_error);
@@ -188,7 +188,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     // Project path lookup uses binary search. Walk files in the same sorted order.
     let sources: [(&str, &[u8]); 4] = [
@@ -217,7 +217,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         };
         let mut captured = Bytes::default();
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+            .visit(visit, &mut symbols, &mut |file, _syms| {
                 captured = file.notes.clone();
             })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
@@ -279,7 +279,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert_project_link(&out);
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
-    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
+    check_declined_walk_balanced(&mut *reader, &mut symbols, &log)?;
     Ok(())
 }
 
@@ -354,34 +354,27 @@ fn check_writer_cases<const N: usize, const M: usize>(
         linked
             .walk()
             .open()
-            .visit(
-                request,
-                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
-                )),
-                &mut Symbols::default(),
-                &mut |file, _| {
-                    for ((relation, _, _), count) in writers.into_iter().zip(counts) {
-                        let demand = all_columns(CatalogService.kinds(relation).len());
-                        let mut first = ColumnSink::default();
-                        let mut again = ColumnSink::default();
-                        for sink in [&mut first, &mut again] {
-                            let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
-                            assert_eq!(
-                                answer,
-                                FactAnswer::Answered(FillExtent::Asked),
-                                "{relation:?}"
-                            );
-                        }
+            .visit(request, &mut Symbols::default(), &mut |file, _| {
+                for ((relation, _, _), count) in writers.into_iter().zip(counts) {
+                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let mut first = ColumnSink::default();
+                    let mut again = ColumnSink::default();
+                    for sink in [&mut first, &mut again] {
+                        let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
                         assert_eq!(
-                            first.columns.first().map_or(0, Vec::len),
-                            count,
+                            answer,
+                            FactAnswer::Answered(FillExtent::Asked),
                             "{relation:?}"
                         );
-                        assert_eq!(first.columns, again.columns, "repeated {relation:?}");
                     }
-                },
-            )
+                    assert_eq!(
+                        first.columns.first().map_or(0, Vec::len),
+                        count,
+                        "{relation:?}"
+                    );
+                    assert_eq!(first.columns, again.columns, "repeated {relation:?}");
+                }
+            })
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
             matches!(name, FILE_VIEW | INDEX | NOTE | TOKEN | REFINEMENT)
@@ -652,7 +645,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
     let linked =
         super::contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     let mut expected = Vec::new();
     for (id, source, relation) in [
@@ -673,7 +666,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            .visit(request, &mut symbols, &mut |file, _| {
                 let demand = all_columns(CatalogService.kinds(relation).len());
                 let mut first = ColumnSink::default();
                 let mut repeated = ColumnSink::default();
@@ -922,7 +915,7 @@ fn check_field_classification() -> Result<(), String> {
     let log = PointLog::default();
     let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     for fields in [
         FieldRequest::Wanted,
@@ -930,6 +923,7 @@ fn check_field_classification() -> Result<(), String> {
         FieldRequest::Wanted,
     ] {
         let offset = log.snapshot()?.len();
+        let mut spans = Ok(());
         reader
             .visit(
                 VisitRequest {
@@ -943,9 +937,12 @@ fn check_field_classification() -> Result<(), String> {
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
-                &mut |_, _| {},
+                &mut |file, _| {
+                    if fields == FieldRequest::Wanted {
+                        spans = check_field_spans(file.tree, SOURCE);
+                    }
+                },
             )
             .map_err(|err| format!("field walk: {err:?}"))?;
         let events = log.selected(offset, |name| matches!(name, WALK | FIELDS))?;
@@ -967,17 +964,13 @@ fn check_field_classification() -> Result<(), String> {
             ],
             "one classification span inside the worker walk"
         );
-        check_field_spans(&tree, SOURCE)?;
+        spans?;
     }
     Ok(())
 }
 
 /// Exact spellings and source order for the nested expressions in the walk fixture.
-fn check_field_spans<I>(tree: &FileTree<I>, source: &[u8]) -> Result<(), String>
-where
-    I: Instruments,
-{
-    use ryo_language::TreeRead as _;
+fn check_field_spans(tree: &FileColumns, source: &[u8]) -> Result<(), String> {
     for (role, expected) in [
         ("name", &["main", "n"][..]),
         ("lhs", &["1"][..]),
@@ -1000,16 +993,12 @@ where
             .lines()
             .position(|spelling| spelling == role)
             .ok_or_else(|| format!("unknown fixture field {role}"))?;
-        let field = ryo_language::field_code_from_le_bytes(
-            u16::try_from(code)
-                .map_err(|error| error.to_string())?
-                .to_le_bytes(),
-        );
-        let found = tree
-            .ids_of_field(field)
+        let field =
+            ryo_language::FieldCode(u16::try_from(code).map_err(|error| error.to_string())?);
+        let found = tree[field]
             .iter()
             .map(|at| {
-                let span = tree.span_of(*at);
+                let span = ryo_language::Element::from((tree, *at)).span;
                 source.get(
                     usize::try_from(u32::from(span.start)).ok()?
                         ..usize::try_from(u32::from(span.end)).ok()?,

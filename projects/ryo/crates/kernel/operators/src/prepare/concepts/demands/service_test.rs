@@ -20,7 +20,7 @@ fn collects_empty_demands_for_empty_program() {
 }
 
 fn test_select_fixture() -> (
-    ryo_table::Shape,
+    ryo_table::table::schema::Shape,
     crate::operator_catalog::types::SelectArguments,
 ) {
     use crate::compare::types::SourceAlias;
@@ -28,7 +28,10 @@ fn test_select_fixture() -> (
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
     use crate::operator_catalog::types::SelectArguments;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let shape = Shape::from(vec![
         ShapeColumn {

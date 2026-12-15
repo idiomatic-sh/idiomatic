@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {

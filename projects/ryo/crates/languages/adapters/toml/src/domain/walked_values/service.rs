@@ -12,9 +12,7 @@ use crate::domain::syntax::service::value_kind;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Dictionary, Flag, Integer, NO_SYMBOL, NameText, Position, Symbol, ValueKind};
-use ryo_language::{
-    EntryRow, Missing, ReportText, SequenceElementRow, StringLiteralRow, TreeRead as _,
-};
+use ryo_language::{EntryRow, Missing, ReportText, SequenceElementRow, StringLiteralRow};
 
 /// Worker operations for walked values.
 #[derive(Clone, Debug)]
@@ -34,11 +32,11 @@ impl<I, V> WalkedValuesService<I, V> {
 impl<I, V> WalkedValuesServicePort<I> for WalkedValuesService<I, V>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     fn entry_rows(
         &self,
-        document: ModelledFile<'_, I>,
+        document: ModelledFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<EntryRow>,
     ) {
@@ -77,7 +75,7 @@ where
     }
     fn sequence_element_rows(
         &self,
-        document: ModelledFile<'_, I>,
+        document: ModelledFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<SequenceElementRow>,
     ) {
@@ -111,7 +109,7 @@ where
     }
     fn string_literal_rows(
         &self,
-        syntax: TomlSyntax<'_, I>,
+        syntax: TomlSyntax<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
@@ -128,7 +126,7 @@ where
             Token::MlBasicString,
             Token::MlLiteralString,
         ] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(kind))) {
+            for &id in &syntax.table[kind_bits(Kind::Token(kind))] {
                 if self.stringness(&syntax, id) != Stringness::Value {
                     continue;
                 }
@@ -147,19 +145,19 @@ where
         }
         self.instruments.leave(start, &[]);
     }
-    fn key_name(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn key_name(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view
             .word(words, NameText::from(self.view.key_text(syntax, at).0))
     }
 
-    fn spanned(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn spanned(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view
             .word(words, NameText::from(self.view.written(syntax, at).0))
     }
 
     fn decoded_name(
         &self,
-        syntax: &TomlSyntax<'_, I>,
+        syntax: &TomlSyntax<'_>,
         words: &mut Dictionary,
         at: Position,
     ) -> Option<Symbol> {
@@ -170,7 +168,7 @@ where
 
     fn said(
         &self,
-        syntax: &TomlSyntax<'_, I>,
+        syntax: &TomlSyntax<'_>,
         words: &mut Dictionary,
         at: Option<Position>,
     ) -> Symbol {
@@ -179,7 +177,7 @@ where
             .unwrap_or(NO_SYMBOL)
     }
 
-    fn boolean(&self, syntax: &TomlSyntax<'_, I>, at: Option<Position>) -> Flag {
+    fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
         let raised = at
             .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean))
             .and_then(|each| self.view.decoded(syntax, each))
@@ -188,7 +186,7 @@ where
         if raised { Flag::Raised } else { Flag::Lowered }
     }
 
-    fn integer(&self, syntax: &TomlSyntax<'_, I>, at: Option<Position>) -> Integer {
+    fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         let parsed = at
             .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
             .and_then(|each| self.view.decoded(syntax, each))
@@ -201,7 +199,7 @@ where
 
     fn decoded_as(
         &self,
-        syntax: &TomlSyntax<'_, I>,
+        syntax: &TomlSyntax<'_>,
         words: &mut Dictionary,
         at: Option<Position>,
         wanted: ValueKind,
@@ -211,7 +209,7 @@ where
             .unwrap_or(NO_SYMBOL)
     }
 
-    fn radix(&self, syntax: &TomlSyntax<'_, I>, at: Option<Position>) -> Integer {
+    fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         Integer::from(
             at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
                 .map_or(0_i64, |each| {
@@ -224,7 +222,7 @@ where
         )
     }
 
-    fn stringness(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Stringness {
+    fn stringness(&self, syntax: &TomlSyntax<'_>, at: Position) -> Stringness {
         if self.view.kind(syntax, self.view.parent(syntax, at)) != Kind::Node(Node::Key)
             && value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
         {

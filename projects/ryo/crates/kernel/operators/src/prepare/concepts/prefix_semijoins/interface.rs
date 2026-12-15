@@ -3,7 +3,7 @@ use super::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::PrefixReg;
 
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Merge a probed input directly or lower a structural witness.
 pub(crate) trait ProbedJoin {

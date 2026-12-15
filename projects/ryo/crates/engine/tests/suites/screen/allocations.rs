@@ -23,7 +23,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, ColumnName, Count};
+use ryo_table::table::types::{CellWord, ColumnName, Count};
 
 /// Base fact-table row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -92,7 +92,10 @@ fn build_fact_file(
     programs: &Programs,
     path: &str,
     row_count: usize,
-) -> FakeScreenFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+) -> FakeScreenFile<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+> {
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
@@ -175,7 +178,7 @@ fn a_screened_relation_is_read_in_place() {
     assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
     let warm_live = live_bytes();
 
-    let mut measure = |file: &FakeScreenFile<_>, expected_rows: usize| -> (u64, usize) {
+    let mut measure = |file: &FakeScreenFile<_, _>, expected_rows: usize| -> (u64, usize) {
         let mut verdicts = [Verdict::Run; 2];
         let before = blocks();
         service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);

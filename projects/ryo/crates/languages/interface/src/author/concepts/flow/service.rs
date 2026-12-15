@@ -7,7 +7,7 @@ use super::constants::{
 };
 use super::interface::Flow;
 use super::types::{BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowGraph, FlowStepKind, StepOrdinal};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Four little-endian bytes encoding a 32-bit flow ordinal.
 type FlowOrdinalBytes = [u8; 4];

@@ -31,8 +31,15 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
-    ShapeColumn, StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -169,7 +176,7 @@ struct MockLang {
 
 impl LanguagePort for MockLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
 

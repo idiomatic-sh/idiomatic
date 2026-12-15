@@ -189,7 +189,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                     return format!("missing emit for {id}");
                 };
                 let shape = ryo_plan::expansion::service::shape(&actual.steps, emit.step);
-                let names = ryo_table::table::service::columns(shape)
+                let names = ryo_table::table::schema::Shape::as_ref(shape)
                     .iter()
                     .map(|column| column.name.as_ref())
                     .collect::<Vec<_>>()
@@ -470,7 +470,7 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
         ) && let RelationSource::Catalog(Relation::SyntaxTree) = relation.source
             && let [OperatorCall::Base(input), OperatorCall::Select(_)] = calls(&actual.steps)
         {
-            let columns = ryo_table::table::service::columns(&relation.shape)
+            let columns = ryo_table::table::schema::Shape::as_ref(&relation.shape)
                 .iter()
                 .map(|column| format!("{}:{:?}", column.name.as_ref(), column.kind))
                 .collect::<Vec<_>>()

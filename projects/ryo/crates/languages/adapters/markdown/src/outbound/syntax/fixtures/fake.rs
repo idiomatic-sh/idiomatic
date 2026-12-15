@@ -4,8 +4,8 @@ use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use ryo_language::Offset;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Offset, TreeWrite as _};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a document holding one paragraph of text.
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,36 +20,28 @@ impl SyntaxFake {
 
 impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// The fake borrows exactly the parser buffers and writer of the active visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// The file tree for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Reused parser storage.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I>
-    From<(
-        &'a SyntaxFake,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut ParserScratch,
-    )> for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree>
 {
     fn from(
-        (SyntaxFake, builder, scratch): (
-            &'a SyntaxFake,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut ParserScratch,
-        ),
+        (SyntaxFake, builder, scratch): (&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { builder, scratch }
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(
         &mut self,
         request: &ryo_language::WalkRequest<'_>,

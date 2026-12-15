@@ -1,7 +1,10 @@
 //! Verify catalog column resolution and output shape helpers.
 use super::service::{append, by_step, field, first, named, pick, position, sided};
 use crate::operands::types::{OutputColumn, Side, StepInputs};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[test]
 fn resolves_named_picked_and_sided_columns() {
@@ -28,7 +31,7 @@ fn resolves_named_picked_and_sided_columns() {
         1
     );
     let combined = append(&left, [field(&String::from("c").into(), CellKind::Flag)]);
-    assert_eq!(ryo_table::table::service::columns(&combined).len(), 2);
+    assert_eq!(combined.as_ref().len(), 2);
     let out = sided(
         &[&left, &right],
         &[OutputColumn {
@@ -38,17 +41,14 @@ fn resolves_named_picked_and_sided_columns() {
         }],
     )
     .expect("sided");
-    assert_eq!(
-        ryo_table::table::service::columns(&out)[0].kind,
-        CellKind::Number
-    );
+    assert_eq!(out.as_ref()[0].kind, CellKind::Number);
 }
 
 #[test]
 fn copy_matching_accepts_hits_in_input_order() {
     use super::interface::FilteredRows as _;
     use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::{RowHit, TableWrite as _};
+    use ryo_table::{table::types::RowHit, table_write::interface::TableWriteServicePort as _};
     let kit = instrumentation::recording::Recorder::default();
     let owner =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
@@ -77,7 +77,13 @@ fn copy_matching_accepts_hits_in_input_order() {
 }
 
 #[cfg(target_pointer_width = "64")]
-use ryo_table::{CellWord, ColumnNumber, Count, RowCount, RowNumber, StoredRead};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Count, RowCount, RowNumber},
+    },
+};
 /// A logical table too large for the physical row address space.
 #[cfg(target_pointer_width = "64")]
 struct Overflow;
@@ -101,7 +107,7 @@ impl StoredRead for Overflow {
 fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     use super::interface::FilteredRows as _;
     use crate::test_tables::{TestTable, TestWriter};
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());

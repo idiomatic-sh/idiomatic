@@ -6,7 +6,7 @@ use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.

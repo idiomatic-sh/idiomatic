@@ -8,8 +8,11 @@ use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
 use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{TableError, Tables, WorkerShare};
-use ryo_tree::Locate;
+use ryo_table::{
+    table::errors::TableError, tables::types::WorkerShare,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::locate::interface::LocateServicePort as Locate;
 
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
 pub trait Scan: ScanWorkers + Send + Sync {
@@ -48,7 +51,7 @@ pub trait ScanWorkers {
         Self: 's;
 
     /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p;
 

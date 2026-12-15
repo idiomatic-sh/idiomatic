@@ -32,6 +32,7 @@ fn file_end_releases_only_produced_outputs() {
         calls.extend(std::iter::repeat_with(|| (prefix("n1"), vec![relation()])).take(other));
         calls.extend([probe(relation()), probe(relation())]);
         let mut work = file(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
             &["n0", "n1", "n2"],
@@ -67,7 +68,8 @@ fn file_end_releases_only_produced_outputs() {
     );
 }
 
-fn retained_calls() -> [(OperatorCall, Vec<PlanInput<'static>>); 6] {
+#[test]
+fn real_large_then_small() {
     let hosted = PlanInput::Hosted(0.into());
     let key_probe = |left| {
         (
@@ -75,7 +77,7 @@ fn retained_calls() -> [(OperatorCall, Vec<PlanInput<'static>>); 6] {
             vec![left, hosted],
         )
     };
-    [
+    let calls = [
         (prefix("n"), vec![hosted]),
         (project(&["name"]), vec![hosted]),
         (project(&["name"]), vec![hosted]),
@@ -89,21 +91,17 @@ fn retained_calls() -> [(OperatorCall, Vec<PlanInput<'static>>); 6] {
         ),
         key_probe(hosted),
         key_probe(node(0)),
-    ]
-}
-#[test]
-fn real_large_then_small() {
-    let calls = retained_calls();
+    ];
     let names = (0..10_000_usize)
         .map(|index| format!("n{index}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    let big_names = names.iter().copied().map(|word| (word, 1));
     let mut big = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &names,
-        big_names,
+        names.iter().copied().map(|word| (word, 1)),
         Off,
     )
     .unwrap();
@@ -123,19 +121,16 @@ fn real_large_then_small() {
             .map(|id| vec![id])
             .collect::<Vec<_>>();
         let at_open = big.worker.as_ref().store.pooled_tables();
-        let mut observed = Vec::new();
-        for ordinal in [3, 4, 5] {
+        for (record, ordinal) in kept.iter_mut().zip([3, 4, 5]) {
             let before = u64::from(counts(&big.worker).step_runs);
             let answers = output(&mut big, ordinal).unwrap();
             assert_eq!(answers, ids);
-            observed.push((
+            record.push((
                 answers.len(),
                 u64::from(counts(&big.worker).step_runs) - before,
             ));
         }
-        for (record, sample) in kept.iter_mut().zip(observed) {
-            record.push(sample);
-        }
+
         let before_end = big.worker.as_ref().store.pooled_tables();
         if size == 3 {
             assert!(
@@ -190,6 +185,7 @@ fn prepared_outputs_reuse_worker_storage() {
     ] {
         let calls = [(prefix("n"), vec![relation()]), stage];
         let mut w = file(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
             &["n0", "n1", "n2"],
@@ -237,6 +233,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
             let provider_table = TestTable::from_rows(&shape, &values);
             let address = std::sync::Arc::as_ptr(provider_table.as_ref()).addr();
             let mut work = test_worker::restore(
+                crate::builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
                 &OperatorCall::Base(0.into()),
                 [source],
@@ -245,7 +242,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 Off,
             )?;
             work.input.hosted.push(provider_table.clone());
-            let mut inputs = test_worker::Inputs::<true>::from(work.input);
+            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
             let mut host = Host {
                 original: &mut inputs,
                 calls: Cell::new(0),
@@ -294,6 +291,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     let address = std::sync::Arc::as_ptr(original.as_ref()).addr();
     let base = OperatorCall::Base(0.into());
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&base, &[PlanInput::Hosted(0.into())]), (&base, &[node(0)])],
         &[shape],
@@ -301,7 +299,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
         Off,
     )?;
     work.input.hosted.push(original);
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     work.driver.run(

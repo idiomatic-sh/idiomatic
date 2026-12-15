@@ -14,7 +14,10 @@ use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::{
     Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_table::{CellKind, ColumnName, ColumnNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, ColumnName},
+};
 
 /// Scope and fact form used to decide which relations to fill.
 pub trait RelationFacts {

@@ -17,9 +17,9 @@ use crate::run::concepts::prefix_match::service::{
     EvalOutcome, GuardEvalCtx, eval_field_condition, eval_node_check, eval_ordinal_cmp,
     eval_pattern_guards, resolve_text,
 };
-use crate::run::types::{PrefixPassInput, TextCarriage};
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{FieldCode, KindBits, Presence, TreeRead};
+use crate::run::types::TextCarriage;
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.
@@ -47,7 +47,7 @@ pub(crate) struct PatternEvalCtx<'a, T> {
     /// Deduplicated byte predicates from the compiled prefix program.
     pub predicates: &'a [BytePredicate],
     /// Per-file syntax tree, raw UTF-8 source, kind/field vocabularies, and text carriage flags.
-    pub input: &'a PrefixPassInput<'a, T>,
+    pub input: &'a crate::run::concepts::prefix::service::Scan<'a, T>,
     /// Active extent scope (`Present` = `Own`, `Absent` = `Whole`).
     pub is_own: Presence,
     /// Exclusive upper bound on admitted element `Position`s (`own_end` or `element_count`).
@@ -80,21 +80,21 @@ pub(crate) fn for_each_child<T>(
     mut visit: impl FnMut(Position) -> ControlFlow<WalkOutcome>,
 ) -> ControlFlow<WalkOutcome>
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let tree = ctx.input.tree;
+    let tree = ctx.input.file.tree;
     if ctx.has_embedded == Presence::Present && ctx.is_own == Presence::Absent {
-        for child in tree.child_rows(parent) {
+        for child in ctx.input.reader.child_rows(tree, parent) {
             if u32::from(child) != 0 && child < ctx.limit {
                 visit(child)?;
             }
         }
     } else {
-        for &child in tree.children_of(parent) {
+        for &child in ryo_tree::tree_read::types::Element::from((tree, parent)).children {
             if u32::from(child) != 0
                 && child < ctx.limit
                 && child != parent
-                && tree.parent_of(child) == parent
+                && ryo_tree::tree_read::types::Element::from((tree, child)).parent == parent
             {
                 visit(child)?;
             }
@@ -110,17 +110,17 @@ fn step_adjacent_sibling<T>(
     direction: AxisPatternDir,
 ) -> Option<Position>
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let tree = ctx.input.tree;
+    let tree = ctx.input.file.tree;
     if u32::from(start) == 0 || start >= ctx.limit {
         return None;
     }
-    let parent = tree.parent_of(start);
+    let parent = ryo_tree::tree_read::types::Element::from((tree, start)).parent;
     if parent == start {
         return None;
     }
-    let children = tree.children_of(parent);
+    let children = ryo_tree::tree_read::types::Element::from((tree, parent)).children;
     let offset: isize = if direction == AxisPatternDir::NextSibling {
         1
     } else {
@@ -131,7 +131,7 @@ where
     children.get(target).copied()
 }
 
-/// Depth-first `Descendant` walk over `ctx.input.tree` using reusable `desc_stack`.
+/// Depth-first `Descendant` walk over `ctx.input.file.tree` using reusable `desc_stack`.
 fn walk_descendants<T>(
     ctx: &PatternEvalCtx<'_, T>,
     start: Position,
@@ -141,7 +141,7 @@ fn walk_descendants<T>(
     mut emit: impl FnMut(Position) -> ControlFlow<WalkOutcome>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let base = desc_stack.len();
     desc_stack.push(start);
@@ -187,13 +187,13 @@ pub(crate) fn walk_axis<T>(
     mut emit: impl FnMut(Position) -> ControlFlow<WalkOutcome>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let tree = ctx.input.tree;
+    let tree = ctx.input.file.tree;
     match direction {
         AxisPatternDir::Parent => {
             if u32::from(start) != 0 && start < ctx.limit {
-                let parent = tree.parent_of(start);
+                let parent = ryo_tree::tree_read::types::Element::from((tree, start)).parent;
                 if parent != start && parent < ctx.limit {
                     match eval_node_check(domain, ctx.predicates, ctx.input, parent) {
                         EvalOutcome::Fallback => return WalkOutcome::Fallback,
@@ -229,13 +229,14 @@ where
             }
         }
         AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
-            let max_steps = usize::from(tree.element_count()).max(1);
+            let max_steps =
+                usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements).max(1);
             let mut cur = start;
             for _ in 0..max_steps {
                 if u32::from(cur) == 0 || cur >= ctx.limit {
                     break;
                 }
-                let parent = tree.parent_of(cur);
+                let parent = ryo_tree::tree_read::types::Element::from((tree, cur)).parent;
                 if parent == cur || parent >= ctx.limit {
                     break;
                 }
@@ -288,23 +289,26 @@ fn eval_sibling_probe<T>(
     desc_stack: &mut Vec<Position>,
 ) -> ProbeOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let tree = ctx.input.tree;
+    let tree = ctx.input.file.tree;
     if u32::from(cur) == 0 || cur >= ctx.limit {
         return ProbeOutcome::NotFound;
     }
     if field_is_always(self_field) == Presence::Absent
-        && eval_field_condition(self_field, tree.field_of(cur), ctx.input.field_words)
-            == Presence::Absent
+        && eval_field_condition(
+            self_field,
+            ryo_tree::tree_read::types::Element::from((tree, cur)).field,
+            ctx.input.file.field_words,
+        ) == Presence::Absent
     {
         return ProbeOutcome::NotFound;
     }
-    let parent = tree.parent_of(cur);
+    let parent = ryo_tree::tree_read::types::Element::from((tree, cur)).parent;
     if parent == cur || parent >= ctx.limit {
         return ProbeOutcome::NotFound;
     }
-    let self_ord = u32::from(tree.ordinal_of(cur));
+    let self_ord = u32::from(ryo_tree::tree_read::types::Element::from((tree, cur)).ordinal);
     let mut result = ProbeOutcome::NotFound;
     let _flow = for_each_child(ctx, parent, |sib| {
         if sib == cur {
@@ -312,7 +316,9 @@ where
         }
         if let Some(op) = ordinal_cmp
             && eval_ordinal_cmp(
-                PatternChildOrdinal(u32::from(tree.ordinal_of(sib))),
+                PatternChildOrdinal(u32::from(
+                    ryo_tree::tree_read::types::Element::from((tree, sib)).ordinal,
+                )),
                 PatternChildOrdinal(self_ord),
                 op,
             ) == Presence::Absent
@@ -349,12 +355,11 @@ fn eval_probe_steps<T>(
     desc_stack: &mut Vec<Position>,
 ) -> ProbeOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let Some((first, rest)) = steps.split_first() else {
         return ProbeOutcome::Found;
     };
-    let tree = ctx.input.tree;
     match first {
         ProbeStep::ToParent {
             child_field,
@@ -363,13 +368,14 @@ where
             if u32::from(cur) == 0 || cur >= ctx.limit {
                 return ProbeOutcome::NotFound;
             }
+            let row = ryo_tree::tree_read::types::Element::from((ctx.input.file.tree, cur));
             if field_is_always(child_field) == Presence::Absent
-                && eval_field_condition(child_field, tree.field_of(cur), ctx.input.field_words)
+                && eval_field_condition(child_field, row.field, ctx.input.file.field_words)
                     == Presence::Absent
             {
                 return ProbeOutcome::NotFound;
             }
-            let parent = tree.parent_of(cur);
+            let parent = row.parent;
             if parent == cur || parent >= ctx.limit {
                 return ProbeOutcome::NotFound;
             }
@@ -459,7 +465,7 @@ pub(crate) fn eval_existential_check<T>(
     desc_stack: &mut Vec<Position>,
 ) -> EvalOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let witness = match eval_node_check(&check.host_cond, ctx.predicates, ctx.input, host_pos) {
         EvalOutcome::Fallback => ProbeOutcome::Fallback,
@@ -483,7 +489,7 @@ pub(crate) fn eval_guards<T>(
     regs: &[Position; MAX_PATTERN_REGS],
 ) -> EvalOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     eval_pattern_guards(
         &GuardEvalCtx {
@@ -616,16 +622,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 #[inline]
 pub(crate) fn count_codes_postings<T>(ctx: &PatternEvalCtx<'_, T>, codes: &[KindBits]) -> Count
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let present = ctx.input.tree.kinds_present();
     let mut total = 0_usize;
     for &kind in codes {
-        if ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Absent {
+        if ctx.input.reader.presence_of(ctx.input.file.tree, kind) == Presence::Absent {
             continue;
         }
         let slice = slice_for_extent(
-            ctx.input.tree.ids_of_kind(kind),
+            &ctx.input.file.tree[kind],
             ctx.is_own,
             ctx.limit,
             ctx.has_embedded,
@@ -642,10 +647,10 @@ fn validate_kind_spans<T>(
     scratch: &mut PrefixScratch,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let kind_code = usize::from(u16::from(kind));
-    if ctx.input.text_kinds.get(kind_code) != Some(&TextCarriage::Carries) {
+    if ctx.input.file.text_kinds.get(kind_code) != Some(&TextCarriage::Carries) {
         return WalkOutcome::Done;
     }
     let (valid_vec, invalid_vec) = if ctx.is_own == Presence::Present {
@@ -663,13 +668,21 @@ where
         return WalkOutcome::Fallback;
     }
     let slice = slice_for_extent(
-        ctx.input.tree.ids_of_kind(kind),
+        &ctx.input.file.tree[kind],
         ctx.is_own,
         ctx.limit,
         ctx.has_embedded,
     );
     for &pos in slice {
-        if resolve_text(ctx.input.tree, ctx.input.source, pos, TextCarriage::Carries).is_none() {
+        if resolve_text(
+            ctx.input.file.tree,
+            ctx.input.reader,
+            ctx.input.file.source,
+            pos,
+            TextCarriage::Carries,
+        )
+        .is_none()
+        {
             if invalid_vec.len() <= kind_code {
                 invalid_vec.resize(kind_code + 1, PrefixEpoch(0));
             }
@@ -694,7 +707,7 @@ pub(crate) fn validate_all_spans<T>(
     scratch: &mut PrefixScratch,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let (valid_epoch, invalid_epoch) = if ctx.is_own == Presence::Present {
         (scratch.all_spans_valid_own, scratch.all_spans_invalid_own)
@@ -710,7 +723,7 @@ where
     if invalid_epoch == ctx.file_epoch {
         return WalkOutcome::Fallback;
     }
-    for kind in ryo_tree::tree_read::service::kinds(ctx.input.tree.kinds_present()) {
+    for kind in ctx.input.reader.kinds(ctx.input.file.tree) {
         if validate_kind_spans(ctx, kind, scratch) == WalkOutcome::Fallback {
             if ctx.is_own == Presence::Present {
                 scratch.all_spans_invalid_own = ctx.file_epoch;
@@ -737,7 +750,7 @@ pub(crate) fn validate_text_buckets<T>(
     scratch: &mut PrefixScratch,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     if all_spans == Presence::Present {
         return validate_all_spans(ctx, scratch);
@@ -748,27 +761,38 @@ where
         }
     }
     if !text_fields.is_empty() {
-        for (field_idx, &word) in ctx.input.field_words.iter().enumerate() {
+        for (field_idx, &word) in ctx.input.file.field_words.iter().enumerate() {
             if text_fields
                 .binary_search(&LiteralWord(u64::from(word)))
                 .is_ok()
                 && let Ok(code) = u16::try_from(field_idx)
             {
                 let slice = slice_for_extent(
-                    ctx.input.tree.ids_of_field(FieldCode::from(code)),
+                    &ctx.input.file.tree[FieldCode::from(code)],
                     ctx.is_own,
                     ctx.limit,
                     ctx.has_embedded,
                 );
                 for &pos in slice {
-                    let kind_idx = usize::from(u16::from(ctx.input.tree.kind_of(pos)));
+                    let kind_idx = usize::from(u16::from(
+                        ryo_tree::tree_read::types::Element::from((ctx.input.file.tree, pos)).kind,
+                    ));
                     let carriage = ctx
                         .input
+                        .file
                         .text_kinds
                         .get(kind_idx)
                         .copied()
                         .unwrap_or(TextCarriage::Omitted);
-                    if resolve_text(ctx.input.tree, ctx.input.source, pos, carriage).is_none() {
+                    if resolve_text(
+                        ctx.input.file.tree,
+                        ctx.input.reader,
+                        ctx.input.file.source,
+                        pos,
+                        carriage,
+                    )
+                    .is_none()
+                    {
                         return WalkOutcome::Fallback;
                     }
                 }

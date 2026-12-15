@@ -2,7 +2,7 @@
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::FileBuffers;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Choose evaluation order without changing which faults are observable.
 pub(crate) trait PairedOrder {

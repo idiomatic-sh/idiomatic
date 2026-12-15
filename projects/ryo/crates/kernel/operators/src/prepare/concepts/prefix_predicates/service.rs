@@ -11,8 +11,8 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::CellKind;
-use ryo_tree::Presence;
+use ryo_table::table::types::CellKind;
+use ryo_tree::tree_read::types::Presence;
 
 /// Resolve a non-null symbol `LiteralWord` to its owned dictionary bytes.
 fn symbol_bytes(
@@ -168,7 +168,7 @@ fn or_expr(
 pub(crate) fn resolve_col_map(
     cols: PrefixColMap<'_>,
     source: crate::steps::types::SourceOrdinal,
-    col: ryo_table::ColumnNumber,
+    col: ryo_table::table::schema::ColumnNumber,
 ) -> Option<PrefixOutCol> {
     let Ok(idx) = usize::try_from(u32::from(col)) else {
         return None;

@@ -5,10 +5,10 @@ use super::contract::all_columns;
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     ByteSlice, Bytes, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FilePath,
-    FileTree, FillExtent, GivenProjectInventory, Instruments, LanguageNaming, ManifestFile,
-    ManifestText, MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbols,
-    VisitRequest, WalkRequest, WordRequest,
+    FillExtent, GivenProjectInventory, Instruments, LanguageNaming, ManifestFile, ManifestText,
+    MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName, ProjectRequest,
+    ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbols, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -93,12 +93,12 @@ fn assert_all_points_paired(events: &[Event]) {
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
 fn check_declined_walk_balanced<R>(
     reader: &mut R,
-    tree: &mut FileTree<PointLog>,
+
     symbols: &mut Symbols,
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader<Instruments = PointLog> + ?Sized,
+    R: ryo_language::NumberedReader + ?Sized,
 {
     let before = source_reads(&log.snapshot()?);
     let bad_visit = VisitRequest {
@@ -112,7 +112,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let declined = reader.visit(bad_visit, tree, symbols, &mut |_file, _syms| {});
+    let declined = reader.visit(bad_visit, symbols, &mut |_file, _syms| {});
     assert!(
         declined.is_err(),
         "non-TypeScript file must return Err from walk"
@@ -164,7 +164,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
         .map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     let point =
         PointName::from("ryo_typescript::domain::bindings::service::BindingsService.indexed");
@@ -188,7 +188,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
         };
         let mut observed = Vec::new();
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+            .visit(visit, &mut symbols, &mut |file, _| {
                 for (relation, expected) in order.into_iter().zip(counts) {
                     let demand = all_columns(CatalogService.kinds(relation).len());
                     let mut first = ColumnSink::default();
@@ -236,7 +236,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     // The project linker binary-searches the inventory. Keep notes in matching path order.
     let sources: [(&str, &[u8]); 4] = [
@@ -262,7 +262,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         };
         let mut captured = Bytes::default();
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+            .visit(visit, &mut symbols, &mut |file, _syms| {
                 captured = file.notes.clone();
             })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
@@ -326,7 +326,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert_all_points_paired(&events);
     assert_embedded_blocks(&events);
     assert_walk_points(&events);
-    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
+    check_declined_walk_balanced(&mut *reader, &mut symbols, &log)?;
     Ok(())
 }
 
@@ -534,37 +534,30 @@ fn check_writer_batches<const N: usize>(
         linked
             .walk()
             .open()
-            .visit(
-                request,
-                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
-                )),
-                &mut Symbols::default(),
-                &mut |file, _| {
-                    for ((relation, _), count) in writers.into_iter().zip(expected) {
-                        let demand = all_columns(CatalogService.kinds(relation).len());
-                        let mut first = ColumnSink::default();
-                        let mut again = ColumnSink::default();
-                        for rows in [&mut first, &mut again] {
-                            let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
-                            assert_eq!(
-                                answer,
-                                FactAnswer::Answered(FillExtent::Asked),
-                                "{relation:?} on {source}"
-                            );
-                            assert_eq!(
-                                rows.columns.first().map(Vec::len),
-                                Some(count),
-                                "{relation:?} on {source}"
-                            );
-                        }
+            .visit(request, &mut Symbols::default(), &mut |file, _| {
+                for ((relation, _), count) in writers.into_iter().zip(expected) {
+                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let mut first = ColumnSink::default();
+                    let mut again = ColumnSink::default();
+                    for rows in [&mut first, &mut again] {
+                        let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
                         assert_eq!(
-                            first.columns, again.columns,
-                            "repeat {relation:?} on {source}"
+                            answer,
+                            FactAnswer::Answered(FillExtent::Asked),
+                            "{relation:?} on {source}"
+                        );
+                        assert_eq!(
+                            rows.columns.first().map(Vec::len),
+                            Some(count),
+                            "{relation:?} on {source}"
                         );
                     }
-                },
-            )
+                    assert_eq!(
+                        first.columns, again.columns,
+                        "repeat {relation:?} on {source}"
+                    );
+                }
+            })
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_all_points_paired(&events);
@@ -669,14 +662,7 @@ fn check_field_projections() -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(
-                request,
-                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
-                )),
-                &mut Symbols::default(),
-                &mut |_, _| {},
-            )
+            .visit(request, &mut Symbols::default(), &mut |_, _| {})
             .map_err(|err| format!("field walk failed {err:?}"))?;
     }
     let events = log

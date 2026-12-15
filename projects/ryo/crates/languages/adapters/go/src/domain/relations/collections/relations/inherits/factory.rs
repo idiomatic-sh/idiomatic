@@ -14,7 +14,7 @@ pub(crate) fn new<I>(
     + Send
     + Sync
     + 'static,
-) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Inherits, File<'a> = GoFile<'a, I>>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Inherits, File<'a> = GoFile<'a>>
 + Send
 + Sync
 + 'static

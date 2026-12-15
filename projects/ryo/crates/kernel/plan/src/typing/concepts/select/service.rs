@@ -26,7 +26,7 @@ use ryo_ryoql::{
     ArgumentValue, Columns, FragmentContract, Joining, ParameterType, QueryOrigin,
     RelationSignature, Renaming, Select, SelectedValue, StepName,
 };
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Validate selects and the schemas at fragment boundaries.
 #[derive(Debug)]

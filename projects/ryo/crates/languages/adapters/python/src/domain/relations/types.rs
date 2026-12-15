@@ -3,7 +3,7 @@
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
 use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileId, FileTree};
+use ryo_language::{FileColumns, FileId};
 
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
@@ -14,7 +14,7 @@ pub(crate) struct PythonFile<'f, I, M, G> {
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// The file tree, the typed node of each syntax node and the text.
-    pub(crate) syntax: SyntaxFile<'f, I>,
+    pub(crate) syntax: SyntaxFile<'f>,
     /// The language version the file is read under.
     pub(crate) target: TargetVersion,
     /// The semantic model, lent from the worker's buffers.
@@ -35,7 +35,7 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Finalized engine node table.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// Stripped syntax AST lent for the duration of the visit.
     pub(crate) ast: &'f WalkedAst,
     /// Valid request text or the recovered parser text.

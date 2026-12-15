@@ -10,7 +10,7 @@ use ryo_relations::{
     },
     terms::types::Symbol,
 };
-use ryo_table::{ByteSpan, CellKind, Offset};
+use ryo_table::table::types::{ByteSpan, CellKind, Offset};
 
 #[test]
 fn every_kind_of_value_survives_being_words() {

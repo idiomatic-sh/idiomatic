@@ -4,31 +4,39 @@ use super::types::{Field, Kind, Valueness};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::FieldCode;
 use ryo_language::NameText;
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
-use ryo_language::{FieldCode, field_code_from_le_bytes};
+use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
-pub(super) struct SyntaxService<I, C> {
+pub(super) struct SyntaxService<I, C, Q> {
     /// Encoder selected for this provider.
     cells: C,
+    /// Resolves the element form in the published file.
+    lookup: Q,
     /// Measures collection of the kind names.
     instruments: I,
 }
 
-impl<I: Instruments, C: ryo_language::Cells> SyntaxService<I, C> {
+impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxService<I, C, Q> {
     /// Bind the registering worker.
-    pub(super) const fn new(instruments: I, cells: C) -> Self {
-        Self { cells, instruments }
+    pub(super) const fn new(instruments: I, cells: C, lookup: Q) -> Self {
+        Self {
+            cells,
+            lookup,
+            instruments,
+        }
     }
 }
 
-impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService<I, C> {
+impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q>
+{
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             concat!(
@@ -41,7 +49,7 @@ impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
@@ -49,13 +57,13 @@ impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || kind_name(kind_of(table.kind_of(at))),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
         )
     }
 
     fn token_text<'a>(
         &self,
-        table: &FileTree<impl Instruments>,
+        table: &FileColumns,
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a> {
@@ -67,10 +75,10 @@ impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService
             )
             .into(),
             || {
-                if table.form_of(at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = table.span_of(at);
+                let span = ryo_language::Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -141,7 +149,7 @@ impl From<Field> for FieldCode {
             Field::Name => 1,
             Field::Value => 2,
         };
-        field_code_from_le_bytes(raw.to_le_bytes())
+        FieldCode(raw)
     }
 }
 

@@ -14,7 +14,7 @@ use ryo_operators::{
 };
 use ryo_ryoql::Argument;
 use ryo_ryoql::syntax::service::argument_name_text;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Resolve repeated arguments and consume typed values by name.
 #[derive(Clone, Debug)]

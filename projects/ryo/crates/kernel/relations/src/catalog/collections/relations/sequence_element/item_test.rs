@@ -7,7 +7,7 @@ use crate::catalog::types::SequenceElementRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use crate::terms::types::ValueKind;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> SequenceElementRow {
     SequenceElementRow {

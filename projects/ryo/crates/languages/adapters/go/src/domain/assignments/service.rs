@@ -57,18 +57,14 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
 impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
     AssignmentsServicePort for AssignmentsService<I, T, C>
 {
-    fn operator(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Operator> {
+    fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
         tokens(tree, at)
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
     }
 
     fn left<'a>(
         &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let keyword = (kind(tree, at) == Kind::Node(Node::RangeStmt))
@@ -85,7 +81,7 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
 
     fn right<'a>(
         &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let stop = self.operator(tree, at).map(|each| each.at);
@@ -96,17 +92,16 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
 
     fn statement_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = ryo_language::AssignsRow> + 'a {
         use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-        use ryo_language::TreeRead as _;
+
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(StatementWriter.statement_rows)
         )));
-        tree.table
-            .ids_of_kind(kind_bits(Kind::Node(Node::AssignStmt)))
+        tree.table[kind_bits(Kind::Node(Node::AssignStmt))]
             .iter()
             .copied()
             .filter(move |&at| {

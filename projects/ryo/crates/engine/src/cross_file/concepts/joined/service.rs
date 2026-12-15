@@ -32,10 +32,16 @@ use ryo_symbols::{
     lookup::types::{TextBytes, TextId},
 };
 use ryo_table::{
-    CellKind, CellWord, ColumnName, Count, Half, RowCount, Shape, ShapeColumn, StoredRead as _,
-    TableError, TableWrite as _, Tables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::Shape,
+        types::{CellKind, CellWord, ColumnName, Count, Half, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::FileTree;
+use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
@@ -280,7 +286,7 @@ where
     }
 }
 
-impl<'a, S, I: Instruments> PhaseInputs<'a, S, I>
+impl<'a, S, T> PhaseInputs<'a, S, T>
 where
     S: Tables,
 {
@@ -296,12 +302,16 @@ where
     }
 }
 
-impl<S, I: Instruments> PlanInputs<S> for PhaseInputs<'_, S, I>
+impl<S, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> PlanInputs<S>
+    for PhaseInputs<'_, S, T>
 where
     S: Tables,
 {
-    type Instruments = I;
-    type Tree = FileTree<I>;
+    type TreeReader = T;
+
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.reader
+    }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match self.facts.get(&relation) {
@@ -350,7 +360,7 @@ where
         HeldRows::Withheld(0_u32.into())
     }
 
-    fn tree(&self) -> &Self::Tree {
+    fn tree(&self) -> &FileColumns {
         self.empty_tree
     }
 
@@ -403,7 +413,6 @@ impl<I> PhaseResources<'_, I> {
 }
 
 impl<I: ryo_symbols::intern::interface::InternServicePort> Resources for PhaseResources<'_, I> {
-    type Instruments = I::Instruments;
     type Render<'a>
         = PhaseRender
     where
@@ -660,6 +669,8 @@ where
             Shape::from(columns)
         };
         let prepared = ryo_operators::run::service::prepare(buffers, &shape);
+        let packed =
+            ryo_table::pack_tables::interface::PackTablesServicePort::packed(buffers, packed);
         let row_count = usize::from(packed.rows());
         let width = usize::from(packed.width());
         if row_count == 0_usize {
@@ -690,10 +701,14 @@ where
         let kinds = self.catalog.kinds(relation);
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
-            let rn = ryo_table::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let rn = ryo_table::table::types::RowNumber::from(
+                u32::try_from(row_idx).unwrap_or(u32::MAX),
+            );
             row_cells.clear();
             for (col_idx, &kind) in kinds.iter().enumerate() {
-                let cn = ryo_table::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let cn = ryo_table::table::schema::ColumnNumber::from(
+                    u32::try_from(col_idx).unwrap_or(u32::MAX),
+                );
                 let raw = packed.cell(rn, cn);
                 let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
                 row_cells.push(mapped);

@@ -1,5 +1,8 @@
 //! Data contracts for checked graph slots and strongly-connected component numbering.
-use ryo_table::{CellWord, RowNumber, TableError};
+use ryo_table::table::{
+    errors::TableError,
+    types::{CellWord, RowNumber},
+};
 
 /// A fault resolving input against the supplied table or addressing an inconsistent graph.
 #[derive(Debug)]

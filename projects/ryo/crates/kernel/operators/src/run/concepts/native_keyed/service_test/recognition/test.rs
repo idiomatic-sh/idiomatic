@@ -4,7 +4,7 @@ use super::super::TREE_PROBE;
 use crate::compare::types::Scalar;
 use crate::run::concepts::native_keyed::service::{Probe, lookup};
 use crate::{Comparator, TreeForm};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 const OWNER: &str = "crates/ryo/crates/derived/src/domain/native/service_test.rs";
 
@@ -150,6 +150,7 @@ fn original_unsupported_compound_edge_key() {
 
 fn bucket_worker() -> crate::test_worker::Work<
     instrumentation::Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
 > {
     use crate::{OperatorCall, PlanInput, TreeInput, test_worker};
@@ -162,6 +163,7 @@ fn bucket_worker() -> crate::test_worker::Work<
         relation: 0.into(),
     });
     test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         std::slice::from_ref(&shape),
@@ -177,16 +179,16 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     use crate::run::concepts::native_keyed::schema::BucketedScan;
     use crate::test_tables::TestTable;
     use crate::{NativeExtent, NodeTable, OperatorFault, test_worker};
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let kernels =
         test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = bucket_worker();
     {
-        let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        let tree = work.input.tree.writer(1.into());
         tree.enter_node(0.into(), 0.into(), 0.into());
         tree.leave_node(1.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut tree);
+        let _root = tree.finished();
     }
     let kind = |word: u64| {
         Scalar::Compare(
@@ -264,3 +266,5 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     }
     assert_eq!(measured.outcomes["Failed"], 4);
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

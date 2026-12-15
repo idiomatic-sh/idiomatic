@@ -1,5 +1,5 @@
 //! The first authored layer for each distinct vocabulary spelling.
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Group lookup keys own the exact bytes used during preparation.
 #[derive(Debug, Hash, PartialEq, Eq)]

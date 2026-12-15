@@ -11,8 +11,8 @@ use crate::prepare::concepts::prefix::types::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, CellWord};
-use ryo_tree::Presence;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn field_algebra_preserves_empty_and_disjunction_semantics() {

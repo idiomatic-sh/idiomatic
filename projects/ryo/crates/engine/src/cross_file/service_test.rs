@@ -51,11 +51,13 @@ use ryo_relations::{
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
-use ryo_table::{ColumnNumber, Count, Shape};
-use ryo_tree::LocateService;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::Count,
+};
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::path::Path;
 
 type TestStore = Store;
@@ -80,7 +82,7 @@ impl HostTables for TestHost {
 struct TestLang(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl LanguagePort for TestLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -198,14 +200,18 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
         &self,
         inventory: &[FilePath],
         in_visit: &[ryo_relations::catalog::types::Relation],
-    ) -> ryo_tree::Presence {
+    ) -> ryo_tree::tree_read::types::Presence {
         self.inner.supports_in_visit(inventory, in_visit)
     }
 }
 
-struct TestEnv<Sp, B, D>(PhantomData<(Sp, B, D)>);
-impl<Sp, B, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CrossFileEnv
-    for TestEnv<Sp, B, D>
+struct TestEnv<Sp, B, D, T>(std::marker::PhantomData<(Sp, B, D, T)>);
+impl<
+    Sp,
+    B,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    T: ryo_tree::trees::interface::TreesServicePort,
+> CrossFileEnv for TestEnv<Sp, B, D, T>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
@@ -237,13 +243,13 @@ where
         Self::Instruments,
     >;
     type Run = TestRunService<D>;
-    type Locate = LocateService<Off>;
+    type Locate = T::Locate;
     type Spread = Sp;
     type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Trees = T;
 }
 
 struct TestObs(ProjectSearchScope);
@@ -300,7 +306,12 @@ fn make_service<Sp, B>(
     budget: B,
     populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) -> CrossFileService<
-    TestEnv<Sp, B, impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    TestEnv<
+        Sp,
+        B,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
 >
 where
     Sp: CrossFileSpread<TestStore>,
@@ -309,7 +320,7 @@ where
     CrossFileService::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::scan::service_test::fake_store::trees(Off),
         language: TestLang(populations),
         stores: Store::default(),
         catalog: CatalogService,
@@ -321,7 +332,7 @@ where
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
         spread,
         budget,
         missing: TestMissing,
@@ -536,7 +547,7 @@ struct CountingLang {
 
 impl LanguagePort for CountingLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -584,9 +595,11 @@ impl LanguagePort for CountingLang {
     }
 }
 
-struct CountingEnv<D>(PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CrossFileEnv
-    for CountingEnv<D>
+struct CountingEnv<D, T>(std::marker::PhantomData<fn() -> (D, T)>);
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    T: ryo_tree::trees::interface::TreesServicePort,
+> CrossFileEnv for CountingEnv<D, T>
 {
     type Populations = crate::ProjectPopulationFactory<
         crate::ProjectPopulationService<
@@ -613,13 +626,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Cr
         Self::Instruments,
     >;
     type Run = TestRunService<D>;
-    type Locate = LocateService<Off>;
+    type Locate = T::Locate;
     type Spread = SerialSpread<Off>;
     type Budget = UnboundedBudget<Off>;
     type Missing = TestMissing;
     type Instruments = Off;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Trees = T;
 }
 
 fn make_programs_with_bases(base_names: &[&str]) -> Programs {
@@ -693,15 +706,18 @@ fn make_counting_service(
     refuse_relation: Option<ryo_relations::catalog::types::Relation>,
 ) -> (
     CrossFileService<
-        CountingEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+        CountingEnv<
+            impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+            impl ryo_tree::trees::interface::TreesServicePort,
+        >,
     >,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
-    let svc = CrossFileService::<CountingEnv<_>>::new(CrossFileParts {
+    let svc = CrossFileService::<CountingEnv<_, _>>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::scan::service_test::fake_store::trees(Off),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),
             refuse_relation,
@@ -716,7 +732,7 @@ fn make_counting_service(
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: TestMissing,

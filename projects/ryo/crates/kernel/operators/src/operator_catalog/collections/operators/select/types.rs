@@ -1,7 +1,7 @@
 //! Access paths and expressions retained by prepared selects.
 
 use crate::compare::types::Scalar;
-use ryo_table::{CellWord, ColumnNumber};
+use ryo_table::table::{schema::ColumnNumber, types::CellWord};
 
 /// An original column identified by its source in the recipe.
 #[derive(Clone, Copy)]

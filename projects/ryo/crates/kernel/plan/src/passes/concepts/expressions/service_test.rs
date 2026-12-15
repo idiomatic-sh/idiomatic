@@ -8,7 +8,7 @@ use ryo_operators::{
     AliasName, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     SourceAlias,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn expression_walks_collect_aliases_and_conjuncts() {

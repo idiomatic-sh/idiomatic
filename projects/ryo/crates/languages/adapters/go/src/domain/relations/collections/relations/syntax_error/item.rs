@@ -25,7 +25,7 @@ impl<I: ryo_language::Instruments, D: ryo_language::DiagnosticRows> FillItem
     for SyntaxErrorItem<I, D>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = SyntaxError;
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;
@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, D: ryo_language::DiagnosticRows> FillItem
             words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
         ) {
-            self.diagnostics.write_diagnostics(file.tree.table, file.tree.file, words, rows);
+            self.diagnostics.write_diagnostics(ryo_language::FileDiagnostics::from(file.tree.table), file.tree.file, words, rows);
         }
     }
 }

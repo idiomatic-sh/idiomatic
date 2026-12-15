@@ -38,7 +38,7 @@ use ryo_ryoql::{
     QuerySourceId, QuerySpan, QuerySummary, QueryText, QueryTrace, QueryView, RefusalMessage,
     RefusedQuery, RyoQlQuery,
 };
-use ryo_table::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::{LazyLock, PoisonError};
 
 fn span(start: usize, end: usize) -> QuerySpan {
@@ -58,14 +58,14 @@ fn located_origin(source: &str, start: usize, end: usize) -> QueryOrigin {
 
 struct ScriptedLanguage {
     kinds: KindVocabularies,
-    connections: Vec<LanguageConnection<NoopInstruments>>,
+    connections: Vec<LanguageConnection>,
     log: Option<CallLog>,
 }
 
 impl ScriptedLanguage {
     const fn new(
         kinds: KindVocabularies,
-        connections: Vec<LanguageConnection<NoopInstruments>>,
+        connections: Vec<LanguageConnection>,
         log: Option<CallLog>,
     ) -> Self {
         Self {
@@ -84,7 +84,7 @@ impl LanguagePort for ScriptedLanguage {
         }
         self.kinds.clone()
     }
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         if let Some(entries) = &self.log {
             entries.push(CallStep::Connections);
         }

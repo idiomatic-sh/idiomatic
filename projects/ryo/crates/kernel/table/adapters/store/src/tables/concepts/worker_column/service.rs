@@ -1,52 +1,57 @@
-//! `ColumnRead` implementation and `ColumnService` lent-column translation.
+//! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
 
-use super::types::{ColumnCache, ColumnCursor, ReadAsks, WorkerColumn};
-use crate::tables::concepts::packed_words::service as words_service;
+use super::types::{ColumnCache, ColumnCursor, ReadAsks};
+use crate::tables::concepts::packed_words::types::PackedCell;
+use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
 };
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::table::service::run_word;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, WordMap,
-};
+
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::WordMap;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
-impl<'c> WorkerColumn<'c> {
-    /// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
-    #[inline]
-    #[must_use = "discarding the column cursor drops the column view"]
-    pub(crate) const fn from_cursor(cursor: ColumnCursor<'c>) -> Self {
+use super::types::NodeWord;
+/// A `Copy` column cursor matched once per column for repeated row reads.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ColumnReader<'c>(pub(super) ColumnCursor<'c>);
+
+impl<'c> From<ColumnCursor<'c>> for ColumnReader<'c> {
+    fn from(cursor: ColumnCursor<'c>) -> Self {
         Self(cursor)
     }
-
-    /// Returns the underlying cursor variant.
-    #[inline]
-    #[must_use = "discarding the cursor drops the column view"]
-    pub(crate) const fn cursor(self) -> ColumnCursor<'c> {
-        self.0
-    }
 }
 
-/// Creates a fresh per-column translation cache for `width` columns.
-#[must_use = "discarding the column cache drops its lazy translation slots"]
-pub(crate) fn new_cache(width: Count) -> ColumnCache {
-    let count = usize::from(width);
-    ColumnCache {
-        cells: core::iter::repeat_with(OnceCell::new).take(count).collect(),
-        reads: core::iter::repeat_with(|| Cell::new(ReadAsks(0)))
-            .take(count)
-            .collect(),
+impl From<Count> for ColumnCache {
+    fn from(width: Count) -> Self {
+        let count = usize::from(width);
+        ColumnCache {
+            cells: core::iter::repeat_with(OnceCell::new).take(count).collect(),
+            reads: core::iter::repeat_with(|| Cell::new(ReadAsks(0)))
+                .take(count)
+                .collect(),
+        }
     }
 }
-
+impl From<NodeWord> for CellWord {
+    fn from(NodeWord(word): NodeWord) -> Self {
+        translate_node(word)
+    }
+}
 /// Strips the high file half from a lent `Node` cell while preserving `NULL`.
 #[inline]
 #[must_use = "discarding the translated node drops the stripped local ordinal"]
-pub(crate) fn translate_node(word: CellWord) -> CellWord {
+fn translate_node(word: CellWord) -> CellWord {
     let raw = u64::from(word);
     if raw == NULL {
         NULL_WORD
@@ -55,17 +60,10 @@ pub(crate) fn translate_node(word: CellWord) -> CellWord {
     }
 }
 
-/// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
-#[inline]
-#[must_use = "discarding the column cursor drops the column view"]
-pub(crate) const fn wrap(cursor: ColumnCursor<'_>) -> WorkerColumn<'_> {
-    WorkerColumn::from_cursor(cursor)
-}
-
 /// Decodes one cell at global ordinal `row` from a multi-piece population without materializing.
 #[inline]
 #[must_use = "discarding the read cell drops the lookup result"]
-pub(crate) fn population_at(
+fn population_at(
     pieces: &[Rc<PieceBlock>],
     offsets: &[RowNumber],
     column: ColumnNumber,
@@ -84,7 +82,7 @@ pub(crate) fn population_at(
     if usize::try_from(local).is_ok_and(|idx| idx < usize::from(piece.rows)) {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         piece.columns.get(col_idx).map_or(NULL_WORD, |stored| {
-            words_service::at(&stored.words, RowNumber::from(local))
+            CellWord::from(PackedCell(&stored.words, RowNumber::from(local)))
         })
     } else {
         NULL_WORD
@@ -94,7 +92,7 @@ pub(crate) fn population_at(
 /// Reads the word at `row` from a `ColumnCursor`.
 #[inline]
 #[must_use = "discarding the read cell drops the lookup result"]
-pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
+fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
     let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
     match cursor {
         ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
@@ -104,13 +102,12 @@ pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
             .get(row_idx)
             .copied()
             .map_or(NULL_WORD, translate_node),
-        ColumnCursor::Words(slice, map) => slice
-            .get(row_idx)
-            .copied()
-            .map_or(NULL_WORD, |word| run_word(map, word)),
+        ColumnCursor::Words(slice, map) => slice.get(row_idx).copied().map_or(NULL_WORD, |word| {
+            CellWord::from(u64::from(u32::from(map[word])))
+        }),
         ColumnCursor::Packed(packed, rows) => {
             if row_idx < usize::from(rows) {
-                words_service::at(packed, row)
+                CellWord::from(PackedCell(packed, row))
             } else {
                 NULL_WORD
             }
@@ -124,23 +121,25 @@ pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
     }
 }
 
-/// Translates lent columns and manages threshold-triggered per-column caches.
-#[derive(Debug)]
-pub(crate) struct ColumnService<I> {
-    /// Measuring adapter recording full-column translation points.
+use super::interface::WorkerColumnServicePort;
+
+/// Read and lazily translate borrowed provider data.
+pub(super) struct WorkerColumnService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> ColumnService<I> {
-    /// Constructs a column service backed by `instruments`.
-    #[must_use = "discarding the column service drops its measuring adapter"]
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I> WorkerColumnService<I>
+where
+    I: Instruments,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
-}
-
-impl<I: Instruments> ColumnService<I> {
-    /// Translates an entire lent column into owned run-namespace words in one typed pass.
+    /// Translate an entire column once its probe threshold has been reached.
     fn translate_all(&self, cursor: ColumnCursor<'_>, rows: RowCount) -> Vec<CellWord> {
         let row_len = usize::from(rows);
         let start = self.instruments.enter(StorePoint::ReaderTranslate.into());
@@ -155,18 +154,17 @@ impl<I: Instruments> ColumnService<I> {
                         .iter()
                         .take(row_len)
                         .copied()
-                        .map(|word| run_word(map, word)),
+                        .map(|word| CellWord::from(u64::from(u32::from(map[word])))),
                 );
             }
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
                 translated.extend_from_slice(slice.get(..row_len).unwrap_or(slice));
             }
             ColumnCursor::Packed(words, piece_rows) => {
-                words_service::append(
+                translated.extend([PackedPrefix(
                     words,
                     RowCount::from(row_len.min(usize::from(piece_rows))),
-                    &mut translated,
-                );
+                )]);
             }
             ColumnCursor::Population { pieces, column, .. } => {
                 let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
@@ -177,7 +175,7 @@ impl<I: Instruments> ColumnService<I> {
                     }
                     let take = usize::from(piece.rows).min(remaining);
                     if let Some(stored) = piece.columns.get(col_idx) {
-                        words_service::append(&stored.words, RowCount::from(take), &mut translated);
+                        translated.extend([PackedPrefix(&stored.words, RowCount::from(take))]);
                     } else {
                         translated.resize(translated.len() + take, NULL_WORD);
                     }
@@ -200,10 +198,15 @@ impl<I: Instruments> ColumnService<I> {
         );
         translated
     }
-
+}
+impl<I> WorkerColumnServicePort for WorkerColumnService<I>
+where
+    I: Instruments,
+{
+    type Cursor<'c> = ColumnReader<'c>;
     /// Reads one cell of a lent column, installing a full translation once `asked * 8 >= rows`.
     #[inline]
-    pub(crate) fn lent_cell(
+    fn lent_cell(
         &self,
         cache: &ColumnCache,
         column: ColumnNumber,
@@ -237,19 +240,19 @@ impl<I: Instruments> ColumnService<I> {
 
     /// Opens a cursor on a lent column, installing a full translation once `asked * 4 >= rows`.
     #[inline]
-    pub(crate) fn lent_column<'c>(
+    fn lent_column<'c>(
         &self,
         cache: &'c ColumnCache,
         column: ColumnNumber,
         slice: &'c [CellWord],
         kind: CellKind,
         words: Option<&'c WordMap>,
-    ) -> WorkerColumn<'c> {
+    ) -> Self::Cursor<'c> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         if let Some(slot) = cache.cells.get(col_idx)
             && let Some(cached) = slot.get()
         {
-            return wrap(ColumnCursor::Owned(cached.as_slice()));
+            return Self::Cursor::from(ColumnCursor::Owned(cached.as_slice()));
         }
         let cursor = lent_cursor(slice, kind, words);
         if matches!(cursor, ColumnCursor::Nodes(_) | ColumnCursor::Words(_, _))
@@ -261,17 +264,16 @@ impl<I: Instruments> ColumnService<I> {
             if asked_usize.saturating_mul(COLUMN_TRANSLATE_FACTOR) >= slice.len() {
                 let cached =
                     slot.get_or_init(|| self.translate_all(cursor, RowCount::from(slice.len())));
-                return wrap(ColumnCursor::Owned(cached.as_slice()));
+                return Self::Cursor::from(ColumnCursor::Owned(cached.as_slice()));
             }
         }
-        wrap(cursor)
+        Self::Cursor::from(cursor)
     }
 }
-
 /// Constructs the untranslated lent cursor for a filled column.
 #[inline]
 #[must_use = "discarding the lent cursor drops the column view"]
-pub(crate) fn lent_cursor<'c>(
+fn lent_cursor<'c>(
     slice: &'c [CellWord],
     kind: CellKind,
     words: Option<&'c WordMap>,
@@ -288,23 +290,23 @@ pub(crate) fn lent_cursor<'c>(
     }
 }
 
-impl ColumnRead for WorkerColumn<'_> {
+impl ColumnReadServicePort for ColumnReader<'_> {
     #[inline]
     fn at(&self, row: RowNumber) -> CellWord {
-        cursor_at(self.cursor(), row)
+        cursor_at(self.0, row)
     }
 
     #[inline]
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        match self.cursor() {
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        match self.0 {
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
-                ryo_table::DirectSlice::Contiguous(slice)
+                ryo_table::table::types::DirectSlice::Contiguous(slice)
             }
             ColumnCursor::Nodes(_)
             | ColumnCursor::Words(_, _)
             | ColumnCursor::Packed(_, _)
             | ColumnCursor::Population { .. }
-            | ColumnCursor::Empty => ryo_table::DirectSlice::Translated,
+            | ColumnCursor::Empty => ryo_table::table::types::DirectSlice::Translated,
         }
     }
 }

@@ -22,7 +22,10 @@ use ryo_ryoql::{
     NamedRelationSchema, Parse as _, ParseService, QueryModuleCatalog, QueryRequest, QuerySourceId,
     QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
 };
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 

@@ -16,7 +16,7 @@ use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, RuleOrdinal};
 use ryo_relations::CatalogService;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 use std::collections::BTreeSet;
 
 #[test]
@@ -74,7 +74,7 @@ fn edge_crossing_bound(name: &str, query: &str) -> CrossingBound {
         .iter()
         .find(|cross| {
             matches!(
-                ryo_table::table::service::columns(&cross.shape),
+                cross.shape.as_ref(),
                 [first, second, ..]
                     if first.name.as_ref() == "parent" && second.name.as_ref() == "child"
             )
@@ -194,7 +194,9 @@ fn axis_from_equal_to_source_is_refused() {
     inner.inputs.push(vec![base_step]);
     inner.shapes.push(inner.shapes[0].clone());
     inner.bases.push(Vec::new());
-    inner.emitted.push(ryo_tree::Presence::Absent);
+    inner
+        .emitted
+        .push(ryo_tree::tree_read::types::Presence::Absent);
     inner.readers.push(Vec::new());
     inner.readers[0].push(axis_step);
 

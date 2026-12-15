@@ -83,7 +83,10 @@ fn a_column_is_found_by_name_in_its_relation() {
         panic!("missing name column")
     };
     assert_eq!(CatalogService.relation_of(col), Relation::Function);
-    assert_eq!(CatalogService.kind(col), ryo_table::CellKind::Symbol);
+    assert_eq!(
+        CatalogService.kind(col),
+        ryo_table::table::types::CellKind::Symbol
+    );
 }
 
 #[test]
@@ -123,7 +126,10 @@ fn catalog_fake_contract() {
     else {
         panic!("missing file")
     };
-    assert_eq!(CatalogService.kind(column), ryo_table::CellKind::File);
+    assert_eq!(
+        CatalogService.kind(column),
+        ryo_table::table::types::CellKind::File
+    );
     assert_eq!(
         CatalogService.column_named(Relation::Function, "absent".into()),
         ColumnLookup::NotAColumn
@@ -544,7 +550,7 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     );
     assert_eq!(
         sources.host_kind(HostKind::Text),
-        ryo_table::CellKind::Symbol
+        ryo_table::table::types::CellKind::Symbol
     );
     assert_eq!(
         sources.declared_fields(Relation::PackageDependency).len(),

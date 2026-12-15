@@ -187,8 +187,8 @@ where
     };
     let mut scratch = JsonScratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown: FileRelation {
@@ -197,8 +197,7 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -355,10 +354,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let linked =
                 crate::fixtures::contracts::linked().map_err(|_fixed| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (
-                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-                Symbols::default(),
-            );
+            let mut symbols = Symbols::default();
             reader.visit(
                 VisitRequest {
                     request: WalkRequest {
@@ -371,7 +367,6 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut |_, _| {},
             )?;
@@ -396,11 +391,15 @@ fn lazy_places() -> Result<&'static str, WalkError> {
     let walk = crate::factory::build_worker(
         visits.clone(),
         ryo_language::testing::dictionaries::factory::new(visits.clone()),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            visits.clone(),
+        ))
+        .clone(),
         crate::domain::language::factory::new(visits.clone()),
     );
     let mut scratch = JsonScratch::default();
     let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(visits.clone()));
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(visits.clone()));
     for source in [br#"{"a":[0]}"#.as_slice(), br#"{"a":1,"b":[2]}"#.as_slice()] {
         let request = WalkRequest {
             path: SourcePath::from("sample.json"),
@@ -408,10 +407,10 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
         };
-        let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
+        let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kind_count_of(&walk)));
         ryo_language::walk::factory::new(
             &walk,
-            &mut writer,
+            writer,
             &mut scratch,
             &mut super::fixtures::OrdinalVisitor {
                 worker: &walk,

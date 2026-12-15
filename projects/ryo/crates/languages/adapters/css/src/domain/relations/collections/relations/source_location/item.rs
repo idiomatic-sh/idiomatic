@@ -2,9 +2,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
-};
+use ryo_language::{ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one CSS file from its file tree using a reused line-starts buffer.
@@ -60,11 +58,11 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 impl<I, R> FillItem for SourceLocationItem<I, R>
 where
     I: Instruments,
-    R: FileViewServicePort<I>,
+    R: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = SourceLocation;
-    type File<'a> = CssFile<'a, I>;
+    type File<'a> = CssFile<'a>;
 
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;
@@ -76,7 +74,7 @@ where
             let syntax = file.syntax;
             fill_line_starts(syntax.text, file.line_starts);
             let starts = file.line_starts.as_slice();
-            let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
             for id in (0_u32..count).map(Position::from) {
                 let span = self.view.span_at(&syntax, id);
                 let start = place(starts, span.start);

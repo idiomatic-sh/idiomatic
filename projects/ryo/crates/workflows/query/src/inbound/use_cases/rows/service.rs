@@ -14,7 +14,7 @@ use instrumentation::Instruments;
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_ryoql::RyoQlQuery;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
 /// Determines [`QueryPlurality`] from the queries supplied in a [`RunRequest`].

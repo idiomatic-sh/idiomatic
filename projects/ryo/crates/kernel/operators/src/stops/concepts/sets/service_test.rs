@@ -2,8 +2,8 @@
 
 use super::service::{physical_column, symbol_set_contains};
 use crate::compare::types::{BitMask, BlockIndex, LiteralWord, SymbolSet, WordBlock};
-use ryo_table::{CellWord, ColumnNumber};
-use ryo_tree::Presence;
+use ryo_table::table::{schema::ColumnNumber, types::CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn symbol_set_contains_handles_linear_and_binary_search_paths() {
@@ -62,8 +62,8 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     use crate::{
         Comparator, NativeExtent, OperatorCall, PlanInput, StopAnswer, TreeForm, TreeInput,
     };
-    use ryo_table::CellKind;
-    use ryo_tree::TreeWrite as _;
+    use ryo_table::table::types::CellKind;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let source = PlanInput::Tree(TreeInput {
         catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         form: TreeForm::Elements,
@@ -72,6 +72,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
         columns: &[],
     });
     let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[crate::test_dispatch::numeric_shape(2)],
@@ -80,10 +81,10 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     )
     .unwrap();
     {
-        let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        let tree = work.input.tree.writer(1.into());
         tree.enter_node(0.into(), 0.into(), 0.into());
         tree.leave_node(1.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut tree);
+        let _root = tree.finished();
     }
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
@@ -97,7 +98,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
             Box::new(Scalar::Value(CellKind::Symbol, word.into())),
         ))
     };
-    let evaluate = |test: &Scalar, inputs: &crate::test_worker::Inputs| {
+    let evaluate = |test: &Scalar, inputs: &crate::test_worker::Inputs<_>| {
         stops.excludes_kinds(&work.plan, &work.worker, node, inputs, test)
     };
     assert_eq!(
@@ -123,3 +124,5 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     assert_eq!(measured.outcomes["Proceed"], 3);
     assert_eq!(measured.outcomes["Empty"], 2);
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

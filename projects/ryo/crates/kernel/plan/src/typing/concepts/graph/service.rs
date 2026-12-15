@@ -21,7 +21,7 @@ use crate::typing::types::{
 use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_ryoql::{Call, StepName};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Infer column types for tree axes and graph traversals.
 #[derive(Debug)]

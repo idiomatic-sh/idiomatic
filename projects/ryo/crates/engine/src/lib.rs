@@ -32,7 +32,7 @@ pub use cross_file::types::{
     ProjectReach, ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount,
     ShardOrdinal,
 };
-pub use ryo_tree::Presence;
+pub use ryo_tree::tree_read::types::Presence;
 pub use scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
     AnswerWords, AnswerWordsRead, NodeOrigin, PublishAnswers, RowKeeping,

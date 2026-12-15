@@ -157,7 +157,7 @@ impl LanguagePort for AllocLanguage {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
 

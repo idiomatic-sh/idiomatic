@@ -1,7 +1,7 @@
 //! Select the candidate source for one complete predicate.
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Planning decision made once when binding a selection.
 pub(crate) trait CandidatePlanning {

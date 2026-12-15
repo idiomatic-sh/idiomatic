@@ -27,10 +27,16 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, Tables as _, WorkerShare,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn},
+    },
+    tables::types::WorkerShare,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
-use ryo_tree::{LocateService, Presence};
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -142,7 +148,7 @@ impl Instruments for RecordingInstruments {
 
 #[test]
 fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    let frozen = FrozenScan::<(), Off> {
+    let frozen = FrozenScan::<()> {
         bindings: &[],
         languages: &[],
         paths: &[],
@@ -159,7 +165,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let demand = compute_file_demand::<(), Off>(
+    let demand = compute_file_demand::<()>(
         &frozen,
         &BTreeMap::new(),
         FileLanguage::Unclaimed,
@@ -176,12 +182,11 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
     ));
 }
 
-fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
-    core: &super::types::ScanScratchCore<'_, S, L, H, I>,
+fn assert_interned_demand_borrows_without_cloning<S, L, H>(
+    core: &super::types::ScanScratchCore<'_, S, L, H>,
     enabled: &[EnabledRule],
 ) where
-    S: ryo_table::Tables,
-    I: Instruments,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
 {
     let common_rules = EnabledRules {
         selection: SelectionNumber::from(7_u32),
@@ -275,11 +280,11 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(recorder.clone()),
-        ryo_tree::FileTreeFactory::new(recorder.clone()),
+        crate::scan::service_test::fake_store::table(recorder.clone()),
         recorder.clone(),
     );
     let frozen = visit.share(inputs);
@@ -402,11 +407,11 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let frozen = visit.share(inputs);
@@ -501,31 +506,25 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-type TestVisitService<D> = FileVisitService<
-    Store,
-    RefusingBind,
-    EmptyScreen,
-    LocateService<Off>,
-    CatalogService,
-    TermsService,
-    D,
-    ryo_tree::FileTreeFactory<Off>,
-    Off,
->;
+type TestVisitService<D, L, A> =
+    FileVisitService<Store, RefusingBind, EmptyScreen, L, CatalogService, TermsService, D, A, Off>;
 
-fn counting_host_visit_service()
--> TestVisitService<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+fn counting_host_visit_service() -> TestVisitService<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl ryo_tree::locate::interface::LocateServicePort,
+    impl ryo_table::table::interface::TableServicePort,
+> {
     FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     )
 }
@@ -669,11 +668,11 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let shared = visit.share_with_hosts(ScanInputs {

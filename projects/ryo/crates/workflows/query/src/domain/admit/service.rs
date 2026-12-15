@@ -21,7 +21,7 @@ use ryo_plan::{
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::syntax::service::modules;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates a request's host relations for unique names, matching row widths, and matching cell
@@ -136,7 +136,7 @@ pub fn partition_compatible_groups(slot_hosted: &[SlotHosted]) -> Vec<Compatible
 /// Returns [`AdmitError::SourceLanguage`] when a named language is not present in `connections`.
 pub fn resolve_source_language(
     requested: &SourceLanguage,
-    connections: &[LanguageConnection<impl instrumentation::Instruments>],
+    connections: &[LanguageConnection],
 ) -> Result<ResolvedSourceLanguage, AdmitError> {
     match requested {
         SourceLanguage::Recognized => Ok(ResolvedSourceLanguage::Recognized),

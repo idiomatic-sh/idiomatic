@@ -1,27 +1,30 @@
-//! Borrow parser reports and optional text from the file's shared storage.
-use super::interface::TreeText;
-use crate::tree_read::types::{
-    Diagnostic, EmbeddedSpan, FileTree, PropertyId, PropertyKey, PropertyText, SyntaxAcceptance,
-    TokenText,
-};
-use ryo_table::{Count, NameText, Position};
-
-impl<I: instrumentation::Instruments> TreeText for FileTree<I> {
-    fn decoded_of(&self, at: Position) -> TokenText<'_> {
-        let columns = &self.columns;
-        let records = &columns.decoded.ready;
-        let Ok(index) = records.binary_search_by_key(&at, |entry| entry.key) else {
-            return TokenText::AsWritten;
-        };
-        records
-            .get(index)
-            .and_then(|entry| columns.texts.get(entry.text.clone()))
-            .map_or(TokenText::AsWritten, |text| {
-                TokenText::Decoded(NameText::from(text))
-            })
+//! Measured parser column operations.
+use super::interface::TreeTextServicePort;
+use crate::tree_read::types::PropertyKey;
+use crate::tree_read::types::{FileColumns, FileTreePoint};
+use crate::tree_read::types::{PropertyId, PropertyText};
+use instrumentation::Instruments;
+use ryo_table::table::types::NameText;
+use ryo_table::table::types::Position;
+/// A worker-local measured column operation.
+#[derive(Clone)]
+pub(super) struct TreeTextService<I> {
+    /// Selected measurement kit.
+    instruments: I,
+}
+impl<I: Instruments> TreeTextService<I> {
+    /// Retain the caller's worker measurements.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
-        let columns = &self.columns;
+}
+impl<I: Instruments> TreeTextServicePort for TreeTextService<I> {
+    fn property_of<'a>(
+        &self,
+        columns: &'a FileColumns,
+        at: Position,
+        property: PropertyId,
+    ) -> PropertyText<'a> {
         if columns.properties.is_empty() {
             return PropertyText::Unrecorded;
         }
@@ -43,31 +46,57 @@ impl<I: instrumentation::Instruments> TreeText for FileTree<I> {
                     PropertyText::Recorded(NameText::from(text))
                 })
         };
-        self.instruments.measure(
-            crate::tree_read::types::FileTreePoint::Property.into(),
-            search,
-        )
+        self.instruments
+            .measure(FileTreePoint::Property.into(), search)
     }
-    fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
-        let columns = &self.columns;
-        columns.diagnostics.iter().map(|entry| Diagnostic {
+}
+
+use crate::tree_read::types::{Diagnostic, DiagnosticRows, EmbeddedSpan, EmbeddedSpans};
+impl<'a> From<&'a FileColumns> for DiagnosticRows<'a> {
+    fn from(columns: &'a FileColumns) -> Self {
+        Self {
+            records: columns.diagnostics.iter(),
+            texts: NameText::from(columns.texts.as_str()),
+        }
+    }
+}
+impl<'a> Iterator for DiagnosticRows<'a> {
+    type Item = Diagnostic<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let entry = self.records.next()?;
+        Some(Diagnostic {
             start: entry.key.span.start,
             end: entry.key.span.end,
             metadata: entry.key.metadata,
-            message: NameText::from(columns.texts.get(entry.text.clone()).unwrap_or_default()),
+            message: NameText::from(
+                <&str>::from(self.texts)
+                    .get(entry.text.clone())
+                    .unwrap_or_default(),
+            ),
         })
     }
-    fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
-        self.columns.segments.iter().map(|segment| EmbeddedSpan {
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.records.size_hint()
+    }
+}
+impl ExactSizeIterator for DiagnosticRows<'_> {}
+impl<'a> From<&'a FileColumns> for EmbeddedSpans<'a> {
+    fn from(columns: &'a FileColumns) -> Self {
+        Self(columns.segments.iter())
+    }
+}
+impl Iterator for EmbeddedSpans<'_> {
+    type Item = EmbeddedSpan;
+    fn next(&mut self) -> Option<Self::Item> {
+        let segment = self.0.next()?;
+        Some(EmbeddedSpan {
             host: segment.host,
             root: segment.root,
             end: segment.end,
         })
     }
-    fn acceptance_of(&self) -> SyntaxAcceptance {
-        self.columns.acceptance
-    }
-    fn syntax_error_count(&self) -> Count {
-        Count::from(self.columns.diagnostics.len())
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
     }
 }
+impl ExactSizeIterator for EmbeddedSpans<'_> {}

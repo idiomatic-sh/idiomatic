@@ -30,7 +30,7 @@ where
 {
     type Instruments = I;
     type Relation = Scope;
-    type File<'a> = HtmlFile<'a, I>;
+    type File<'a> = HtmlFile<'a>;
 
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;

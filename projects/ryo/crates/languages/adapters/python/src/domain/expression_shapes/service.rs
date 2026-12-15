@@ -4,7 +4,6 @@ use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::service::{category_of, kind_of};
-use ryo_language::TreeRead as _;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct ExpressionShapesService<I, N> {
@@ -26,10 +25,11 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
 {
     fn shape_row(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         super::types::ShapeMember { id, class }: super::types::ShapeMember,
     ) -> Option<ryo_language::ExpressionShapeRow> {
-        let expression = category_of(kind_of(file.table.kind_of(id))) == Category::Expression;
+        let expression = category_of(kind_of(ryo_language::Element::from((file.table, id)).kind))
+            == Category::Expression;
         expression.then(|| ryo_language::ExpressionShapeRow {
             id: self.nodes.node_cell(file, id),
             shape: self.nodes.node_cell(file, class),
@@ -40,7 +40,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
 
     fn keyed_shape(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         key: ryo_language::CellWord,
         classes: &[Option<ryo_language::Position>],
     ) -> Option<ryo_language::ExpressionShapeRow> {
@@ -55,7 +55,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
 
     fn expression_shape_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         classes: &[Option<ryo_language::Position>],
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     ) {

@@ -33,11 +33,24 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
-    RowNumber, Shape, ShapeColumn, StoredRead, TableColumns,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber,
+            ShapeColumn,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
-use ryo_tree::{FieldCode, FileTree, KindBits, Presence, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{FieldCode, KindBits, Presence},
+};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 use std::collections::BTreeSet;
 use std::sync::{
     Arc,
@@ -52,8 +65,8 @@ impl ColumnRead for DummyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl StoredRead for DummyReader {
@@ -77,8 +90,8 @@ impl TableColumns for DummyReader {
     }
 }
 
-struct CountingFile<'a> {
-    tree: FileTree<Off>,
+struct CountingFile<'a, T> {
+    tree: T,
     words: Vec<TextId>,
     words_asked: AtomicUsize,
     facts_asked: AtomicUsize,
@@ -89,15 +102,17 @@ struct CountingFile<'a> {
     field_words: &'a [CellWord],
 }
 
-impl ScreenFile for CountingFile<'_> {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
     type Reader<'r>
         = DummyReader
     where
         Self: 'r;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"".as_slice())
@@ -153,9 +168,16 @@ impl ScreenFile for CountingFile<'_> {
     }
 }
 
-fn build_tree(kinds: &[u16], fields: &[u16]) -> FileTree<Off> {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(16_usize));
+fn build_tree(kinds: &[u16], fields: &[u16]) -> impl TreeReadServicePort + use<> {
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
+    let writer = tree.writer(Count::from(16_usize));
     for (&kind, &field) in kinds.iter().zip(fields.iter()) {
         writer.enter_node(
             KindBits::from(kind),
@@ -166,15 +188,18 @@ fn build_tree(kinds: &[u16], fields: &[u16]) -> FileTree<Off> {
     for _ in kinds {
         writer.leave_node(Offset::from(1_u32));
     }
-    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    let _done = writer.finished();
     tree
 }
 
-fn counting_file(
-    tree: FileTree<Off>,
+fn counting_file<T>(
+    tree: T,
     complete: Completeness,
     field_words: &[CellWord],
-) -> CountingFile<'_> {
+) -> CountingFile<'_, T>
+where
+    T: TreeReadServicePort,
+{
     CountingFile {
         tree,
         words: Vec::new(),
@@ -852,7 +877,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
     use ryo_plan::partition::types::RuleCut;
     use ryo_programs::{BindEntry, BoundEmit, BoundRule, RuleReads};
-    use ryo_table::ColumnNumber;
+    use ryo_table::table::schema::ColumnNumber;
 
     let binding = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(

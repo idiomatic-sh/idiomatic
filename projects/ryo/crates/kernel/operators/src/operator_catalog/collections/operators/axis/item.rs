@@ -3,7 +3,10 @@ use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::append;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 use crate::operator_catalog::types::AxisArguments;
 
@@ -34,12 +37,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Walk a nonempty source over the supplied domain or a native tree domain.
     fn run_axis<T>(
         &self,
-        source: &impl ryo_table::TableRead,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
         domain: Option<T>,
         walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault>
     where
-        T: ryo_table::TableRead,
+        T: ryo_table::table_read::interface::TableReadServicePort,
     {
         use instrumentation::Instruments as _;
         self.operation_observer()

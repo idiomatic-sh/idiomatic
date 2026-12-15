@@ -5,17 +5,20 @@ use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[test]
 fn kind_and_field_words_come_from_plan_inputs() {
     use crate::{NativeExtent, Resources as _, TextCarriage, TreeForm, TreeInput};
 
-    use ryo_table::CellWord;
-    use ryo_tree::TreeWrite as _;
+    use ryo_table::table::types::CellWord;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let raw = "a\r\nβ\rc".as_bytes();
-    let spell = |work: &mut builder::Work<Off, _>, word: &[u8]| {
+    let spell = |work: &mut builder::Work<Off, _, _>, word: &[u8]| {
         u64::from(u32::from(work.context.intern_word(word.into())))
     };
     for (form, width) in [
@@ -42,6 +45,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             columns: &[],
         };
         let mut work = builder::restore_graph(
+            builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(&OperatorCall::Base(0.into()), &[PlanInput::Tree(source)])],
             &[shape],
@@ -56,11 +60,11 @@ fn kind_and_field_words_come_from_plan_inputs() {
             TestTable::vocabulary([CellWord::from(851), CellWord::from(936)]);
         work.input.grammar_fields = TestTable::vocabulary([CellWord::from(80), CellWord::from(88)]);
         work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
-        let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+        let writer = work.input.tree.writer(2.into());
         writer.enter_node(0.into(), 0.into(), 0.into());
         writer.decoded_token(1.into(), 1.into(), 3.into(), 5.into(), "decoded".into());
         writer.leave_node(7.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut writer);
+        let _root = writer.finished();
         work.input.extent = NativeExtent::Whole;
         let NodeTable::Materialized(native) = builder::execute(&mut work).unwrap() else {
             panic!("missing native rows");
@@ -104,7 +108,13 @@ fn kind_and_field_words_come_from_plan_inputs() {
 #[test]
 fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault> {
     use crate::{NativeExtent, TreeForm, TreeInput};
-    use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeRead as _, TreeWrite as _};
+    use ryo_tree::{
+        tree_events::interface::TreeEventsServicePort as _,
+        tree_read::{
+            interface::TreeReadServicePort as _,
+            types::{EmbeddedMapping, EmbeddedText},
+        },
+    };
     let locations = columns(&[("id", CellKind::Node), ("span", CellKind::Span)]);
     let physical = [0.into(), 2.into()];
     let input = PlanInput::Tree(TreeInput {
@@ -115,13 +125,14 @@ fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault
         columns: &physical,
     });
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[locations],
         vec![],
         Off,
     )?;
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    let writer = work.input.tree.writer(2.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
     writer.token(0.into(), 0.into(), 1.into(), 3.into());
     writer.leave_node(3.into());
@@ -134,7 +145,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault
     );
     writer.enter_node(0.into(), 0.into(), 0.into());
     writer.leave_node(1.into());
-    let tree = ryo_tree::tree_write::service::finished(&mut writer);
+    let tree = writer.finished();
     assert_eq!(u32::from(tree.own_end()), 2);
     assert_eq!(usize::from(tree.element_count()), 3);
     let host_span = (1_u64 << 32_i32) | 3;
@@ -173,7 +184,6 @@ fn columns(fields: &[(&str, CellKind)]) -> Shape {
 fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
     use crate::{NativeExtent, Resources as _, TreeForm, TreeInput, test_probes, test_streams};
 
-    let (tree, ids) = test_probes::hierarchy();
     let element = columns(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let edge = columns(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
     let projection = [0.into(), 1.into()];
@@ -193,6 +203,7 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
     let words = test_streams::equals("kind", "word");
     let edges = test_streams::project(&["child"]);
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&words, &[input(0_u32, TreeForm::Elements)]),
@@ -202,7 +213,7 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
         vec![],
         Off,
     )?;
-    work.input.tree = tree;
+    let ids = test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds =
         TestTable::vocabulary(["unused", "file", "word", "group"].map(|text| {
@@ -228,14 +239,12 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
             .collect(),
     );
     ended(&mut work.worker);
-    work.input.tree = FileTreeFactory::new(Off).empty();
+    work.input.tree.clear();
     assert_eq!(test_streams::output(&mut work, 0)?, Vec::<Vec<u64>>::new());
     Ok(())
 }
-fn nested() -> (ryo_tree::FileTree<Off>, Vec<u64>) {
-    use ryo_tree::{TreeRead as _, TreeWrite as _};
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, 6.into());
+fn nested(tree: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort) -> Vec<u64> {
+    let sink = tree.writer(6.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     for pos in 0..3_u32 {
@@ -244,20 +253,19 @@ fn nested() -> (ryo_tree::FileTree<Off>, Vec<u64>) {
     sink.leave_node(3.into());
     sink.token(2.into(), 0.into(), 3.into(), 4.into());
     sink.leave_node(4.into());
-    let read = ryo_tree::tree_write::service::finished(&mut sink);
+    let read = sink.finished();
     let children = read
         .child_rows(1.into())
         .map(|id| u64::from(u32::from(id)))
         .collect::<Vec<_>>();
     assert_eq!(children.len(), 3);
-    (tree, children)
+    children
 }
 #[test]
 fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
     use crate::{NativeExtent, TreeForm, TreeInput, test_streams};
-    use ryo_tree::TreeWrite as _;
-    let (tree, children) = nested();
-    let leaf = children[0];
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+
     let edge = columns(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
     let driver = columns(&[("wanted", CellKind::Node)]);
     let physical = [0.into(), 1.into()];
@@ -284,16 +292,16 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
     let recorder = instrumentation::recording::Recorder::default();
     let sentinel = TestTable::from_rows(&edge, &[&[1, 99]]);
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &inputs), (&anti, &inputs)],
         &shapes,
-        vec![
-            TestTable::from_rows(&driver, &[&[1], &[leaf]]),
-            sentinel.clone(),
-        ],
+        vec![TestTable::from_rows(&driver, &[]), sentinel.clone()],
         recorder.clone(),
     )?;
-    work.input.tree = tree;
+    let children = nested(&mut work.input.tree);
+    let leaf = children[0];
+    work.input.tables[0] = TestTable::from_rows(&driver, &[&[1], &[leaf]]);
     work.input.extent = NativeExtent::Whole;
     let actual = test_streams::output(&mut work, 0)?;
     let expected = children
@@ -323,11 +331,11 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
         &posted,
     );
     ended(&mut work.worker);
-    work.input.tree = FileTreeFactory::new(Off).empty();
-    let mut root = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    work.input.tree.clear();
+    let root = work.input.tree.writer(1.into());
     root.enter_node(0.into(), 0.into(), 0.into());
     root.leave_node(0.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut root);
+    let _tree = root.finished();
     work.input.tables[0] = TestTable::from_rows(&driver, &[&[0], &[0]]);
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs",

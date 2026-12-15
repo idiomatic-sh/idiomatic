@@ -1,7 +1,7 @@
 //! Invalid names in bound observation declarations.
 
 use crate::check::types::ObservationBindingName;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Why an input cannot join the query source namespace.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]

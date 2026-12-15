@@ -16,8 +16,8 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{Count, Tables};
-use ryo_tree::{Presence, TreeRead};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::types::Presence;
 
 impl<S: Tables> crate::run::types::WorkerStorage<S> {
     /// Returns a shared reference to the syntax prefix scratch if it has been initialized.
@@ -223,35 +223,43 @@ where
 
 /// Fused syntax scan shared by the prepared groups in a worker.
 #[derive(Clone, Debug)]
-pub struct PrefixService<I> {
+pub struct PrefixService<I, T> {
     /// Recorder selected by the worker's composition root.
     instruments: I,
+    /// Selected syntax lookup.
+    pub(crate) reader: T,
 }
 
-impl<I: instrumentation::Instruments> OperationInstruments for PrefixService<I> {
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    OperationInstruments for PrefixService<I, T>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
 
-impl<I: instrumentation::Instruments> PrefixService<I> {
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    PrefixService<I, T>
+{
     /// Install the worker recorder once for every active pass.
     #[must_use = "Keep the service for syntax scans."]
-    pub const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub const fn new(instruments: I, reader: T) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
     }
 
     /// Run the single-pass syntax prefix scan for all matchers previously activated via [`activate_root`].
-    pub fn execute_active_pass<S, T>(
+    pub fn execute_active_pass<S>(
         &self,
         program: &PreparedProgram,
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         buffers: &mut FileBuffers<S>,
     ) where
         S: Tables,
-        T: TreeRead,
     {
         if program.as_ref().prefix.matchers.is_empty() {
             return;
@@ -265,16 +273,15 @@ impl<I: instrumentation::Instruments> PrefixService<I> {
     }
 
     /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    pub fn run_prefix_pass<S, T>(
+    pub fn run_prefix_pass<S>(
         &self,
         program: &PreparedProgram,
         active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         buffers: &mut FileBuffers<S>,
     ) where
         S: Tables,
-        T: TreeRead,
     {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() || active_nodes.is_empty() {
@@ -417,9 +424,10 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                 let budget = Some(Count::from(
                     crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
                 ));
+                let scan = PendingScan::new(self.operation_observer(), inputs.tree_reader());
                 match &matcher.plan {
                     crate::prepare::concepts::prefix::types::MatcherPlan::Union(_) => {
-                        self.eval_pending_union(
+                        scan.eval_pending_union(
                             prefix,
                             mid,
                             &pass_in,
@@ -429,7 +437,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                     }
                     crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(_)
                     | crate::prepare::concepts::prefix::types::MatcherPlan::SingleNode { .. } => {
-                        self.eval_pending_matcher(
+                        scan.eval_pending_matcher(
                             prefix,
                             mid,
                             &pass_in,
@@ -553,3 +561,36 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
         answer
     }
 }
+
+/// Lookup and borrowed data bound for one pass.
+pub(crate) struct Scan<'a, T> {
+    /// Reader owned by the syntax scan.
+    pub(crate) reader: &'a T,
+    /// File-local input.
+    pub(crate) file: &'a PrefixPassInput<'a>,
+}
+
+/// Lazily selected evaluator borrowing the operator's existing recorder and reader.
+pub(crate) struct PendingScan<'a, I, T> {
+    /// Recorder for the active request.
+    instruments: &'a I,
+    /// Reader selected by the file owner.
+    pub(crate) reader: &'a T,
+}
+impl<'a, I, T> PendingScan<'a, I, T> {
+    /// Bind this already configured worker for deferred matching.
+    pub(crate) const fn new(instruments: &'a I, reader: &'a T) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
+impl<I: instrumentation::Instruments, T> OperationInstruments for PendingScan<'_, I, T> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        self.instruments
+    }
+}
+
+use crate::run::concepts::prefix_union::interface::PendingUnion as _;

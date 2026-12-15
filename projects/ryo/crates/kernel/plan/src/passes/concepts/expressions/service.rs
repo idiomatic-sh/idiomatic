@@ -19,7 +19,7 @@ use ryo_operators::{
     OperatorCall, OptionalColumn, PlanConstant, PlanExpression, ProbeMark, RowComparison,
     RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs, StepNumber,
 };
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Return the recorded input step ordinals referenced by `step` inside `steps`.
 pub(crate) fn step_inputs(steps: &Steps, step: StepNumber) -> StepInputs {

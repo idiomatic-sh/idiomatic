@@ -95,8 +95,9 @@ where
     use crate::domain::tokens::types::Token;
     use ryo_language::{Count, FileId, Position, Symbol, TreeWrite as _};
     use strum::EnumCount as _;
-    let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
-    let mut builder = ryo_language::writer(&mut table, Count::from(Node::COUNT + Token::COUNT));
+    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let builder =
+        ryo_language::TreeRead::writer(&mut table, Count::from(Node::COUNT + Token::COUNT));
     let kind = Kind::Node(Node::Identifier);
     let start = 1_u32.into();
     let end = 2_u32.into();
@@ -106,8 +107,8 @@ where
     builder.diagnose(start, end, NameText::from("unexpected x"));
     builder.leave_node(end);
     builder.leave_node(end);
-    assert_eq!(service.open(&mut builder).elements, Count::from(2_usize));
-    let opened = service.open(&mut builder);
+    assert_eq!(service.open(builder).elements, Count::from(2_usize));
+    let opened = service.open(builder);
     let input = TypeScriptFile {
         table: opened.table,
         source: b" x".as_slice().into(),

@@ -281,11 +281,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFacts for TypeFactsSe
         }
     }
 
-    fn resolutions(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        types: &mut Vec<Resolution>,
-    ) {
+    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

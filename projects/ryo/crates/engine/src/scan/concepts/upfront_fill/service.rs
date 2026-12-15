@@ -28,8 +28,15 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},
     description::types::RelationName,
 };
-use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{Count, RowCount},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::Presence;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -265,16 +272,13 @@ fn fill_project_witness<S, P, O, I>(
 
 /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
 /// without under-filling any column required by `target_key`.
-fn peer_slot_covers_target<H, T, I>(
-    shared: &FrozenScan<'_, H, I>,
+fn peer_slot_covers_target<H, T>(
+    shared: &FrozenScan<'_, H>,
     target_key: GroupKey,
     peer_key: GroupKey,
     rel: Relation,
     peer_slot: &RelationSlot<T>,
-) -> Presence
-where
-    I: instrumentation::Instruments,
-{
+) -> Presence {
     if !matches!(peer_slot, RelationSlot::Table(_)) {
         return Presence::Present;
     }
@@ -323,27 +327,31 @@ where
 
 /// Bind spelling translation for this worker's file relations.
 #[derive(Debug)]
-pub(crate) struct UpfrontWords<D> {
+pub(crate) struct UpfrontWords<D, Tab, Lookup> {
     /// Fill operator inputs.
-    pub(crate) catalog: CatalogWords<D>,
+    pub(crate) catalog: CatalogWords<D, Tab, Lookup>,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> UpfrontWords<D, Tab, Lookup>
+{
     /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D) -> Self {
+    pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
         Self {
-            catalog: CatalogWords::new(dictionaries),
+            catalog: CatalogWords::new(dictionaries, table, lookup),
         }
     }
     /// Copies any already-filled catalog or engine relations from peer groups sharing the same
     /// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
-    pub(crate) fn sync_group_fact_cache<S, H, I>(
+    pub(crate) fn sync_group_fact_cache<S, H>(
         &self,
         target_key: GroupKey,
-        shared: &FrozenScan<'_, H, I>,
+        shared: &FrozenScan<'_, H>,
         reader_store: &S,
         groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     ) where
-        I: instrumentation::Instruments,
         S: Tables,
     {
         let peer_keys: Vec<GroupKey> = groups
@@ -536,13 +544,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
     pub(crate) fn fill_group_upfront<S, P, O, F, I>(
         &self,
         ctx: &UpfrontFillContext<'_, P, O>,
-        lent_file: Option<&mut LentWalk<'_, '_, F, I>>,
+        lent_file: Option<&mut LentWalk<'_, '_, F>>,
         worker_group: &mut GroupWorkerState<S>,
     ) where
         I: instrumentation::Instruments,
         S: Tables,
         P: ProjectTables<I>,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let upfront =
             collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);
@@ -561,7 +569,9 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
         {
             let bounds = ExtentBounds {
                 home: ctx.file.file,
-                elements: Count::from(usize::from(num_file.tree.element_count())),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                )),
                 bytes: ctx.source_bytes,
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -585,7 +595,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
                     facts: &worker_group.fact_cache,
                     timing: FillTiming::Eager,
                 };
-                let _res = self.catalog.fill_catalog_relation::<S, F, I>(
+                let _res = self.catalog.fill_catalog_relation::<S, F>(
                     &fill_req,
                     &mut worker_group.buffers,
                     &mut worker_group.dictionary,

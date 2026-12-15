@@ -2,7 +2,13 @@
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 /// Build the input schema in the order used by the source control.
 fn shape() -> Shape {

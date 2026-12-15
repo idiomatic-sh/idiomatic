@@ -9,8 +9,10 @@ use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_operators::{HostedNumber, InputNumber, RelationInput};
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{CellWord, Tables};
-use ryo_tree::FileTree;
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::FileColumns;
 use std::sync::{Arc, RwLock};
 
 /// Total count of renumbered packed blocks produced during handover join.
@@ -147,7 +149,7 @@ pub(crate) struct PhaseRender;
 
 /// Cross-file operator inputs implementing `ryo_operators::PlanInputs<S>` with
 /// `RunPhase::AfterLastFile` and an empty syntax tree.
-pub(crate) struct PhaseInputs<'a, S, I>
+pub(crate) struct PhaseInputs<'a, S, T>
 where
     S: Tables,
 {
@@ -160,7 +162,9 @@ where
     /// Joined carried frontier populations keyed by crossing ordinal (`InputNumber`).
     pub frontiers: &'a FxHashMap<InputNumber, S::Table>,
     /// Empty syntax tree (no file is open during the cross-file phase).
-    pub empty_tree: &'a FileTree<I>,
+    pub empty_tree: &'a FileColumns,
+    /// Lookup selected by the phase worker.
+    pub reader: &'a T,
 }
 
 /// Cross-file resources implementing `ryo_operators::Resources`.

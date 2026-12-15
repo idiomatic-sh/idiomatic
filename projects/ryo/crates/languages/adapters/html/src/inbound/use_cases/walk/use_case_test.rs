@@ -192,15 +192,14 @@ where
     };
     let mut scratch = HtmlScratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -224,10 +223,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        Symbols::default(),
-    );
+    let mut symbols = Symbols::default();
     reader.visit(
         VisitRequest {
             request: WalkRequest {
@@ -240,7 +236,6 @@ fn probe_declines_other_path() -> Result<&'static str, WalkError> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
-        &mut tree,
         &mut symbols,
         &mut |_, _| {},
     )?;
@@ -251,7 +246,15 @@ fn probe_declines_other_path() -> Result<&'static str, WalkError> {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let result = FillProbe::new(&bad, kit.clone()).fill(
+    let storage = CountingKit::default();
+    let result = FillProbe::new(
+        &bad,
+        storage.clone(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            storage.clone(),
+        )),
+    )
+    .fill(
         SourcePath::from("sample.html"),
         ByteSlice::from(b"<!-- hi -->".as_slice()),
         Relation::Comment,
@@ -259,7 +262,12 @@ fn probe_error_closes_span() -> &'static str {
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
-    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 {
+    if matches!(result, Err(WalkError::Library))
+        && enters == 1
+        && leaves == 1
+        && storage.enters.load(Ordering::Relaxed) == 1
+        && storage.leaves.load(Ordering::Relaxed) == 1
+    {
         "balanced"
     } else {
         "unbalanced"
@@ -313,6 +321,35 @@ fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     }
 }
 
+fn probe_demand_columns() -> Result<&'static str, WalkError> {
+    let kit = CountingKit {
+        selected: Some("html.walk.finished".into()),
+        ..CountingKit::default()
+    };
+    let summary = FillProbe::new(
+        &crate::factory::build_worker(
+            kit.clone(),
+            ryo_language::testing::dictionaries::factory::new(kit.clone()),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            ))
+            .clone(),
+            crate::domain::language::factory::new(kit.clone()),
+        ),
+        kit.clone(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
+    )
+    .fill(
+        SourcePath::from("sample.html"),
+        ByteSlice::from(b"<!-- note -->".as_slice()),
+        Relation::Comment,
+        all_columns(Count::from(5_usize)),
+    )?;
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    Ok(classify_fill(&summary))
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -354,31 +391,16 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 _ => "unexpected",
             })
         }
-        Given::DemandColumns => {
-            let kit = CountingKit {
-                selected: Some("html.walk.finished".into()),
-                ..CountingKit::default()
-            };
+        Given::DemandColumns => probe_demand_columns(),
+        Given::DemandExists => {
             let summary = FillProbe::new(
-                &crate::factory::build_worker(
-                    kit.clone(),
-                    ryo_language::testing::dictionaries::factory::new(kit.clone()),
-                    crate::domain::language::factory::new(kit.clone()),
-                ),
-                kit.clone(),
+                &instance,
+                QuietKit,
+                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                    QuietKit,
+                )),
             )
             .fill(
-                SourcePath::from("sample.html"),
-                ByteSlice::from(b"<!-- note -->".as_slice()),
-                Relation::Comment,
-                all_columns(Count::from(5_usize)),
-            )?;
-            assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
-            assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
-            Ok(classify_fill(&summary))
-        }
-        Given::DemandExists => {
-            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.html"),
                 ByteSlice::from(b"<!-- note -->".as_slice()),
                 Relation::Comment,
@@ -396,12 +418,21 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::WalkDeclinesOtherPath => probe_declines_other_path(),
         Given::LibraryError => {
             let bad = failing_walk();
-            drop(FillProbe::new(&bad, QuietKit).fill(
-                SourcePath::from("sample.html"),
-                ByteSlice::from(b"<!-- note -->".as_slice()),
-                Relation::Comment,
-                all_columns(Count::from(5_usize)),
-            )?);
+            drop(
+                FillProbe::new(
+                    &bad,
+                    QuietKit,
+                    ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                        QuietKit,
+                    )),
+                )
+                .fill(
+                    SourcePath::from("sample.html"),
+                    ByteSlice::from(b"<!-- note -->".as_slice()),
+                    Relation::Comment,
+                    all_columns(Count::from(5_usize)),
+                )?,
+            );
             Ok("unexpected")
         }
         Given::ErrorClosesSpan => Ok(probe_error_closes_span()),

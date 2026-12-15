@@ -5,7 +5,7 @@ use super::types::{
 };
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::types::ShapeWord;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 /// Builds and queries per-file expression-shape classes lazily on a retained `ShapeIndex`.
 pub trait Shapes {

@@ -40,8 +40,15 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber, StoredRead as _,
-    TableColumns as _, TableFill as _, Tables,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_fill::interface::TableFillServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -93,7 +100,7 @@ pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> Bou
     let emit = ryo_programs::program_emit(programs, rule);
     let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
     let shape = ryo_operators::prepare::service::shape(plan, node);
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = ryo_table::table::schema::Shape::as_ref(shape);
     let mut keys = Vec::with_capacity(emit.key.len());
     for key_name in &emit.key {
         if let Some(pos) = cols.iter().position(|col| col.name == *key_name) {
@@ -149,7 +156,7 @@ fn filter_skipped_files<'a>(
 
 /// Remaps `CellKind::File` cells in a bound host table using `inv_numbers` and releases `raw_table`.
 fn remap_host_file_columns<S>(
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
     prepared: &S::Prepared,
     raw_table: S::Table,
     inv_numbers: &[FileId],
@@ -158,7 +165,7 @@ fn remap_host_file_columns<S>(
 where
     S: Tables,
 {
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = ryo_table::table::schema::Shape::as_ref(shape);
     if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
         return Ok(raw_table);
     }
@@ -300,7 +307,7 @@ pub(crate) struct FramingService<Cat, Op, I, D> {
     /// Joined project table materialization sub-service.
     joined: JoinedService<Cat, I, D>,
     /// Resolve host text in the evaluation dictionary.
-    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
+    hosts: crate::scan::concepts::file_relations::service::HostWords<D>,
     /// Readiness and closed-plan validation sub-service.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
@@ -332,7 +339,7 @@ where
         Self {
             catalog,
             joined,
-            hosts: crate::scan::concepts::file_relations::service::RelationWords::new(dictionaries),
+            hosts: crate::scan::concepts::file_relations::service::HostWords(dictionaries),
             readiness,
             last_reader,
             instruments,
@@ -630,6 +637,9 @@ where
                         words,
                         buffers,
                     )?;
+                    let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
+                        buffers, packed,
+                    );
                     let cells = Count::from(
                         usize::from(packed.rows())
                             .saturating_mul(usize::from(packed.width()).max(1_usize)),

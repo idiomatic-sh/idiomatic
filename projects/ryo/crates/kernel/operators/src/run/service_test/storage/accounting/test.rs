@@ -6,7 +6,6 @@ use crate::test_streams::{
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::{FileTreeFactory, FileTrees as _};
 const COUNTS: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value_test.rs";
 const RULE: &str =
@@ -21,6 +20,7 @@ fn observe(recorder: &Recorder, source: &[&str], target: &str) -> usize {
         vec![relation()],
     )];
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["a", "b"],
@@ -98,6 +98,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     use crate::{LogicalNode, PlanInputList, Prepare as _, Resources as _, StepScope};
     let calls = [(all_selected(), vec![relation()])];
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["a"],
@@ -143,9 +144,8 @@ fn authored_rule_ordinals_reach_only_their_roots() {
 #[test]
 fn kind_presence_from_written_tree() {
     use ryo_tree::{
-        Presence, TreeRead as _, TreeWrite as _,
-        tree_read::service::presence_of,
-        tree_write::service::{finished, writer},
+        tree_events::interface::TreeEventsServicePort as _,
+        tree_read::{interface::TreeReadServicePort as _, types::Presence},
     };
     let cases = [
         (
@@ -185,25 +185,17 @@ fn kind_presence_from_written_tree() {
         ),
     ];
     for (source, input, queries) in cases {
-        let mut tree = FileTreeFactory::new(Off).empty();
-        let mut builder = writer(
-            &mut tree,
-            usize::from(input.iter().max().copied().unwrap() + 1).into(),
-        );
+        let mut tree = crate::builder::empty_tree();
+        let builder = tree.writer(usize::from(input.iter().max().copied().unwrap() + 1).into());
         for &kind in input {
             builder.enter_node(kind.into(), 0.into(), 0.into());
         }
         for _ in input {
             builder.leave_node(1.into());
         }
-        let read = finished(&mut builder);
+        let read = builder.finished();
         for &(query, label, expected) in queries {
-            check(
-                source,
-                label,
-                &expected,
-                &presence_of(read.kinds_present(), query.into()),
-            );
+            check(source, label, &expected, &read.presence_of(query.into()));
         }
     }
 }
@@ -223,6 +215,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -238,7 +231,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         vec![empty, right.clone()],
         Off,
     )?;
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
@@ -286,7 +279,10 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
         test_worker,
     };
 
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let shape: Shape = ["word", "pattern"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -299,6 +295,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
         arguments: vec![column("word"), column("pattern")],
     }));
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &selection,
         [PlanInput::Supplied(0.into())],
@@ -316,7 +313,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
     let source = TestTable::from_rows(&shape, &[&[subject, matching], &[subject, invalid]]);
     let address = std::sync::Arc::as_ptr(source.as_ref()).addr();
     work.input.tables.push(source);
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     let outcome = work.driver.run(

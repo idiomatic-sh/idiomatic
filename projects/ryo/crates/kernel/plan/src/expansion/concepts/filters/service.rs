@@ -18,7 +18,7 @@ use ryo_ryoql::{
     ArgumentValue, ColumnReference, Columns, Condition, Filter, Joining, Renaming, Select,
     SelectedValue, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Lower a `select`'s column projection list.
 pub(crate) fn lower_selected_columns(

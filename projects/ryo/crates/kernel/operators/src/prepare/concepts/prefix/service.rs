@@ -32,9 +32,11 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::RelationInput;
-
-use ryo_table::{CellWord, ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::CellWord,
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Whether `chain` is a pure Wave C3b single-register `Elements` chain with no multi-hop structure.
 fn is_pure_single_node(chain: &ChainState) -> Presence {
@@ -87,7 +89,7 @@ pub(crate) fn tree_source_chain(
     columns: &[ColumnNumber],
     shape: &Shape,
 ) -> Option<ChainState> {
-    let width = ryo_table::table::service::columns(shape).len();
+    let width = shape.as_ref().len();
     let mut output_cols = Vec::with_capacity(width);
     let mut reads_base_text = Presence::Absent;
     if columns.is_empty() {
@@ -152,7 +154,7 @@ fn compile_single_node_select(
     }
     let trivial_true = matches!(
         selection.condition,
-        Scalar::Value(ryo_table::CellKind::Flag, word) if u64::from(word) == 1
+        Scalar::Value(ryo_table::table::types::CellKind::Flag, word) if u64::from(word) == 1
     );
     if prev.mode != PrefixMaterializeMode::Direct
         && !(selection.multiplicity == Multiplicity::Distinct && trivial_true)
@@ -356,7 +358,7 @@ fn compile_select_step(
             && selection.admission.is_none()
             && matches!(
                 selection.condition,
-                crate::compare::types::Scalar::Value(ryo_table::CellKind::Flag, word)
+                crate::compare::types::Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
                     if u64::from(word) == 1
             );
         if !(trivial_distinct

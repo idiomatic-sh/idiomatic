@@ -3,7 +3,15 @@ use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, row_numbers, selected,
 };
 use crate::test_tables::{Store, TestTable};
-use ryo_table::{CellKind, ColumnRead as _, Shape, ShapeColumn, StoredRead as _, Tables as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 
 #[test]
 fn opens_columns_once_and_projects_selected_row() {
@@ -41,7 +49,7 @@ fn opens_columns_once_and_projects_selected_row() {
     let mut writer = store.write(&prepared, 1.into());
     selected(&mut writer, &reader, &[first], 1.into());
     assert_eq!(
-        ryo_table::TableWrite::finish(writer).rows_as_words(),
+        ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![12]]
     );
 }

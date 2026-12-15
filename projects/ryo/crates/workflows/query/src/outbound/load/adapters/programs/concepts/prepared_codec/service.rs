@@ -16,7 +16,7 @@ use ryo_operators::{
     WordList,
 };
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{CellWord, ColumnNumber};
+use ryo_table::table::{schema::ColumnNumber, types::CellWord};
 
 use super::super::call_codec::service::CallCodec;
 use super::super::operator_codec::service::OperatorCodec;

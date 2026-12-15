@@ -3,7 +3,7 @@
 use crate::typing::errors::TypingError;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::QuerySpan;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Validate the emitted subject and keys against the output columns.
 pub(crate) trait ChecksServicePort {

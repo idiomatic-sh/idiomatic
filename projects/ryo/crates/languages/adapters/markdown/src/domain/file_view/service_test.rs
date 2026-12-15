@@ -13,8 +13,7 @@ use crate::domain::syntax::types::Level;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, Count, FileId, FileTree, NameText, Offset, Position, SourcePath, TreeWrite as _,
-    finished, writer,
+    ByteSlice, Count, FileColumns, FileId, NameText, Offset, Position, SourcePath, TreeWrite as _,
 };
 use ryo_language::{ByteSpan, Cells as _, CellsService, Dictionary, NodeId, Symbol};
 use std::borrow::Cow;
@@ -70,10 +69,11 @@ fn check_heading_level() -> Value {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
     let source = b"## hi\n";
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
-        let mut builder = writer(&mut tree, Count::from(64_usize));
+        let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
             field_bits(Field::None),
@@ -104,10 +104,10 @@ fn check_heading_level() -> Value {
         );
         builder.leave_node(Offset::from(6_u32));
         builder.leave_node(Offset::from(6_u32));
-        let _: &FileTree<QuietKit> = finished(&mut builder);
+        let _: &FileColumns = ryo_language::TreeRead::finished(builder).as_ref();
     }
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(&source[..]),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.md"),
@@ -125,10 +125,11 @@ fn check_decoded_span() -> Value {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
-        let mut builder = writer(&mut tree, Count::from(64_usize));
+        let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
             field_bits(Field::None),
@@ -147,10 +148,10 @@ fn check_decoded_span() -> Value {
             NameText::from("decoded-code"),
         );
         builder.leave_node(Offset::from(5_u32));
-        let _: &FileTree<QuietKit> = finished(&mut builder);
+        let _: &FileColumns = ryo_language::TreeRead::finished(builder).as_ref();
     }
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(&b"`abc`"[..]),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.md"),
@@ -241,12 +242,13 @@ impl ryo_language::Targets for ObservedTargets {
 }
 
 /// Compare the view with a two-level tree and a literal decoded marker.
-fn check(service: &impl FileViewServicePort<QuietKit>) {
+fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
     use super::types::{DecodedTokenTexts, Modelled, TokenSpan};
     let start = Offset::from(0_u32);
     let end = Offset::from(2_u32);
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut sink = writer(&mut tree, Count::from(16_usize));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(
         kind_bits(Kind::Node(Node::Root)),
         field_bits(Field::None),
@@ -289,12 +291,12 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     };
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(finished(&mut sink), &request)
+            .open(ryo_language::TreeRead::finished(sink).as_ref(), &request)
             .modelled,
         Modelled::Waiting
     );
     let syntax = &MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: request.source,
         file: request.file,
         path: request.path,
@@ -360,61 +362,49 @@ struct ObservedView<V> {
     calls: Arc<Calls>,
 }
 
-impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for ObservedView<V> {
+impl<V: FileViewServicePort<Instruments = QuietKit>> FileViewServicePort for ObservedView<V> {
+    type Instruments = QuietKit;
     type Reader<'worker, 'f>
         = ObservedReader<'worker, 'f, Self>
     where
         Self: 'worker;
 
-    fn kind(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Kind {
+    fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
     fn children<'f>(
         &self,
-        syntax: &MarkdownSyntax<'f, QuietKit>,
+        syntax: &MarkdownSyntax<'f>,
         at: Position,
     ) -> impl Iterator<Item = Position> + use<'f, V> {
         let _prior = self.calls.traversals.fetch_add(1, Ordering::Relaxed);
         self.inner.children(syntax, at)
     }
-    fn parent(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Position {
+    fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position {
         self.inner.parent(syntax, at)
     }
-    fn between<'f>(
-        &self,
-        syntax: &MarkdownSyntax<'f, QuietKit>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f> {
+    fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
         self.inner.between(syntax, start, end)
     }
-    fn written<'f>(&self, syntax: &MarkdownSyntax<'f, QuietKit>, at: Position) -> NameText<'f> {
+    fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {
         let _prior = self.calls.written.fetch_add(1, Ordering::Relaxed);
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(
-        &self,
-        syntax: &MarkdownSyntax<'f, QuietKit>,
-        at: Position,
-    ) -> Option<NameText<'f>> {
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
         self.inner.decoded(syntax, at)
     }
-    fn named_by<'f>(
-        &self,
-        syntax: &MarkdownSyntax<'f, QuietKit>,
-        at: Position,
-    ) -> Option<NameText<'f>> {
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
         self.inner.named_by(syntax, at)
     }
-    fn level_of(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Option<Level> {
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level> {
         let _prior = self.calls.levels.fetch_add(1, Ordering::Relaxed);
         self.inner.level_of(syntax, at)
     }
-    fn span_at(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> ByteSpan {
+    fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan {
         let _prior = self.calls.spans.fetch_add(1, Ordering::Relaxed);
         self.inner.span_at(syntax, at)
     }
-    fn node_cell(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> NodeId {
+    fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId {
         let _prior = self.calls.nodes.fetch_add(1, Ordering::Relaxed);
         self.inner.node_cell(syntax, at)
     }
@@ -458,13 +448,13 @@ impl<'worker, 'f, W> From<(&'worker W, &'f mut MarkdownScratch)>
 
 impl<'f, V> FileViewReadServicePort<'f, QuietKit> for ObservedReader<'_, 'f, ObservedView<V>>
 where
-    V: FileViewServicePort<QuietKit>,
+    V: FileViewServicePort<Instruments = QuietKit>,
 {
     fn open(
         self,
-        table: &'f FileTree<QuietKit>,
+        table: &'f FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> MarkdownFile<'f, QuietKit> {
+    ) -> MarkdownFile<'f> {
         let _prior = self.worker.calls.opens.fetch_add(1, Ordering::Relaxed);
         V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
@@ -473,7 +463,7 @@ where
 /// Check both the reference positions and the namespace of every node column.
 /// The fixture oracle compares preorder positions independently of the file bits.
 fn check_worker<Item>(
-    view: impl FileViewServicePort<QuietKit>,
+    view: impl FileViewServicePort<Instruments = QuietKit>,
     namespace: FileId,
     fixture: Source,
 ) -> usize

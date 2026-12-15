@@ -275,7 +275,7 @@ use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
 use ryo_ryoql::{Call, CheckedQuery, Expression, StepName};
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::table::types::{CellKind, ColumnName};
 
 impl PartialEq for TypedStep {
     fn eq(&self, other: &Self) -> bool {

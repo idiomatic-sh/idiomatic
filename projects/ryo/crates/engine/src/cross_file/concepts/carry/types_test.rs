@@ -19,10 +19,15 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextLookup;
 
-use ryo_table::StoreFactory as _;
+use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
-    TableWrite as _, WorkerShare,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
 };
 
 type TestStore = Store;

@@ -13,8 +13,10 @@ use crate::author::concepts::diagnostics::service::{
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
 use ryo_relations::{NO_SYMBOL, terms::types::Symbol};
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance, TOKEN};
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{
+    ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance,
+};
 
 impl<'a> Children<'a> {
     /// Constructs a direct-child iterator over `[next, last]` in `elements`.
@@ -150,7 +152,7 @@ impl ElementReads for ElementReadsService {
     }
 
     fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
-        let token_bit = u16::from(TOKEN);
+        let token_bit = u16::from(Flags::TOKEN);
         self.children(elements, of)
             .find(|each| u16::from(self.flags_at(elements, *each)) & token_bit != 0_u16)
             .map_or(FirstToken::NoToken, |each| {
@@ -357,13 +359,15 @@ pub(crate) fn expanded_positions(elements: &Elements) -> impl Iterator<Item = Po
 /// Origin of the element at `at`: file, implied, embedded, or expansion.
 #[cfg(test)]
 #[must_use = "discarding the origin drops the element provenance"]
-pub(crate) fn origin_at(elements: &Elements, at: Position) -> ryo_tree::ElementOrigin {
-    if u16::from(ElementReadsService.flags_at(elements, at)) & u16::from(ryo_tree::IMPLIED) != 0_u16
-    {
-        return ryo_tree::ElementOrigin::Implied;
+pub(crate) fn origin_at(
+    elements: &Elements,
+    at: Position,
+) -> ryo_tree::tree_read::types::ElementOrigin {
+    if u16::from(ElementReadsService.flags_at(elements, at)) & u16::from(Flags::IMPLIED) != 0_u16 {
+        return ryo_tree::tree_read::types::ElementOrigin::Implied;
     }
     if let Some(embedded) = embedded_source_at(elements, at) {
-        return ryo_tree::ElementOrigin::Embedded {
+        return ryo_tree::tree_read::types::ElementOrigin::Embedded {
             host: embedded.host,
         };
     }
@@ -372,8 +376,8 @@ pub(crate) fn origin_at(elements: &Elements, at: Position) -> ryo_tree::ElementO
         Ok(found) => expanded.get(found),
         Err(_) => None,
     }
-    .map_or(ryo_tree::ElementOrigin::File, |mark| {
-        ryo_tree::ElementOrigin::Expansion {
+    .map_or(ryo_tree::tree_read::types::ElementOrigin::File, |mark| {
+        ryo_tree::tree_read::types::ElementOrigin::Expansion {
             call_site: mark.call_site,
             expansion: mark.expansion,
         }
@@ -386,7 +390,7 @@ pub(crate) fn origin_at(elements: &Elements, at: Position) -> ryo_tree::ElementO
 pub(crate) fn embedded_source_at(
     elements: &Elements,
     at: Position,
-) -> Option<ryo_tree::EmbeddedSource> {
+) -> Option<ryo_tree::tree_read::types::EmbeddedSource> {
     let embedded = &elements.inner().engine.embedded;
     if embedded.first().is_none_or(|first| at < first.root) {
         return None;
@@ -397,10 +401,10 @@ pub(crate) fn embedded_source_at(
 /// Bisects sorted disjoint embedded carriers to locate the one holding `at`.
 #[cfg(test)]
 pub(crate) fn holding(
-    sources: &[ryo_tree::EmbeddedSource],
+    sources: &[ryo_tree::tree_read::types::EmbeddedSource],
     at: Position,
-    mut bounds: impl FnMut(&ryo_tree::EmbeddedSource) -> core::ops::Range<Position>,
-) -> Option<ryo_tree::EmbeddedSource> {
+    mut bounds: impl FnMut(&ryo_tree::tree_read::types::EmbeddedSource) -> core::ops::Range<Position>,
+) -> Option<ryo_tree::tree_read::types::EmbeddedSource> {
     let next = sources.partition_point(|source| bounds(source).start <= at);
     next.checked_sub(1_usize)
         .and_then(|index| sources.get(index))

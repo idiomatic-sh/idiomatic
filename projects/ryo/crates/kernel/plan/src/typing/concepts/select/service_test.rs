@@ -89,7 +89,7 @@ fn select_contract() {
 
 fn check(service: &impl SelectServicePort) {
     use crate::typing::service_test::local_step;
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
     let frag = "input nodes: relation<id: node, file: file, span: span>;
 output relation<id: node, file: file, span: span>;
 let kept = select id, file, span from nodes;

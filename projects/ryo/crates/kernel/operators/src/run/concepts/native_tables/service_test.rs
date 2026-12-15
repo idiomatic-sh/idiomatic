@@ -7,7 +7,7 @@ use instrumentation::Off;
 
 #[test]
 fn materializes_base_relation_tables() {
-    let shape = ryo_table::Shape::from(Vec::new());
+    let shape = ryo_table::table::schema::Shape::from(Vec::new());
     let projection = Projection {
         writer: crate::run::types::WriterSlot::Output(0.into()),
         shape: &shape,
@@ -25,7 +25,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     use super::interface::NativeProjection as _;
     use crate::run::types::{PreparedShapeId, WriterSlot};
     use crate::{NativeExtent, OperatorFault, TreeForm};
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
@@ -33,10 +33,10 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     work.context.bytes.clear();
     work.input.grammar_kinds = crate::test_tables::TestTable::vocabulary([]);
     {
-        let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        let writer = work.input.tree.writer(1.into());
         writer.enter_node(0.into(), 0.into(), 0.into());
         writer.leave_node(1.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut writer);
+        let _root = writer.finished();
     }
     let shape = crate::test_dispatch::numeric_shape(1);
     let _previous = work
@@ -115,20 +115,22 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
     use super::interface::NativeProjection as _;
     use crate::run::types::WriterSlot;
     use crate::{NativeExtent, TreeForm};
-    use ryo_table::NO_SPAN;
-    use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeWrite as _};
+    use ryo_tree::{
+        tree_events::interface::TreeEventsServicePort as _,
+        tree_read::types::{EmbeddedMapping, EmbeddedText},
+    };
 
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let mut work = workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "a\nβ".as_bytes().to_vec();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
+    let writer = work.input.tree.writer(4.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
     writer.enter_unlocated_node(0.into(), 0.into());
     writer.decoded_token(
         0.into(),
         0.into(),
-        NO_SPAN.start,
-        NO_SPAN.end,
+        ryo_table::table::types::ByteSpan::NO_SPAN.start,
+        ryo_table::table::types::ByteSpan::NO_SPAN.end,
         "body".into(),
     );
     writer.token(0.into(), 0.into(), 2.into(), 4.into());
@@ -143,7 +145,7 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
     );
     writer.enter_node(0.into(), 0.into(), 0.into());
     writer.leave_node(2.into());
-    let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    let _root = writer.finished();
 
     for (extent, columns, expected) in [
         (NativeExtent::Own, vec![], vec![vec![], vec![]]),
@@ -191,3 +193,5 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
         assert_eq!(table.rows_as_words(), expected);
     }
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

@@ -3,7 +3,7 @@
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, FileId, FileTree, FlowBlockFact, FlowEdgeFact,
+    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, FileId, FlowBlockFact, FlowEdgeFact,
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
@@ -85,7 +85,7 @@ pub(crate) struct CarrierFacts {
 /// Reference flags and optional declaration offset for one identifier reference position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReferenceFact {
-    /// Element position in `FileTree` (`Node::Identifier` or `Node::JSXIdentifier`).
+    /// Element position in `FileColumns` (`Node::Identifier` or `Node::JSXIdentifier`).
     pub at: Position,
     /// Start byte offset of the resolved declaration, when bound in this file.
     pub declaration: Option<Offset>,
@@ -96,7 +96,7 @@ pub(crate) struct ReferenceFact {
 /// Redeclaration pointer for one redeclared binding identifier position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RedeclarationFact {
-    /// Element position in `FileTree` (`Node::Identifier`).
+    /// Element position in `FileColumns` (`Node::Identifier`).
     pub at: Position,
     /// Start byte offset of the primary declaration of the same symbol.
     pub first: Offset,
@@ -161,7 +161,7 @@ pub(crate) enum PassState {
 pub(crate) struct PatternElementFact {
     /// Synthetic position in the high-bit namespace (`0xC000_0000 + index`).
     pub id: Position,
-    /// Carrier literal position in `FileTree`.
+    /// Carrier literal position in `FileColumns`.
     pub carrier: Position,
     /// Parent pattern element position, or `carrier` for the root `Pattern` node.
     pub parent: Position,
@@ -192,9 +192,9 @@ pub(crate) struct PatternFacts {
 /// semantics, flow, patterns, and decoded token buffers are borrowed from the walk scratch so
 /// repeated files do not reallocate them.
 #[derive(Debug)]
-pub(crate) struct TypeScriptFile<'f, I> {
+pub(crate) struct TypeScriptFile<'f> {
     /// The file's finished tree.
-    pub table: &'f FileTree<I>,
+    pub table: &'f FileColumns,
     /// The file's bytes.
     pub source: ByteSlice<'f>,
     /// The file's number.
@@ -215,9 +215,9 @@ pub(crate) struct TypeScriptFile<'f, I> {
 /// `oxc_semantic` bindings, CFG flow facts, and regex pattern facts only when a surviving rule
 /// actually requests them.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
+pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
     /// Finalized engine file tree (syntax-only walk output).
-    pub table: &'f FileTree<I>,
+    pub table: &'f FileColumns,
     /// Original file bytes handed to `WalkRequest`.
     pub source: ByteSlice<'f>,
     /// Script bytes and grammar selected once for all passes.
@@ -252,9 +252,9 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
 
 /// Finalized tree and the number of elements available to the lazy file views.
 #[derive(Debug)]
-pub(crate) struct OpenedTree<'f, I> {
+pub(crate) struct OpenedTree<'f> {
     /// Numbered tree with the writer's pending nodes and postings completed.
-    pub table: &'f FileTree<I>,
+    pub table: &'f FileColumns,
     /// Count recorded for the enclosing syntax operation.
     pub elements: ryo_language::Count,
 }
@@ -276,7 +276,7 @@ pub(crate) struct SiblingHandle(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FlowScope {
     /// Only basic blocks and CFG edges (`flow-block`, `flow-edge`): skips second AST projection
-    /// (`FlatArena`), `NodeId -> FileTree` position mapping, steps, and per-node membership.
+    /// (`FlatArena`), `NodeId -> FileColumns` position mapping, steps, and per-node membership.
     #[default]
     GraphOnly,
     /// Only node-positioned steps and memberships (`flow-step`, `flow-member`), keeping already

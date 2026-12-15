@@ -5,9 +5,7 @@ use super::super::types::{LexicalWriter, RecordedToken};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::{field_bits, field_of_kind, kind_bits};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    FieldCode, FileTreeWriter, NO_SPAN, NameText, Offset, PropertyId, TreeWrite as _,
-};
+use ryo_language::{FieldCode, NameText, Offset, PropertyId};
 
 /// What the adapter writes a file's tree through.
 pub(in crate::outbound::syntax::adapters::swc_html_parser) trait Output {
@@ -28,8 +26,8 @@ pub(in crate::outbound::syntax::adapters::swc_html_parser) trait Output {
 }
 
 /// The numbered file tree writer of the walk use case.
-pub(in crate::outbound::syntax::adapters::swc_html_parser) struct Numbered<'b, 't, I>(
-    pub(in crate::outbound::syntax::adapters::swc_html_parser) &'b mut FileTreeWriter<'t, I>,
+pub(in crate::outbound::syntax::adapters::swc_html_parser) struct Numbered<'b, Tree>(
+    pub(in crate::outbound::syntax::adapters::swc_html_parser) &'b mut Tree,
 );
 
 /// The role a node of `kind` has under its parent, as the code the tree holds.
@@ -37,7 +35,7 @@ const fn field(kind: Kind) -> FieldCode {
     field_bits(field_of_kind(kind))
 }
 
-impl<I: ryo_language::Instruments> Output for Numbered<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> Output for Numbered<'_, Tree> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.0.enter_node(kind_bits(kind), field(kind), start);
     }
@@ -51,8 +49,8 @@ impl<I: ryo_language::Instruments> Output for Numbered<'_, '_, I> {
         self.0.decoded_token(
             kind_bits(kind),
             field(kind),
-            NO_SPAN.start,
-            NO_SPAN.end,
+            ryo_language::ByteSpan::NO_SPAN.start,
+            ryo_language::ByteSpan::NO_SPAN.end,
             value,
         );
     }

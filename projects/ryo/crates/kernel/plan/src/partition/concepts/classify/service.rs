@@ -22,7 +22,7 @@ use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, SelectArguments, StepNumber};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 use std::collections::BTreeSet;
 
 /// Decide locality for one step whose inputs are already classified.
@@ -218,7 +218,7 @@ fn anchored_graph_side(
     mode: AnchorMode,
     input: StepNumber,
     endpoint: NameText<'_>,
-    keys: &[ryo_table::ColumnName],
+    keys: &[ryo_table::table::types::ColumnName],
 ) -> AnchorStatus {
     if column_anchored(steps, input, endpoint, mode) == AnchorStatus::Anchored
         || keys_hold(steps, input, keys, mode) == AnchorStatus::Anchored

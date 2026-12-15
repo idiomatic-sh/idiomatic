@@ -25,8 +25,13 @@ use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
 use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
-use ryo_table::{Count, PackTables, StoreFactory, Tables, WorkerShare};
-use ryo_tree::{Locate, Presence};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    table::types::Count,
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
 
 /// Collaborator environment injected into [`ScanService`].
 pub trait ScanEnv: Sized + Send + Sync {
@@ -64,10 +69,12 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
+    /// Table mappings selected for the worker.
+    type Table: ryo_table::table::interface::TableServicePort;
     /// Create writable dictionaries for worker groups.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
-    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
 }
 
 /// Collaborator bundle passed to [`ScanService::new`].
@@ -101,6 +108,8 @@ where
     pub instruments: E::Instruments,
     /// Per-group dictionary factory.
     pub dictionaries: E::Dictionaries,
+    /// Translate symbol columns for this worker.
+    pub table: E::Table,
     /// Reusable tree factory.
     pub trees: E::Trees,
 }
@@ -124,7 +133,7 @@ type EnvFileVisitService<E> = FileVisitService<
     <E as ScanEnv>::Catalog,
     <E as ScanEnv>::Terms,
     <E as ScanEnv>::Dictionaries,
-    <E as ScanEnv>::Trees,
+    <E as ScanEnv>::Table,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -136,11 +145,15 @@ type EnvFileLendService<E> = FileLendService<
         <E as ScanEnv>::Operators,
         <E as ScanEnv>::Instruments,
         <E as ScanEnv>::Dictionaries,
+        <E as ScanEnv>::Table,
+        <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
     >,
     <E as ScanEnv>::Symbols,
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Instruments,
     <E as ScanEnv>::Dictionaries,
+    <E as ScanEnv>::Table,
+    <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
 >;
 
 /// Concrete [`Scan`] service holding its constructed sub-services and openers.
@@ -191,6 +204,7 @@ where
             openers,
             instruments,
             dictionaries,
+            table,
             trees,
         }: ScanParts<E>,
     ) -> Self {
@@ -204,11 +218,27 @@ where
             catalog,
             terms,
             dictionaries.clone(),
-            trees,
+            table.clone(),
             instruments.clone(),
         );
-        let nodes = RuleEvalService::new(run, operators, dictionaries.clone(), instruments.clone());
-        let lend = FileLendService::new(pass, nodes, symbols, dictionaries, instruments.clone());
+        let reader = ryo_tree::trees::interface::TreesServicePort::lookup(&trees);
+        let nodes = RuleEvalService::new(
+            run,
+            operators,
+            dictionaries.clone(),
+            table.clone(),
+            reader.clone(),
+            instruments.clone(),
+        );
+        let lend = FileLendService::new(
+            pass,
+            nodes,
+            symbols,
+            dictionaries,
+            table,
+            reader.clone(),
+            instruments.clone(),
+        );
         Self {
             demand: FileDemandService::new(instruments.clone()),
             visit,
@@ -243,12 +273,7 @@ where
     type Host = E::Host;
     type Project = E::Project;
     type Shared<'p>
-        = SharedScan<
-        'p,
-        E::Host,
-        <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
-        E::Instruments,
-    >
+        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
     where
         Self::Host: 'p;
     type Scratch<'s>
@@ -263,7 +288,7 @@ where
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, E::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -420,7 +445,7 @@ where
 /// Restores the worker core even when a language reader unwinds during a pass.
 struct PassScratch<'a, 's, S: Tables, L, H, I> {
     /// Worker slot temporarily emptied while the core is on loan.
-    slot: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
+    slot: &'a mut Option<ScanScratchCore<'s, S, L, H>>,
     /// Active pass, independent of the worker's concrete reader type.
     pass: ScanScratch<'s, S, L, H, (), I>,
 }

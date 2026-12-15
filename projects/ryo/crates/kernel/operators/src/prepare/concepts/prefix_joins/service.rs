@@ -28,8 +28,8 @@ use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
 use crate::steps::types::SourceOrdinal;
 
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 
 /// Raw register slot ordinal spanning `left` (`0..left_regs`) followed by `right`.
 #[derive(Clone, Copy, PartialEq, Eq)]

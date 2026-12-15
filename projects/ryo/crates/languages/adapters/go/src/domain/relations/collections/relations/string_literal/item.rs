@@ -35,7 +35,7 @@ impl<
 > FillItem for StringLiteralItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = StringLiteral;
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;

@@ -4,8 +4,8 @@ use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::{Comparator, LiteralWord};
 use crate::operands::types::ExistsMark;
 use crate::steps::types::RelationInput;
-use ryo_table::{CellKind, CellWord};
-use ryo_tree::Presence;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 /// Dense identifier of one deduplicated [`PrefixMatcher`] inside a [`SyntaxPrefixProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -433,11 +433,11 @@ pub(crate) struct PatternKindDispatch {
     /// CSR offsets into `node_codes` indexed by `node_base + reg_idx`.
     pub node_offsets: Box<[PrefixDispatchOffset]>,
     /// Flat resolved `KindBits` for every `TreePattern::nodes[r].required_kinds`.
-    pub node_codes: Box<[ryo_tree::KindBits]>,
+    pub node_codes: Box<[ryo_tree::tree_read::types::KindBits]>,
     /// CSR offsets into `text_codes` indexed by `text_base` (upstream) and `text_base + 1` (rhs).
     pub text_offsets: Box<[PrefixDispatchOffset]>,
     /// Flat resolved `KindBits` for `upstream_text_kinds` and `rhs_text_kinds`.
-    pub text_codes: Box<[ryo_tree::KindBits]>,
+    pub text_codes: Box<[ryo_tree::tree_read::types::KindBits]>,
 }
 
 /// One branch of a fused [`MatcherPlan::Union`] node.

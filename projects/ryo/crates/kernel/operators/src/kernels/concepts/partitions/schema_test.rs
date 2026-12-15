@@ -5,7 +5,14 @@ use crate::operator_catalog::concepts::columns::service::{
     clear_partitions, emit_partitioned, enter_partition, lookup_partition,
 };
 use crate::test_tables::{Store, TestTable};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableColumns as _, Tables as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 
 #[test]
 fn enters_looks_up_and_emits_partitioned_graph_rows() {
@@ -76,7 +83,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
         8.into(),
     );
     assert_eq!(
-        ryo_table::TableWrite::finish(writer).rows_as_words(),
+        ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![10, 5, 8]]
     );
 

@@ -1,4 +1,4 @@
-//! Lossless `FileTreeWriter` driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
+//! Lossless tree event driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
 //! (whitespace, markup, and link-reference definitions) with parent-child field roles while
 //! reusing per-worker buffers across files.
 
@@ -11,14 +11,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
+use ryo_language::{ByteSlice, FieldCode, NameText, Offset};
 
-/// Writes a lossless Markdown syntax tree into `FileTreeWriter` using reused scratch buffers.
-pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, V> {
+/// Writes a lossless Markdown syntax tree into the tree writer using reused scratch buffers.
+pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
     /// Selected operations for recording decoded tokens.
     view: &'d V,
     /// Target file tree writer.
-    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
+    pub(super) builder: &'b mut Tree,
     /// Source file bytes for gap whitespace/markup classification.
     source: ByteSlice<'s>,
     /// Reused decoded token text store.
@@ -31,13 +31,13 @@ pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, V> {
     end: Offset,
 }
 
-impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, V: FileViewServicePort<I>>
-    NumberedWriter<'b, 'w, 'd, 's, I, V>
+impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
+    NumberedWriter<'b, 'd, 's, Tree, V>
 {
     /// Opens a numbered writer whose document root node is already entered on `builder`.
     pub(super) fn new(
         view: &'d V,
-        builder: &'b mut FileTreeWriter<'w, I>,
+        builder: &'b mut Tree,
         source: ByteSlice<'s>,
         decodings: &'d mut Decodings,
         walk: &'d mut WalkBuffers,

@@ -56,7 +56,7 @@ fn check(service: &impl SiblingsServicePort) {
     use ryo_language::Count;
     let source = b"package p\nvar a, /* comment */ b int\nfunc f() {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, i| position(&tree, Kind::Node(kind), i);
     let first = node(Node::Ident, 1);
     let second = node(Node::Ident, 2);

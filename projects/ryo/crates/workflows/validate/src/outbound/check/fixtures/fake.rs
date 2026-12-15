@@ -16,7 +16,7 @@ use ryo_ryoql::{
     QueryTrace, QueryView, StepIdentified, StepName, StepSpelling, SyntaxEnv, SyntaxService,
     WrittenEmit, WrittenProgram,
 };
-use ryo_table::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 

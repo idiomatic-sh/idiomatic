@@ -44,9 +44,9 @@ pub(crate) const TAG_CELL_NUMBER: u8 = 5_u8;
 /// Discriminant tag for [`crate::domain::decode::types::Cell::Flag`].
 pub(crate) const TAG_CELL_FLAG: u8 = 6_u8;
 
-/// Discriminant tag for [`ryo_tree::Place::Missing`].
+/// Discriminant tag for [`ryo_tree::locate::types::Place::Missing`].
 pub(crate) const TAG_PLACE_MISSING: u8 = 0_u8;
-/// Discriminant tag for [`ryo_tree::Place::At`].
+/// Discriminant tag for [`ryo_tree::locate::types::Place::At`].
 pub(crate) const TAG_PLACE_AT: u8 = 1_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::SkipReason::SyntaxError`].

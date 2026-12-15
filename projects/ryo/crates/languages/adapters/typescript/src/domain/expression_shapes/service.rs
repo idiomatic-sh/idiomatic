@@ -14,10 +14,9 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, ReportText, TreeRead as _,
-    TreeText as _,
+    Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, ReportText,
 };
-use ryo_language::{KeyWordPush, Keys, NO_FIELD, NameText, Position, ShapeWord};
+use ryo_language::{KeyWordPush, Keys, NameText, Position, ShapeWord};
 
 /// Reads expression shapes with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -90,7 +89,7 @@ where
     /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
     fn token_word(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         at: Position,
         symbols: &mut WordSink<'_>,
         numeric: Option<NameText<'_>>,
@@ -131,7 +130,7 @@ where
 
     fn expression_shape_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     ) {
@@ -143,7 +142,7 @@ where
                 stringify!(ExpressionShapesService.expression_shape_rows)
             )));
         'projection: {
-            if usize::from(file.table.syntax_error_count()) != 0 {
+            if usize::from(ryo_language::FileSummary::from(file.table).errors) != 0 {
                 rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 break 'projection;
             }
@@ -151,18 +150,20 @@ where
             let mut words = self.syntax.word_sink(words, &mut word_buf);
             let mut shapes = file.model.shapes.borrow_mut();
             let shapes = &mut *shapes;
-            // `FileTree` lays out all main-segment AST nodes densely in `0..node_count()` followed by
+            // `FileColumns` lays out all main-segment AST nodes densely in `0..node_count()` followed by
             // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
             // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
             // carries embedded segments (`own_end < element_count`), fall back to `element_count()`.
-            let element_count = usize::from(file.table.element_count());
-            let has_embedded = usize::try_from(u32::from(file.table.own_end()))
-                .unwrap_or(usize::MAX)
+            let element_count = usize::from(ryo_language::FileSummary::from(file.table).elements);
+            let has_embedded = usize::try_from(u32::from(
+                ryo_language::FileSummary::from(file.table).own_end,
+            ))
+            .unwrap_or(usize::MAX)
                 != element_count;
             let count = if has_embedded {
                 element_count
             } else {
-                usize::from(file.table.node_count())
+                usize::from(ryo_language::FileSummary::from(file.table).nodes)
             };
             let result = KeyBatchService::new(&self.instruments).classify(
                 &mut shapes.index,
@@ -215,7 +216,7 @@ where
 
     fn words(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         at: Position,
         symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
@@ -231,7 +232,7 @@ where
         for child in self.syntax.children(tree, at) {
             let word = match self.syntax.is_token(tree, child) {
                 Leaf::Node => ShapeWord::Child {
-                    field: NO_FIELD,
+                    field: ryo_language::FieldCode::NO_FIELD,
                     child: class_of(key, child)?,
                 },
                 Leaf::Token => match self.token_word(tree, child, symbols, numeric) {

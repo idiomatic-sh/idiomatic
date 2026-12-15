@@ -10,9 +10,5 @@ pub(crate) trait KeyFactsServicePort {
     /// known before its tuple's is asked. A class is named by its last member in the file.
     /// Returns whether storage was sufficient for the whole file.
     #[must_use = "withhold constant classes when the key table is partial"]
-    fn keyed(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut KeyBuild<'_>,
-    ) -> KeyTableState;
+    fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) -> KeyTableState;
 }

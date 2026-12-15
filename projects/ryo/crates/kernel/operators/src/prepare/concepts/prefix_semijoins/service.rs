@@ -21,7 +21,7 @@ use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
 use crate::steps::types::SourceOrdinal;
 
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Partitioned conjuncts of a `ProbeMark::Probed` semijoin.
 struct ProbedConjuncts<'a> {

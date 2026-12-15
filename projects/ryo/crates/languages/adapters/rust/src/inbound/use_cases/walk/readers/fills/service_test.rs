@@ -79,8 +79,13 @@ fn measured_dispatch() {
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader =
-        crate::inbound::use_cases::walk::fixtures::FillProbe::new(&worker, point.storage());
+    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+        &worker,
+        point.storage(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            point.storage(),
+        )),
+    );
     let source = contract::Source::Fixture(
         "comment",
         include_str!("../../../../../../tests/fixtures/relations/comment/input.rs"),

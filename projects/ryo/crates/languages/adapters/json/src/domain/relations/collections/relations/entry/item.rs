@@ -8,7 +8,7 @@ use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Entry, NO_SYMBOL, TreeRead as _};
+use ryo_language::{Entry, NO_SYMBOL};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct EntryItem<I, V, W> {
@@ -34,12 +34,12 @@ impl<I, V, W> EntryItem<I, V, W> {
 impl<I, V, W> FillItem for EntryItem<I, V, W>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedValuesServicePort<I>,
 {
     type Instruments = I;
     type Relation = Entry;
-    type File<'a> = JsonFile<'a, I>;
+    type File<'a> = JsonFile<'a>;
 
     ryo_language::fills! {
         method EntryItem, self, kit = &self.instruments;
@@ -51,7 +51,7 @@ where
             /// One row of the relation.
             type Row = <Entry as RelationsItem>::Row;
             let ModelledFile { model, syntax } = self.values.modelled(file);
-            for &at in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Token(Token::String))) {
+            for &at in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
                 if self.values.keyness(&syntax, at) != Keyness::Key {
                     continue;
                 }

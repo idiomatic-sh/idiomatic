@@ -18,7 +18,7 @@
 /// use instrumentation::Off;
 /// use ryo_operators::{KernelPrepare, OperatorItems, PrepareService};
 /// fn mismatched<K: KernelPrepare>(kernel: K) {
-///     let _ = PrepareService::<K, Off>::new(OperatorItems::all(), kernel, Off);
+///     let _ = PrepareService::<K, Off, _>::new(OperatorItems::all(), kernel, ryo_symbols::factory::new(Off), Off);
 /// }
 /// ```
 ///
@@ -42,7 +42,7 @@ pub trait Prepare: Sync {
     fn prepare(
         &self,
         program: &crate::prepare::types::LogicalProgram<'_>,
-        kind_words: &[ryo_table::CellWord],
+        kind_words: &[ryo_table::table::types::CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         crate::prepare::types::PreparedProgram,

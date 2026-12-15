@@ -1,7 +1,7 @@
 //! Unit tests for `NameStart` offset wrapper conversions.
 
 use super::types::NameStart;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn name_start_round_trips_count() {

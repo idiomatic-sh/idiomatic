@@ -9,7 +9,13 @@ use crate::{OperatorCall, OperatorFault, StepInputs};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 const QUEUED: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/queued_walk/item_test.rs";
 
@@ -261,7 +267,10 @@ pub(crate) fn check_traversal(
         Scheduled, TransitionOutput,
     };
     use crate::test_tables::Store;
-    use ryo_table::{TableColumns as _, Tables as _};
+    use ryo_table::{
+        table_columns::interface::TableColumnsServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let lattice_shape = Shape::from(vec![
         ShapeColumn {
@@ -329,6 +338,6 @@ pub(crate) fn check_traversal(
             kinds: [CellKind::Number, CellKind::Number],
         },
     );
-    let table = ryo_table::TableWrite::finish(writer);
+    let table = ryo_table::table_write::interface::TableWriteServicePort::finish(writer);
     assert_eq!(table.rows_as_words(), vec![vec![7, 10, 10, 20, 1, 0, 1]]);
 }

@@ -32,6 +32,7 @@ where
         (equals("name", "zzz"), vec![node(0)]),
     ];
     let mut w = with_definitions(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &physical,

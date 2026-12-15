@@ -5,7 +5,7 @@ use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// Row-free operations supplied by each private kernel item.
 ///
@@ -18,16 +18,16 @@ use ryo_table::Shape;
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
 /// # impl<K: KernelPrepare> ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingKernel<K> {
-/// #     fn shape_of(&self, call: &ryo_operators::OperatorCall, shapes: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
+/// #     fn shape_of(&self, call: &ryo_operators::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
 /// # }
 /// # impl<K: KernelPrepare> KernelPrepare for MissingKernel<K> {
-/// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::Shape],
-/// #         kinds: &[ryo_table::CellWord], words: &mut ryo_symbols::intern::types::Dictionary)
+/// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::table::schema::Shape],
+/// #         kinds: &[ryo_table::table::types::CellWord], words: &mut ryo_symbols::intern::types::Dictionary)
 /// #         -> Result<PreparedStep, OperatorFault> {
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// impl<S: ryo_table::Tables, K: KernelPrepare> Kernels<S> for MissingKernel<K> {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepare> Kernels<S> for MissingKernel<K> {}
 /// ```
 ///
 /// The preparation port requires a recipe even for an operator that never sees input rows.
@@ -36,7 +36,7 @@ use ryo_table::Shape;
 /// #[derive(Clone)]
 /// struct MissingRecipe;
 /// # impl ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingRecipe {
-/// #     fn shape_of(&self, _: &ryo_operators::OperatorCall, _: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ryo_operators::OperatorFault> { todo!() }
+/// #     fn shape_of(&self, _: &ryo_operators::OperatorCall, _: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> { todo!() }
 /// # }
 /// impl ryo_operators::KernelPrepare for MissingRecipe {}
 /// ```
@@ -44,7 +44,7 @@ use ryo_table::Shape;
 /// A stored row view must expose its cells. Reporting its dimensions alone leaves a method missing.
 ///
 /// ```compile_fail,E0046
-/// # use ryo_table::{CellKind, ColumnNumber, Count, RowCount, StoredRead};
+/// # use ryo_table::{table::{schema::ColumnNumber,types::{CellKind,Count,RowCount}},stored_read::interface::StoredReadServicePort as StoredRead};
 /// struct Dimensions<R>(R);
 /// impl<R: StoredRead> StoredRead for Dimensions<R> {
 ///     fn width(&self) -> Count { self.0.width() }
@@ -56,7 +56,7 @@ use ryo_table::Shape;
 /// Reading a borrowed cell cannot request an additional table store.
 ///
 /// ```compile_fail,E0050
-/// # use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoredRead, Tables};
+/// # use ryo_table::{table::{schema::ColumnNumber,types::{CellKind,CellWord,Count,RowCount,RowNumber}},stored_read::interface::StoredReadServicePort as StoredRead, worker_tables::interface::WorkerTablesServicePort as Tables};
 /// struct Acquiring<R, S>(R, S);
 /// impl<R: StoredRead, S: Tables> StoredRead for Acquiring<R, S> {
 /// #   fn width(&self) -> Count { self.0.width() }
@@ -72,7 +72,7 @@ use ryo_table::Shape;
 ///
 /// ```compile_fail,E0515
 /// use ryo_operators::{FileBuffers, NodeRows, PlanNodeId, run::service::rows};
-/// fn detached<'a, S: ryo_table::Tables + 'a>(buffers: FileBuffers<S>, node: PlanNodeId) -> NodeRows<'a, S> {
+/// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(buffers: FileBuffers<S>, node: PlanNodeId) -> NodeRows<'a, S> {
 ///     rows(&buffers, node)
 /// }
 /// ```
@@ -112,12 +112,12 @@ macro_rules! item {
             fn inputs(&self) -> crate::operands::types::StepInputs {
                 inputs(self.0)
             }
-            fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, crate::operator_catalog::errors::OperatorFault> {
+            fn shape(&self, inputs: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, crate::operator_catalog::errors::OperatorFault> {
                 shape(self.0, inputs)
             }
             fn prepare(
                 &self,
-                inputs: &[&ryo_table::Shape],
+                inputs: &[&ryo_table::table::schema::Shape],
                     ) -> Result<crate::operator_catalog::types::SelectedRecipe, crate::operator_catalog::errors::OperatorFault> {
                 ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready(crate::kernels::concepts::select::service::wrap_step(self.name(), data)))
             }
@@ -128,8 +128,8 @@ macro_rules! item {
 use super::antijoin::types::AntijoinContext;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use ryo_table::TableColumns;
-use ryo_table::TableRead;
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 /// Run ordinary and restricted antijoin probes.
 pub(crate) trait AntijoinKernel {
     /// Bound arguments supplied for this item.
@@ -196,10 +196,10 @@ pub(crate) trait ProjectKernel {
     fn project<W>(
         &self,
         source: &impl TableColumns,
-        selected: &[ryo_table::ColumnNumber],
+        selected: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut W,
         seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-        kept: &mut Vec<ryo_table::RowNumber>,
+        kept: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<(), OperatorFault>
     where
         W: RowWrite;
@@ -215,23 +215,23 @@ pub(crate) trait UnionKernel {
         prepared: &S::Prepared,
         lhs: &impl TableColumns,
         rhs: &impl TableColumns,
-        right_columns: &[ryo_table::ColumnNumber],
-        numbers: &mut Vec<ryo_table::RowNumber>,
+        right_columns: &[ryo_table::table::schema::ColumnNumber],
+        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
-        S: ryo_table::Tables;
+        S: ryo_table::worker_tables::interface::WorkerTablesServicePort;
     /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
     fn append_union<S>(
         &self,
         store: &mut S,
         prepared: &S::Prepared,
-        width: ryo_table::Count,
+        width: ryo_table::table::types::Count,
         sources: &[UnionSource<&S::Reader<'_>>],
-        column_mappings: &[ryo_table::ColumnNumber],
-        numbers: &mut Vec<ryo_table::RowNumber>,
+        column_mappings: &[ryo_table::table::schema::ColumnNumber],
+        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
-        S: ryo_table::Tables;
+        S: ryo_table::worker_tables::interface::WorkerTablesServicePort;
 }
 
 /// Append authored constants to the existing row columns.
@@ -242,9 +242,9 @@ pub(crate) trait ExtendKernel {
     fn extend(
         &self,
         arguments: &Self::Arguments,
-        count: ryo_table::RowCount,
+        count: ryo_table::table::types::RowCount,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 
@@ -259,7 +259,7 @@ pub(crate) trait OrderKernel {
         input: &impl TableColumns,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 
@@ -273,8 +273,8 @@ pub(crate) trait SpanBetweenKernel {
         arguments: &Self::Arguments,
         input: &impl TableColumns,
         shape: &Shape,
-        source_len: ryo_table::Count,
-        writer: &mut impl ryo_table::TableWrite,
+        source_len: ryo_table::table::types::Count,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 
@@ -288,7 +288,7 @@ pub(crate) trait SpanBoundsKernel {
         arguments: &Self::Arguments,
         input: &impl TableColumns,
         shape: &Shape,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 
@@ -304,7 +304,7 @@ pub(crate) trait ReplaceKernel {
         input: &impl TableColumns,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 
@@ -348,7 +348,7 @@ pub(crate) trait GroupDigestKernel {
         shape: &Shape,
         arguments: &Self::Arguments,
         resources: &mut impl Resources,
-        file: ryo_table::CellWord,
+        file: ryo_table::table::types::CellWord,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
@@ -477,8 +477,8 @@ pub(crate) trait DifferenceKernel {
         &self,
         left: &impl TableColumns,
         right: &impl TableColumns,
-        order: &[ryo_table::ColumnNumber],
-        expected: ryo_table::RowHit,
+        order: &[ryo_table::table::schema::ColumnNumber],
+        expected: ryo_table::table::types::RowHit,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
     /// Keep distinct left rows missing from the right input.
@@ -486,7 +486,7 @@ pub(crate) trait DifferenceKernel {
         &self,
         left: &impl TableColumns,
         right: &impl TableColumns,
-        order: &[ryo_table::ColumnNumber],
+        order: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
@@ -498,7 +498,7 @@ pub(crate) trait IntersectionKernel {
         &self,
         left: &impl TableColumns,
         right: &impl TableColumns,
-        order: &[ryo_table::ColumnNumber],
+        order: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
@@ -513,7 +513,7 @@ pub(crate) trait AsOfKernel {
         arguments: &Self::Arguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        excluded: Option<&[ryo_table::CellWord]>,
+        excluded: Option<&[ryo_table::table::types::CellWord]>,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where
@@ -554,7 +554,7 @@ pub(crate) trait GraphTraversal {
         &self,
         scratch: &mut crate::kernels::schema::GraphScratch,
         endpoints: crate::kernels::schema::Endpoints<'_>,
-        partitions: &[ryo_table::ColumnName],
+        partitions: &[ryo_table::table::types::ColumnName],
         input: ShapedInput<'_, impl TableColumns>,
         out: &mut impl RowWrite,
         destinations: crate::kernels::schema::Destinations,
@@ -625,7 +625,7 @@ pub(crate) trait SubtreeClassKernel {
         input: &impl TableRead,
         related: [&S; 3],
         shapes: &[Shape],
-        out: &mut impl ryo_table::TableWrite,
+        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         S: TableRead;
@@ -643,7 +643,7 @@ pub(crate) trait OrderedDfsKernel {
         arguments: &Self::Arguments,
         roots: ShapedInput<'_, impl TableColumns>,
         edges: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl ryo_table::TableWrite,
+        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
         walk: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
@@ -661,7 +661,7 @@ pub(crate) trait WorklistKernel {
         roots: ShapedInput<'_, impl TableColumns>,
         edges: ShapedInput<'_, impl TableColumns>,
         lattice: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl ryo_table::TableWrite,
+        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
         scratch: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
@@ -672,9 +672,9 @@ pub(crate) trait BaseKernel {
     fn finish_base<T>(
         &self,
         slot: std::cell::OnceCell<T>,
-        rows: ryo_table::RowCount,
-        mark: ryo_table::Count,
-        temporaries: ryo_table::Count,
+        rows: ryo_table::table::types::RowCount,
+        mark: ryo_table::table::types::Count,
+        temporaries: ryo_table::table::types::Count,
         publish: impl FnOnce(super::base::types::BaseTable<T>),
     ) -> Result<(), OperatorFault>;
 }
@@ -715,7 +715,7 @@ pub(crate) trait RenderSyntaxKernel {
         input: &impl TableColumns,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
 

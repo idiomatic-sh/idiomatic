@@ -15,8 +15,11 @@ use ryo_relations::{
     catalog::types::Relation, cells::types::FileId, description::types::LanguageName,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{CellWord, ReservedWords, Tables};
-use ryo_tree::FileTree;
+use ryo_table::{
+    table::types::{CellWord, ReservedWords},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -129,13 +132,13 @@ pub(crate) struct LentProvider<'a, 'f, F> {
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFile` and `PlanInputs`.
-pub(crate) struct FileInputs<'a, 'f, S, F, I, D>
+pub(crate) struct FileInputs<'a, 'f, S, F, D, Tab, Lookup>
 where
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     /// Translate and resolve catalog word values.
-    pub catalog_words: &'a super::service::CatalogWords<D>,
+    pub catalog_words: &'a super::service::CatalogWords<D, Tab, Lookup>,
     /// Visited file identifier.
     pub file: FileId,
     /// Repository-relative file path.
@@ -143,7 +146,7 @@ where
     /// Raw file source bytes.
     pub source: FileBytes<'a>,
     /// Finished file syntax tree.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
     /// Parse recovery status for checks screening.
     pub parse: ParseRecovery,
     /// Projection completeness flags for contents screening.

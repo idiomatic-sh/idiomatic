@@ -3,7 +3,7 @@
 use ryo_engine::{
     CrossFileError, CrossFileJobs, CrossFileSpread, JobAnswers, ShardCount, ShardOrdinal,
 };
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// The engine owns the spread entry. The query workflow dispatches the selected shard count.
 pub(crate) trait SpreadServicePort<T: Tables>: CrossFileSpread<T> {

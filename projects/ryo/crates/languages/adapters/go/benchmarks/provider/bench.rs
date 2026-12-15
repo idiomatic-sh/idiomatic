@@ -4,12 +4,12 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileTree, FileTreeFactory,
-    FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration,
-    MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName,
-    PointName, ProjectEngine, RegistrationServicePort, Relation, SourcePath, SymbolTable,
-    SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
-    WalkFactoryServicePort, WalkRequest, WordRequest,
+    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, Instruments, LanguageBuild,
+    LanguageName, LanguageNaming, LanguageRegistration, MeasurementCount, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectEngine,
+    RegistrationServicePort, Relation, SourcePath, SymbolTable, SymbolTableService, Symbols,
+    TableFill, TypedReader, VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort,
+    WalkRequest, WordRequest,
 };
 
 /// Item count of the smaller generated input.
@@ -98,11 +98,9 @@ struct BenchVisit {
 }
 
 impl NumberedConsumer for BenchVisit {
-    type Instruments = QuietKit;
-
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, QuietKit, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = QuietKit> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         let mut rows_total = 0_usize;
         for (relation, demand) in &self.demands {
@@ -170,8 +168,7 @@ trait BenchmarkServicePort {
 struct BenchmarkService<R> {
     /// Reader opened before timing.
     reader: R,
-    /// Reusable file tree.
-    tree: FileTree<QuietKit>,
+
     /// Per-worker symbol storage.
     symbols: Symbols,
     /// Demands and column storage for the workload.
@@ -180,13 +177,12 @@ struct BenchmarkService<R> {
 
 impl<R> BenchmarkService<R>
 where
-    R: TypedReader<Instruments = QuietKit>,
+    R: TypedReader,
 {
     /// Bind one worker to its reusable buffers.
-    fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
+    fn new(reader: R, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
-            tree,
             symbols,
             consumer,
         }
@@ -195,7 +191,7 @@ where
 
 impl<R> BenchmarkServicePort for BenchmarkService<R>
 where
-    R: TypedReader<Instruments = QuietKit>,
+    R: TypedReader,
 {
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
@@ -212,7 +208,7 @@ where
         // The typed reader resets tree columns, scratch and dictionaries on reuse.
         // Word collection is disabled and the consumer leaves the symbol arena untouched.
         self.reader
-            .visit(visit, &mut self.tree, &mut self.symbols, &mut self.consumer)
+            .visit(visit, &mut self.symbols, &mut self.consumer)
     }
 
     fn timed(&mut self, text: &str) -> Duration {
@@ -241,8 +237,7 @@ struct BenchInputs<'a, 'b> {
     workload: Workload<'a, 'b>,
     /// Catalog used to prepare demands.
     catalog: CatalogService,
-    /// Reusable file tree.
-    tree: FileTree<QuietKit>,
+
     /// Per-worker symbol storage.
     symbols: Symbols,
     /// Column buffers reused across fills.
@@ -250,14 +245,19 @@ struct BenchInputs<'a, 'b> {
 }
 
 /// Bind the selected symbol policy and consume the workload exactly once.
-struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+struct BenchRegistration<'a, 'b, S, T>(Option<BenchInputs<'a, 'b>>, S, T);
 /// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+impl<'a, 'b, S, T: ryo_language::FileTrees> LanguageRegistration<QuietKit>
+    for BenchRegistration<'a, 'b, S, T>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
 {
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.2
+    }
     type Table = S;
 
     fn symbol_table(&self) -> Self::Table {
@@ -266,7 +266,7 @@ where
 
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S, T>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -275,21 +275,24 @@ where
 }
 
 /// Inputs supplied by the language registration contract.
-type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
-    &'r mut BenchRegistration<'a, 'b, S>,
+type RegistrationInputs<'r, 'a, 'b, W, P, S, T> = (
+    &'r mut BenchRegistration<'a, 'b, S, T>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
+impl<'a, 'b, W, P, S, T> From<RegistrationInputs<'_, 'a, 'b, W, P, S, T>>
+    for PendingBench<'a, 'b, W>
+{
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S, T>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
+impl<F, D, S, T: ryo_language::FileTrees> RegistrationServicePort
+    for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S, T>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
@@ -304,8 +307,7 @@ where
             demands: demands(&inputs.catalog, &walk),
             sink: inputs.sink,
         };
-        let mut worker =
-            BenchmarkService::new(walk.open_typed(), inputs.tree, inputs.symbols, consumer);
+        let mut worker = BenchmarkService::new(walk.open_typed(), inputs.symbols, consumer);
         match inputs.workload {
             Workload::Growth(count, elapsed) => {
                 *elapsed = worker.timed(&generated(count));
@@ -334,11 +336,12 @@ fn link_provider(workload: Workload<'_, '_>) {
         Some(BenchInputs {
             workload,
             catalog: CatalogService,
-            tree: FileTreeFactory::new(kit).empty(),
+
             symbols: Symbols::default(),
             sink: BenchSink::default(),
         }),
         SymbolTableService,
+        ryo_language::testing::trees::factory::new(kit),
     );
     let linked = ryo_go::factory::new(kit, dependencies, dictionaries, &mut registrar);
     assert!(

@@ -28,11 +28,18 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, Position, RowCount, RowNumber, StoredRead,
-    TableColumns,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, Position, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
-use ryo_tree::{FileTree, Presence};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 
 #[test]
 fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
@@ -75,8 +82,8 @@ impl ColumnRead for SliceCol<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl StoredRead for HugeKeyReader<'_> {
@@ -111,16 +118,18 @@ impl TableColumns for HugeKeyReader<'_> {
     }
 }
 
-struct HugeKeyFile {
-    tree: FileTree<Off>,
+struct HugeKeyFile<T> {
+    tree: T,
     keys: Vec<u64>,
     vals: Vec<u64>,
 }
-impl ScreenFile for HugeKeyFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for HugeKeyFile<T> {
     type Reader<'r> = HugeKeyReader<'r>;
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"".as_slice())
@@ -203,7 +212,14 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         outcome: CompiledOutcome::Refused,
     });
     let file = HugeKeyFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         keys: vec![u64::from(u32::MAX - 1_u32)],
         vals: vec![7_u64],
     };
@@ -284,7 +300,14 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         exact: ExactEligibility::Eligible,
     });
     let file = HugeKeyFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         keys: vec![2_u64, 5_u64, 9_u64, 12_u64],
         vals: vec![7_u64, 8_u64, 7_u64, 99_u64],
     };

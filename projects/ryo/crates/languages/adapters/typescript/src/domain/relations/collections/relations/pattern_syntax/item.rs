@@ -30,7 +30,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::PatternSyntax;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method PatternSyntaxItem, self, kit = &self.instruments;

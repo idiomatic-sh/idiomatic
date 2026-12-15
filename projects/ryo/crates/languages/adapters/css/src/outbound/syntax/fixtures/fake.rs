@@ -7,41 +7,33 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
+use ryo_language::{NameText, Offset, SyntaxAcceptance};
 
 /// A fixture parser for comment-only files and invalid bytes.
 pub(crate) struct SyntaxFake<V>(pub(crate) V);
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> SyntaxOutboundPort<I>
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>> SyntaxOutboundPort<I>
     for SyntaxFake<V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I, V>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree, V>;
 }
 
 /// Binds the parser to the worker's buffers and this file's writer.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I, V> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, V> {
     /// Dependencies selected for this worker.
     parser: &'a SyntaxFake<V>,
     /// Destination for this file's syntax.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Workspace reused across reads.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I, V>
-    From<(
-        &'a SyntaxFake<V>,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut ParserScratch,
-    )> for SyntaxFakeReader<'a, 'tree, I, V>
+impl<'a, Tree, V> From<(&'a SyntaxFake<V>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, V>
 {
     fn from(
-        (parser, builder, scratch): (
-            &'a SyntaxFake<V>,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut ParserScratch,
-        ),
+        (parser, builder, scratch): (&'a SyntaxFake<V>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self {
             parser,
@@ -51,8 +43,8 @@ impl<'a, 'tree, I, V>
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> SyntaxReadServicePort
-    for SyntaxFakeReader<'_, '_, I, V>
+impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
+    for SyntaxFakeReader<'_, Tree, V>
 {
     fn read(
         &mut self,

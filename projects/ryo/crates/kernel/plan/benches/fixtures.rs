@@ -19,7 +19,7 @@ use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;
 use ryo_ryoql::Argument;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Change one placement, keeping the scope counts, rule identities and rows intact.
 pub(crate) fn change_cut(row: &mut String) -> Result<(), ReplayError> {

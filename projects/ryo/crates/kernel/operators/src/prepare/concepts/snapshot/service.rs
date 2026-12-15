@@ -14,7 +14,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 use crate::compare::types::Membership;
 use crate::operands::types::FileDomain;

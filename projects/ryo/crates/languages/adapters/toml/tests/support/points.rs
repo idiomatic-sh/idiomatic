@@ -123,7 +123,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 2] = [
         (
@@ -145,7 +145,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
+            .visit(visit, &mut symbols, &mut |_file, _syms| {})
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
     }
 
@@ -163,7 +163,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let declined = reader.visit(bad_visit, &mut tree, &mut symbols, &mut |_file, _syms| {});
+    let declined = reader.visit(bad_visit, &mut symbols, &mut |_file, _syms| {});
     assert!(declined.is_err(), "non-TOML file must return Err from walk");
     let after_declined = log.snapshot()?;
     assert_lifo_and_paired(&after_declined, sources.len());
@@ -241,33 +241,26 @@ fn check_value_writers() -> Result<(), String> {
         linked
             .walk()
             .open()
-            .visit(
-                request,
-                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
-                )),
-                &mut Symbols::default(),
-                &mut |file, _| {
-                    for (relation, count, wanted) in batches {
-                        let demand = all_columns(CatalogService.kinds(relation).len());
-                        let mut first = ColumnSink::default();
-                        let mut again = ColumnSink::default();
-                        for rows in [&mut first, &mut again] {
-                            let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
-                            assert_eq!(&answer, wanted, "{relation:?} on {source}");
-                            assert_eq!(
-                                rows.columns.first().map(Vec::len),
-                                Some(count),
-                                "{relation:?} on {source}"
-                            );
-                        }
+            .visit(request, &mut Symbols::default(), &mut |file, _| {
+                for (relation, count, wanted) in batches {
+                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let mut first = ColumnSink::default();
+                    let mut again = ColumnSink::default();
+                    for rows in [&mut first, &mut again] {
+                        let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
+                        assert_eq!(&answer, wanted, "{relation:?} on {source}");
                         assert_eq!(
-                            first.columns, again.columns,
-                            "repeat {relation:?} on {source}"
+                            rows.columns.first().map(Vec::len),
+                            Some(count),
+                            "{relation:?} on {source}"
                         );
                     }
-                },
-            )
+                    assert_eq!(
+                        first.columns, again.columns,
+                        "repeat {relation:?} on {source}"
+                    );
+                }
+            })
             .map_err(|err| format!("value writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_value_order(&events, source);

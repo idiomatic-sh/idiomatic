@@ -1,43 +1,13 @@
 //! table allocations checks.
+use crate::blocks;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use crate::{blocks, live_bytes};
-use ryo_table::table::service as table;
 use ryo_table::{
-    CellKind, CellWord, ColumnRead as _, RowNumber, StoredRead as _, TableColumns as _,
-    TableRead as _, TableWrite as _, Tables as _,
+    table::types::CellKind, table::types::CellWord, table::types::RowNumber,
+    table_read::interface::TableReadServicePort as _,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
-use std::rc::Rc;
-
-/// Cloning adds only a reference.
-#[test]
-fn a_cloned_table_shares_its_cells() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_cloned_table_shares_its_cells)
-    )) {
-        return;
-    }
-    let _profile = dhat::Profiler::builder().testing().build();
-    let mut store =
-        <crate::support::store_factory::fake::Factory as ryo_table::StoreFactory>::worker(
-            &crate::support::store_factory::fake::Factory,
-            ryo_table::WorkerShare(1.into()),
-        );
-    let table = written(&mut store, &shape(&[CellKind::Number]), 100_000);
-    let before = blocks();
-    let before_live = live_bytes();
-    let clone = Rc::clone(&table);
-    assert_eq!(blocks(), before, "clone allocations");
-    assert_eq!(live_bytes(), before_live, "clone retained bytes");
-    store.release(table);
-    assert_eq!(
-        store.read(&clone).cell(99999.into(), 0.into()),
-        99999.into(),
-        "surviving row"
-    );
-}
 
 /// The retained constructor ignores pooled room and reserves exact space.
 #[test]
@@ -54,6 +24,7 @@ fn a_retained_table_reads_as_written() {
     let schema = shape(&[CellKind::Number; 2]);
     let big = written(&mut store, &schema, 10000);
     store.release(big);
+    let retained = crate::live_bytes();
     let before = blocks();
     let mut writer = store.write_retained(&schema, 37.into());
     let delta = blocks() - before;
@@ -66,6 +37,12 @@ fn a_retained_table_reads_as_written() {
         "uses requested room"
     );
     assert_rows(&store.read(&kept), &[&[1, 2]]);
+    drop(kept);
+    assert_eq!(
+        crate::live_bytes(),
+        retained,
+        "operation retains no new payload"
+    );
 }
 
 /// A recursive consumer owns its iterator while mutating the store.
@@ -114,69 +91,6 @@ fn keys_survive_one_batched_probe() {
     }
 }
 
-/// Prepared shapes share all column metadata.
-#[test]
-fn prepare_allocates_the_same_for_two_and_two_hundred_columns() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(prepare_allocates_the_same_for_two_and_two_hundred_columns)
-    )) {
-        return;
-    }
-    let _profile = dhat::Profiler::builder().testing().build();
-    let mut store = CountingStore::default();
-    for width in [2, 200] {
-        let schema = shape(&vec![CellKind::Number; width]);
-        let before = blocks();
-        let prepared = store.prepare(&schema);
-        assert_eq!(blocks(), before, "reference-only prepare");
-        assert!(
-            std::ptr::eq(table::columns(&schema), table::columns(&prepared)),
-            "shared metadata"
-        );
-    }
-}
-
-/// Owned and direct filled reads need no allocation.
-#[test]
-fn reading_n_cells_allocates_nothing() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(reading_n_cells_allocates_nothing)
-    )) {
-        return;
-    }
-    let _profile = dhat::Profiler::builder().testing().build();
-    let mut store = CountingStore::default();
-    assert_eq!(
-        store.snapshot(),
-        [0; 6],
-        "start with fresh reader and writer counters"
-    );
-    let schema = shape(&[CellKind::Number, CellKind::Span, CellKind::Flag]);
-    for count in [1000, 100_000] {
-        let col: Vec<_> = (0..ord(count)).map(|row| u64::from(row).into()).collect();
-        let filled =
-            fill(&mut store, &schema, &[col.clone(), col.clone(), col]).expect("valid direct fill");
-        let owned = written(&mut store, &schema, count);
-        for table in [&owned, &filled] {
-            let before = blocks();
-            let read = store.read(table);
-            for column in 0_u32..3 {
-                let cursor = read.column(column.into());
-                for row in 0..ord(count) {
-                    let expected = CellWord::from(u64::from(row));
-                    assert_eq!(read.cell(row.into(), column.into()), expected, "scalar");
-                    assert_eq!(cursor.at(row.into()), expected, "cursor");
-                }
-            }
-            assert_eq!(blocks(), before, "no read allocations at {count}");
-        }
-    }
-}
-
 /// The posting stored on first use remains borrowed on subsequent queries.
 #[test]
 fn rows_of_borrows_the_rows_of_one_key() {
@@ -222,7 +136,14 @@ fn set_calls_allocate_per_set_not_per_cell() {
         let selection: Vec<_> = (0..ord(count)).map(RowNumber::from).collect();
         let mut pass = || {
             let mut writer = store.write(&schema, count.into());
-            writer.gather(&store.read(&table), &selection, &[0.into()]);
+            writer.gather(
+                projection(
+                    &store.read(&table),
+                    [0.into()].into_iter(),
+                    selection.iter().copied(),
+                ),
+                selection.len().into(),
+            );
             let out = store.distinct(writer.finish());
             store.release(out);
         };

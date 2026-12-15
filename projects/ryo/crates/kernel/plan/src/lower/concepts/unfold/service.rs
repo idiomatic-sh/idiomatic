@@ -12,8 +12,8 @@ use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, ProbeMark, RowCondition, SelectItem, SelectedColumns,
     SourceAlias, StepNumber,
 };
-use ryo_table::{ColumnName, Count, NameText};
-use ryo_tree::Presence;
+use ryo_table::table::types::{ColumnName, Count, NameText};
+use ryo_tree::tree_read::types::Presence;
 
 /// Collect all 1-to-1 unfiltered `Select(Base, ..., Every)` projections eligible for unfolding.
 fn collect_base_projections(
@@ -47,7 +47,7 @@ fn collect_base_projections(
         let Some(plan_rel) = relations.get(rel_idx) else {
             continue;
         };
-        let base_cols = ryo_table::table::service::columns(&plan_rel.shape);
+        let base_cols = plan_rel.shape.as_ref();
         let items = select_items(shared);
         let mut col_map: FxHashMap<ColumnName, ColumnName> = FxHashMap::default();
         let mut seen_src: FxHashSet<ColumnName> = FxHashSet::default();

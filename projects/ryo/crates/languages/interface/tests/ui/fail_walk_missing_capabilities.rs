@@ -2,7 +2,7 @@
 
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation, FileTreeWriter,
+    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation,
     FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity, ParsedVisitServicePort,
     ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
     SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
@@ -66,9 +66,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for MissingCapabilities {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Tree,
         &'a mut Self::Scratch,
         &'a mut V,
     )>;
@@ -110,10 +110,10 @@ impl WalkProviderServicePort for MissingCapabilities {
     }
 }
 
-impl<V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
+impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
     for WalkUseCaseImpl<(
         &MissingCapabilities,
-        &mut FileTreeWriter<'_, instrumentation::Off>,
+        &mut Tree,
         &mut (),
         &mut V,
     )>

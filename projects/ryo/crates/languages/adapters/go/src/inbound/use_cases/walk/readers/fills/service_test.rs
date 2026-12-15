@@ -147,7 +147,7 @@ fn measured_rows(input: &str) -> [usize; 7] {
                     crate::domain::siblings::factory::new(QuietKit),
                 ),
             ),
-            QuietKit,
+            ryo_language::testing::trees::factory::new(QuietKit),
         )
     };
     let scope_reader = reader(scopes.worker());

@@ -8,7 +8,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::types::ScreenPoint;
 use instrumentation::Instruments;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 impl TestPrice {
     /// Constructs a price for a single family with its assigned cost.

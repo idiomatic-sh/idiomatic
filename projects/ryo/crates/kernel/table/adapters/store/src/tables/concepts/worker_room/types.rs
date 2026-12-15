@@ -5,7 +5,11 @@ use crate::tables::concepts::packed_table::types::{
 };
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 use std::sync::Arc;
@@ -69,7 +73,7 @@ pub(crate) struct PieceBlock {
     pub identity_rows: OnceCell<Box<[RowNumber]>>,
 }
 
-/// Reusable scratch buffers for `Tables::distinct`.
+/// Reusable scratch buffers for `WorkerTablesServicePort::distinct`.
 #[derive(Debug, Default)]
 pub(crate) struct DistinctScratch {
     /// Seen words for single-column distinct.
@@ -87,8 +91,6 @@ pub(crate) struct WorkerRoom {
     pub room_id: RoomId,
     /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
     pub next_id: Cell<SequenceNumber>,
-    /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).
-    pub index_spare: RefCell<IndexSpare>,
     /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
     /// drop their piece postings and column references immediately.
     pub piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
@@ -96,7 +98,7 @@ pub(crate) struct WorkerRoom {
     pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.
     pub schemas: RefCell<SchemaInterner>,
-    /// Reusable scratch for `Tables::distinct`.
+    /// Reusable scratch for `WorkerTablesServicePort::distinct`.
     pub distinct: RefCell<DistinctScratch>,
     /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
     pub key_scratch: RefCell<Vec<Vec<CellWord>>>,

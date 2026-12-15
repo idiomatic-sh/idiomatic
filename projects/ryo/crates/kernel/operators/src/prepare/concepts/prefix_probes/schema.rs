@@ -3,7 +3,7 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap};
 use crate::prepare::concepts::prefix::types::{NodeCheck, PrefixReg, ProbeStep};
 use crate::steps::types::RelationInput;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// One side of a comparison between children with the same parent.
 #[derive(Clone, Copy)]

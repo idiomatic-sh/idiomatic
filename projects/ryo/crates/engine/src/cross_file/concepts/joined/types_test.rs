@@ -9,8 +9,8 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::CellWord;
-use ryo_tree::FileTrees as _;
+use ryo_table::table::types::CellWord;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 type TestStore = Store;
 
@@ -19,14 +19,15 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = ryo_tree::FileTreeFactory::new(instrumentation::Off).empty();
+    let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
     let admitted = [CellWord::from(2_u64)];
-    let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
+    let inputs = PhaseInputs::<TestStore, _> {
+        reader: ryo_tree::tree_read::interface::TreeReadServicePort::lookup(&empty_tree),
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
         frontiers: &frontiers,
-        empty_tree: &empty_tree,
+        empty_tree: empty_tree.as_ref(),
     };
     assert_eq!(inputs.admitted_subjects().0.len(), 1_usize);
     assert!(

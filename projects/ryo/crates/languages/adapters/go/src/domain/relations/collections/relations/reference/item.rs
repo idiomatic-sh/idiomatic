@@ -36,7 +36,7 @@ impl<
 > FillItem for ReferenceItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Reference;
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;

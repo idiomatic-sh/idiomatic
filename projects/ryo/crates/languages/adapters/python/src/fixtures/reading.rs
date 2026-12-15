@@ -1,8 +1,8 @@
 // Typed expectations and decoding shared by relation unit tests and provider conformance.
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileTree, Flag, Instruments, Integer,
-    NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService,
-    TextId, TreeRead as _, UnknownName, Value,
+    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag, Integer, NO_FILE,
+    NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService, TextId, UnknownName,
+    Value,
 };
 use std::collections::BTreeMap;
 
@@ -78,7 +78,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for fixture `expected.rs` files.
 #[must_use = "constructs an expected node position"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text constructor for fixture `expected.rs` files.
@@ -358,7 +358,7 @@ fn decode_word(
             }
         }
         Value::Span(span_val) => {
-            if span_val == NO_SPAN {
+            if span_val == ryo_language::ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -394,11 +394,11 @@ pub(crate) fn reading(
     rows
 }
 
-/// Maps every `FileTree` position to its DFS pre-order index (matching build-139 `expected.rs` numbering).
+/// Maps every `FileColumns` position to its DFS pre-order index (matching build-139 `expected.rs` numbering).
 #[must_use = "returns DFS pre-order node id mapping"]
-pub(crate) fn dfs_order_map(tree: &FileTree<impl Instruments>) -> Vec<u32> {
-    let total = usize::from(tree.element_count());
-    let own = usize::try_from(u32::from(tree.own_end()))
+pub(crate) fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
+    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let own = usize::try_from(u32::from(ryo_language::FileSummary::from(tree).own_end))
         .unwrap_or(total)
         .min(total);
     let mut map = vec![0_u32; total];
@@ -421,7 +421,11 @@ pub(crate) fn dfs_order_map(tree: &FileTree<impl Instruments>) -> Vec<u32> {
             *slot = next;
         }
         next = next.saturating_add(1);
-        for &child in tree.children_of(pos).iter().rev() {
+        for &child in ryo_language::Element::from((tree, pos))
+            .children
+            .iter()
+            .rev()
+        {
             let child_idx = usize::try_from(u32::from(child)).unwrap_or(usize::MAX);
             if child_idx < own {
                 stack.push(child);
@@ -446,7 +450,11 @@ pub(crate) fn dfs_order_map(tree: &FileTree<impl Instruments>) -> Vec<u32> {
                 *slot = next;
             }
             next = next.saturating_add(1);
-            for &child in tree.children_of(cur).iter().rev() {
+            for &child in ryo_language::Element::from((tree, cur))
+                .children
+                .iter()
+                .rev()
+            {
                 stack.push(child);
             }
         }

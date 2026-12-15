@@ -4,7 +4,6 @@ use instrumentation::Off;
 use ryo_operators::{
     self as ops, OperatorBindings as _, OperatorCatalog as _, OperatorSelection as _,
 };
-use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
@@ -115,11 +114,11 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
     type Prepared = (
         ops::OperatorCatalogService<I>,
         ops::OperatorCall,
-        Vec<ryo_table::Shape>,
+        Vec<ryo_table::table::schema::Shape>,
     );
     type Expected = crate::fixtures::Oracle;
     type Output<'a>
-        = Result<ryo_table::Shape, ops::OperatorFault>
+        = Result<ryo_table::table::schema::Shape, ops::OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -410,11 +409,12 @@ impl PrefixInput {
     }
 
     /// Rebuild the original root and optional nested call with its argument fields.
-    pub(crate) fn tree(&self) -> ryo_tree::FileTree<Off> {
-        use ryo_tree::TreeWrite as _;
-        let mut tree = FileTreeFactory::new(Off).empty();
+    pub(crate) fn populate(
+        &self,
+        tree: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    ) {
         {
-            let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 8.into());
+            let writer = tree.writer(8.into());
             match self.query {
                 SyntaxQuery::Single { .. } => {
                     writer.enter_node(0.into(), 0.into(), 0.into());
@@ -440,9 +440,8 @@ impl PrefixInput {
                     writer.leave_node(7.into());
                 }
             }
-            let _root = ryo_tree::tree_write::service::finished(&mut writer);
+            let _root = writer.finished();
         }
-        tree
     }
     /// Grammar codes with source-carried text.
     pub(crate) fn text_policy(&self) -> Vec<ops::TextCarriage> {
@@ -460,8 +459,11 @@ impl PrefixInput {
 }
 
 /// Physical columns for element or edge relations.
-pub(crate) fn prefix_shape(form: ops::TreeForm) -> ryo_table::Shape {
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+pub(crate) fn prefix_shape(form: ops::TreeForm) -> ryo_table::table::schema::Shape {
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let columns = if matches!(form, ops::TreeForm::Elements) {
         [
             ("id", CellKind::Node),

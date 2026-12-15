@@ -42,8 +42,11 @@ use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Build a canonical `Elements` schema for syntax prefix tests.
 fn elements_shape() -> Shape {

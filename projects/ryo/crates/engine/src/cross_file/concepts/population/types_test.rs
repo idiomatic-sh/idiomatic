@@ -15,7 +15,7 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{Count, PackTables};
+use ryo_table::{pack_tables::interface::PackTablesServicePort as PackTables, table::types::Count};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -106,7 +106,7 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
     let mut reach = FxHashMap::default();
     let _prev = reach.insert(RuleOrdinal::from(1_u32), ProjectReach::PerFile);
     let pop = ProjectPopulation::<
-        StorePacked,
+        Store,
         Off,
         SymbolTableService,
         ryo_relations::form::service::FormService<
@@ -116,6 +116,7 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
         >,
         _,
     > {
+        stores: Arc::new(Store::default()),
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
             ryo_relations::row_writer::service::RowWriterService::new(Off),

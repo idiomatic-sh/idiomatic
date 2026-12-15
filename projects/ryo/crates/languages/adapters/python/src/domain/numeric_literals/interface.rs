@@ -19,7 +19,7 @@ pub(crate) trait WriteNumericLiterals {
     /// complex number and for any other node.
     fn number(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         id: Position,
         value: &mut TextBuffer,
     ) -> Option<NumberFacts>;
@@ -27,7 +27,7 @@ pub(crate) trait WriteNumericLiterals {
     /// Emit the complete result of one file request.
     fn numeric_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         value: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,

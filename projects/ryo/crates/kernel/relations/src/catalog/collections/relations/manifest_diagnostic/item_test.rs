@@ -4,7 +4,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ManifestDiagnosticRow;
 use crate::{cells::types::FileId, terms::types::Symbol};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn real_file_packed_span_and_diagnostic_categories_keep_column_order() {

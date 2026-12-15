@@ -42,8 +42,11 @@ use ryo_relations::{
     description::interface::Description,
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, ColumnNumber, Count};
-use ryo_tree::{FieldCode, Presence};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, Count},
+};
+use ryo_tree::tree_read::types::{FieldCode, Presence};
 use std::collections::BTreeSet;
 
 /// Stack capacity for inline consumed-test flags in `apply_select_condition`.
@@ -814,7 +817,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         tree: TreeSourceRef<'_>,
-        _shape: &ryo_table::Shape,
+        _shape: &ryo_table::table::schema::Shape,
     ) -> NodeWitness {
         let expands = input
             .target
@@ -888,7 +891,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         source: &BoundSource,
-        shape: &ryo_table::Shape,
+        shape: &ryo_table::table::schema::Shape,
     ) -> NodeWitness {
         match source {
             BoundSource::Node(upstream) => self.compile_node(state, input, *upstream),
@@ -2233,7 +2236,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         node: PlanNodeId,
-        shape: &ryo_table::Shape,
+        shape: &ryo_table::table::schema::Shape,
         sources: &[BoundSource],
         summary: &StepSummary,
     ) -> NodeWitness {
@@ -2506,7 +2509,7 @@ where
     ) -> Option<NeedId> {
         let cross_summary = ryo_operators::prepare::service::summary(input.plan, cross_node);
         let cross_shape = ryo_operators::prepare::service::shape(input.plan, cross_node);
-        let cross_cols = ryo_table::table::service::columns(cross_shape);
+        let cross_cols = ryo_table::table::schema::Shape::as_ref(cross_shape);
         let mut resolved_filters = Vec::with_capacity(keys.len());
         for key in keys {
             let Ok(col_idx) = usize::try_from(u32::from(key.column)) else {

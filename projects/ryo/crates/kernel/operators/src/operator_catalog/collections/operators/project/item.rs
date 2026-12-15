@@ -14,7 +14,7 @@ fn inputs(arguments: &ProjectArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{first, pick};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(pick(first(shapes)?, &arguments.columns)?.into())
@@ -47,11 +47,11 @@ impl<Owner: OperationInstruments> ProjectKernel for Owner {
     /// Emit the first occurrence of each projection using one store gather in input order.
     fn project<W>(
         &self,
-        source: &impl ryo_table::TableColumns,
-        selected: &[ryo_table::ColumnNumber],
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        selected: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut W,
         seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-        kept: &mut Vec<ryo_table::RowNumber>,
+        kept: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<(), OperatorFault>
     where
         W: crate::operator_catalog::concepts::columns::interface::RowWrite,

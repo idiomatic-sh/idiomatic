@@ -8,7 +8,10 @@ use crate::{
     StopAnswer, Stops as _, StopsService, TreeForm, TreeInput,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 fn equals(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
@@ -49,7 +52,11 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
 }
 
 fn stop(
-    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> StopAnswer {
     StopsService::new(crate::FunctionItems::all(), Off).stopped(
         &work.plan,
@@ -66,6 +73,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     let table = TestTable::from_rows(&schema, &[]);
     let base = OperatorCall::Base(0.into());
     let mut work = worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &base,
         [PlanInput::Relation(0.into())],
@@ -98,6 +106,7 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
     let source = TestTable::from_rows(&schema, &[&[48]]);
     let call = select(equals("name", "field"));
     let mut work = worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -142,6 +151,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
         ("django/input.py", StopAnswer::Proceed),
     ] {
         let mut work = worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &select(equals("file", path)),
             [catalog],
@@ -198,6 +208,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
         probe: crate::ProbeMark::Unmarked,
     });
     let mut work = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(
             &join_call,
@@ -225,7 +236,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
 
 #[test]
 fn stops_kinds_absent() {
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let schema = shape(&[("kind", CellKind::Symbol)]);
     let source = TestTable::from_rows(&schema, &[&[0]]);
     let tree = TreeInput {
@@ -236,6 +247,7 @@ fn stops_kinds_absent() {
         columns: &[1.into()],
     };
     let mut work = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&select(equals("kind", "Class")), &[PlanInput::Tree(tree)])],
         &[schema],
@@ -247,10 +259,10 @@ fn stops_kinds_absent() {
     let id = crate::Resources::intern_word(&mut work.context, b"Class".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(id)).into()]);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
-    let mut write = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    let write = work.input.tree.writer(1.into());
     write.enter_node(0.into(), 0.into(), 0.into());
     write.leave_node(1.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut write);
+    let _tree = write.finished();
     crate::run::service::ended(&mut work.worker);
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
 }
@@ -269,6 +281,7 @@ fn stops_leaf_order() {
         slot: 0.into(),
     };
     let mut work = worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &select(test),
         [catalog],
@@ -294,6 +307,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
     let shape = shape(&[("word", CellKind::Number)]);
     for (right, expected) in [(1, StopAnswer::Proceed), (2, StopAnswer::Empty)] {
         let mut worker = worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &select(PlanExpression::Compare(RowComparison {
                 comparator: crate::Comparator::Equal,
@@ -322,7 +336,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
 /// syntax predicate yields 0 rows, must evaluate syntax first and never fill `semantic_rel`.
 #[test]
 fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
     let sem_schema = shape(&[("id", CellKind::Node), ("val", CellKind::Symbol)]);
     let tree_schema = shape(&[
@@ -343,6 +357,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     let base_sem = OperatorCall::Base(0.into());
     let rare_syntax = select(equals("kind", "RareKind"));
     let mut work_absent = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
@@ -383,6 +398,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         right: Box::new(equals("text", "missing_word")),
     }));
     let mut work_runtime = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
@@ -407,10 +423,10 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
     work_runtime.context.bytes = b"other_word".to_vec();
     work_runtime.input.text_policy = vec![crate::TextCarriage::Carries];
-    let mut write = ryo_tree::tree_write::service::writer(&mut work_runtime.input.tree, 1.into());
+    let write = work_runtime.input.tree.writer(1.into());
     write.enter_node(0.into(), 0.into(), 0.into());
     write.leave_node(10.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut write);
+    let _tree = write.finished();
     work_runtime.input.fail_next_fill = true;
     assert_eq!(stop(&mut work_runtime), StopAnswer::Proceed);
     assert!(work_runtime.input.fail_next_fill);
@@ -435,6 +451,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
         columns: vec!["name".to_owned().into()],
     });
     let mut work = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
@@ -488,6 +505,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     let base_a = OperatorCall::Base(0.into());
     let base_b = OperatorCall::Base(1.into());
     let mut work = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&base_a, &[PlanInput::Relation(0.into())]),
@@ -567,7 +585,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     use crate::prepare::concepts::stop_meta::service::has_stop_flag;
     use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
     use crate::prepare::types::TreeForm;
-    use ryo_tree::Presence;
+    use ryo_tree::tree_read::types::Presence;
     let file_schema = shape(&[
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -595,6 +613,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Tree input is SingleFileClean -> STOP_FLAG_FILE must be set and stop on mismatched open file.
     let mut clean_work = worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [tree_input],
@@ -631,6 +650,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
         &[&[0, 0, 0, u64::from(u32::from(foreign_word))]],
     );
     let mut general_work = worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -658,7 +678,9 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     use crate::prepare::constants::STOP_FLAG_KIND;
     use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 
-    use ryo_tree::{Presence, TreeWrite as _};
+    use ryo_tree::{
+        tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence,
+    };
     let elements_schema = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
@@ -681,6 +703,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     let scan = select(in_kinds);
     let downstream = select(equals("kind", "call"));
     let mut work = worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&scan, &[tree_input]),
@@ -715,10 +738,10 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         u64::from(u32::from(other_id)).into(),
         u64::from(u32::from(call_id)).into(),
     ]);
-    let mut write_absent = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    let write_absent = work.input.tree.writer(1.into());
     write_absent.enter_node(0.into(), 0.into(), 0.into());
     write_absent.leave_node(1.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut write_absent);
+    let _tree = write_absent.finished();
 
     work.node = 1.into();
     assert_eq!(
@@ -728,10 +751,10 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     );
 
     // Once kind code 1 ("call") is present in the tree, node 0 and downstream node 1 must proceed.
-    let mut write_present = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    let write_present = work.input.tree.writer(1.into());
     write_present.enter_node(1.into(), 0.into(), 0.into());
     write_present.leave_node(1.into());
-    let _tree2 = ryo_tree::tree_write::service::finished(&mut write_present);
+    let _tree2 = write_present.finished();
     crate::run::service::ended(&mut work.worker);
     assert_eq!(
         stop(&mut work),
@@ -739,3 +762,5 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         "present kind in multi-word MemberSet must allow node 0 and downstream node 1 to proceed"
     );
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

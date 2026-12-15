@@ -1,7 +1,10 @@
 //! Data contracts for ordered-match and as-of join keys.
 use crate::operator_catalog::collections::operators::ordered_match::types::KeyHash;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{CellKind, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellKind, RowNumber},
+};
 use std::hash::{Hash, Hasher};
 
 /// An equality key retains its source row and projection, including an empty projection.

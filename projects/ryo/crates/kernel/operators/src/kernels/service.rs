@@ -75,7 +75,13 @@ use crate::steps::types::SourceOrdinal;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use operators::interface::{OperatorBindings, OperatorRecipe};
-use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead as _, TableRead, Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{RowHit, RowNumber},
+    table_read::interface::TableReadServicePort as TableRead,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
@@ -107,8 +113,8 @@ impl<
     fn shape_of(
         &self,
         call: &OperatorCall,
-        inputs: &[&ryo_table::Shape],
-    ) -> Result<ryo_table::Shape, OperatorFault> {
+        inputs: &[&ryo_table::table::schema::Shape],
+    ) -> Result<ryo_table::table::schema::Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)
     }
 }
@@ -124,7 +130,7 @@ impl<
     fn bind_item(
         &self,
         call: &OperatorCall,
-        inputs: &[&ryo_table::Shape],
+        inputs: &[&ryo_table::table::schema::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         self.bind_selected(self.operators.bind_item(call, inputs)?, symbols)
@@ -188,12 +194,12 @@ enum ActiveDedupCols {
     /// Up to four column ordinals stored inline on the stack.
     Inline {
         /// Inline storage of active column ordinals.
-        cols: [ryo_table::ColumnNumber; 4],
+        cols: [ryo_table::table::schema::ColumnNumber; 4],
         /// Number of populated entries in `cols` (`0..=4`).
-        len: ryo_table::Count,
+        len: ryo_table::table::types::Count,
     },
     /// Heap fallback for projections wider than four non-elided columns.
-    Spilled(Vec<ryo_table::ColumnNumber>),
+    Spilled(Vec<ryo_table::table::schema::ColumnNumber>),
 }
 
 impl ActiveDedupCols {
@@ -204,18 +210,21 @@ impl ActiveDedupCols {
     ) -> Self {
         let elide_file =
             phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean;
-        let mut inline = [ryo_table::ColumnNumber::from(0_u32); 4];
+        let mut inline = [ryo_table::table::schema::ColumnNumber::from(0_u32); 4];
         let mut len = 0_usize;
-        let mut spilled: Option<Vec<ryo_table::ColumnNumber>> = None;
+        let mut spilled: Option<Vec<ryo_table::table::schema::ColumnNumber>> = None;
         for (idx, expr) in values.iter().enumerate() {
             let Ok(col_u32) = u32::try_from(idx) else {
                 continue;
             };
-            let is_file = matches!(expr, Scalar::Column(_, _, ryo_table::CellKind::File));
+            let is_file = matches!(
+                expr,
+                Scalar::Column(_, _, ryo_table::table::types::CellKind::File)
+            );
             if elide_file && is_file {
                 continue;
             }
-            let col = ryo_table::ColumnNumber::from(col_u32);
+            let col = ryo_table::table::schema::ColumnNumber::from(col_u32);
             if let Some(vec) = &mut spilled {
                 vec.push(col);
             } else if let Some(slot) = inline.get_mut(len) {
@@ -236,13 +245,13 @@ impl ActiveDedupCols {
             }
             Self::Inline {
                 cols: inline,
-                len: ryo_table::Count::from(len),
+                len: ryo_table::table::types::Count::from(len),
             }
         }
     }
 
     /// Borrow the active column ordinals as a contiguous slice.
-    fn as_slice(&self) -> &[ryo_table::ColumnNumber] {
+    fn as_slice(&self) -> &[ryo_table::table::schema::ColumnNumber] {
         match self {
             Self::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
             Self::Spilled(vec) => vec.as_slice(),
@@ -289,7 +298,7 @@ where
         /// Opened partner reader.
         reader: Store::Reader<'r>,
         /// Optional bucketed column ordinal on the partner reader.
-        bucket: Option<ryo_table::ColumnNumber>,
+        bucket: Option<ryo_table::table::schema::ColumnNumber>,
     },
     /// Evaluation must suspend or finish immediately.
     Suspend(KernelProgress),
@@ -305,7 +314,7 @@ where
     /// Bound target node metadata.
     target_node: &'r BoundNode,
     /// Output column on `target_node` restricted to `keys`.
-    target_col: ryo_table::ColumnNumber,
+    target_col: ryo_table::table::schema::ColumnNumber,
     /// Store-owned distinct key iterator driving restriction.
     keys: S::DistinctKeys,
     /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
@@ -320,7 +329,7 @@ where
     /// Output node ID of the closed partition-keyed subgraph.
     target_id: PlanNodeId,
     /// Output column on `target_id` restricted to `keys`.
-    target_col: ryo_table::ColumnNumber,
+    target_col: ryo_table::table::schema::ColumnNumber,
     /// Store-owned distinct key iterator driving restriction.
     keys: S::DistinctKeys,
     /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
@@ -348,11 +357,11 @@ struct SelectSpec<'a> {
     /// Authored select arguments (probe mark, count mark).
     args: &'a SelectArguments,
     /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
-    bucketed: [Option<ryo_table::ColumnNumber>; 2],
+    bucketed: [Option<ryo_table::table::schema::ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
     phase: crate::kernels::concepts::band::schema::PairPhase,
     /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
-    reaches: [ryo_table::KeyReach; 2],
+    reaches: [ryo_table::table::types::KeyReach; 2],
 }
 
 /// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
@@ -360,27 +369,29 @@ fn select_candidate_reaches<Store>(
     store: &Store,
     candidates: &operators::select::types::Candidates,
     tables: &[Option<&Store::Table>; 2],
-) -> [ryo_table::KeyReach; 2]
+) -> [ryo_table::table::types::KeyReach; 2]
 where
     Store: Tables,
 {
     match candidates {
         operators::select::types::Candidates::Literal { column, .. }
         | operators::select::types::Candidates::Member { column, .. } => [
-            tables[0].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+            tables[0].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
                 store.reach(tbl, *column)
             }),
-            ryo_table::KeyReach::EveryPiece,
+            ryo_table::table::types::KeyReach::EveryPiece,
         ],
         operators::select::types::Candidates::Pair { left, right } => [
-            tables[0].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+            tables[0].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
                 store.reach(tbl, *left)
             }),
-            tables[1].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+            tables[1].map_or(ryo_table::table::types::KeyReach::EveryPiece, |tbl| {
                 store.reach(tbl, *right)
             }),
         ],
-        operators::select::types::Candidates::All => [ryo_table::KeyReach::EveryPiece; 2],
+        operators::select::types::Candidates::All => {
+            [ryo_table::table::types::KeyReach::EveryPiece; 2]
+        }
     }
 }
 
@@ -396,8 +407,8 @@ struct SelectScanPlan<'a, C> {
 /// guaranteed by `select_bucket` or `open_candidates`.
 fn plan_select_scan<'a, C>(
     select: &'a Selection,
-    input_count: ryo_table::Count,
-    bucketed_first: Option<ryo_table::ColumnNumber>,
+    input_count: ryo_table::table::types::Count,
+    bucketed_first: Option<ryo_table::table::schema::ColumnNumber>,
     columns: &'a [Vec<C>],
 ) -> SelectScanPlan<'a, C>
 where
@@ -510,7 +521,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match self.resolve_input(run, owner, ordinal, slot)? {
             ResolvedInput::Ready(reader) => Ok(reader),
@@ -546,7 +557,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let mut readers = Vec::with_capacity(handles.len());
         for (ord, slot) in handles.iter().enumerate() {
@@ -566,7 +577,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(reader) = run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
@@ -595,7 +606,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(id) = self.ensure_primary(run, owner, ordinal, state)? {
             return Ok(Some(KernelProgress::NeedNode(id)));
@@ -781,7 +792,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -824,7 +835,7 @@ impl<
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
-                        std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width),
+                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
                 }
                 let active = active_dedup_cols
@@ -837,12 +848,7 @@ impl<
                 let next_row = RowNumber::from(
                     u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
                 );
-                let dup = crate::run::concepts::resources::service::first_output_fields(
-                    seen,
-                    &fields,
-                    active.as_slice(),
-                    next_row,
-                );
+                let dup = first_output_fields(seen, &fields, active.as_slice(), next_row);
                 if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
                     for field in &mut fields {
                         let _discarded = field.pop();
@@ -857,7 +863,7 @@ impl<
                 if outcome.is_err() {
                     field.clear();
                 }
-                ryo_table::TableFill::column(out, field);
+                TableFillServicePort::column(out, field);
             }
         }
         outcome
@@ -891,7 +897,7 @@ impl<
         }
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -922,7 +928,7 @@ impl<
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
-                        std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width),
+                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
                 }
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
@@ -938,7 +944,7 @@ impl<
                 if outcome.is_err() {
                     field.clear();
                 }
-                ryo_table::TableFill::column(out, field);
+                TableFillServicePort::column(out, field);
             }
         }
         outcome
@@ -1053,7 +1059,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
         let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
@@ -1104,7 +1110,7 @@ impl<
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
-                        std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width),
+                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
                 }
                 let row_index = fields.first().map_or(0_usize, Vec::len);
@@ -1119,12 +1125,8 @@ impl<
                     let next = RowNumber::from(
                         u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                     );
-                    if crate::run::concepts::resources::service::first_output_fields(
-                        scratch.seen,
-                        &fields,
-                        active.as_slice(),
-                        next,
-                    ) == Occurrence::Repeated
+                    if first_output_fields(scratch.seen, &fields, active.as_slice(), next)
+                        == Occurrence::Repeated
                     {
                         for field in &mut fields {
                             let _discarded = field.pop();
@@ -1140,7 +1142,7 @@ impl<
                 if outcome.is_err() {
                     field.clear();
                 }
-                ryo_table::TableFill::column(out, field);
+                TableFillServicePort::column(out, field);
             }
         }
         outcome
@@ -1157,7 +1159,7 @@ impl<
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let SelectProbe {
             id,
@@ -1221,7 +1223,7 @@ impl<
                             args: selection_key.arguments,
                             bucketed: [None, None],
                             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
-                            reaches: [ryo_table::KeyReach::EveryPiece; 2],
+                            reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
                         },
                         &next_readers,
                         run.resources,
@@ -1244,13 +1246,13 @@ impl<
         select: &Selection,
         args: &SelectArguments,
         sources: &[Store::Reader<'_>],
-        bucketed: [Option<ryo_table::ColumnNumber>; 2],
-        reaches: [ryo_table::KeyReach; 2],
+        bucketed: [Option<ryo_table::table::schema::ColumnNumber>; 2],
+        reaches: [ryo_table::table::types::KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault>
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
@@ -1315,7 +1317,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1423,7 +1425,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1528,7 +1530,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let st = run.buffers.as_mut();
         let slot = crate::run::concepts::writers::service::ensure_output_slot(
@@ -1564,7 +1566,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let next = if let Some(right_owned) = current {
             let out = {
@@ -1611,7 +1613,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let step_result = if let Some(found) = cached_recipe(run.buffers, frame.id, frame.node) {
             Ok(found)
@@ -1642,7 +1644,7 @@ impl<
                 args: frame.args,
                 bucketed: [None, None],
                 phase,
-                reaches: [ryo_table::KeyReach::EveryPiece; 2],
+                reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
             };
             if let Some(other_owned) = current.as_ref() {
                 let other_read = run.buffers.as_ref().store.read(other_owned);
@@ -1672,7 +1674,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match probe.stack.last() {
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
@@ -1749,7 +1751,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let step = if let Some(found) = cached_recipe(run.buffers, entry.entry_id, entry.entry_node)
         {
@@ -1773,7 +1775,7 @@ impl<
             args: entry.entry_args,
             bucketed: [None, None],
             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
-            reaches: [ryo_table::KeyReach::EveryPiece; 2],
+            reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
         };
         if entry.entry_node.producers.len() == 2 {
             let other_source = select_order::kept_ordinal(entry.keyed_source);
@@ -1825,7 +1827,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::kernels::concepts::subgraph::interface::PartitionRestriction as _;
         use crate::kernels::concepts::subgraph::schema::SlotAvailability;
@@ -1915,7 +1917,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         loop {
             match probe.phase.take() {
@@ -1929,7 +1931,7 @@ impl<
                         probe.phase = Some(PairProbePhase::Unwind { current: None });
                         continue;
                     }
-                    let key_rows = ryo_table::RowCount::from(keys.len());
+                    let key_rows = ryo_table::table::types::RowCount::from(keys.len());
                     let Some(target) = keyed::pair_probe_target(
                         run.program,
                         run.buffers,
@@ -2032,7 +2034,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(probe) = state.pair_probe.as_deref_mut() {
             let outcome = self.advance_pair_probe(run, probe)?;
@@ -2107,7 +2109,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
@@ -2212,7 +2214,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let condition =
@@ -2274,7 +2276,7 @@ impl<
                 &source_tables,
             )
         } else {
-            [ryo_table::KeyReach::EveryPiece; 2]
+            [ryo_table::table::types::KeyReach::EveryPiece; 2]
         };
         self.finish_select_readers(run, select, args, &sources, bucketed, reaches)
     }
@@ -2291,7 +2293,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let BoundOperation::Select(select) = &step.data else {
@@ -2359,7 +2361,7 @@ impl<
                     &[slot.get(), None],
                 )
             } else {
-                [ryo_table::KeyReach::EveryPiece; 2]
+                [ryo_table::table::types::KeyReach::EveryPiece; 2]
             };
             return self.finish_select_readers(
                 run,
@@ -2386,7 +2388,7 @@ impl<
             args,
             &sources,
             [None, None],
-            [ryo_table::KeyReach::EveryPiece; 2],
+            [ryo_table::table::types::KeyReach::EveryPiece; 2],
         )
     }
 
@@ -2402,7 +2404,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let active = state
             .anti_stack
@@ -2495,7 +2497,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
@@ -2587,7 +2589,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let count = node.producers.len();
@@ -2675,7 +2677,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         match execute::classify(&node.call) {
@@ -2841,7 +2843,7 @@ impl<
         T: Stops<Store>,
         M: Instruments,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::kernel)).into(),
@@ -2908,3 +2910,9 @@ impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
         &self.dictionaries
     }
 }
+
+use ryo_table::table_fill::interface::TableFillServicePort;
+
+use crate::run::concepts::resources::service::first_output_fields;
+
+use crate::operator_catalog::concepts::columns::service::all_columns;

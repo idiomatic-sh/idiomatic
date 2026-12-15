@@ -1,7 +1,7 @@
 //! External trybuild input. The declaration is complete and lacks only the catalog's membership conversion.
 use ryo_relations::catalog::types::{SyntaxChild, SyntaxChildColumn, SyntaxChildRow};
 use ryo_relations::{catalog::interface::RelationsItem, catalog::types::{Class, Column, FactForm, Relation, RelationNotes, RowScope, TreeColumn}};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Represents an item that the external crate owns.
 struct Local;

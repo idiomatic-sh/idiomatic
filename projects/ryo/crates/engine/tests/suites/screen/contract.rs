@@ -30,8 +30,10 @@ use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -130,7 +132,10 @@ fn make_projected_file(
     path: &str,
     src: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
-) -> FakeScreenFile<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+) -> FakeScreenFile<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl TreeReadServicePort,
+> {
     let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
     let words = project_words(&mut dict, src, tokens);
     FakeScreenFile::new(
@@ -643,12 +648,22 @@ fn build_parent_child_tree(
     parent_kind: u16,
     child_kind: u16,
     child_field: u16,
-) -> ryo_tree::FileTree<Off> {
-    use ryo_table::Offset;
-    use ryo_tree::{FieldCode, KindBits, TreeWrite as _};
+) -> impl TreeReadServicePort {
+    use ryo_table::table::types::Offset;
+    use ryo_tree::{
+        tree_events::interface::TreeEventsServicePort as _,
+        tree_read::types::{FieldCode, KindBits},
+    };
 
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = ryo_tree::writer(&mut tree, Count::from(8_usize));
+    let mut tree = ryo_tree::factory::new(
+        Off,
+        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+            Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )),
+    )
+    .empty();
+    let writer = tree.writer(Count::from(8_usize));
     writer.enter_node(
         KindBits::from(parent_kind),
         FieldCode::from(0_u16),
@@ -661,7 +676,7 @@ fn build_parent_child_tree(
     );
     writer.leave_node(Offset::from(6_u32));
     writer.leave_node(Offset::from(8_u32));
-    let _done = ryo_tree::finished(&mut writer);
+    let _done = writer.finished();
     tree
 }
 
@@ -671,6 +686,7 @@ fn check_single_binding<S>(
     binding: BindingNumber,
     file: &FakeScreenFile<
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreeReadServicePort,
     >,
     scratch: &mut ScreenScratch,
 ) -> Verdict

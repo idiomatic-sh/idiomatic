@@ -18,8 +18,8 @@ use ryo_operators::{
     OperatorCall, OperatorCatalogService, ProbeMark, RowCondition, RuleOrdinal, StepScope,
 };
 use ryo_relations::CatalogService;
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn pushdown_cut_filters_is_noop_on_file_local_query() {

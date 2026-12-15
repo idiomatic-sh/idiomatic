@@ -1,7 +1,7 @@
 //! The dependency kind vocabulary.
 use super::super::interface::{Term, VocabulariesItem, WordBlock};
-use ryo_table::NameText;
-use ryo_tree::ChildOrdinal;
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// The dependency kind codec and its caller's projection policy.
 pub(super) struct DependencyKind<P>(pub(super) P);

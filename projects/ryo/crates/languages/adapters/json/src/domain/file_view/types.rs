@@ -4,7 +4,7 @@
 
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, Count, FileColumns, FileId, Offset};
 use std::collections::HashMap;
 
 /// Text slice belonging to one syntax element or source span.
@@ -67,10 +67,10 @@ pub(crate) struct OpenConstruct {
 }
 
 /// A walked file's syntax: its finished file tree in place, its bytes, its file id, and decoded strings.
-#[derive(Debug)]
-pub(crate) struct JsonSyntax<'f, I> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JsonSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -78,19 +78,13 @@ pub(crate) struct JsonSyntax<'f, I> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-impl<I> Copy for JsonSyntax<'_, I> {}
-impl<I> Clone for JsonSyntax<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 
 /// One walked file as the fillers read it: its syntax in place, and its model, worked out by the
 /// first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct JsonFile<'f, I> {
+pub(crate) struct JsonFile<'f> {
     /// The file tree and the text.
-    pub(crate) syntax: JsonSyntax<'f, I>,
+    pub(crate) syntax: JsonSyntax<'f>,
     /// The model, lent from the worker's buffers.
     pub(crate) model: &'f mut JsonModel,
     /// Whether the model has been worked out for this file.
@@ -98,18 +92,12 @@ pub(crate) struct JsonFile<'f, I> {
 }
 
 /// Independent immutable view returned once the file's container model has been populated.
-#[derive(Debug)]
-pub(crate) struct ModelledFile<'a, I> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ModelledFile<'a> {
     /// The populated container-ordinal model.
     pub(crate) model: &'a JsonModel,
     /// The walked syntax view.
-    pub(crate) syntax: JsonSyntax<'a, I>,
-}
-impl<I> Copy for ModelledFile<'_, I> {}
-impl<I> Clone for ModelledFile<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
+    pub(crate) syntax: JsonSyntax<'a>,
 }
 
 /// Whether a file's model has been worked out.

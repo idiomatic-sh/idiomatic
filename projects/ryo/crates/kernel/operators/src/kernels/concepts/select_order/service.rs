@@ -9,7 +9,7 @@ use crate::prepare::types::{
 };
 use crate::run::types::FileBuffers;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether a join producer reads directly from a raw unfiltered native syntax tree.
 #[derive(Clone, Copy, PartialEq, Eq)]

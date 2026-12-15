@@ -3,7 +3,7 @@
 use crate::connection::types::{FactAnswer, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::CountAmount;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Result of completing one column-buffered relation fill.
 pub(crate) struct FillResult {

@@ -2,7 +2,7 @@
 
 use super::types::Note;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{ByteSlice, FileTree};
+use ryo_language::{ByteSlice, FileColumns};
 
 /// The `fact_notes` concept interface.
 pub(crate) trait FactNotesServicePort: Send + Sync + 'static {
@@ -10,8 +10,8 @@ pub(crate) trait FactNotesServicePort: Send + Sync + 'static {
     #[must_use = "project notes carry the file's imports for cross-file resolution"]
     fn noted_walk(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        table: &FileTree<impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
+        table: &FileColumns,
         source: ByteSlice<'_>,
     ) -> Note;
 }

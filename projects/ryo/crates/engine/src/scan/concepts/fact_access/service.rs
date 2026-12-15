@@ -12,17 +12,17 @@ use ryo_operators::{
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{Count, TableFill};
-use ryo_tree::FileTree;
+use ryo_table::{table::types::Count, table_fill::interface::TableFillServicePort as TableFill};
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Calls `FactSource::named` with a slice of mutable filler references without naming `dyn TableFill`.
-fn invoke_named_fill<F, W, I>(
+fn invoke_named_fill<F, W>(
     facts: &mut F,
     request: NamedRequest<'_, '_>,
     fillers: &mut [W],
 ) -> Vec<Result<FileRows, WalkError>>
 where
-    F: FactSource<Instruments = I> + ?Sized,
+    F: FactSource + ?Sized,
     W: TableFill,
 {
     fn with_sinks<S, R>(
@@ -46,7 +46,7 @@ where
     )
 }
 
-impl<F> FactAccess<F::Instruments> for F
+impl<F> FactAccess for F
 where
     F: FactSource + ?Sized,
 {
@@ -82,7 +82,7 @@ where
         invoke_named_fill(self, request, fillers)
     }
 
-    fn notes(&mut self, tree: &FileTree<F::Instruments>, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
         FactSource::notes(self, tree, bytes, out);
     }
 
@@ -95,10 +95,7 @@ where
     }
 }
 
-impl<I> FactAccess<I> for NoFactSource
-where
-    I: instrumentation::Instruments,
-{
+impl FactAccess for NoFactSource {
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -134,7 +131,7 @@ where
         Vec::new()
     }
 
-    fn notes(&mut self, _tree: &FileTree<I>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
 
     fn render(
         &mut self,
@@ -145,7 +142,7 @@ where
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess<D::Instruments>> RenderRows
+impl<D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess> RenderRows
     for StepRenderer<'_, '_, F, D>
 {
     fn render<'a>(
@@ -206,9 +203,9 @@ impl<'a, F: ?Sized, I> BoundFacts<'a, F, I> {
     }
 }
 
-impl<F, I> FactAccess<I> for BoundFacts<'_, F, I>
+impl<F, I> FactAccess for BoundFacts<'_, F, I>
 where
-    F: FactAccess<I> + ?Sized,
+    F: FactAccess + ?Sized,
     I: instrumentation::Instruments,
 {
     fn completeness(&self) -> FileCompleteness {
@@ -246,7 +243,7 @@ where
         self.source.named(request, fillers)
     }
 
-    fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
         self.source.notes(tree, bytes, out);
     }
 

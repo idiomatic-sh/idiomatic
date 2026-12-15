@@ -3,7 +3,7 @@
 use super::types::{
     InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, StructuralKeySlot,
 };
-use ryo_table::{Count, Position};
+use ryo_table::table::types::{Count, Position};
 use std::hash::Hash;
 
 /// Manages a reusable per-file index of complete structural keys.

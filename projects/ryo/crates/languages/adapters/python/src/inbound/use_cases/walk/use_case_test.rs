@@ -19,8 +19,7 @@ use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Count, FactSource as _, FieldRequest, FileId, KindBits, LanguageNaming, NoteRequest,
-    Offset, Relation, SourcePath, TreeRead as _, VisitRequest, WalkError, WalkRequest, WordRequest,
-    writer,
+    Offset, Relation, SourcePath, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Input variants exercised by the `walk` use case case table.
@@ -364,10 +363,8 @@ use std::fmt::Write as _;
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for LawChecker<'_>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         self.found.clear();
@@ -386,7 +383,7 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         W::Scratch::default(),
     );
     let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
@@ -477,6 +474,8 @@ where
     // Only the registered walk has the format reader. The portless filler shares its grammar.
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let portless = crate::factory::direct_walk(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         crate::fixtures::contracts::spelling(),
         ryo_language::DiagnosticRowsService::new(
             QuietKit,
@@ -520,10 +519,8 @@ struct Numbering(Option<FileId>);
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for Numbering
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         self.0 = Some(file.request.file);
@@ -536,13 +533,13 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut numbering) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         Numbering(None),
     );
-    let mut tree_writer = writer(&mut table, W::KIND_COUNT);
+    let tree_writer = ryo_language::TreeRead::writer(&mut table, W::KIND_COUNT);
     ryo_language::walk::factory::new(
         walk,
-        &mut tree_writer,
+        &mut *tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
     )
@@ -571,13 +568,13 @@ where
         fields: FieldRequest::Wanted,
     };
     let (mut own, mut numbering) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         Numbering(None),
     );
-    let mut tree_writer = writer(&mut own, W::KIND_COUNT);
+    let tree_writer = ryo_language::TreeRead::writer(&mut own, W::KIND_COUNT);
     ryo_language::walk::factory::new(
         walk,
-        &mut tree_writer,
+        &mut *tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
     )
@@ -588,7 +585,7 @@ where
     };
     let engine = connection.walk();
     let mut reader = engine.open();
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut linked_elements = Count::default();
     let mut symbols = ryo_language::Symbols::default();
     let mut lent_id = None;
     let visit_request = VisitRequest {
@@ -597,15 +594,10 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    reader.visit(
-        visit_request,
-        &mut table,
-        &mut symbols,
-        &mut |file, _symbols| {
-            let _elements: Count = file.tree.element_count();
-            lent_id = Some(request.file);
-        },
-    )?;
+    reader.visit(visit_request, &mut symbols, &mut |file, _symbols| {
+        linked_elements = ryo_language::FileSummary::from(file.tree).elements;
+        lent_id = Some(request.file);
+    })?;
     let mut differences = String::new();
     if engine.kind_count() != W::KIND_COUNT {
         let _written: std::fmt::Result = writeln!(
@@ -622,7 +614,10 @@ where
             lent_id.map_or(u32::MAX, u32::from)
         );
     }
-    let elements = (table.element_count(), own.element_count());
+    let elements = (
+        linked_elements,
+        ryo_language::FileSummary::from(own.as_ref()).elements,
+    );
     if elements.0 != elements.1 || usize::from(elements.0) == 0_usize {
         let _written: std::fmt::Result = writeln!(
             differences,
@@ -643,10 +638,8 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
     impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
         for CompletenessProbe<'_, W>
     {
-        fn visit<'file>(
-            &mut self,
-            file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-        ) where
+        fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+        where
             W: 'file,
         {
             let facts = ryo_language::connection::factory::new(self.1, file.model);
@@ -656,7 +649,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
 
     let walk = python_walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
     let mut probe = CompletenessProbe(None, &walk);
@@ -688,10 +681,7 @@ fn check_detected_path(path: &str) -> Result<Value, Failure> {
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
     let mut reader = connection.walk().open();
-    let (mut table, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        ryo_language::Symbols::default(),
-    );
+    let mut symbols = ryo_language::Symbols::default();
     let mut visits = 0_u32;
     reader.visit(
         VisitRequest {
@@ -705,7 +695,6 @@ fn check_detected_path(path: &str) -> Result<Value, Failure> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
-        &mut table,
         &mut symbols,
         &mut |_, _| {
             visits += 1_u32;
@@ -825,7 +814,7 @@ fn refuses() {
 }
 
 fn verify_python_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     syms: &ryo_language::Symbols,
     src_bytes: ByteSlice<'_>,
     identifier: ryo_language::IdentifierClassifier,
@@ -942,10 +931,7 @@ fn check_source_words_declared_columns() {
         "        return x or y\n",
     );
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        ryo_language::Symbols::default(),
-    );
+    let mut symbols = ryo_language::Symbols::default();
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader
@@ -961,7 +947,6 @@ fn check_source_words_declared_columns() {
                 notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             },
-            &mut tree,
             &mut symbols,
             &mut |mut file, syms| {
                 checked_rows +=
@@ -1008,7 +993,7 @@ impl<W: crate::domain::standard_library::interface::WriteStandardLibrary>
 {
     fn standard_library_import_rows(
         &self,
-        syntax: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &crate::domain::node::types::SyntaxFile<'_>,
         target: crate::domain::standard_library::types::TargetVersion,
         names: &mut crate::domain::model::types::TextBuffer,
         words: &mut ryo_language::Dictionary,
@@ -1195,10 +1180,8 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
                 >,
             >,
     {
-        fn visit<'file>(
-            &mut self,
-            file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-        ) where
+        fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+        where
             W: 'file,
         {
             self.0 = self.0.saturating_add(1);
@@ -1249,7 +1232,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
         &crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new()),
         "sample.py",
         b"def f(x):\n    return x + 1\n",
-        &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         &mut PythonWalkScratch::default(),
         &mut probe,
     )?;

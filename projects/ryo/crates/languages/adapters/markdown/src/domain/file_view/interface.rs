@@ -7,53 +7,49 @@ use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol};
 
 /// Operations over a walked Markdown file view and its decoded token store.
-pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
-    Clone + Send + Sync + 'static
-{
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Instrumentation selected when constructing this view.
+    type Instruments: ryo_language::Instruments;
+
     /// Borrows the worker and its scratch for one file.
-    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
         + From<(&'worker Self, &'f mut MarkdownScratch)>
     where
         Self: 'worker;
 
     /// The kind of the element at `at`.
-    fn kind(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Kind;
+    fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind;
 
     /// The elements directly below `at`, in order.
     fn children<'f>(
         &self,
-        syntax: &MarkdownSyntax<'f, I>,
+        syntax: &MarkdownSyntax<'f>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f, I, Self>;
+    ) -> impl Iterator<Item = Position> + use<'f, Self>;
 
     /// The element `at` is in; the root is its own.
-    fn parent(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Position;
+    fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position;
 
     /// The text between two offsets of the file, as written; empty where invalid.
-    fn between<'f>(
-        &self,
-        syntax: &MarkdownSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f>;
+    fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f>;
 
     /// The text the element `at` spans, as written.
-    fn written<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> NameText<'f>;
+    fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f>;
 
     /// What the library decoded of the element `at`.
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> Option<NameText<'f>>;
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
 
     /// The text the first marker of the construct `at` carries.
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f, I>, at: Position) -> Option<NameText<'f>>;
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
 
     /// Heading depth of `at`, or `None` when not a heading with a valid depth marker.
-    fn level_of(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Option<Level>;
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level>;
 
     /// Where an element is, as a row's byte span.
-    fn span_at(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> ByteSpan;
+    fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan;
 
     /// An element as a row's node cell.
-    fn node_cell(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> NodeId;
+    fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId;
 
     /// Interns `text` into the per-file dictionary as a row's symbol cell.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
@@ -77,7 +73,7 @@ pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> MarkdownFile<'f, I>;
+    ) -> MarkdownFile<'f>;
 }

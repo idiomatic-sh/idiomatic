@@ -23,7 +23,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I> + Send + Sync + 'st
     for SourceLocationItem<I, V>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = SourceLocation;
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;

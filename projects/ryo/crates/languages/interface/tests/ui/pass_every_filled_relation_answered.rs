@@ -4,7 +4,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause,   Count, Coverage, Demand, Dictionary,
-    Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, Fill,
+    Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,  Fill,
     FillCompleteness, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
     OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
     ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows,
@@ -117,9 +117,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for CompleteLanguage {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Tree,
         &'a mut Self::Scratch,
         &'a mut V,
     )>;
@@ -165,10 +165,10 @@ impl WalkProviderServicePort for CompleteLanguage {
     }
 }
 
-impl<V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
+impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
     for WalkUseCaseImpl<(
         &CompleteLanguage,
-        &mut FileTreeWriter<'_, instrumentation::Off>,
+        &mut Tree,
         &mut (),
         &mut V,
     )>

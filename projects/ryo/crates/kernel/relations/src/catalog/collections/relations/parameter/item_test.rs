@@ -7,7 +7,7 @@ use crate::catalog::types::ParameterRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::ParameterKind;
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> ParameterRow {
     ParameterRow {

@@ -12,7 +12,7 @@ pub(crate) trait CallArgumentReaderServicePort: Clone + Send + Sync + 'static {
     /// Stream all call argument rows for the requested file.
     fn call_argument_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     );
@@ -20,14 +20,14 @@ pub(crate) trait CallArgumentReaderServicePort: Clone + Send + Sync + 'static {
     /// Iterates argument nodes of the call or `new` expression at `call`.
     fn arguments_of<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// Identifier passed by `argument` (unwrapping spreads), or `NO_SYMBOL` otherwise.
     fn passed(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         argument: Position,
     ) -> Symbol;

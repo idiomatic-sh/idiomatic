@@ -11,7 +11,7 @@ use crate::query_tokens::types::{SourceExtent, StepIdentified, StepName};
 use crate::syntax::constants::{Keyword, Mark};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator::{alt, cut_err, delimited, opt, preceded, separated, terminated};
 use winnow::error::{ContextError, ErrMode};

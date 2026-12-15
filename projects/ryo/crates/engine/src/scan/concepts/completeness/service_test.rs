@@ -18,24 +18,29 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::StoreFactory as _;
+use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableWrite as _, WorkerShare,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
 };
-use ryo_tree::FileTree;
 use std::sync::Mutex;
 
 type TestStore = Store;
 
-struct DummyInputs {
-    tree: FileTree<Off>,
+struct DummyInputs<T> {
+    tree: T,
     after_last_file: bool,
 }
 
-impl PlanInputs<TestStore> for DummyInputs {
-    type Instruments = Off;
-    type Tree = FileTree<Off>;
+impl<T: ryo_tree::tree_read::interface::TreeReadServicePort> PlanInputs<TestStore>
+    for DummyInputs<T>
+{
+    type TreeReader = T::Lookup;
     fn facts(&self, _relation: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::MissingInput)
     }
@@ -60,8 +65,11 @@ impl PlanInputs<TestStore> for DummyInputs {
     fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.tree.lookup()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
         if self.after_last_file {
@@ -104,7 +112,6 @@ struct DummyResources<D> {
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Resources
     for DummyResources<D>
 {
-    type Instruments = Off;
     type Render<'a> = DummyRender;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         TextBytes::from(&b""[..])
@@ -141,17 +148,14 @@ struct RecordingRunner {
 }
 
 impl Run<TestStore> for RecordingRunner {
-    fn run<K>(
+    fn run(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         let shape = ryo_operators::prepare::service::shape(program, node);
         let prepared = ryo_operators::run::service::prepare(buffers, shape);
         let mut writer = ryo_operators::run::service::write(
@@ -166,18 +170,15 @@ impl Run<TestStore> for RecordingRunner {
         Ok(())
     }
 
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         self.excluded_seen
             .lock()
             .expect("lock")
@@ -290,7 +291,9 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In per-file phase, antijoin is withheld completely (0 rows).
     let mut file_inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(
+            &crate::scan::service_test::fake_store::trees(Off),
+        ),
         after_last_file: false,
     };
     let completeness = CompletenessService::new(
@@ -316,7 +319,9 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
     let mut cross_inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(
+            &crate::scan::service_test::fake_store::trees(Off),
+        ),
         after_last_file: true,
     };
     completeness
@@ -382,7 +387,9 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         run_rows: Vec::new(),
     };
     let mut inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(
+            &crate::scan::service_test::fake_store::trees(Off),
+        ),
         after_last_file: true,
     };
     let mut resources = DummyResources {

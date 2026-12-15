@@ -4,7 +4,10 @@ use crate::operator_catalog::collections::operators::ordered_match::{
 };
 use crate::{OperatorFault, test_tables::TestTable};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 #[test]
 fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {

@@ -12,17 +12,17 @@ use super::contract::{
 use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FileTree, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest, WordRequest,
+    AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileColumns,
+    FileId, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
-    let total = usize::from(tree.element_count());
+/// Maps every `FileColumns` position to its DFS pre-order index (matching `expected.rs` node numbering).
+fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
+    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
     let mut visited = vec![false; total];
@@ -42,7 +42,11 @@ fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
             *slot = next;
         }
         next = next.saturating_add(1_u32);
-        for &child in tree.children_of(pos).iter().rev() {
+        for &child in ryo_language::Element::from((tree, pos))
+            .children
+            .iter()
+            .rev()
+        {
             stack.push(child);
         }
     }
@@ -85,10 +89,10 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
     out
 }
 
-/// Borrowed context for projecting tree relations from a `FileTree`.
-struct TreeView<'a, I> {
+/// Borrowed context for projecting tree relations from a `FileColumns`.
+struct TreeView<'a> {
     /// Finished file tree.
-    tree: &'a FileTree<I>,
+    tree: &'a FileColumns,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -105,7 +109,7 @@ struct TreeView<'a, I> {
     dfs_map: &'a [u32],
 }
 
-/// Native tree relation kind for direct projection from `FileTree`.
+/// Native tree relation kind for direct projection from `FileColumns`.
 #[derive(Clone, Copy)]
 enum TreeRelation {
     /// Own syntax tree nodes/tokens.
@@ -119,14 +123,13 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(
-    relation: TreeRelation,
-    view: &TreeView<'_, impl ryo_language::Instruments>,
-) -> Vec<Vec<Cell>> {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
-        .unwrap_or(total)
-        .min(total);
+fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(
+        ryo_language::FileSummary::from(view.tree).own_end,
+    ))
+    .unwrap_or(total)
+    .min(total);
     let (limit, is_tree) = match relation {
         TreeRelation::SyntaxTree => (own, true),
         TreeRelation::SyntaxChild => (own, false),
@@ -137,7 +140,9 @@ fn project_tree_relation(
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(view.tree.kind_of(pos)));
+            let kind_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).kind,
+            ));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
@@ -152,7 +157,7 @@ fn project_tree_relation(
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = view.tree.span_of(pos);
+            let span = ryo_language::Element::from((view.tree, pos)).span;
             let id = view.dfs_map.get(raw).copied().unwrap_or_default();
             rows.push(vec![
                 Cell::Node(id),
@@ -165,7 +170,7 @@ fn project_tree_relation(
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = view.tree.parent_of(pos);
+            let parent = ryo_language::Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -175,8 +180,12 @@ fn project_tree_relation(
             }
             let parent_id = view.dfs_map.get(parent_raw).copied().unwrap_or_default();
             let child_id = view.dfs_map.get(raw).copied().unwrap_or_default();
-            let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
-            let field_idx = usize::from(u16::from(view.tree.field_of(pos)));
+            let ordinal = Integer::from(i64::from(u32::from(
+                ryo_language::Element::from((view.tree, pos)).ordinal,
+            )));
+            let field_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).field,
+            ));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -197,7 +206,7 @@ fn project_tree_relation(
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids.
 pub(super) fn read_catalog_fixture(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -207,7 +216,6 @@ pub(super) fn read_catalog_fixture(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -222,7 +230,7 @@ pub(super) fn read_catalog_fixture(
     };
     let mut out = Vec::new();
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+        .visit(visit, &mut symbols, &mut |file, syms| {
             record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
             let dfs_map = dfs_order_map(file.tree);
             let tree_rel = if relation == Relation::SyntaxTree {
@@ -380,7 +388,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for HTML.
 fn check_catalog_coverage(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     covered: &[Relation],
 ) {
     let walk = linked.walk();
@@ -437,14 +445,13 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
 /// Walks every `.html` / `.htm` fixture under `tests/fixtures/{suite,corpus,spelled,allocation}`
 /// and records every spelled token kind seen.
 fn walk_pinned_fixtures(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<usize, String> {
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let mut reader = walk.open();
-    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let mut walked = 0_usize;
 
@@ -473,7 +480,7 @@ fn walk_pinned_fixtures(
                 words: WordRequest::Wanted,
             };
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
                 })
                 .map_err(|err| format!("walk of {shown} failed: {err:?}"))?;
@@ -544,7 +551,6 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("html project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
-        linked.tree(),
         SourcePath::from("probe.html"),
         ByteSlice::from(b"<div>hello</div>".as_slice()),
         ryo_language::RenderSupport::Unsupported,

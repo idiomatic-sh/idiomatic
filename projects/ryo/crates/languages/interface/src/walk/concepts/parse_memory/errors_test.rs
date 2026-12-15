@@ -6,7 +6,7 @@ use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::connection::concepts::manifest::types::PerFileSupport;
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{FillCompleteness, RenderSupport};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn every_parse_memory_error_variant_formats_clearly() {

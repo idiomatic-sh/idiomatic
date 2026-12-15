@@ -16,7 +16,7 @@ use instrumentation::Off;
 use ryo_operators::{OperatorCall, RelationInput, StepNumber, StepScope};
 use ryo_operators::{OperatorCatalogService, OperatorItems, PlanNodeId};
 use ryo_relations::CatalogService;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn build_logical_plan_merges_equal_steps_across_bindings() {
@@ -105,7 +105,8 @@ fn check(service: &impl MergeServicePort) {
     };
     let authored = expanded.steps.as_ref().calls.clone();
     let mut shared = SharedPlanData::default();
-    let keys = crate::lower::types::MergeKeys(vec![Some(ryo_table::NameText::from("id"))]);
+    let keys =
+        crate::lower::types::MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
     assert_eq!(
         service.normalize_pack(&mut expanded.steps, &plan, &mut shared),
         keys
@@ -120,8 +121,8 @@ fn check(service: &impl MergeServicePort) {
     let expected_emit = RuleEmit::Written(crate::lower::types::PlanEmit {
         step: StepNumber::from(1_usize),
         subject: crate::lower::types::EmitSubject::from("file".to_owned()),
-        key: vec![ryo_table::ColumnName::from("span".to_owned())],
-        subject_column: ryo_table::ColumnNumber::from(1_u32),
+        key: vec![ryo_table::table::types::ColumnName::from("span".to_owned())],
+        subject_column: ryo_table::table::schema::ColumnNumber::from(1_u32),
     });
     assert_eq!(
         service
@@ -163,7 +164,7 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
         let predicate = PlanExpression::Compare(RowComparison {
             comparator: Comparator::Equal,
             left: Box::new(PlanExpression::Column(ExpressionColumn {
-                column: ryo_table::ColumnName::from("kind".to_owned()),
+                column: ryo_table::table::types::ColumnName::from("kind".to_owned()),
                 alias,
             })),
             right: Box::new(PlanExpression::Literal(PlanConstant::Text(

@@ -5,7 +5,7 @@ pub mod author;
 pub mod connection;
 pub mod factory;
 pub mod project;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod walk;
 
@@ -201,7 +201,7 @@ pub use ryo_relations::terms::service::{
     reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
 };
 pub use ryo_relations::{
-    CatalogService, CellsService, NO_FILE, NO_SPAN, NO_SYMBOL, TermsService,
+    CatalogService, CellsService, NO_FILE, NO_SYMBOL, TermsService,
     catalog::interface::Catalog,
     catalog::interface::RelationsItem,
     catalog::types::{
@@ -227,26 +227,33 @@ pub use ryo_symbols::{
         types::{BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup},
     },
 };
-pub use ryo_table::table::service::{
-    cell_word_from_le_bytes, count_from_le_bytes, name_literal, position_from_le_bytes,
-};
 pub use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead, Count, Half, NameText, Offset,
-    Position, RowNumber, TableFill, TableRead,
-};
-pub use ryo_tree::locate::service::{line_column_from_le_bytes, line_from_le_bytes};
-pub use ryo_tree::tree_read::service::{
-    child_ordinal_from_le_bytes, diagnostic_code_literal, field_code_from_le_bytes,
-    kind_bits_from_le_bytes, kind_codes, property_id_from_le_bytes,
-};
-pub use ryo_tree::tree_write::service::{
-    classify_written_fields, finished, structured_writer, writer,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::ColumnNumber,
+        types::{ByteSpan, CellKind, CellWord, Count, Half, NameText, Offset, Position, RowNumber},
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_read::interface::TableReadServicePort as TableRead,
 };
 pub use ryo_tree::{
-    AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
-    ElementForm, ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedText,
-    Expanded, ExpansionId, Extent, FieldCode, FileTree, FileTreeFactory, FileTreeWriter, FileTrees,
-    Flags, IMPLIED, Implied, KIND_LIMIT, KindBits, KindSet, KindsPresent, Line, LineColumn, Locate,
-    LocateService, NO_FIELD, Place, PlaceBytes, Presence, PropertyId, PropertyText,
-    SyntaxAcceptance, TOKEN, TokenText, TreeImpact, TreeRead, TreeText, TreeWrite,
+    locate::{
+        interface::LocateServicePort as Locate,
+        types::{Line, LineColumn, Place, PlaceBytes},
+    },
+    tree_events::interface::TreeEventsServicePort as TreeWrite,
+    tree_lookup::interface::TreeLookupServicePort as TreeLookup,
+    tree_read::{
+        interface::TreeReadServicePort as TreeRead,
+        types::{
+            AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata,
+            DiagnosticPhase, DiagnosticRows as FileDiagnostics, Element, ElementForm,
+            ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedSpans,
+            EmbeddedText, Expanded, ExpansionId, Extent, FieldCode, FileColumns, FileSummary,
+            Flags, Implied, KindBits, KindSet, KindsPresent, Presence, PropertyId, PropertyText,
+            SyntaxAcceptance, TokenText, TreeImpact,
+        },
+    },
+    tree_reports::interface::TreeReportsServicePort as TreeText,
+    trees::interface::TreesServicePort as FileTrees,
 };

@@ -4,7 +4,7 @@ use super::interface::Keys as _;
 use super::service::{KeysService, key_class_at};
 use super::types::{InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 /// Test word whose values all share a hash digest to force collision chains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,7 +212,7 @@ use super::{
     service::KeyBatchService,
     types::{KeyBatch, KeyStep, StructuralKeySlot},
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[derive(Clone, Default)]
 struct BatchProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);

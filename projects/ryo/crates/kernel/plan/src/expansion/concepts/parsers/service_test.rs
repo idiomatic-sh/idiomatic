@@ -42,7 +42,7 @@ fn parsers_decode_axis_direction_and_bound() {
 fn malformed_rows_refuse_the_from_argument_before_returning_any_cells() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::lower::types::PlanLoweringError;
-    use ryo_table::ColumnName;
+    use ryo_table::table::types::ColumnName;
     let log = TestEventLog::default();
     let owner = ParsersService::new(ArgumentsService::new(log.clone()), log.clone());
     let point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows";

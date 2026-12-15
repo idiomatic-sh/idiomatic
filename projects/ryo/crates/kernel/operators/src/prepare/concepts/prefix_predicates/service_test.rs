@@ -13,8 +13,8 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix_match::service::eval_predicate;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, CellWord};
-use ryo_tree::Presence;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {

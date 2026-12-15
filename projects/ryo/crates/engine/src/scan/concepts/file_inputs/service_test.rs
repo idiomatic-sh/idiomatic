@@ -39,11 +39,22 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowCount, RowNumber,
-    StoreFactory as _, StoredRead as _, TableColumns as _, TableFill, Tables as _, WorkerShare,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, Position, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_fill::interface::TableFillServicePort as TableFill,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
-use ryo_tree::{FileTree, TreeWrite as _};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -56,7 +67,6 @@ struct CountingFacts<D> {
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
     for CountingFacts<D>
 {
-    type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -101,7 +111,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Fa
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _tree: &FileTree<Off>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
+        _bytes: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
@@ -119,7 +135,6 @@ struct ModeFacts {
 }
 
 impl FactSource for ModeFacts {
-    type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -166,7 +181,13 @@ impl FactSource for ModeFacts {
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _tree: &FileTree<Off>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
+        _bytes: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
@@ -206,17 +227,20 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let buffers_cell = RefCell::new(&mut buffers);
     let run_words_cell = RefCell::new(&mut run_words);
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved =
+        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let hosted = BTreeMap::new();
 
     let inputs = FileInputs {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -380,9 +404,12 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved =
+        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let hosted = BTreeMap::new();
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
@@ -411,15 +438,15 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             facts: &cache,
             timing: FillTiming::Lazy,
         };
-        let catalog_words = CatalogWords::new(ryo_symbols::factory::new(Off));
+        let catalog_words = catalog_fixture();
         let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
         let refusal_cell = RefCell::new(None);
-        let inputs = FileInputs::<_, ModeFacts, Off, _> {
+        let inputs = FileInputs::<_, ModeFacts, _, _, _> {
             catalog_words: &catalog_words,
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
             source: FileBytes::from(&b""[..]),
-            tree: &tree,
+            tree: tree.as_ref(),
             parse: ParseRecovery::Whole,
             completeness: Completeness {
                 kinds: ProjectionCoverage::Complete,
@@ -498,7 +525,7 @@ fn prepare_supply_tree_plan(
         .expect("syntax-tree shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize
-        ..ryo_table::table::service::columns(&st_shape).len())
+        ..ryo_table::table::schema::Shape::as_ref(&st_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
     let mut logical = ryo_operators::prepare::service::logical_program();
@@ -547,13 +574,15 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
 
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     {
-        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
         sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
         sink.leave_node(3_u32.into());
-        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+        let _finished = sink.finished();
     }
 
     let snapshot = CatalogSnapshot::capture(&CatalogService);
@@ -563,12 +592,12 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let hosted = BTreeMap::new();
     let view_dict = fresh_words();
 
-    let mut file_inputs = FileInputs::<_, NoFactSource, Off, _> {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+    let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
         source: FileBytes::from(&b"foo"[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -643,35 +672,37 @@ fn build_embedded_expansion_tree_and_bound(
     dict: &mut Dictionary,
     snapshot: &CatalogSnapshot,
 ) -> (
-    FileTree<Off>,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
     ryo_programs::BoundPrograms,
     ryo_operators::PlanNodeId,
 ) {
     // Tree with 2 own elements (positions 0, 1) plus 2 embedded expansion elements (positions 2, 3).
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     {
-        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
         sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
         sink.leave_node(3_u32.into());
         let _root = sink.embed(
             0_u32.into(),
-            ryo_tree::EmbeddedText {
+            ryo_tree::tree_read::types::EmbeddedText {
                 text: "bar".into(),
-                mapping: ryo_tree::EmbeddedMapping::WholeHost,
+                mapping: ryo_tree::tree_read::types::EmbeddedMapping::WholeHost,
             },
         );
         sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
         sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
         sink.leave_node(3_u32.into());
-        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+        let _finished = sink.finished();
     }
     let sem_shape = snapshot
         .shape(Relation::SemanticSyntax)
         .expect("semantic-syntax shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize
-        ..ryo_table::table::service::columns(&sem_shape).len())
+        ..ryo_table::table::schema::Shape::as_ref(&sem_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
     let mut logical = ryo_operators::prepare::service::logical_program();
@@ -733,12 +764,12 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         BTreeMap::new(),
         fresh_words(),
     );
-    let mut file_inputs = FileInputs::<_, NoFactSource, Off, _> {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+    let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/macro.src"),
         source: FileBytes::from(&b"foo"[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -816,7 +847,6 @@ struct KeySensitiveFacts<D> {
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
     for KeySensitiveFacts<D>
 {
-    type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -868,7 +898,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Fa
         Vec::new()
     }
 
-    fn notes(&mut self, _tree: &FileTree<Off>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
+        _bytes: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
 
     fn render(
         &mut self,
@@ -898,20 +934,23 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved =
+        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
 
     let mut inputs = FileInputs {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -987,17 +1026,19 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     );
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let mut missing_inputs = FileInputs::<_, NoFactSource, Off, _> {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+    let mut missing_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.src"),
         source: FileBytes::from(&b""[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -1051,7 +1092,6 @@ struct ColumnAwareFacts<D> {
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
     for ColumnAwareFacts<D>
 {
-    type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -1112,7 +1152,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Fa
         Vec::new()
     }
 
-    fn notes(&mut self, _tree: &FileTree<Off>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
+        _bytes: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
 
     fn render(
         &mut self,
@@ -1199,21 +1245,22 @@ fn fill_two_rules_with_incoming(
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved =
+        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let (lang, tree, hosted, walk) = (
         LanguageName::from("test-lang".to_owned()),
-        ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        crate::scan::service_test::fake_store::trees(Off).empty(),
         BTreeMap::new(),
         LanguageWalkSnapshot::default(),
     );
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
     let mut inputs = FileInputs {
-        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(7_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         parse: ParseRecovery::Whole,
         completeness: Completeness {
             kinds: ProjectionCoverage::Complete,
@@ -1390,4 +1437,17 @@ fn file_stores() -> (ryo_operators::FileBuffers<Store>, Store) {
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     (buffers, reader_store)
+}
+
+fn catalog_fixture() -> CatalogWords<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl ryo_table::table::interface::TableServicePort,
+    impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> {
+    use crate::scan::service_test::fake_store::{table, trees};
+    CatalogWords::new(
+        ryo_symbols::factory::new(Off),
+        table(Off),
+        trees(Off).lookup().clone(),
+    )
 }

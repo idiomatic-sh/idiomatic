@@ -13,7 +13,7 @@ fn inputs(arguments: &GroupCountArguments) -> StepInputs {
 use crate::operator_catalog::concepts::columns::service::{field, first, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let mut output = pick(first(shapes)?, &arguments.keys)?;
@@ -28,7 +28,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Count in first-encounter group order, optionally counting distinct raw values.
     fn group_count(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupCountArguments,
         file_domain: crate::operands::types::FileDomain,
@@ -42,8 +42,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 };
                 let columns = ordinals(shape, &arguments.keys)?;
                 let keys = cursors(source, &columns);
-                let shape_cols = ryo_table::table::service::columns(shape);
-                let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
+                let shape_cols = shape.as_ref();
+                let non_file_columns: Vec<ryo_table::table::schema::ColumnNumber> = if file_domain
                     == crate::operands::types::FileDomain::SingleFileClean
                     && columns.len() >= 2
                 {

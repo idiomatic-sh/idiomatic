@@ -10,7 +10,7 @@ use ryo_language::FilePath;
 use ryo_plan::lower::types::RuleId;
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
 use ryo_ryoql::RefusedQuery;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::path::PathBuf;
 
 /// Why a single request slot was refused during pipeline execution.

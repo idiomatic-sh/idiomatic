@@ -14,7 +14,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 
-use ryo_table::{ColumnNumber, Shape};
+use ryo_table::table::schema::{ColumnNumber, Shape};
 
 use super::concepts::demands::service::plan_index;
 
@@ -149,9 +149,9 @@ pub fn build_borrowed_logical<'p>(
     reserve_logical(
         &mut program,
         LogicalCapacity {
-            sources: ryo_table::Count::from(graph.sources.len()),
-            nodes: ryo_table::Count::from(graph.calls.len()),
-            emits: ryo_table::Count::from(graph.emits.len()),
+            sources: ryo_table::table::types::Count::from(graph.sources.len()),
+            nodes: ryo_table::table::types::Count::from(graph.calls.len()),
+            emits: ryo_table::table::types::Count::from(graph.emits.len()),
         },
     );
     for decl in &graph.sources {
@@ -269,8 +269,8 @@ pub fn select_arguments(
 }
 /// Number of bound nodes in `program`.
 #[must_use = "the node count bounds valid plan node ordinals"]
-pub fn node_count(program: &PreparedProgram) -> ryo_table::Count {
-    ryo_table::Count::from(program.as_ref().nodes.len())
+pub fn node_count(program: &PreparedProgram) -> ryo_table::table::types::Count {
+    ryo_table::table::types::Count::from(program.as_ref().nodes.len())
 }
 /// Storage scope of `node` (`PerFile` vs `CrossFile`).
 ///
@@ -355,7 +355,7 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
 
 use instrumentation::Instruments;
 
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]

@@ -2,7 +2,7 @@
 
 use ryo_language::{
     ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, Flag, Integer, NO_FILE,
-    NO_SPAN, NO_SYMBOL, Offset, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    NO_SYMBOL, Offset, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
     Terms as _, TermsService, TextId, UnknownName, Value,
 };
 
@@ -18,7 +18,7 @@ pub(crate) struct Point {
 /// One decoded cell of a row.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Cell {
-    /// Absent source span (`NO_SPAN`).
+    /// Absent source span (`ryo_language::ByteSpan::NO_SPAN`).
     Unlocated,
     /// Node position in its file's element table.
     Node(u32),
@@ -102,7 +102,7 @@ pub(super) fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContex
             }
         }
         Value::Span(span_val) => {
-            if span_val == NO_SPAN {
+            if span_val == ryo_language::ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(

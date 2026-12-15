@@ -9,28 +9,37 @@ use crate::scan::concepts::file_visit::types::GroupWorkerState;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, Run};
-use ryo_table::{ByteSpan, Tables};
+use ryo_table::{
+    table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Reborrow the worker only until the selected node has been consumed.
 pub(crate) fn new<'a, Nodes, S, F, Loc, I>(
     eval: &'a Nodes,
-    ctx: &'a NodeEvalContext<'a, S, I>,
+    ctx: &'a NodeEvalContext<'a, S>,
     worker_group: &'a mut GroupWorkerState<S>,
-    lent: &'a mut Option<LentFile<'_, F, I>>,
+    lent: &'a mut Option<LentFile<'_, F>>,
     locate: &'a mut Loc,
 ) -> impl RuleEvalServicePort<S>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
     Nodes::Worker::new(eval, ctx, worker_group, lent, locate)
 }
 
-impl<Runner, Op, S, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I, D>
+impl<
+    Runner,
+    Op,
+    S,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -45,13 +54,21 @@ where
     ) -> ryo_symbols::lookup::types::TextLookup {
         self.catalog_words.relations.dictionaries.find(words, key)
     }
+    /// Iterate direct and embedded children with this worker’s selected lookup.
+    fn child_rows<'a>(
+        &self,
+        tree: &'a ryo_tree::tree_read::types::FileColumns,
+        parent: ryo_table::table::types::Position,
+    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a {
+        self.catalog_words.lookup.child_rows(tree, parent)
+    }
     type Worker<'a, 'f, F, Loc>
-        = NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D>
+        = NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
     where
         Self: 'a,
         S: 'a,
         I: 'f,
-        F: FactAccess<I> + 'f,
+        F: FactAccess + 'f,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
         'f: 'a;
 }
@@ -62,18 +79,20 @@ impl<
     Runner,
     Op,
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I, D>, S, F, Loc, I>
-    for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D>
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I, D, Tab, Lookup>, S, F, Loc, I>
+    for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
 {
     fn new(
-        factory: &'a RuleEvalService<Runner, Op, I, D>,
-        ctx: &'a NodeEvalContext<'a, S, I>,
+        factory: &'a RuleEvalService<Runner, Op, I, D, Tab, Lookup>,
+        ctx: &'a NodeEvalContext<'a, S>,
         worker_group: &'a mut GroupWorkerState<S>,
-        lent: &'a mut Option<LentFile<'f, F, I>>,
+        lent: &'a mut Option<LentFile<'f, F>>,
         locate: &'a mut Loc,
     ) -> Self {
         Self {

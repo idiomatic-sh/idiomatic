@@ -97,17 +97,17 @@ fn subject(question: Input) -> Value {
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
-    let mut builder = ryo_language::writer(&mut tree, Count::from(19_usize));
+    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(19_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
     let end = Offset::from(4_u32);
     builder.enter_node(KindBits::from(Kind::Node(Node::JsonText)), field, start);
     builder.token(KindBits::from(Kind::Token(Token::Null)), field, start, end);
     builder.leave_node(end);
-    let table = ryo_language::finished(&mut builder);
+    let table = ryo_language::TreeRead::finished(builder).as_ref();
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
     let text = ByteSlice::from(b"null".as_slice());
@@ -119,7 +119,14 @@ fn check(service: &impl SyntaxServicePort) {
     assert_eq!(service.kind(table, root), NameText::from("json-text"));
     let name = "ryo_json::domain::syntax::service::SyntaxService.token_text";
     let point = ryo_replay::PointProbe::new(name);
-    let reader = super::factory::new(point.worker().at_point(name), ryo_language::CellsService);
+    let reader = super::factory::new(
+        point.worker().at_point(name),
+        ryo_language::CellsService,
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            point.worker().at_point(name),
+        ))
+        .clone(),
+    );
     let actual = point
         .verify_once(|| reader.token_text(table, text, token))
         .expect("one worker token read");
@@ -148,6 +155,10 @@ fn succeeds() {
     check(&super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::CellsService,
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        ))
+        .clone(),
     ));
     for name in [
         "ryo_json::domain::syntax::service::kind_names",
@@ -160,6 +171,10 @@ fn succeeds() {
                 check(&super::factory::new(
                     point.worker().at_point(name),
                     ryo_language::CellsService,
+                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                        point.worker().at_point(name),
+                    ))
+                    .clone(),
                 ));
             })
             .expect("one worker measurement for the selected operation");

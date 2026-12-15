@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::fixtures::contract::{Leafness, Walked};
 use crate::outbound::syntax::fixtures::contract::tree_of;
-use ryo_language::{FileTree, Position, TreeRead as _};
+use ryo_language::{FileColumns, Position};
 use std::borrow::Cow;
 
 /// What is read of a file.
@@ -72,9 +72,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The piece at `at` of the adapter's file tree, with everything under it.
-fn tree_piece(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position) -> Walked {
-    let span = tree.span_of(at);
-    let kind = tree.kind_of(at);
+fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
+    let span = ryo_language::Element::from((tree, at)).span;
+    let kind = ryo_language::Element::from((tree, at)).kind;
     let leaf = match kind_of(kind) {
         crate::domain::syntax::types::Kind::Node(_) => Leafness::Node,
         crate::domain::syntax::types::Kind::Token(_)
@@ -85,8 +85,8 @@ fn tree_piece(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position
         leaf,
         start: span.start,
         end: span.end,
-        children: tree
-            .children_of(at)
+        children: ryo_language::Element::from((tree, at))
+            .children
             .iter()
             .copied()
             .map(|each| tree_piece(tree, each))
@@ -109,7 +109,7 @@ fn adapter_tree(text: &str) -> Walked {
         ),
         text.as_bytes(),
     );
-    tree_piece(&tree, Position::from(0_u32))
+    tree_piece(tree.as_ref(), Position::from(0_u32))
 }
 
 /// Moves the last piece of the deepest node holding a node out of it, to just after it: a node closed one piece early.

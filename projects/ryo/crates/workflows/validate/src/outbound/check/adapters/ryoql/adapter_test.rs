@@ -11,7 +11,7 @@ use ryo_ryoql::{
     QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView,
     RefusalMessage, RyoQlQuery,
 };
-use ryo_table::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 

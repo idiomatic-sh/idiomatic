@@ -67,7 +67,7 @@ where
 {
     type Instruments = I;
     type Relation = SourceLocation;
-    type File<'a> = HtmlFile<'a, I>;
+    type File<'a> = HtmlFile<'a>;
 
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;

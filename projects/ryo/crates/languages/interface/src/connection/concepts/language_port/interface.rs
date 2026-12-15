@@ -14,7 +14,7 @@ pub trait LanguagePort: Send + Sync {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: instrumentation::Instruments;
     /// Returns every linked language in link order.
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>];
+    fn connections(&self) -> &[LanguageConnection];
 
     /// Returns the static kind, field, and fixed-name vocabularies of all linked languages.
     fn kind_vocabularies(&self) -> KindVocabularies;

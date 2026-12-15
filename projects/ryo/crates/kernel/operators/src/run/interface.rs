@@ -17,45 +17,39 @@ use crate::steps::types::{PlanNodeId, RelationInput};
 ///
 /// ```compile_fail,E0046
 /// struct MissingRunner;
-/// impl<S: ryo_table::Tables> ryo_operators::Run<S> for MissingRunner {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::Run<S> for MissingRunner {}
 /// ```
-pub trait Run<S: ryo_table::Tables>: Sync {
+pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: Sync {
     /// Make the requested node with the worker’s current inputs, or return its fault.
     ///
     /// # Errors
     /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
-    fn run<Worker>(
+    fn run(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: instrumentation::Instruments;
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
     ///
     /// # Errors
     /// Returns the evaluation fault when the scoped as-of input or kernel fails.
-    fn as_of_excluding<Worker>(
+    fn as_of_excluding(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded_files: &[ryo_table::CellWord],
+        excluded_files: &[ryo_table::table::types::CellWord],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: instrumentation::Instruments;
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
-pub trait PlanInputs<S: ryo_table::Tables> {
-    /// Measurements selected for this worker’s symbol dictionary.
-    type Instruments: instrumentation::Instruments;
+pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Semantic tree borrowed from the file owner.
-    type Tree: ryo_tree::TreeRead;
+    type TreeReader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
     /// Borrow the relation rows or return their original failure.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
     /// Fill the given relation on its first demanded read.
@@ -78,11 +72,13 @@ pub trait PlanInputs<S: ryo_table::Tables> {
     /// Read a rule’s bound observation.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table>;
     /// Borrow the open file’s semantic tree.
-    fn tree(&self) -> &Self::Tree;
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
+    /// Bound syntax lookup for these columns.
+    fn tree_reader(&self) -> &Self::TreeReader;
     /// Report the current file or cross-file phase.
     fn phase(&self) -> RunPhase<'_>;
     /// Borrow the dictionary words identifying kinds.
-    fn kind_words(&self) -> &[ryo_table::CellWord];
+    fn kind_words(&self) -> &[ryo_table::table::types::CellWord];
     /// Read the field names available in this file.
     fn field_words(&self) -> FieldWords<'_>;
     /// Identify the portion of the native tree available to this relation.

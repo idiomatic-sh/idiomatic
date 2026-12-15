@@ -4,9 +4,7 @@
 use super::service::{build_routed_shards, build_slot_plan};
 use super::types::{RouteFileLength, SelectedRuleFiles};
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
-use crate::domain::route::service_test::fake_store::{
-    Store as FakeStore, TestTable as FakeAnswers,
-};
+use crate::domain::route::service_test::fake_store::Store as FakeStore;
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::{
@@ -15,19 +13,19 @@ use ryo_engine::{
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
     UnboundedBudget, WholeFileOpeners, WitnessRunService,
 };
+use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FieldNames, FileCompleteness, FilePath, FileRelation, FileTree, FileTreeWriter,
-    Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageBuild,
-    LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName, LinkedNames,
-    ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
-    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, Expansions,
+    FieldNames, FileCompleteness, FilePath, FileRelation, Fill, FillCompleteness, Fillers,
+    FixedNames, Function, FunctionRow, KindBits, LanguageBuild, LanguageConnection, LanguageError,
+    LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NameText,
+    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
+    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService, SyntaxCompleteness,
+    TextBytes, TextCarriage, ToolMessage, TreeRead, UnknownName, UnknownReasons, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -64,8 +62,12 @@ use ryo_relations::{
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::{FieldCode, LocateService};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{ColumnName, Count, ShapeColumn},
+};
+use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -273,7 +275,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> ryo_language::WalkFactory
 }
 
 pub(crate) struct ExtFileState<'f> {
-    tree: &'f FileTree<Off>,
+    tree: &'f FileColumns,
     file: FileId,
     source: &'f [u8],
 }
@@ -285,24 +287,19 @@ struct ExtFunctionItem<I, D> {
 }
 
 ryo_language::fills! {
-    ExtFunctionItem<I,D:ryo_language::Dictionaries> => Function, file<'f>(ExtFileState<'f>) |file, words, rows, _kit, worker| {
-        for idx in 0_usize..usize::from(file.tree.element_count()) {
-            let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token
-                && file.tree.kind_of(at) == KindBits::from(FULL_KIND_FUNC)
-            {
-                let span = file.tree.span_of(at);
-                let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
-                let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
-                let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(worker.dictionaries.intern(words, TextBytes::from(text))));
-                rows.write(FunctionRow {
-                    id: CellsService.node_id(file.file, at),
-                    name: sym,
-                    file: file.file,
-                    span,
-                });
-            }
+    ExtFunctionItem<I, D: ryo_language::Dictionaries> => Function, file<'f>(ExtFileState<'f>) |file, words, rows, _kit, worker| {
+        for &at in &file.tree[KindBits::from(FULL_KIND_FUNC)] {
+            let span = Element::from((file.tree, at)).span;
+            let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
+            let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
+            let text = file.source.get(start..end).unwrap_or(&[]);
+            let sym = Symbol::from(u32::from(worker.dictionaries.intern(words, TextBytes::from(text))));
+            rows.write(FunctionRow {
+                id: CellsService.node_id(file.file, at),
+                name: sym,
+                file: file.file,
+                span,
+            });
         }
     }
 }
@@ -409,14 +406,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<D: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort for ExtWalk<D> {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Off>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    const KIND_COUNT: Count = Count(3);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -464,8 +456,9 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort f
 
 impl<
     D: ryo_language::Dictionaries<Instruments = Off>,
+    Tree: TreeRead,
     V: ryo_language::ParsedVisitServicePort<ExtWalk<D>>,
-> WalkUseCase for WalkUseCaseImpl<(&ExtWalk<D>, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+> WalkUseCase for WalkUseCaseImpl<(&ExtWalk<D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
@@ -473,7 +466,7 @@ impl<
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
             KindBits::from(FULL_KIND_ROOT),
-            NO_FIELD,
+            FieldCode::NO_FIELD,
             Offset::from(0_u32),
         );
         let mut idx = 0_usize;
@@ -495,7 +488,7 @@ impl<
             }
         }
         tree.leave_node(end);
-        let finished = ryo_tree::tree_write::service::finished(tree);
+        let finished = tree.finished().as_ref();
         let mut state = ExtFileState {
             tree: finished,
             file: request.file,
@@ -567,7 +560,7 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 pub(crate) struct ExtLanguagePort {
-    connections: Vec<LanguageConnection<Off>>,
+    connections: Vec<LanguageConnection>,
 }
 
 impl ExtLanguagePort {
@@ -578,6 +571,7 @@ impl ExtLanguagePort {
             dictionaries,
             || SymbolTableService,
             Off,
+            ryo_language::testing::trees::factory::new(Off),
         ))
         .expect("ext walk links");
         let conn = LanguageConnection::new(
@@ -594,7 +588,7 @@ impl ExtLanguagePort {
 
 impl LanguagePort for ExtLanguagePort {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &self.connections
     }
 
@@ -790,9 +784,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Sc
     type Instruments = Off;
 }
 
-pub(crate) struct FullPassEnv<D>(std::marker::PhantomData<fn() -> D>);
+pub(crate) struct FullPassEnv<D, Trees, Tab>(std::marker::PhantomData<(D, Trees, Tab)>);
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> ScreeningPassEnv for FullPassEnv<D> {
+impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Instruments = Off>>
+    ScreeningPassEnv for FullPassEnv<D, Trees, Tab>
+{
+    type Trees = Trees;
+    type Table = Tab;
     type Screen = ScreenService<FullScreenEnv<D>>;
     type Dictionaries = D;
     type Symbols = SymbolTableService;
@@ -800,7 +798,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> ScreeningPassEnv for Full
 }
 
 type FullProjectPopulation<D> = ProjectPopulation<
-    FakeAnswers,
+    FakeStore,
     Off,
     SymbolTableService,
     ryo_relations::form::service::FormService<
@@ -812,12 +810,12 @@ type FullProjectPopulation<D> = ProjectPopulation<
 >;
 type FullRun<D> = RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
 
-pub(crate) struct FullOpeners<D: ryo_language::Dictionaries<Instruments = Off>> {
-    walk: Arc<NumberedWalk<ExtWalkFactory<D>, Off, D, SymbolTableService>>,
+pub(crate) struct FullOpeners<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> {
+    walk: Arc<NumberedWalk<ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>>,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> FullOpeners<D> {
-    fn new(dictionaries: D) -> Self {
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> FullOpeners<Trees, D> {
+    fn new(dictionaries: D, trees: Trees) -> Self {
         Self {
             walk: Arc::new(
                 NumberedWalk::try_from((
@@ -825,6 +823,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> FullOpeners<D> {
                     dictionaries,
                     || SymbolTableService,
                     Off,
+                    trees,
                 ))
                 .expect("ext walk links"),
             ),
@@ -832,25 +831,30 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> FullOpeners<D> {
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> WholeFileOpeners for FullOpeners<D> {
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> WholeFileOpeners
+    for FullOpeners<Trees, D>
+{
     type Instruments = Off;
     type Reader<'s> =
-        ryo_language::TypedWalkReader<'s, ExtWalkFactory<D>, Off, D, SymbolTableService>;
+        ryo_language::TypedWalkReader<'s, ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()
     }
 }
 
-pub(crate) struct FullScanEnv<D>(std::marker::PhantomData<fn() -> D>);
+pub(crate) struct FullScanEnv<D, Trees, Tab>(std::marker::PhantomData<(D, Trees, Tab)>);
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> ScanEnv for FullScanEnv<D> {
+impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Instruments = Off>>
+    ScanEnv for FullScanEnv<D, Trees, Tab>
+{
+    type Table = Tab;
     type Host = RequestHosts;
     type Project = FullProjectPopulation<D>;
     type Stores = FakeStore;
-    type Locate = LocateService<Off>;
-    type Openers = FullOpeners<D>;
-    type ScreeningPass = ScreeningPassService<FullPassEnv<D>>;
+    type Locate = Trees::Locate;
+    type Openers = FullOpeners<Trees, D>;
+    type ScreeningPass = ScreeningPassService<FullPassEnv<D, Trees, Tab>>;
     type Run = FullRun<D>;
     type Bind = FullBind<D>;
     type PrepareScreens = ScreenService<FullScreenEnv<D>>;
@@ -859,14 +863,14 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> ScanEnv for FullScanEnv<D
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Trees = Trees;
     type Instruments = Off;
 }
 
-pub(crate) struct FullCfEnv<D>(std::marker::PhantomData<fn() -> D>);
+pub(crate) struct FullCfEnv<D, Trees>(std::marker::PhantomData<fn() -> (D, Trees)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CrossFileEnv
-    for FullCfEnv<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
+    CrossFileEnv for FullCfEnv<D, Trees>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -893,12 +897,12 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Cr
         Self::Instruments,
     >;
     type Run = FullRun<D>;
-    type Locate = LocateService<Off>;
+    type Locate = Trees::Locate;
     type Spread = SerialSpread<Off>;
     type Budget = UnboundedBudget<Off>;
     type Missing = NoopMissing;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Trees = Trees;
     type Instruments = Off;
 }
 
@@ -961,7 +965,9 @@ fn build_lower_service() -> LowerService<FullLowerEnv> {
     .lower()
 }
 
-pub(crate) fn build_scan_service<D>(dictionaries: D) -> ScanService<FullScanEnv<D>>
+pub(crate) fn build_scan_service<D>(
+    dictionaries: D,
+) -> ScanService<FullScanEnv<D, impl FileTrees, impl TableServicePort>>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
@@ -975,13 +981,18 @@ where
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
+    let trees = ryo_language::testing::trees::factory::new(Off);
+    let table = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
     ScanService::new(ScanParts {
+        table: table.clone(),
         dictionaries: dictionaries.clone(),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: trees.clone(),
         pass: ScreeningPassService::new(
             build_screen_service(dictionaries.clone()),
             SymbolTableService,
             dictionaries.clone(),
+            table,
+            &trees,
             Off,
         ),
         run,
@@ -997,24 +1008,27 @@ where
             Off,
         )),
         prepare_screens: build_screen_service(dictionaries.clone()),
-        locate: LocateService::new(Off),
+        locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
-        openers: FullOpeners::new(dictionaries),
+        openers: FullOpeners::new(dictionaries, trees),
         instruments: Off,
     })
 }
 
-pub(crate) fn build_cross_file_service<D>(dictionaries: D) -> CrossFileService<FullCfEnv<D>>
+pub(crate) fn build_cross_file_service<D>(
+    dictionaries: D,
+) -> CrossFileService<FullCfEnv<D, impl FileTrees>>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
+    let trees = ryo_language::testing::trees::factory::new(Off);
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: dictionaries.clone(),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: trees.clone(),
         language: ExtLanguagePort::new(),
         stores: FakeStore,
         catalog: CatalogService,
@@ -1031,7 +1045,7 @@ where
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: trees.locate(),
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: NoopMissing,

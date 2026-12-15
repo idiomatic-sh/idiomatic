@@ -8,7 +8,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 #[must_use = "returns the concrete Markdown syntax adapter"]
 pub(crate) fn new<I>(
     instruments: I,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
     source: impl ryo_language::Trees + Send + Sync + 'static,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where

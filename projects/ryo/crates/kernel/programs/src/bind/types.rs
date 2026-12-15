@@ -8,7 +8,10 @@ use ryo_plan::{
 };
 use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{CellWord, ColumnNumber, Count};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellWord, Count},
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 

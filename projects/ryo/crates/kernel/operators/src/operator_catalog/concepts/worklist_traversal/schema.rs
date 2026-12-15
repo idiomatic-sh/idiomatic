@@ -1,6 +1,6 @@
 //! Data contracts for worker-owned frontier, state changes, and transition emission.
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
-use ryo_table::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::collections::VecDeque;
 
 /// Source location of a scheduled vertex; the worker reads the word from the relation.

@@ -28,9 +28,19 @@ use ryo_symbols::{
     lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup},
 };
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, FileRenumbering, Half, PackTables,
-    PackedColumn, RowNumber, StoredRead as _, TableColumns as _, TableError, Tables,
-    WordRenumbering,
+    column_read::interface::ColumnReadServicePort as _,
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::ColumnNumber,
+        types::{
+            CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber,
+            WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
 impl<S: Tables> Handover<S> {

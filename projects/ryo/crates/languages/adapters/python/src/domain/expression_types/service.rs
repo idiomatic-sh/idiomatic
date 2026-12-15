@@ -5,7 +5,6 @@ use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::service::{category_of, kind_of};
-use ryo_language::TreeRead as _;
 
 use crate::domain::expression_types::types::Resolution;
 
@@ -43,14 +42,16 @@ impl<
 {
     fn type_rows(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         id: ryo_language::Position,
         found: &Resolution,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {
-        if category_of(kind_of((file.table).kind_of(id))) != Category::Expression {
+        if category_of(kind_of(ryo_language::Element::from((file.table, id)).kind))
+            != Category::Expression
+        {
             return;
         }
         let mut write = |resolution: ryo_language::NameText<'static>,
@@ -82,7 +83,7 @@ impl<
 
     fn keyed_types(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         key: ryo_language::CellWord,
         types: &[Resolution],
         words: &mut ryo_language::Dictionary,
@@ -100,7 +101,7 @@ impl<
 
     fn expression_type_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         types: &[Resolution],
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,

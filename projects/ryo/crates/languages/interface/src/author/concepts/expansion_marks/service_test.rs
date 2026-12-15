@@ -13,8 +13,8 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::types::ByteSlice;
-use ryo_table::{Count, NameText, Offset, Position};
-use ryo_tree::{ElementOrigin, EmbeddedMapping, ExpansionId, KindBits};
+use ryo_table::table::types::{Count, NameText, Offset, Position};
+use ryo_tree::tree_read::types::{ElementOrigin, EmbeddedMapping, ExpansionId, KindBits};
 
 #[test]
 fn adopted_elements_are_marked_and_are_not_the_files_own() {

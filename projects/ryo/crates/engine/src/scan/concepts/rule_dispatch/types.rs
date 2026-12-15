@@ -17,8 +17,8 @@ use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
-use ryo_table::{Count, Tables};
-use ryo_tree::{FileTree, Presence};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Pending frontier queued during evaluation and emitted immediately after `Carry`.
@@ -113,7 +113,7 @@ where
 }
 
 /// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
-pub(crate) struct RuleTarget<'a, S, P, O, I>
+pub(crate) struct RuleTarget<'a, S, P, O>
 where
     S: Tables,
 {
@@ -134,7 +134,7 @@ where
     /// Per-file loop context.
     pub loop_ctx: &'a RuleLoopContext<'a, S, P, O>,
     /// Active or empty syntax tree.
-    pub tree_ref: &'a FileTree<I>,
+    pub tree_ref: &'a FileColumns,
     /// Run-wide paths slice.
     pub paths: &'a [SourcePath<'a>],
     /// Static catalog snapshot.
@@ -163,16 +163,16 @@ where
 }
 
 /// Mutable per-file dispatch outputs updated across enabled rule evaluations.
-pub(crate) struct RuleDispatchState<'a, 's, S, H, I>
+pub(crate) struct RuleDispatchState<'a, 's, S, H>
 where
     S: Tables,
 {
     /// Immutable shared scan preparation.
-    pub shared: &'s FrozenScan<'s, H, I>,
+    pub shared: &'s FrozenScan<'s, H>,
     /// Per-group worker state map.
     pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Empty fallback tree for files without a language lend.
-    pub empty_tree: &'a FileTree<I>,
+    pub empty_tree: &'a FileColumns,
     /// Lightweight store handle.
     pub reader_store: &'a S,
     /// Per-group host tables populated at worker open.

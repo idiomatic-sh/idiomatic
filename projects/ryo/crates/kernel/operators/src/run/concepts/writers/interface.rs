@@ -1,7 +1,7 @@
 //! Commit or discard the output of a lazy worker.
 use super::schema::LazyWriter;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// End a worker write without requiring an empty physical table.
 pub(crate) trait LazyOutput {

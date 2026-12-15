@@ -6,7 +6,7 @@ use super::constants::{
 };
 use super::types::{CumulativeSessionTotals, MultiCallEpoch, TallyBuffer};
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::io::{self, Write};
 use std::sync::{Arc, PoisonError};
 

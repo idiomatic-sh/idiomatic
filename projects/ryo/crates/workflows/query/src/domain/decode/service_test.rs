@@ -11,10 +11,16 @@ use ryo_operators::StepNumber;
 use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, RowCount, RowNumber,
-    Shape, ShapeColumn, StoredRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber,
+            ShapeColumn,
+        },
+    },
 };
-use ryo_tree::{Line, LineColumn, Place};
+use ryo_tree::locate::types::{Line, LineColumn, Place};
 
 /// Minimal in-memory `StoredRead` table for testing answer decoding directly.
 struct MockAnswers {
@@ -211,7 +217,7 @@ fn decodes_negative_one_number_distinct_from_null_sentinels() {
     assert_eq!(
         row.columns.get(3_usize).map(|col| &col.value),
         Some(&Slot::Nothing),
-        "NO_SPAN sentinel decodes as Nothing"
+        "ryo_table::table::types::ByteSpan::NO_SPAN sentinel decodes as Nothing"
     );
 }
 

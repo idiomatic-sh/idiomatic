@@ -16,8 +16,12 @@ use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowHit, RowNumber, Shape,
-    TableColumns,
+    column_read::interface::ColumnReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, RowHit, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
 
 /// Pack the signed lexicographic order of two numeric columns into one sortable scalar.

@@ -1,6 +1,7 @@
 //! Replay the pinned walker’s observations through each production tree service.
 #[path = "../tests/support/tree_write/builder.rs"]
 mod builder;
+use builder::trees;
 mod suites;
 
 use ryo_replay::Suite;
@@ -10,15 +11,35 @@ use std::{io, path::Path};
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree_write");
-    suite.run_corpus_matrix::<suites::tree_write::WalkReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::tree_read::IndexesReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::tree_text::TextReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::numbering::NumberingReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::locate::LocateReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::tree_read::OffsetReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::numbering::PostingsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::tree_write::PresentReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::tree_text::PropertyReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<suites::tree_write::WalkReplay, _>(&subject_dir, trees)?;
+    suite.run_corpus_matrix_with::<suites::tree_read::IndexesReplay, _>(&subject_dir, trees)?;
+    suite.run_corpus_matrix_with::<suites::tree_text::TextReplay, _>(&subject_dir, trees)?;
+    suite.run_corpus_matrix_with::<suites::numbering::NumberingReplay, _>(&subject_dir, trees)?;
+    suite.run_corpus_matrix_with::<suites::locate::LocateReplay, _>(&subject_dir, trees)?;
+    suite.run_corpus_matrix_with::<suites::tree_read::RootsReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.read.attached_roots")),
+    )?;
+    suite.run_corpus_matrix_with::<suites::tree_lookup::OffsetReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.read.offset_index")),
+    )?;
+    suite.run_corpus_matrix_with::<suites::numbering::PostingsReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.numbering.postings")),
+    )?;
+    suite.run_corpus_matrix_with::<suites::tree_write::PresentReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.write.present")),
+    )?;
+    suite.run_corpus_matrix_with::<suites::tree_text::PropertyReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.text.property")),
+    )?;
+    suite.run_corpus_matrix_with::<suites::trees::EmptyReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.trees.empty")),
+    )?;
     suite.finish()
 }
 
@@ -86,7 +107,6 @@ fn tree_write(bench: Bencher<'_, '_>, size: u32) {
 /// Measure tree read.
 #[divan::bench(name="tree/read",args=[SIZE,4*SIZE])]
 fn tree_read(bench: Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeRead as _, TreeText as _};
     let tree = suites::tree_write::token_tree(size);
     bench.bench_local(|| {
         for index in 0..size {
@@ -369,3 +389,8 @@ fn main() -> io::Result<()> {
     }
     Ok(())
 }
+
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort as _,
+    tree_reports::interface::TreeReportsServicePort as _,
+};

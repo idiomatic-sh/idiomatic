@@ -20,7 +20,7 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind, Level};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
+use ryo_language::{Count, NameText, Offset, SyntaxAcceptance};
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
@@ -51,7 +51,13 @@ fn offset(index: Count) -> Offset {
 
 /// Closes open sections according to `closing`, leaving each section node where its last block ended.
 fn close_sections<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     closing: Closing,
 ) where
     I: ryo_language::Instruments,
@@ -78,7 +84,13 @@ fn close_sections<I>(
 
 /// Opens the section of a heading `level` deep at `stretch.start`, closing shallower/equal sibling sections first.
 fn open_section<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     level: Level,
     stretch: Stretch,
 ) where
@@ -92,7 +104,13 @@ fn open_section<I>(
 
 /// Opens a construct node of `kind` at `stretch.start`.
 fn enter_construct<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     kind: Kind,
     stretch: Stretch,
 ) where
@@ -104,7 +122,13 @@ fn enter_construct<I>(
 
 /// Closes the innermost open construct and any sections inside it.
 fn leave_construct<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     stretch: Stretch,
 ) where
     I: ryo_language::Instruments,
@@ -120,7 +144,13 @@ fn leave_construct<I>(
 
 /// Emits a leaf event token with optional decoded text.
 fn emit_event<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     event: &Event<'_>,
     within: Within,
     stretch: Stretch,
@@ -140,7 +170,13 @@ fn emit_event<I>(
 
 /// Dispatches one parser event into `writer`, updating `within` state.
 fn handle_event<I>(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, I, impl FileViewServicePort<I>>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        impl ryo_language::TreeRead,
+        impl FileViewServicePort<Instruments = I>,
+    >,
     within: &mut Within,
     event: &Event<'_>,
     stretch: Stretch,
@@ -220,34 +256,34 @@ fn handle_event<I>(
 impl<
     I: ryo_language::Instruments,
     S: ryo_language::Trees + Send + Sync + 'static,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 > SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxPulldownCmarkReader<'a, 'tree, I, S, V>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxPulldownCmarkReader<'a, Tree, I, S, V>;
 }
 
 /// A single file's output and reusable event buffers, bound before parsing.
-pub(super) struct SyntaxPulldownCmarkReader<'a, 'tree, I, S, V> {
+pub(super) struct SyntaxPulldownCmarkReader<'a, Tree, I, S, V> {
     /// Selected source and token services.
     parser: &'a SyntaxPulldownCmarkAdapter<I, S, V>,
     /// Output for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Worker-owned parsing buffers.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I, S, V>
+impl<'a, Tree, I, S, V>
     From<(
         &'a SyntaxPulldownCmarkAdapter<I, S, V>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut ParserScratch,
-    )> for SyntaxPulldownCmarkReader<'a, 'tree, I, S, V>
+    )> for SyntaxPulldownCmarkReader<'a, Tree, I, S, V>
 {
     fn from(
         (parser, builder, scratch): (
             &'a SyntaxPulldownCmarkAdapter<I, S, V>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut ParserScratch,
         ),
     ) -> Self {
@@ -259,8 +295,12 @@ impl<'a, 'tree, I, S, V>
     }
 }
 
-impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: FileViewServicePort<I>>
-    SyntaxReadServicePort for SyntaxPulldownCmarkReader<'_, '_, I, S, V>
+impl<
+    Tree: ryo_language::TreeRead,
+    I: ryo_language::Instruments,
+    S: ryo_language::Trees + Send + Sync,
+    V: FileViewServicePort<Instruments = I>,
+> SyntaxReadServicePort for SyntaxPulldownCmarkReader<'_, Tree, I, S, V>
 {
     fn read(
         &mut self,

@@ -10,11 +10,14 @@ use instrumentation::Instruments;
 use ryo_language::{FileProject, SymbolTable};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_table::{PackTables, Tables};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Per-file population bound to the services selected for one cross-file coordinator.
 type PopulationFor<C> = ProjectPopulation<
-    <<C as CrossFile>::Store as PackTables>::Packed,
+    <C as CrossFile>::Stores,
     <C as CrossFile>::Instruments,
     <C as CrossFile>::Symbols,
     <C as CrossFile>::Projector,
@@ -26,6 +29,8 @@ type PopulationFor<C> = ProjectPopulation<
 pub trait CrossFile: Send + Sync {
     /// Worker table store fixed by the injected factory.
     type Store: Tables;
+    /// Shared factory for borrowing packed populations on any worker.
+    type Stores: ryo_table::tables::interface::TablesServicePort<Store = Self::Store> + Send + Sync;
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Measuring adapter retained by owned per-file project populations.

@@ -39,15 +39,16 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
-use ryo_table::{ColumnName, Count, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::Shape,
+    types::{ColumnName, Count},
+};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
 #[must_use = "pass prepared languages into key derivation and scan setup"]
-pub fn prepare_languages(
-    connections: &[LanguageConnection<impl instrumentation::Instruments>],
-) -> Vec<PreparedLanguage> {
+pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLanguage> {
     let mut prepared = Vec::with_capacity(connections.len());
     for connection in connections {
         let walk = connection.walk();
@@ -121,7 +122,7 @@ pub fn prepare_languages(
                 shape: Shape::from(
                     decl.columns
                         .iter()
-                        .map(|col| ryo_table::ShapeColumn {
+                        .map(|col| ryo_table::table::types::ShapeColumn {
                             name: ColumnName::from(<&str>::from(col.name).to_owned()),
                             kind: col.kind,
                         })
@@ -152,7 +153,7 @@ pub fn prepare_languages(
 pub fn file_language_for(
     path: SourcePath<'_>,
     source_language: ResolvedSourceLanguage,
-    connections: &[LanguageConnection<impl instrumentation::Instruments>],
+    connections: &[LanguageConnection],
 ) -> FileLanguage {
     match source_language {
         ResolvedSourceLanguage::Fixed(number) => FileLanguage::Claimed(number),
@@ -510,7 +511,7 @@ fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
 /// Builds per-language [`ScreenLanguage`] views for `Scan::share`.
 #[must_use = "pass screen languages into ScanInputs"]
 pub fn build_screen_languages<'a>(
-    connections: &'a [LanguageConnection<impl instrumentation::Instruments>],
+    connections: &'a [LanguageConnection],
     prepared_languages: &'a [PreparedLanguage],
 ) -> Vec<ScreenLanguage<'a>> {
     connections

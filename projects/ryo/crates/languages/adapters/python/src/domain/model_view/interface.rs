@@ -8,20 +8,13 @@ pub(crate) trait SemanticsAccess {
     /// Whole-file builder shared by the linked worker.
     type Builder: BuildModel;
     /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
-    fn semantics(
-        &mut self,
-        part: ModelPart,
-    ) -> ModelRead<'_, <Self::Builder as BuildModel>::Instruments>;
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_>;
 }
 
 /// The `model_view` concept interface.
 pub(crate) trait ModelView {
     /// Reads the semantic model view for `part` through a per-file `SemanticsAccess` handle.
-    fn read<'a, V>(
-        &self,
-        view: &'a mut V,
-        part: ModelPart,
-    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
     where
         V: SemanticsAccess;
 }
@@ -48,7 +41,9 @@ pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
     ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = super::types::PythonScratch>
 {
     /// Borrow the finished tree and its model while the reader owns the parse.
-    fn parsed<'r>(
-        reader: &'r mut Self::Reader<'_, '_>,
-    ) -> Result<super::types::ParsedModule<'r, I>, ryo_language::WalkError>;
+    fn parsed<'r, Tree>(
+        reader: &'r mut Self::Reader<'_, Tree>,
+    ) -> Result<super::types::ParsedModule<'r>, ryo_language::WalkError>
+    where
+        Tree: ryo_language::TreeRead;
 }

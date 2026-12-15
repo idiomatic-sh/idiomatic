@@ -4,7 +4,10 @@ use instrumentation::Instruments;
 use ryo_operators as ops;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Register the historical profile under its original operation name.
 pub(crate) fn register<W>(suite: &mut Suite<W>) -> Result<(), ReplayError>
@@ -182,6 +185,7 @@ where
         symbols,
     } = facts;
     let mut worker = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],

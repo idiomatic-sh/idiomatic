@@ -58,7 +58,7 @@ where
     /// Evaluates whether the string literal at `node` parses as a Python type annotation expression.
     fn parsed_as_annotation(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<ryo_language::Position>,
         carrier: &mut TextBuffer,
@@ -66,7 +66,7 @@ where
         self.literals.string_tokens(file, node, tokens);
         if tokens.is_empty()
             || tokens.iter().any(|token| {
-                let spelling = match ryo_language::TreeText::decoded_of(file.table, *token) {
+                let spelling = match self.writer.decoded(file.table, *token) {
                     ryo_language::TokenText::Decoded(text) => text,
                     ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 };
@@ -89,7 +89,7 @@ where
         carrier.0.push_str(CARRIER_OPEN);
         for token in tokens.iter() {
             carrier.0.push_str(<&str>::from(
-                match ryo_language::TreeText::decoded_of(file.table, *token) {
+                match self.writer.decoded(file.table, *token) {
                     ryo_language::TokenText::Decoded(text) => text,
                     ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 },

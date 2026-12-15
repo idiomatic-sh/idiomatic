@@ -7,7 +7,7 @@ use ryo_language::FillItem;
 pub(crate) fn new<I>(
     instruments: I,
     reader: impl Definitions + Send + Sync + 'static,
-) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Assigns, File<'a> = GoFile<'a, I>>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Assigns, File<'a> = GoFile<'a>>
 + Send
 + Sync
 + 'static

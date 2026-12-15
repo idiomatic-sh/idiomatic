@@ -53,7 +53,7 @@ macro_rules! declare_reader {
             type $relation: for<'f> FillItem<
                 Instruments = I,
                 Relation = ryo_language::$relation,
-                File<'f> = TypeScriptFile<'f, I>,
+                File<'f> = TypeScriptFile<'f>,
             > + Send + Sync + 'static;
             /// Borrow the reader bound to this worker.
             fn $method(&self) -> &Self::$relation;
@@ -87,7 +87,7 @@ macro_rules! bundle {
                 $relation: for<'f> FillItem<
                     Instruments = I,
                     Relation = ryo_language::$relation,
-                    File<'f> = TypeScriptFile<'f, I>,
+                    File<'f> = TypeScriptFile<'f>,
                 > + Send + Sync + 'static,
             )*
         {
@@ -110,11 +110,11 @@ macro_rules! declare_fill {
             /// Fill the requested rows for one open file.
             fn $method<S, N>(
                 &self,
-                file: &mut TypeScriptWalkFile<'_, S, S::Projection, N, I>,
+                file: &mut TypeScriptWalkFile<'_, S, S::Projection, N>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill where S: LazyFactsServicePort<I>;
+            ) -> Fill where S: LazyFactsServicePort;
         )*
     };
 }

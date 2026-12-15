@@ -2,7 +2,7 @@
 
 use core::fmt;
 use ryo_engine::RuleOutcome;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Per-file rule outcomes emitted by a scan worker.
 pub struct FileOutcomes<S: Tables> {

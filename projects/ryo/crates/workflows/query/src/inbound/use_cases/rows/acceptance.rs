@@ -6,7 +6,7 @@ use ryo_query::{
     Heading, MemoryBytes, MemoryError, Message, Port, QueryHeadingsError, RowLimit, RowsError,
     outbound::memory::types::MemoryFailure,
 };
-use ryo_table::RowCount;
+use ryo_table::table::types::RowCount;
 
 /// Configures a rows harness within memory budget emitting 3 rows per file.
 #[given(expr = "a rows harness within budget emitting 3 rows per file")]

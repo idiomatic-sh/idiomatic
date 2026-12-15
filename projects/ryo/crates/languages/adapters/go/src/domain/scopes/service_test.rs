@@ -39,7 +39,7 @@ fn subject(source: Input) -> Value {
         crate::domain::scope_lookup::factory::new(QuietKit),
     );
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
 
     service.scope_rows(&tree).count()
 }
@@ -47,7 +47,7 @@ fn subject(source: Input) -> Value {
 fn check(service: &impl ScopesServicePort) {
     let source = b"package p\nfunc f(a int) {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
 
     let root = node(Node::File, 0);

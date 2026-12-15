@@ -6,7 +6,7 @@ use ryo_language::{FilePath, FileProject};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Bind the per-file project population builder to the coordinator's collaborators.
 pub trait PopulationFactory<SharedParts> {

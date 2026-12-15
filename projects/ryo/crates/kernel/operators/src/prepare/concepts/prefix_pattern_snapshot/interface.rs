@@ -4,7 +4,7 @@ use crate::prepare::concepts::prefix::types::TreePattern;
 use crate::prepare::concepts::prefix_snapshot::types::PrefixConditionSnapshot;
 use crate::prepare::concepts::prefix_snapshot::types::TreePatternSnapshot;
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Extract pattern registers, probes, and witness checks.
 pub(crate) trait PatternSnapshots {

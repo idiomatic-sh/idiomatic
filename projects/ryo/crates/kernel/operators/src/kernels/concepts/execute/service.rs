@@ -26,7 +26,10 @@ use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
-use ryo_table::{RowHit, StoredRead as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::RowHit,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
 pub(crate) fn check_step_ready<'a, S>(
@@ -302,7 +305,7 @@ pub(crate) fn fill_rows_count<R>(
     filled: &Result<R, OperatorFault>,
 ) -> [instrumentation::MeasurementCount; 1]
 where
-    R: ryo_table::StoredRead,
+    R: ryo_table::stored_read::interface::StoredReadServicePort,
 {
     let rows = filled
         .as_ref()
@@ -544,7 +547,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
@@ -568,7 +571,8 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                     self.execute_eager_unary::<R>(
                         &mut ctx, &node.call, step, source, shape, &mut out,
                     )?;
-                    let result = ryo_table::TableWrite::finish(out);
+                    let result =
+                        ryo_table::table_write::interface::TableWriteServicePort::finish(out);
                     publish(run, result);
                     return Ok(());
                 }
@@ -621,7 +625,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
     where
         S: Tables + 'r,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match &node.call {
             Call::Rows(_) => self.rows(run, step),

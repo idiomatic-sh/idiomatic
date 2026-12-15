@@ -26,8 +26,15 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoreFactory as _, StoredRead as _, TableError, TableWrite as _, Tables as _, WorkerShare,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 
 type TestStore = Store;

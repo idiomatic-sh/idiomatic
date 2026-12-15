@@ -3,7 +3,7 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::{ByteSlice, ByteSpan, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, ByteSpan, FileColumns, FileId, Offset};
 use std::collections::HashMap;
 
 /// Byte index inside a reusable text scratch buffer.
@@ -28,10 +28,10 @@ pub(crate) struct OpIndex(pub(crate) usize);
 pub(crate) struct TextBuffer(pub(crate) String);
 
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
-#[derive(Debug)]
-pub(crate) struct Syntax<'f, I> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Syntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -39,18 +39,12 @@ pub(crate) struct Syntax<'f, I> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-impl<I> Copy for Syntax<'_, I> {}
-impl<I> Clone for Syntax<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 
 /// The per-file view lent to every CSS relation filler (`Fillers::File`).
 #[derive(Debug)]
-pub(crate) struct CssFile<'f, I> {
+pub(crate) struct CssFile<'f> {
     /// Walked syntax tree, raw bytes, file id, and decoded token table.
-    pub(crate) syntax: Syntax<'f, I>,
+    pub(crate) syntax: Syntax<'f>,
     /// Reusable line-start offsets buffer kept on `CssScratch` so `source_location` allocates nothing.
     pub(crate) line_starts: &'f mut Vec<Offset>,
 }

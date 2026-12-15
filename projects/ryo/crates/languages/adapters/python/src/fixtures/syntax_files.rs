@@ -6,7 +6,7 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
-use ryo_language::{FileId, FileTree, NameText, Position, SyntaxCompleteness, TreeRead as _};
+use ryo_language::{FileColumns, FileId, NameText, Position, SyntaxCompleteness};
 
 /// The shared literal used to check worker row projections.
 pub(crate) const PERCENT_LITERAL: &str = "'%s'\n";
@@ -53,15 +53,14 @@ impl<'t> SourceOrderVisitor<'t> for Numbering<'_, 't> {
 }
 
 /// The parent of each node of a finished table and where its subtree ends, by id: what the walk lends beside its typed nodes.
-pub(crate) fn outline(
-    table: &FileTree<crate::fixtures::contract::QuietKit>,
-) -> (Vec<Position>, Vec<Position>) {
-    let count = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
+pub(crate) fn outline(table: &FileColumns) -> (Vec<Position>, Vec<Position>) {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(table).nodes))
+        .unwrap_or(u32::MAX);
     let parents: Vec<Position> = (0..count)
-        .map(|id| table.parent_of(Position::from(id)))
+        .map(|id| ryo_language::Element::from((table, Position::from(id))).parent)
         .collect();
     let ends: Vec<Position> = (0..count)
-        .map(|id| table.subtree_end_of(Position::from(id)))
+        .map(|id| ryo_language::Element::from((table, Position::from(id))).subtree_end)
         .collect();
     (parents, ends)
 }
@@ -73,31 +72,34 @@ pub(crate) fn outline(
 /// When the source is not walked or the parser refuses it: a test's source is Python the parser reads.
 pub(crate) fn with_file<F>(source: &str, read: &mut F)
 where
-    F: FnMut(&SyntaxFile<'_, crate::fixtures::contract::QuietKit>),
+    F: FnMut(&SyntaxFile<'_>),
 {
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let walked = SyntaxFixture::new(source, parsed.syntax());
+    let walked = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     read(&walked.file());
 }
 
 /// Walked storage that keeps syntax borrowed throughout a contract check.
-pub(crate) struct SyntaxFixture<'a> {
+pub(crate) struct SyntaxFixture<'a, T> {
     source: &'a str,
-    table: FileTree<crate::fixtures::contract::QuietKit>,
+    table: T,
     nodes: Vec<AnyNodeRef<'a>>,
     parents: Vec<Position>,
     ends: Vec<Position>,
 }
 
-impl<'a> SyntaxFixture<'a> {
+impl<'a, T: ryo_language::TreeRead> SyntaxFixture<'a, T> {
     /// Number the typed nodes in the same order as the production walk.
-    pub(crate) fn new(source: &'a str, syntax: &'a ruff_python_ast::Mod) -> Self {
-        let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        ));
+    pub(crate) fn new(source: &'a str, syntax: &'a ruff_python_ast::Mod, mut table: T) -> Self {
         let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
         let walk = super::contracts::walk();
         let walked = super::walking::walked(
@@ -111,7 +113,7 @@ impl<'a> SyntaxFixture<'a> {
         let mut nodes = Vec::new();
         let mut numbering = Numbering(&mut nodes);
         numbering.visit_mod(syntax);
-        let (parents, ends) = outline(&table);
+        let (parents, ends) = outline(table.as_ref());
 
         Self {
             source,
@@ -123,7 +125,7 @@ impl<'a> SyntaxFixture<'a> {
     }
 
     /// Lend the complete tree to a single projection.
-    pub(crate) fn file(&self) -> SyntaxFile<'_, crate::fixtures::contract::QuietKit> {
+    pub(crate) fn file(&self) -> SyntaxFile<'_> {
         let Self {
             source,
             table,
@@ -132,7 +134,7 @@ impl<'a> SyntaxFixture<'a> {
             ends,
         } = self;
         SyntaxFile {
-            table,
+            table: table.as_ref(),
             nodes,
             tree: TypedTree {
                 segments: &[],
@@ -153,7 +155,7 @@ impl<'a> SyntaxFixture<'a> {
 }
 
 /// Return the first string literal in the numbered source.
-pub(crate) fn literal_id(file: &SyntaxFile<'_, crate::fixtures::contract::QuietKit>) -> Position {
+pub(crate) fn literal_id(file: &SyntaxFile<'_>) -> Position {
     let place = file
         .nodes
         .iter()

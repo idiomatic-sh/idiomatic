@@ -18,8 +18,8 @@ use crate::run::concepts::prefix_pattern_walk::service::{
     validate_text_buckets, walk_axis,
 };
 use crate::run::types::PrefixPassInput;
-use ryo_table::{Count, Position};
-use ryo_tree::{KindBits, Presence, TreeRead};
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::types::{KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Maximum anchor posting-list count evaluated eagerly inside `StopsService::known` to kill rules early.
@@ -47,7 +47,7 @@ fn ensure_rhs_validated<T>(
     exec: &mut HopExecState<'_>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     if exec.rhs_validated == Presence::Present {
         return WalkOutcome::Done;
@@ -79,7 +79,7 @@ fn emit_matched_tuple<T>(
     exec: &mut HopExecState<'_>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     match eval_guards(ctx, &pattern.guards, &pattern.child_counts, regs) {
         EvalOutcome::Fallback => return WalkOutcome::Fallback,
@@ -118,7 +118,7 @@ fn eval_axis_hop<T>(
     exec: &mut HopExecState<'_>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let HopOp::Axis { from, target, axis } = hop else {
         return WalkOutcome::Fallback;
@@ -171,7 +171,7 @@ fn eval_hops<T>(
     exec: &mut HopExecState<'_>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let Some(hop) = plan.hops.get(step.0) else {
         return emit_matched_tuple(ctx, pattern, regs, exec);
@@ -185,7 +185,8 @@ where
             if u32::from(child) == 0 || child >= ctx.limit {
                 return WalkOutcome::Done;
             }
-            let parent = ctx.input.tree.parent_of(child);
+            let parent =
+                ryo_tree::tree_read::types::Element::from((ctx.input.file.tree, child)).parent;
             if parent == child || parent >= ctx.limit {
                 return WalkOutcome::Done;
             }
@@ -214,7 +215,9 @@ where
                 && child_pos < ctx.limit
                 && parent_pos < ctx.limit
                 && parent_pos != child_pos
-                && ctx.input.tree.parent_of(child_pos) == parent_pos
+                && ryo_tree::tree_read::types::Element::from((ctx.input.file.tree, child_pos))
+                    .parent
+                    == parent_pos
             {
                 eval_hops(ctx, pattern, plan, next_step, regs, exec)
             } else {
@@ -263,7 +266,7 @@ fn scan_chosen_anchor<T>(
     exec: &mut HopExecState<'_>,
 ) -> WalkOutcome
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let plan = choice.plan;
     let Some(anchor_node) = pattern.nodes.get(usize::from(plan.anchor.0)) else {
@@ -297,13 +300,12 @@ where
             WalkOutcome::Done
         }
         AnchorSource::KindCodes => {
-            let present = ctx.input.tree.kinds_present();
             for &kind in anchor_codes {
-                if ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Absent {
+                if ctx.input.reader.presence_of(ctx.input.file.tree, kind) == Presence::Absent {
                     continue;
                 }
                 let slice = slice_for_extent(
-                    ctx.input.tree.ids_of_kind(kind),
+                    &ctx.input.file.tree[kind],
                     ctx.is_own,
                     ctx.limit,
                     ctx.has_embedded,
@@ -380,9 +382,8 @@ fn pattern_proved_empty<T>(
     states: &[MatcherFileState],
 ) -> Presence
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let present = ctx.input.tree.kinds_present();
     for (reg_idx, node) in pattern.nodes.iter().enumerate() {
         match inspect_seed(node.seed, states, ctx.file_epoch, ctx.is_own) {
             SeedStatus::Empty => return Presence::Present,
@@ -397,11 +398,11 @@ where
         };
         let reg_codes = pattern_node_codes(pat_dispatch, mid, PrefixReg(raw));
         let any_present = reg_codes.iter().any(|&kind| {
-            ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Present
+            ctx.input.reader.presence_of(ctx.input.file.tree, kind) == Presence::Present
                 && (ctx.has_embedded == Presence::Absent
                     || ctx.is_own == Presence::Absent
                     || !slice_for_extent(
-                        ctx.input.tree.ids_of_kind(kind),
+                        &ctx.input.file.tree[kind],
                         ctx.is_own,
                         ctx.limit,
                         ctx.has_embedded,
@@ -418,18 +419,22 @@ where
 /// Resolve the visibility limit for the pending extent, declining already settled matchers.
 fn pending_context<'a, T>(
     program: &'a SyntaxPrefixProgram,
-    input: &'a PrefixPassInput<'a, T>,
+    input: &'a crate::run::concepts::prefix::service::Scan<'a, T>,
     status: MatcherEvalStatus,
     file_epoch: PrefixEpoch,
 ) -> Option<PatternEvalCtx<'a, T>>
 where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let own_end = input.tree.own_end();
-    let elem_limit =
-        Position::from(u32::try_from(usize::from(input.tree.element_count())).unwrap_or(u32::MAX));
+    let own_end = ryo_tree::tree_read::types::FileSummary::from(input.file.tree).own_end;
+    let elem_limit = Position::from(
+        u32::try_from(usize::from(
+            ryo_tree::tree_read::types::FileSummary::from(input.file.tree).elements,
+        ))
+        .unwrap_or(u32::MAX),
+    );
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(input.tree.element_count())
+        < usize::from(ryo_tree::tree_read::types::FileSummary::from(input.file.tree).elements)
     {
         Presence::Present
     } else {
@@ -459,20 +464,18 @@ where
     })
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PatternEvaluation for Owner
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    super::interface::PatternEvaluation
+    for crate::run::concepts::prefix::service::PendingScan<'_, I, T>
 {
-    fn eval_pending_matcher<T>(
+    fn eval_pending_matcher(
         &self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         max_anchor_count: Option<Count>,
         scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead,
-    {
-        use instrumentation::Instruments as _;
+    ) {
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
@@ -490,16 +493,18 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
     /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
     /// when invoked speculatively from `StopsService::known`).
-    fn evaluate_pattern<T>(
+    fn evaluate_pattern(
         &self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         max_anchor_count: Option<Count>,
         scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead,
-    {
+    ) {
+        let input = &crate::run::concepts::prefix::service::Scan {
+            reader: self.reader,
+            file: input,
+        };
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
         else {
@@ -514,7 +519,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
         {
             let pat_dispatch =
-                self.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+                self.resolve_pattern_dispatch(program, input.file.kind_words, &mut dispatch_cache);
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
             if let Some(choice) = self.select_rarest_anchor(
@@ -588,27 +593,32 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.
     /// Immediately settles absent-kind or empty-seed `TreePattern`s to `EmptyOwn`/`EmptyWhole` with
     /// zero tree walks; leaves remaining active patterns `Pending*` for lazy on-demand evaluation.
-    fn prescreen_pattern_matchers<T>(
+    fn prescreen_pattern_matchers(
         &self,
         program: &SyntaxPrefixProgram,
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         own_end: Position,
         has_embedded: Presence,
         scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead,
-    {
+    ) {
+        let input = &crate::run::concepts::prefix::service::Scan {
+            reader: self.reader,
+            file: input,
+        };
         if scratch.pattern_active.is_empty() {
             return;
         }
         let elem_limit = Position::from(
-            u32::try_from(usize::from(input.tree.element_count())).unwrap_or(u32::MAX),
+            u32::try_from(usize::from(
+                ryo_tree::tree_read::types::FileSummary::from(input.file.tree).elements,
+            ))
+            .unwrap_or(u32::MAX),
         );
         let active = std::mem::take(&mut scratch.pattern_active);
         let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
         {
             let pat_dispatch =
-                self.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+                self.resolve_pattern_dispatch(program, input.file.kind_words, &mut dispatch_cache);
             for &mid in &active {
                 let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
                 let (Some(matcher), Some(&state)) =
@@ -672,3 +682,5 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         scratch.pattern_active.clear();
     }
 }
+
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;

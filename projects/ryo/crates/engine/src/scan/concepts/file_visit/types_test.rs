@@ -3,7 +3,7 @@
 use super::types::FileDemand;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn catalog_snapshot_captures_all_relations() {

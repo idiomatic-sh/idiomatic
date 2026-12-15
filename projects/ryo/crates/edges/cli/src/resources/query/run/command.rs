@@ -122,21 +122,25 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter, R: Rende
 }
 
 /// Composed `query run` command entry owning its borrowed process edge.
-pub(crate) struct RunCommand<'a, I, R, Words> {
+pub(crate) struct RunCommand<'a, I, R, Words, Trees> {
     /// Edge carrying root, skips, worker count, render, registered languages, and kit.
-    edge: &'a crate::edge::Edge<I, R, Words>,
+    edge: &'a crate::edge::Edge<I, R, Words, Trees>,
 }
 
-impl<'a, I, R, Words> RunCommand<'a, I, R, Words> {
+impl<'a, I, R, Words, Trees> RunCommand<'a, I, R, Words, Trees> {
     /// Constructs a `query run` command bound to `edge`.
     #[must_use = "invoke run() or answer() on RunCommand"]
-    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R, Words>) -> Self {
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R, Words, Trees>) -> Self {
         Self { edge }
     }
 }
 
-impl<I: instrumentation::Instruments, R: Render, Words: ryo_language::Dictionaries<Instruments = I>>
-    RunCommand<'_, I, R, Words>
+impl<
+    I: instrumentation::Instruments,
+    R: Render,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Trees: ryo_tree::trees::interface::TreesServicePort,
+> RunCommand<'_, I, R, Words, Trees>
 {
     /// Runs `query run`: checks its arguments once through its schemas, composes one
     /// [`RunExecutor`] from [`super::composition::RunSettings`], calls `RowsUseCase::rows` first

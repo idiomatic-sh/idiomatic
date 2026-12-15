@@ -6,7 +6,6 @@ use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
 
 use super::types::{TypeContext, TypingForm};
 use crate::domain::node::interface::NodeServicePort;
-use ryo_language::TreeRead as _;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
@@ -243,7 +242,7 @@ impl<
 
     fn embedded_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
@@ -259,7 +258,7 @@ impl<
             )));
         let segments = syntax.tree.segments;
         for segment in segments {
-            let span = (syntax.table).span_of(segment.root);
+            let span = ryo_language::Element::from((syntax.table, segment.root)).span;
             rows.write(Row {
                 root: ryo_language::Cells::node_id(
                     &ryo_language::CellsService,

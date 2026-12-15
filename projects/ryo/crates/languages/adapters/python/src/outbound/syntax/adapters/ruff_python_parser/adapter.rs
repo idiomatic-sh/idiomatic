@@ -14,8 +14,7 @@ use crate::settings::Settings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    CountName, FileTreeWriter, Instruments, MeasurementCount, PointName, Position, WalkError,
-    WalkRequest,
+    CountName, Instruments, MeasurementCount, PointName, Position, WalkError, WalkRequest,
 };
 
 /// The `ruff_python_parser` syntax adapter.
@@ -105,15 +104,16 @@ where
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
     type Scratch = PythonScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxRuffPythonParserReader<'a, 'tree, I, N, G, H>;
+    type Reader<'a, Tree: ryo_language::TreeRead> =
+        SyntaxRuffPythonParserReader<'a, Tree, I, N, G, H>;
 }
 
 /// Own the module and keep the parser timing open until the borrowed visit ends.
-pub(super) struct SyntaxRuffPythonParserReader<'a, 'tree, I: Instruments, N, G, H> {
+pub(super) struct SyntaxRuffPythonParserReader<'a, Tree, I: Instruments, N, G, H> {
     /// Parser configuration selected by the worker.
     worker: &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
     /// Engine destination for this file.
-    writer: Option<&'a mut FileTreeWriter<'tree, I>>,
+    writer: Option<&'a mut Tree>,
     /// Buffers shared with annotation expansion.
     scratch: &'a mut PythonScratch,
     /// Native module after dropping the token streams.
@@ -124,17 +124,17 @@ pub(super) struct SyntaxRuffPythonParserReader<'a, 'tree, I: Instruments, N, G, 
     mark: Option<I::Start>,
 }
 
-impl<'a, 'tree, I: Instruments, N, G, H>
+impl<'a, Tree, I: Instruments, N, G, H>
     From<(
         &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut PythonScratch,
-    )> for SyntaxRuffPythonParserReader<'a, 'tree, I, N, G, H>
+    )> for SyntaxRuffPythonParserReader<'a, Tree, I, N, G, H>
 {
     fn from(
         (worker, writer, scratch): (
             &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut PythonScratch,
         ),
     ) -> Self {
@@ -149,7 +149,7 @@ impl<'a, 'tree, I: Instruments, N, G, H>
     }
 }
 
-impl<I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, '_, I, N, G, H> {
+impl<Tree, I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H> {
     fn drop(&mut self) {
         use super::walk::service::return_bounded;
         if let Some(ast) = self.ast.take() {
@@ -163,8 +163,13 @@ impl<I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, '_, I, N
     }
 }
 
-impl<I: Instruments, N: NodeFields, G: NodeServicePort, H: StringAnnotationsServicePort>
-    SyntaxReadServicePort for SyntaxRuffPythonParserReader<'_, '_, I, N, G, H>
+impl<
+    Tree: ryo_language::TreeRead,
+    I: Instruments,
+    N: NodeFields,
+    G: NodeServicePort,
+    H: StringAnnotationsServicePort,
+> SyntaxReadServicePort for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         if self.mark.is_some() {
@@ -202,12 +207,17 @@ where
     G: NodeServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
-    fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
+    fn parsed<'r, Tree>(
+        reader: &'r mut Self::Reader<'_, Tree>,
+    ) -> Result<ParsedModule<'r>, WalkError>
+    where
+        Tree: ryo_language::TreeRead,
+    {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         let writer = reader.writer.take().ok_or(WalkError::Library)?;
         let instruments = &reader.worker.passes.instruments;
         let mark = instruments.enter(PointName::from(PythonPoint::WalkFinished));
-        let table = ryo_language::finished(writer);
+        let table = writer.finished().as_ref();
         instruments.leave(mark, &[]);
         Ok(ParsedModule {
             table,

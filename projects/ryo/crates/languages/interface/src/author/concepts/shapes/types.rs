@@ -1,7 +1,7 @@
 //! Data types for expression-shape indexing, borrowed class views, and step outcomes.
 
 use crate::author::concepts::keys::types::{RetainedKeyIndex, ShapeWord};
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 use std::cell::{Ref, RefCell};
 
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
@@ -62,7 +62,7 @@ pub struct ShapeKey<'a> {
 /// Number of leading words kept by a test key compaction rewrite.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct KeptShapeWords(pub ryo_table::Count);
+pub(super) struct KeptShapeWords(pub ryo_table::table::types::Count);
 
 /// Decision returned by the language closure for one node visited children-first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

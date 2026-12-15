@@ -6,7 +6,10 @@ use super::types::PoolEncoder;
 use crate::prepare::concepts::snapshot::types::{
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, PatternString, PreparedRestoreFault,
 };
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {

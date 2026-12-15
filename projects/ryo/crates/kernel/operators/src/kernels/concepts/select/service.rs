@@ -11,7 +11,10 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
-use ryo_table::{ColumnRead as _, Shape, Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _, table::schema::Shape,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Eligible single-consumer closure paired with its seed projection.
 pub(crate) struct SeededTarget<'a> {
@@ -88,7 +91,7 @@ enum ProjectedValue<C> {
 /// Open the one driver cursor, or identify an endpoint provided directly by traversal.
 fn bind_column<D>(driver: &D, term: ProjectedColumn) -> ProjectedValue<D::Cursor<'_>>
 where
-    D: ryo_table::TableColumns,
+    D: ryo_table::table_columns::interface::TableColumnsServicePort,
 {
     if usize::from(term.source) == 0 {
         ProjectedValue::Driver(driver.column(term.column))
@@ -102,9 +105,9 @@ where
 /// Project each discovered destination immediately while the driving row and edge reader are lent.
 pub(crate) fn seeded_closure<S>(
     projection: &SeedProjection<'_>,
-    driver: &impl ryo_table::TableColumns,
+    driver: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
     columns: &crate::kernels::concepts::partitions::schema::GraphColumns<
-        impl ryo_table::ColumnRead,
+        impl ryo_table::column_read::interface::ColumnReadServicePort,
     >,
     scratch: &mut crate::kernels::schema::GraphScratch,
     store: &mut S,
@@ -113,7 +116,10 @@ pub(crate) fn seeded_closure<S>(
 where
     S: Tables,
 {
-    use ryo_table::{TableFill as _, TableWrite as _};
+    use ryo_table::{
+        table_fill::interface::TableFillServicePort as _,
+        table_write::interface::TableWriteServicePort as _,
+    };
     let mut fields = seed_terms(projection)
         .iter()
         .filter_map(projected_column)
@@ -157,7 +163,7 @@ where
         Ok(())
     })();
     for (field, _) in fields {
-        ryo_table::TableFill::column(&mut writer, field);
+        ryo_table::table_fill::interface::TableFillServicePort::column(&mut writer, field);
     }
     let table = writer.finish();
     match walked {
@@ -174,9 +180,12 @@ pub(crate) fn distinct_columns<'a, S>(
     select: &Selection,
     inputs: &'a [S],
     file_domain: crate::operands::types::FileDomain,
-) -> Result<Option<Vec<<S as ryo_table::TableColumns>::Cursor<'a>>>, OperatorFault>
+) -> Result<
+    Option<Vec<<S as ryo_table::table_columns::interface::TableColumnsServicePort>::Cursor<'a>>>,
+    OperatorFault,
+>
 where
-    S: ryo_table::TableRead,
+    S: ryo_table::table_read::interface::TableReadServicePort,
 {
     match select.multiplicity {
         crate::operator_catalog::collections::operators::select::types::Multiplicity::Distinct => {
@@ -188,14 +197,14 @@ where
                     matches!(
                         expr,
                         crate::compare::types::Scalar::Column(_, _, kind)
-                            if *kind != ryo_table::CellKind::File
+                            if *kind != ryo_table::table::types::CellKind::File
                     )
                 });
             let mut cursors = Vec::with_capacity(select.values.len());
             for expr in &select.values {
                 match expr {
                     crate::compare::types::Scalar::Column(_, column, kind) => {
-                        if has_non_file && *kind == ryo_table::CellKind::File {
+                        if has_non_file && *kind == ryo_table::table::types::CellKind::File {
                             continue;
                         }
                         cursors.push(source.column(*column));
@@ -229,7 +238,7 @@ pub(crate) fn index_seeded<'a, S>(
     edges: &'a S::Reader<'a>,
 ) -> Result<
     crate::kernels::concepts::partitions::schema::GraphColumns<
-        <S::Reader<'a> as ryo_table::TableColumns>::Cursor<'a>,
+        <S::Reader<'a> as ryo_table::table_columns::interface::TableColumnsServicePort>::Cursor<'a>,
     >,
     OperatorFault,
 >
@@ -255,7 +264,7 @@ pub(crate) fn finish_seeded_table<D, S, P, R>(
     target: &SeededTarget<'_>,
     driving: &S::Reader<'_>,
     destination: &crate::kernels::concepts::partitions::schema::GraphColumns<
-        impl ryo_table::ColumnRead,
+        impl ryo_table::column_read::interface::ColumnReadServicePort,
     >,
 ) -> Result<(), OperatorFault>
 where
@@ -264,7 +273,7 @@ where
     let out = crate::run::concepts::writers::service::writer(
         run.buffers,
         run.node,
-        ryo_table::StoredRead::rows(driving),
+        ryo_table::stored_read::interface::StoredReadServicePort::rows(driving),
     )?;
     let state = run.buffers.as_mut();
     let table = seeded_closure(
@@ -282,11 +291,11 @@ where
 /// Check whether the current single-source candidate row has already been emitted.
 pub(crate) fn is_repeated<C>(
     unique: Option<&[C]>,
-    current: &[ryo_table::RowNumber],
+    current: &[ryo_table::table::types::RowNumber],
     seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
 ) -> Result<crate::run::concepts::row_groups::schema::Occurrence, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let Some(keys) = unique else {
         return Ok(crate::run::concepts::row_groups::schema::Occurrence::First);
@@ -306,7 +315,7 @@ pub(crate) fn all_selected_columns(
     let mut names = rustc_hash::FxHashSet::default();
     let mut fields = Vec::new();
     for (source, shape) in shapes.iter().enumerate() {
-        for (idx, col) in ryo_table::table::service::columns(shape).iter().enumerate() {
+        for (idx, col) in shape.as_ref().iter().enumerate() {
             if names.insert(&col.name) {
                 let ordinal = u32::try_from(idx).map_err(|_err| OperatorFault::ShapeMismatch)?;
                 fields.push(crate::compare::types::Scalar::Column(

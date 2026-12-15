@@ -29,7 +29,7 @@ where
 {
     type Instruments = I;
     type Relation = SyntaxError;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;
@@ -38,7 +38,7 @@ where
             words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            self.diagnostics.write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+            self.diagnostics.write_diagnostics(ryo_language::FileDiagnostics::from(file.syntax.table), file.syntax.file, words, rows);
         }
     }
 }

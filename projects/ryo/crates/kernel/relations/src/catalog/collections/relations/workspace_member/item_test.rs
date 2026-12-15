@@ -5,7 +5,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::WorkspaceMemberRow;
 use crate::cells::types::FileId;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 fn row() -> WorkspaceMemberRow {
     WorkspaceMemberRow {

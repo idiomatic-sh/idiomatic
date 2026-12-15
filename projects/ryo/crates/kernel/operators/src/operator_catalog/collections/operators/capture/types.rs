@@ -15,7 +15,7 @@ pub(super) struct SlotOrdinal(pub usize);
 /// A worker's known match multiplicity and the interned group IDs in output order.
 pub(super) struct CapturedGroups {
     /// Number of matches, including patterns with no requested groups.
-    pub matches: ryo_table::Count,
+    pub matches: ryo_table::table::types::Count,
     /// Matching groups are dictionary identities rather than retained table cells.
     pub ids: Vec<ryo_symbols::lookup::types::TextId>,
 }

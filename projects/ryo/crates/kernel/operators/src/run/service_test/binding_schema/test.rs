@@ -6,7 +6,13 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
 
 #[test]
@@ -37,6 +43,7 @@ fn lazy_bad_patterns() {
                 .collect::<Vec<_>>(),
         );
         let mut work = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &call,
             [test_streams::relation()],
@@ -156,6 +163,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             .first()
             .map(|record| record.fault.clone());
         let mut work = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &call,
             source,

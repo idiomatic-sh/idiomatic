@@ -3,7 +3,7 @@ use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Kept and probed inputs with the resolved native relations.
 pub(crate) struct ProbedJoinSpec<'a> {

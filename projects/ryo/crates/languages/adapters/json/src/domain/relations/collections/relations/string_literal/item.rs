@@ -8,7 +8,7 @@ use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Flag, Missing, ReportText, StringLiteral, TreeRead as _};
+use ryo_language::{Flag, Missing, ReportText, StringLiteral};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct StringLiteralItem<I, V, W> {
@@ -34,12 +34,12 @@ impl<I, V, W> StringLiteralItem<I, V, W> {
 impl<I, V, W> FillItem for StringLiteralItem<I, V, W>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedValuesServicePort<I>,
 {
     type Instruments = I;
     type Relation = StringLiteral;
-    type File<'a> = JsonFile<'a, I>;
+    type File<'a> = JsonFile<'a>;
 
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;
@@ -51,7 +51,7 @@ where
             /// One row of the relation.
             type Row = <StringLiteral as RelationsItem>::Row;
             let syntax = file.syntax;
-            for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Token(Token::String))) {
+            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
                 if self.values.keyness(&syntax, id) != Keyness::Other {
                     continue;
                 }

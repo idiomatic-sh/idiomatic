@@ -10,15 +10,16 @@ use crate::{
 };
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
-pub(crate) fn new<I, W, P, D, S>(
+pub(crate) fn new<I, W, P, D, S, Trees>(
     name: LanguageName,
     build: LanguageBuild,
-    walk: NumberedWalk<W, I, D, S>,
+    walk: NumberedWalk<W, I, D, S, Trees>,
     project: P,
-) -> impl RegistrationServicePort<Registered = LanguageConnection<I>>
-+ for<'a> Into<<OrdinaryRegistration<S> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
+) -> impl RegistrationServicePort<Registered = LanguageConnection>
++ for<'a> Into<<OrdinaryRegistration<S, Trees> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
 where
     I: Instruments,
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     S: SymbolTable + Clone + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
@@ -32,16 +33,17 @@ where
     }
 }
 
-impl<W, I, D, P, S>
+impl<W, I, D, P, S, Trees>
     From<(
-        &mut OrdinaryRegistration<S>,
+        &mut OrdinaryRegistration<S, Trees>,
         LanguageName,
         LanguageBuild,
-        NumberedWalk<W, I, D, S>,
+        NumberedWalk<W, I, D, S, Trees>,
         P,
-    )> for RegistrationService<W, I, D, P, S>
+    )> for RegistrationService<W, I, D, P, S, Trees>
 where
     I: Instruments,
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     S: SymbolTable + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
@@ -49,10 +51,10 @@ where
 {
     fn from(
         (_, name, build, walk, project): (
-            &mut OrdinaryRegistration<S>,
+            &mut OrdinaryRegistration<S, Trees>,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D, S>,
+            NumberedWalk<W, I, D, S, Trees>,
             P,
         ),
     ) -> Self {
@@ -60,8 +62,9 @@ where
     }
 }
 
-impl<W, I, D, S: SymbolTable> NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable, Trees> NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {

@@ -5,7 +5,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanResult};
 use crate::scan::types::ScanFile;
 use core::fmt;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
 pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I, X>
@@ -38,14 +38,14 @@ where
 
 /// Concrete `NumberedConsumer` driving `EvaluationService::evaluate_file_body` inside a
 /// `TypedReader::visit` lend.
-pub(super) struct VisitConsumer<'a, 's, Pass, Nodes, I, S, L, H, P, O, X, D>
+pub(super) struct VisitConsumer<'a, 's, Pass, Nodes, I, S, L, H, P, O, X, D, Tab, Lookup>
 where
     S: Tables,
 {
     /// Recorder bound to the lent fact source.
     pub(super) instruments: &'a I,
     /// Borrowed per-file evaluation service.
-    pub(super) eval: &'a EvaluationService<Pass, Nodes, L, I, D>,
+    pub(super) eval: &'a EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>,
     /// File request being scanned.
     pub(super) file: &'a ScanFile<'a, P, O>,
     /// Resolved file demand.

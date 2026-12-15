@@ -44,18 +44,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Write the function and its name through the same field pass used by the walk.
 fn classified_function(
     service: &impl FieldsServicePort<Instruments = QuietKit>,
-) -> ryo_language::FileTree<QuietKit> {
-    let mut table = ryo_language::FileTreeFactory::new(QuietKit).empty();
-    let mut writer = ryo_language::writer(
-        &mut table,
-        ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
-    );
+) -> impl ryo_language::TreeRead {
+    let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
+    let writer = ryo_language::TreeRead::writer(&mut table, ryo_language::Count(kinds().count()));
     writer.enter_node(kind_bits(Kind::Node(Node::Fn)), 0.into(), 0_u32.into());
     writer.enter_node(kind_bits(Kind::Node(Node::Name)), 0.into(), 3_u32.into());
     writer.leave_node(4_u32.into());
     writer.leave_node(9_u32.into());
-    ryo_language::classify_written_fields(&mut writer, service.classify(&[]));
-    let _published = ryo_language::finished(&mut writer);
+    let mut fields = writer.take_fields();
+    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
+        *field = service.classify(&[])(writer.as_ref(), Position::from(index));
+    }
+    writer.publish_fields(fields);
+    let _published = ryo_language::TreeRead::finished(writer).as_ref();
     table
 }
 
@@ -97,7 +98,7 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
     assert_eq!(service.vocabulary(), expected);
     assert_eq!(
         service.field_bits(Field::Name),
-        ryo_language::field_code_from_le_bytes(1_u16.to_le_bytes())
+        ryo_language::FieldCode(1_u16)
     );
     assert_eq!(
         service.leaf_at(&[TokenBitWord(1)], Position::from(0_u32)),
@@ -106,12 +107,12 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
     assert_eq!(service.leaf_at(&[], Position::from(1_u32)), Leaf::Node);
     let table = classified_function(service);
     assert_eq!(
-        service.classify(&[])(&table, Position::from(1_u32)),
-        ryo_language::field_code_from_le_bytes(1_u16.to_le_bytes())
+        service.classify(&[])(table.as_ref(), Position::from(1_u32)),
+        ryo_language::FieldCode(1_u16)
     );
     assert_eq!(
         table.field_of(Position::from(1_u32)),
-        ryo_language::field_code_from_le_bytes(1_u16.to_le_bytes())
+        ryo_language::FieldCode(1_u16)
     );
 }
 

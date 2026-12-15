@@ -11,7 +11,10 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{TextBytes, TextId},
 };
-use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, CellWord, ShapeColumn},
+};
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/render/test.rs";
@@ -76,7 +79,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Fil
         &self.context.dictionary
     }
 
-    type Instruments = Off;
     type Render<'a>
         = &'a mut Self
     where
@@ -152,6 +154,7 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
     let shape = source_shape();
     let call = render_call();
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Hosted(0.into())],
@@ -283,6 +286,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
         ] {
             let shape = source_shape();
             let mut work = test_worker::restore(
+                crate::builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
                 &render_call(),
                 [PlanInput::Hosted(0.into())],

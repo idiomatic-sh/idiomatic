@@ -9,7 +9,7 @@ use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_table::{Count, Position};
+use ryo_table::table::types::{Count, Position};
 
 fn assert_send_sync<T>()
 where
@@ -105,7 +105,7 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
     use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
     use super::concepts::witness_scratch::interface::WitnessScratch as _;
     use ryo_symbols::lookup::types::{TextCount, TextId};
-    use ryo_tree::Presence;
+    use ryo_tree::tree_read::types::Presence;
 
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
@@ -160,7 +160,7 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
     };
     use super::concepts::exact::types::LocationColumn;
     use ryo_operators::RuleOrdinal;
-    use ryo_tree::Presence;
+    use ryo_tree::tree_read::types::Presence;
 
     let mut screens = Screens::empty();
     let binding = BindingNumber(Count::from(0_usize));

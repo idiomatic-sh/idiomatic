@@ -30,7 +30,7 @@ use instrumentation::Instruments;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{argument_name_text, operation_name_text};
 use ryo_ryoql::{ArgumentValue, Call, StepName};
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Dispatch operator calls and report their output columns.
 #[derive(Debug)]

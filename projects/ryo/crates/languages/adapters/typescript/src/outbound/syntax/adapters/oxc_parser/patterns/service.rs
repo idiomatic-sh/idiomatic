@@ -1,8 +1,8 @@
-//! Lazy regular-expression pattern extraction and parsing over a finalized `FileTree`.
+//! Lazy regular-expression pattern extraction and parsing over a finalized `FileColumns`.
 //!
 //! Zero work is performed during `walk()`. When a surviving rule requests `PatternSyntax`,
 //! `PatternChild`, `PatternParse`, or `SourceLocation` on a file carrying regex literals or
-//! `RegExp(...)` constructor calls, this module scans the finalized `FileTree` for carriers and
+//! `RegExp(...)` constructor calls, this module scans the finalized `FileColumns` for carriers and
 //! parses them with `oxc_regular_expression`, assigning synthetic pattern node positions in the
 //! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
 
@@ -25,8 +25,8 @@ use oxc_regular_expression::{
 };
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, FileTree, Integer, NameText, Offset, Position, ToolMessage,
-    TreeRead as _, Trees as _, TreesService,
+    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, Integer, NameText, Offset, Position,
+    ToolMessage, Trees as _, TreesService,
 };
 
 /// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
@@ -56,14 +56,14 @@ fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
 
 /// Decodes the token at `token_pos` from `decoded`, if present.
 fn decoded_token<'a>(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     decoded: &'a TokenSpellings,
     token_pos: Position,
 ) -> Option<NameText<'a>> {
     let Ok(index) = usize::try_from(u32::from(token_pos)) else {
         return None;
     };
-    let ordinal = index.checked_sub(usize::from(tree.node_count()))?;
+    let ordinal = index.checked_sub(usize::from(ryo_language::FileSummary::from(tree).nodes))?;
     let Ok(ordinal_u32) = u32::try_from(ordinal) else {
         return None;
     };
@@ -85,41 +85,48 @@ fn decoded_token<'a>(
 
 /// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
 fn string_literal_value<'a>(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     decoded: &'a TokenSpellings,
     at: Position,
 ) -> Option<NameText<'a>> {
-    if kind_of(tree.kind_of(at)) != Kind::Node(Node::Literal) {
+    if kind_of(ryo_language::Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
         return None;
     }
-    let token = tree
-        .children_of(at)
+    let token = ryo_language::Element::from((tree, at))
+        .children
         .iter()
         .copied()
-        .find(|&child| kind_of(tree.kind_of(child)) == Kind::Token(Token::String))?;
+        .find(|&child| {
+            kind_of(ryo_language::Element::from((tree, child)).kind) == Kind::Token(Token::String)
+        })?;
     decoded_token(tree, decoded, token)
 }
 
 /// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
 fn identifier_name<'a>(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     source: NameText<'a>,
     decoded: &'a TokenSpellings,
     at: Position,
 ) -> Option<NameText<'a>> {
-    if kind_of(tree.kind_of(at)) != Kind::Node(Node::Identifier) {
+    if kind_of(ryo_language::Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
         return None;
     }
-    if let Some(tok) = tree.children_of(at).iter().copied().find(|&child| {
-        matches!(
-            kind_of(tree.kind_of(child)),
-            Kind::Token(Token::Identifier | Token::Keyword)
-        )
-    }) && let Some(text) = decoded_token(tree, decoded, tok)
+    if let Some(tok) = ryo_language::Element::from((tree, at))
+        .children
+        .iter()
+        .copied()
+        .find(|&child| {
+            matches!(
+                kind_of(ryo_language::Element::from((tree, child)).kind),
+                Kind::Token(Token::Identifier | Token::Keyword)
+            )
+        })
+        && let Some(text) = decoded_token(tree, decoded, tok)
     {
         return Some(text);
     }
-    let span = tree.span_of(at);
+    let span = ryo_language::Element::from((tree, at)).span;
     let Ok(from) = usize::try_from(u32::from(span.start)) else {
         return None;
     };
@@ -129,20 +136,20 @@ fn identifier_name<'a>(
     <&str>::from(source).get(from..to).map(NameText::from)
 }
 
-/// Converts a `FileTree` `ByteSpan` into an Oxc `Span`.
-fn oxc_span_of(tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Span {
-    let span = tree.span_of(at);
+/// Converts a `FileColumns` `ByteSpan` into an Oxc `Span`.
+fn oxc_span_of(tree: &FileColumns, at: Position) -> Span {
+    let span = ryo_language::Element::from((tree, at)).span;
     Span::new(u32::from(span.start), u32::from(span.end))
 }
 
 /// Collects regex literal carriers (`/.../flags`) directly from `tree.ids_of_kind(Node::Literal)`.
 fn collect_literal_carriers<'a>(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     source: NameText<'a>,
     out: &mut Vec<Carrier<'a>>,
 ) {
     let text = <&str>::from(source);
-    for &host in tree.ids_of_kind(kind_bits(Kind::Node(Node::Literal))) {
+    for &host in &tree[kind_bits(Kind::Node(Node::Literal))] {
         let span = oxc_span_of(tree, host);
         let from = usize::try_from(span.start).unwrap_or(usize::MAX);
         let to = usize::try_from(span.end).unwrap_or(usize::MAX);
@@ -174,20 +181,25 @@ fn collect_literal_carriers<'a>(
 
 /// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
 fn collect_constructor_carriers<'a>(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     source: NameText<'a>,
     decoded: &'a TokenSpellings,
     semantics: Option<&SemanticFacts>,
     out: &mut Vec<Carrier<'a>>,
 ) {
-    let call_ids = tree.ids_of_kind(kind_bits(Kind::Node(Node::CallExpression)));
-    let new_ids = tree.ids_of_kind(kind_bits(Kind::Node(Node::NewExpression)));
+    let call_ids = &tree[kind_bits(Kind::Node(Node::CallExpression))];
+    let new_ids = &tree[kind_bits(Kind::Node(Node::NewExpression))];
     for &call in call_ids.iter().chain(new_ids.iter()) {
-        let mut ast_children = tree
-            .children_of(call)
+        let mut ast_children = ryo_language::Element::from((tree, call))
+            .children
             .iter()
             .copied()
-            .filter(|&child| matches!(kind_of(tree.kind_of(child)), Kind::Node(_)));
+            .filter(|&child| {
+                matches!(
+                    kind_of(ryo_language::Element::from((tree, child)).kind),
+                    Kind::Node(_)
+                )
+            });
         let Some(callee) = ast_children.next() else {
             continue;
         };
@@ -197,7 +209,8 @@ fn collect_constructor_carriers<'a>(
             continue;
         }
         let mut args = ast_children.filter(|&child| {
-            kind_of(tree.kind_of(child)) != Kind::Node(Node::TSTypeParameterInstantiation)
+            kind_of(ryo_language::Element::from((tree, child)).kind)
+                != Kind::Node(Node::TSTypeParameterInstantiation)
         });
         let Some(first_arg) = args.next() else {
             continue;
@@ -345,7 +358,7 @@ struct OpenPatternFrame {
 /// Visits a parsed `oxc_regular_expression::ast::Pattern` and appends `PatternElementFact`s in
 /// exact pre-order with synthetic positions starting at `base`.
 struct PatternElementCollector<'out> {
-    /// Carrier literal position in `FileTree`.
+    /// Carrier literal position in `FileColumns`.
     carrier: Position,
     /// Starting synthetic position (`PATTERN_ELEMENT_BASE`).
     base: Position,
@@ -419,7 +432,7 @@ impl<'a> Visit<'a> for PatternElementCollector<'_> {
 /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
 fn collect_patterns(
     bytes: ByteSlice<'_>,
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     decoded: &TokenSpellings,
     semantics: Option<&SemanticFacts>,
     out: &mut PatternFacts,
@@ -527,7 +540,7 @@ pub(in super::super) trait PatternCollection {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
@@ -538,7 +551,7 @@ impl<I: ryo_language::Instruments, R> PatternCollection for OxcPasses<I, R> {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

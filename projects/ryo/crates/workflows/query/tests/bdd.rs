@@ -64,6 +64,7 @@ use ryo_query::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 
+use ryo_language::FileTrees;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -73,9 +74,12 @@ use ryo_relations::{
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
+    },
+    tables::types::WorkerShare,
 };
-use ryo_tree::LocateService;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -158,9 +162,9 @@ impl WorkerState for BddScratch {
 
 /// Scan test double for BDD scenarios.
 #[derive(Clone, Debug)]
-struct BddScan<D> {
+struct BddScan<Trees, D> {
     /// Match the dictionary type of the paired cross-file worker.
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+    dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
     /// Scan call counter.
     scans: Arc<AtomicUsize>,
     /// Active scan mode.
@@ -169,18 +173,18 @@ struct BddScan<D> {
     rows_per_file: usize,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> ScanWorkers
-    for BddScan<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    ScanWorkers for BddScan<Trees, D>
 {
     type Instruments = Recorder;
-    type Locate = LocateService<Recorder>;
+    type Locate = Trees::Locate;
     type Store = BddStore;
     type Host = RequestHosts;
     type Project = ProjectPopulation<
-        BddAnswers,
+        BddStore,
         Recorder,
         SymbolTableService,
-        <BddCrossFile<D> as CrossFile>::Projector,
+        <BddCrossFile<Trees, D> as CrossFile>::Projector,
         D,
     >;
     type Shared<'p>
@@ -191,7 +195,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
         = BddScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -209,8 +213,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> Scan
-    for BddScan<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    Scan for BddScan<Trees, D>
 {
     fn scan<'s, X, O>(
         &'s self,
@@ -293,14 +297,15 @@ impl MissingContribution for BddMissing {
 }
 
 /// Cross-file test double for BDD scenarios.
-struct BddCrossFile<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>(
-    ryo_engine::CrossFileService<BddCrossFileEnv<D>>,
-);
+struct BddCrossFile<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+>(ryo_engine::CrossFileService<BddCrossFileEnv<Trees, D>>);
 
 /// Worker types for the real population and handover services.
-struct BddCrossFileEnv<D>(std::marker::PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> CrossFileEnv
-    for BddCrossFileEnv<D>
+struct BddCrossFileEnv<Trees, D>(std::marker::PhantomData<fn() -> (Trees, D)>);
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    CrossFileEnv for BddCrossFileEnv<Trees, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -315,7 +320,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
         >,
     >;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Recorder>;
+    type Trees = Trees;
     type Language = BddLanguage;
     type Stores = BddStore;
     type Host = RequestHosts;
@@ -323,21 +328,23 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
-    type Projector = <BddCrossFile<D> as CrossFile>::Projector;
+    type Projector = <BddCrossFile<Trees, D> as CrossFile>::Projector;
     type Run = RunService<
         KernelsService<CompareService<Recorder>, Recorder, D>,
         StopsService<Recorder>,
         Recorder,
     >;
-    type Locate = LocateService<Recorder>;
+    type Locate = Trees::Locate;
     type Spread = SerialSpread<Recorder>;
     type Budget = UnboundedBudget<Recorder>;
     type Missing = BddMissing;
     type Instruments = Recorder;
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> BddCrossFile<D> {
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    BddCrossFile<Trees, D>
+{
     /// Uses the same worker factories for population and handover.
-    fn new(rec: Recorder, dictionaries: D) -> Self {
+    fn new(rec: Recorder, dictionaries: D, trees: Trees) -> Self {
         let run = RunService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
@@ -349,7 +356,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
             rec.clone(),
         );
         Self(ryo_engine::CrossFileService::new(CrossFileParts::<
-            BddCrossFileEnv<_>,
+            BddCrossFileEnv<_, _>,
         > {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: BddLanguage,
@@ -362,7 +369,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
             ),
             symbols: SymbolTableService,
             run,
-            locate: LocateService::new(rec.clone()),
+            locate: trees.locate(),
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: BddMissing,
@@ -372,15 +379,16 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
                 rec.clone(),
             ),
             dictionaries,
-            trees: ryo_tree::FileTreeFactory::new(rec.clone()),
+            trees,
             instruments: rec,
         }))
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> CrossFile
-    for BddCrossFile<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    CrossFile for BddCrossFile<Trees, D>
 {
+    type Stores = BddStore;
     type Dictionaries = D;
     type Store = BddStore;
     type Host = RequestHosts;
@@ -398,7 +406,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
-        BddAnswers,
+        BddStore,
         Recorder,
         SymbolTableService,
         Self::Projector,
@@ -458,7 +466,7 @@ struct BddLanguage;
 
 impl LanguagePort for BddLanguage {
     type Instruments = Recorder;
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -1012,13 +1020,13 @@ impl QueryHeadingsOutboundPort for BddHeadings {
 }
 
 /// BDD environment for `QueryUseCase`.
-struct BddQueryEnv<D>(core::marker::PhantomData<fn() -> D>);
+struct BddQueryEnv<Trees, D>(core::marker::PhantomData<fn() -> (Trees, D)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> PipelineEnv
-    for BddQueryEnv<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    PipelineEnv for BddQueryEnv<Trees, D>
 {
-    type CrossFile = BddCrossFile<D>;
-    type Scan = BddScan<D>;
+    type CrossFile = BddCrossFile<Trees, D>;
+    type Scan = BddScan<Trees, D>;
     type Language = BddLanguage;
     type Load = BddLoad;
     type Corpus = BddCorpus;
@@ -1031,13 +1039,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
 }
 
 /// BDD environment for `RowsUseCase`.
-struct BddRowsEnv<D>(core::marker::PhantomData<fn() -> D>);
+struct BddRowsEnv<Trees, D>(core::marker::PhantomData<fn() -> (Trees, D)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> RowsEnv
-    for BddRowsEnv<D>
+impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
+    RowsEnv for BddRowsEnv<Trees, D>
 {
-    type CrossFile = BddCrossFile<D>;
-    type Scan = BddScan<D>;
+    type CrossFile = BddCrossFile<Trees, D>;
+    type Scan = BddScan<Trees, D>;
     type Language = BddLanguage;
     type Load = BddLoad;
     type Corpus = BddCorpus;
@@ -1116,14 +1124,18 @@ fn bdd_query_run(world: &mut Behavior) {
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let loads = Arc::new(AtomicUsize::new(0_usize));
     let kit = Recorder::default();
-    let uc = ryo_query::factory::new(PipelineParts::<BddQueryEnv<_>> {
+    let uc = ryo_query::factory::new(PipelineParts::<BddQueryEnv<_, _>> {
         scan: BddScan {
             dictionaries: core::marker::PhantomData,
             scans: Arc::clone(&scans),
             mode: world.scan_mode,
             rows_per_file: 1_usize,
         },
-        cross_file: BddCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        cross_file: BddCrossFile::new(
+            kit.clone(),
+            ryo_symbols::factory::new(kit.clone()),
+            ryo_language::testing::trees::factory::new(kit.clone()),
+        ),
         language: BddLanguage,
         load: BddLoad {
             calls: Arc::clone(&loads),
@@ -1169,14 +1181,18 @@ fn bdd_rows_run(world: &mut Behavior) {
         .collect();
     let kit = Recorder::default();
     let uc = ryo_query::factory::new((
-        RowsPorts::<BddRowsEnv<_>> {
+        RowsPorts::<BddRowsEnv<_, _>> {
             scan: BddScan {
                 dictionaries: core::marker::PhantomData,
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 mode: BddScanMode::EmitRows,
                 rows_per_file: world.rows_per_file,
             },
-            cross_file: BddCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+            cross_file: BddCrossFile::new(
+                kit.clone(),
+                ryo_symbols::factory::new(kit.clone()),
+                ryo_language::testing::trees::factory::new(kit.clone()),
+            ),
             language: BddLanguage,
             load: BddLoad {
                 calls: Arc::new(AtomicUsize::new(0_usize)),

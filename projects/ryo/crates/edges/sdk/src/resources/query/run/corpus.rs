@@ -18,7 +18,7 @@ use ryo_query::{
     Corpus, CorpusError, CorpusOutboundPort, Message, QueryError, QueryReport, QueryRequest,
     SkippedDirectories,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};

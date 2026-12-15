@@ -14,7 +14,10 @@ use ryo_relations::{
     cells::types::FileId,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{ColumnNumber, Count, Tables};
+use ryo_table::{
+    table::{schema::ColumnNumber, types::Count},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Whether a stored project part can decide a pre-screen witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -205,7 +208,7 @@ pub(crate) struct KeyWordTest {
     /// Column ordinal tested.
     pub column: ColumnNumber,
     /// Expected dictionary word cell.
-    pub word: ryo_table::CellWord,
+    pub word: ryo_table::table::types::CellWord,
 }
 
 /// Optional sorted node-position filter applied to one column of a crossing table.
@@ -214,7 +217,7 @@ pub(crate) struct NodeKeyFilter<'a> {
     /// Crossing column carrying node positions.
     pub column: ColumnNumber,
     /// Sorted distinct allowed node positions.
-    pub allowed: &'a [ryo_table::Position],
+    pub allowed: &'a [ryo_table::table::types::Position],
 }
 
 /// Canonical literal equality filter key in a reusable crossing signature.
@@ -297,7 +300,7 @@ pub(crate) struct StageCarry<'a, T> {
     /// Materialized table handle.
     pub table: T,
     /// Row count of `table`.
-    pub row_count: ryo_table::RowCount,
+    pub row_count: ryo_table::table::types::RowCount,
     /// Retained column ordinals read across files.
     pub retained: &'a [ColumnNumber],
     /// Release ownership discipline for `table`.

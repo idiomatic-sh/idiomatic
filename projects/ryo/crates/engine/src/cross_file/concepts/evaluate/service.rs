@@ -46,8 +46,17 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::interface::Catalog;
-use ryo_table::{CellWord, Count, PackTables, StoreFactory, StoredRead as _, Tables, WorkerShare};
-use ryo_tree::{Line, LineColumn, Locate};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{CellWord, Count},
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::locate::{
+    interface::LocateServicePort as Locate,
+    types::{Line, LineColumn},
+};
 use std::sync::Arc;
 
 /// Constructs a refused [`CrossFileAnswer`] for `entry`.
@@ -103,8 +112,8 @@ where
     fn shape(
         &self,
         call: &ryo_operators::OperatorCall,
-        inputs: &[&ryo_table::Shape],
-    ) -> Result<ryo_table::Shape, ryo_operators::OperatorFault> {
+        inputs: &[&ryo_table::table::schema::Shape],
+    ) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> {
         self.0.shape(call, inputs)
     }
 
@@ -160,7 +169,7 @@ where
     L: Locate + Clone,
     B: RuleBudget,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    T: ryo_tree::FileTrees<Instruments = I>,
+    T: ryo_tree::trees::interface::TreesServicePort,
     I: Instruments + Clone,
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.
@@ -533,7 +542,7 @@ where
         let missed_nodes = self.seed_reusable_nodes(input, framed, reusable, scratch, memos);
 
         let frame_start = self.instruments.enter(CrossFilePoint::EvaluateFrame.into());
-        let empty_tree = self.trees.empty();
+        let empty_tree = ryo_tree::tree_read::types::FileColumns::default();
         let mut admitted_cells = Vec::with_capacity(framed.admitted_files.len());
         for &id in &framed.admitted_files {
             admitted_cells.push(CellWord::from(u64::from(u32::from(id))));
@@ -544,6 +553,7 @@ where
             hosted: &framed.hosted,
             frontiers: &framed.frontiers,
             empty_tree: &empty_tree,
+            reader: self.trees.lookup(),
         };
         let mut phase_resources = PhaseResources {
             dictionaries: &self.dictionaries,

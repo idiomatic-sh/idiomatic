@@ -1,4 +1,4 @@
-//! Writes the finished flat Oxc syntax projection into the engine's numbered `FileTreeWriter`,
+//! Writes the finished flat Oxc syntax projection into the engine's numbered tree,
 //! reusing flat sibling stacks.
 
 use super::super::arena::service::{
@@ -17,24 +17,20 @@ use crate::domain::file_view::types::{SiblingHandle, WalkBuffers};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    Decoded as _, DecodedService, FieldCode, FileTreeWriter, FloatBuffer, NameText, Offset,
-    SyntaxAcceptance, TreeWrite as _,
+    Decoded as _, DecodedService, FieldCode, FloatBuffer, NameText, Offset, SyntaxAcceptance,
 };
 
-/// Writes the projected flat Oxc syntax tree and parser diagnostics into `FileTreeWriter` and `WalkBuffers`.
-pub(in super::super) struct NumberedWriter<'b, 't, 'buf, I> {
+/// Writes the projected flat Oxc syntax tree and parser diagnostics into the tree writer and `WalkBuffers`.
+pub(in super::super) struct NumberedWriter<'b, 'buf, Tree> {
     /// The file tree writer for the current file.
-    builder: &'b mut FileTreeWriter<'t, I>,
+    builder: &'b mut Tree,
     /// Reusable per-worker scratch buffers.
     buffers: &'buf mut WalkBuffers,
 }
 
-impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I> {
+impl<'b, 'buf, Tree: ryo_language::TreeRead> NumberedWriter<'b, 'buf, Tree> {
     /// Creates a numbered writer over `builder` and clears `buffers` while retaining capacities.
-    pub(in super::super) fn new(
-        builder: &'b mut FileTreeWriter<'t, I>,
-        buffers: &'buf mut WalkBuffers,
-    ) -> Self {
+    pub(in super::super) fn new(builder: &'b mut Tree, buffers: &'buf mut WalkBuffers) -> Self {
         buffers.semantics.references.clear();
         buffers.semantics.redeclarations.clear();
         buffers.semantics.diagnostics.clear();
@@ -79,7 +75,7 @@ impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I>
 }
 
 /// Mutable traversal state threaded through `write_numbered` without extra arguments.
-struct WriteState<'src, 'b, 't, 'buf, F, I> {
+struct WriteState<'src, 'b, 'buf, F, Tree> {
     /// Field classifier for this file.
     roles: &'buf F,
     /// Count of tokens written so far.
@@ -88,15 +84,15 @@ struct WriteState<'src, 'b, 't, 'buf, F, I> {
     source: NameText<'src>,
     /// Reusable sibling stacks and decoded token store.
     buffers: &'buf mut WalkBuffers,
-    /// Target `FileTreeWriter`.
-    builder: &'b mut FileTreeWriter<'t, I>,
+    /// Borrowed tree writer.
+    builder: &'b mut Tree,
 }
 
 /// Writes all linked properties on a node directly into `builder`.
 fn write_properties(
     arena: &FlatArena,
     mut prop_idx: PropIndex,
-    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+    builder: &mut impl ryo_language::TreeRead,
 ) {
     let mut float_buf = FloatBuffer::default();
     while prop_idx.0 != NO_INDEX {
@@ -127,14 +123,7 @@ fn write_leaf(
     arena: &FlatArena,
     leaf_idx: LeafIndex,
     field: FieldCode,
-    state: &mut WriteState<
-        '_,
-        '_,
-        '_,
-        '_,
-        impl NumberedFieldsServicePort,
-        impl ryo_language::Instruments,
-    >,
+    state: &mut WriteState<'_, '_, '_, impl NumberedFieldsServicePort, impl ryo_language::TreeRead>,
 ) {
     let Some(&leaf) = leaf_at(arena, leaf_idx) else {
         return;
@@ -170,14 +159,7 @@ fn write_numbered(
     arena: &FlatArena,
     handle: PieceHandle,
     field: FieldCode,
-    state: &mut WriteState<
-        '_,
-        '_,
-        '_,
-        '_,
-        impl NumberedFieldsServicePort,
-        impl ryo_language::Instruments,
-    >,
+    state: &mut WriteState<'_, '_, '_, impl NumberedFieldsServicePort, impl ryo_language::TreeRead>,
 ) {
     let node_idx = match piece_ref(handle) {
         Some(PieceRef::Leaf(leaf_idx)) => {
@@ -270,7 +252,7 @@ pub(in super::super) trait TreeProjection {
     /// Publish one projected syntax tree with all grammar roles.
     fn write_tree(
         &self,
-        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
+        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
         arena: &FlatArena,
         root: NodeIndex,
         source: NameText<'_>,
@@ -283,7 +265,7 @@ where
 {
     fn write_tree(
         &self,
-        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
+        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
         arena: &FlatArena,
         root: NodeIndex,
         source: NameText<'_>,

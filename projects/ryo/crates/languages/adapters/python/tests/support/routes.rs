@@ -5,11 +5,11 @@
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,
-    FileId, FileRelation, FileRows, FileTree, Flag, Instruments, LanguageNaming, MeasurementCount,
-    NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName, Position, Recognition,
-    Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols, TableFill,
-    Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
-    VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
+    FileColumns, FileId, FileRelation, FileRows, Flag, Instruments, LanguageNaming,
+    MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName,
+    Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
+    Symbols, TableFill, Terms as _, TermsService, TextCarriage, TextId, UnknownName, Value,
+    VisitRequest, WalkEngine, WalkRequest, WordRequest,
 };
 
 use super::table_fill::ColumnSink;
@@ -166,7 +166,9 @@ fn decode_cell(
         Value::File(file) if file == NO_FILE => Want::File(String::new()),
         Value::File(_) => Want::File(shown.to_owned()),
         Value::Span(span) => {
-            if span.start == ryo_language::NO_SPAN.start && span.end == ryo_language::NO_SPAN.end {
+            if span.start == ryo_language::ByteSpan::NO_SPAN.start
+                && span.end == ryo_language::ByteSpan::NO_SPAN.end
+            {
                 Want::Unlocated
             } else {
                 Want::Span(
@@ -487,7 +489,7 @@ const fn representative_column(relation: Relation) -> Option<usize> {
 /// Borrowed metadata for rendering tree and child projection rows.
 struct TreeProjectionContext<'a> {
     /// Walked file tree.
-    tree: &'a FileTree<QuietKit>,
+    tree: &'a FileColumns,
     /// Per-element spelled word symbols.
     file_words: &'a [Symbol],
     /// Field name vocabulary.
@@ -507,13 +509,13 @@ fn tree_and_child_rows(
     ctx: &TreeProjectionContext<'_>,
     limit: usize,
 ) -> (Vec<String>, Vec<String>) {
-    let codes = kind_codes(ctx.tree);
+    let codes = ryo_language::FileSummary::from(ctx.tree).kinds;
     let key = |at: u32| -> (u32, u32, u16) {
         let slot = usize::try_from(at).unwrap_or(usize::MAX);
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = ctx.tree.span_of(Position::from(at));
+        let span = ryo_language::Element::from((ctx.tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
     let mut tree_rows = Vec::with_capacity(limit);
@@ -537,16 +539,17 @@ fn tree_and_child_rows(
                 }
             })
             .unwrap_or_default();
-        let span = ctx.tree.span_of(pos);
-        let span_want =
-            if span.start == ryo_language::NO_SPAN.start && span.end == ryo_language::NO_SPAN.end {
-                Want::Unlocated
-            } else {
-                Want::Span(
-                    point_of(ctx.source, u32::from(span.start)),
-                    point_of(ctx.source, u32::from(span.end)),
-                )
-            };
+        let span = ryo_language::Element::from((ctx.tree, pos)).span;
+        let span_want = if span.start == ryo_language::ByteSpan::NO_SPAN.start
+            && span.end == ryo_language::ByteSpan::NO_SPAN.end
+        {
+            Want::Unlocated
+        } else {
+            Want::Span(
+                point_of(ctx.source, u32::from(span.start)),
+                point_of(ctx.source, u32::from(span.end)),
+            )
+        };
         let id = key_hash(key(u32::from(pos)));
         let row = vec![
             Want::Node(id),
@@ -557,18 +560,22 @@ fn tree_and_child_rows(
         ];
         tree_rows.push(format!("{row:?}"));
 
-        let parent = ctx.tree.parent_of(pos);
+        let parent = ryo_language::Element::from((ctx.tree, pos)).parent;
         if parent != pos {
             let field_name = ctx
                 .fields
                 .0
-                .get(usize::from(u16::from(ctx.tree.field_of(pos))))
+                .get(usize::from(u16::from(
+                    ryo_language::Element::from((ctx.tree, pos)).field,
+                )))
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
             let child_row = vec![
                 Want::Node(key_hash(key(u32::from(parent)))),
                 Want::Node(id),
-                Want::Number(i64::from(u32::from(ctx.tree.ordinal_of(pos)))),
+                Want::Number(i64::from(u32::from(
+                    ryo_language::Element::from((ctx.tree, pos)).ordinal,
+                ))),
                 Want::Name(field_name),
                 Want::File(ctx.shown.to_owned()),
             ];
@@ -581,8 +588,8 @@ fn tree_and_child_rows(
 /// Extracts node-table projections (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`)
 /// and spelled token `words` digest matching build-139's `adapter.digests`.
 fn adapter_digests(
-    walk: &dyn WalkEngine<Instruments = QuietKit>,
-    tree: &FileTree<QuietKit>,
+    walk: &dyn WalkEngine,
+    tree: &FileColumns,
     file_words: &[Symbol],
     fields: &ryo_language::FieldNames,
     symbols: &Symbols,
@@ -590,9 +597,9 @@ fn adapter_digests(
     source: &[u8],
 ) -> Vec<(String, usize, String)> {
     let kind_names = walk.vocabulary().kinds;
-    let codes = kind_codes(tree);
+    let codes = ryo_language::FileSummary::from(tree).kinds;
     let count = codes.len();
-    let own = usize::try_from(u32::from(tree.own_end()))
+    let own = usize::try_from(u32::from(ryo_language::FileSummary::from(tree).own_end))
         .unwrap_or(count)
         .min(count);
 
@@ -601,7 +608,7 @@ fn adapter_digests(
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = tree.span_of(Position::from(at));
+        let span = ryo_language::Element::from((tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
 
@@ -660,11 +667,7 @@ fn adapter_digests(
 }
 
 /// Checks spelled-kind coverage against `tests/fixtures/unreachable_kinds.tsv`.
-fn check_spelled_coverage(
-    walk: &dyn WalkEngine<Instruments = QuietKit>,
-    samples: &[Sample],
-    exemptions_path: &Path,
-) {
+fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_path: &Path) {
     let names = walk.vocabulary().kinds;
     let name_of = |code: u16| -> String {
         names
@@ -681,7 +684,7 @@ fn check_spelled_coverage(
     }
     let mut seen_text: BTreeSet<String> = BTreeSet::new();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     for sample in samples {
         let request = VisitRequest {
@@ -696,8 +699,12 @@ fn check_spelled_coverage(
             words: WordRequest::Wanted,
         };
         let _visit_result: Result<(), ryo_language::WalkError> =
-            reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
-                for (at, &code) in kind_codes(file.tree).iter().enumerate() {
+            reader.visit(request, &mut symbols, &mut |file, _symbols| {
+                for (at, &code) in ryo_language::FileSummary::from(file.tree)
+                    .kinds
+                    .iter()
+                    .enumerate()
+                {
                     if file.words.get(at).is_some_and(|&word| word != NO_SYMBOL) {
                         let _inserted: bool = seen_text.insert(name_of(u16::from(code)));
                     }
@@ -762,10 +769,7 @@ fn check_spelled_coverage(
 
 /// Builds the frozen `metadata.tsv` lines for `walk` and `samples` and verifies exact
 /// `Answers` / `Elsewhere` / `Absent` catalog relation counts.
-fn collect_metadata(
-    walk: &dyn WalkEngine<Instruments = QuietKit>,
-    samples: &[Sample],
-) -> Vec<String> {
+fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
     let mut actual_metadata: Vec<String> = Vec::new();
     let (mut answered, mut elsewhere, mut absent) = (0_usize, 0_usize, 0_usize);
     for &relation in CatalogService.all() {
@@ -867,7 +871,7 @@ struct SampleRowConfig<'a> {
 
 /// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
 fn collect_indent_region_row(
-    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
     key_of: &impl Fn(u32) -> (u32, u32, u16),
@@ -926,18 +930,19 @@ fn collect_indent_region_row(
 
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
 fn collect_sample_rows(
-    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
 ) -> Vec<(String, usize, String)> {
     let mut sample_rows = Vec::new();
-    let codes = kind_codes(file.tree);
+    let tree = file.tree;
+    let codes = ryo_language::FileSummary::from(tree).kinds;
     let key_of = |at: u32| -> (u32, u32, u16) {
         let slot = usize::try_from(at).unwrap_or(usize::MAX);
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = file.tree.span_of(Position::from(at));
+        let span = ryo_language::Element::from((tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
 
@@ -987,7 +992,7 @@ fn collect_sample_rows(
 
 /// Walks every `sample` and records its row, completeness, and adapter digests.
 fn walk_route_samples(
-    walk: &dyn WalkEngine<Instruments = QuietKit>,
+    walk: &dyn WalkEngine,
     samples: &[Sample],
     terms: &HashMap<Symbol, &'static str>,
 ) -> RouteOutputs {
@@ -1001,7 +1006,7 @@ fn walk_route_samples(
 
     let mut outputs = RouteOutputs::default();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let unknowns = walk.unknown_reasons();
 
@@ -1022,32 +1027,27 @@ fn walk_route_samples(
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let visited = reader.visit(
-            request,
-            &mut tree,
-            &mut symbols,
-            &mut |mut file, visit_symbols| {
-                let comp = file.completeness;
-                sample_completeness =
-                    Some((format!("{:?}", comp.syntax), format!("{:?}", comp.lexical)));
-                let row_config = SampleRowConfig {
-                    terms,
-                    unknowns,
-                    indent_region_decl,
-                    indent_region_kinds: &indent_region_kinds,
-                };
-                sample_rows = collect_sample_rows(&mut file, sample, &row_config);
-                sample_adapter = adapter_digests(
-                    walk,
-                    file.tree,
-                    file.words,
-                    file.fields,
-                    visit_symbols,
-                    &sample.path,
-                    &sample.bytes,
-                );
-            },
-        );
+        let visited = reader.visit(request, &mut symbols, &mut |mut file, visit_symbols| {
+            let comp = file.completeness;
+            sample_completeness =
+                Some((format!("{:?}", comp.syntax), format!("{:?}", comp.lexical)));
+            let row_config = SampleRowConfig {
+                terms,
+                unknowns,
+                indent_region_decl,
+                indent_region_kinds: &indent_region_kinds,
+            };
+            sample_rows = collect_sample_rows(&mut file, sample, &row_config);
+            sample_adapter = adapter_digests(
+                walk,
+                file.tree,
+                file.words,
+                file.fields,
+                visit_symbols,
+                &sample.path,
+                &sample.bytes,
+            );
+        });
 
         let (syn, lex) = if visited.is_ok() {
             sample_completeness.unwrap_or_else(|| ("refused".to_owned(), "refused".to_owned()))

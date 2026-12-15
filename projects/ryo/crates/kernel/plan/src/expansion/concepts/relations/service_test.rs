@@ -8,7 +8,7 @@ use crate::lower::types::RelationSource;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
 use ryo_relations::CatalogService;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn relation_resolution_records_catalog_base_steps() {

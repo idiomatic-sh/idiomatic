@@ -43,12 +43,18 @@ use ryo_relations::{CatalogService, cells::types::FileId};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
-    Shape, ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
+    pack_tables::interface::PackTablesServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
-use ryo_tree::LocateService;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -72,31 +78,25 @@ impl HostTables for NoHost {
 
 struct NoRun;
 impl Run<TestStore> for NoRun {
-    fn run<K>(
+    fn run(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &[CellWord],
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
@@ -140,11 +140,11 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::trees(Off),
     );
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
@@ -199,7 +199,10 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         words: &words,
         answer_words: &answer_words,
     };
-    let mut locate_cache = LocateCache::new(LocateService::new(Off), Off);
+    let mut locate_cache = LocateCache::new(
+        crate::scan::service_test::fake_store::trees(Off).locate(),
+        Off,
+    );
     let mut memo = EvaluatedMemo::<TestStore>::default();
     let obs = StubObs(ProjectSearchScope::default());
     let answer = svc
@@ -291,11 +294,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::trees(Off),
     );
     let ans = svc_exceeds
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -315,11 +318,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::trees(Off),
     );
     let err = svc_err
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -475,11 +478,11 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         budget,
         Off,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::trees(Off),
     );
     let data = ShardData {
         run: &run,

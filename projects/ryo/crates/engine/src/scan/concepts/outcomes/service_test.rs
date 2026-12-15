@@ -9,7 +9,7 @@ use crate::scan::service_test::fake_store::Store;
 use ryo_relations::{
     catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn partial_relation_and_read_accessors_distinguish_catalog_and_named() {

@@ -13,7 +13,7 @@ fn inputs(arguments: &RankArguments) -> StepInputs {
 use super::types::{RankLayers, RankSpelling};
 use crate::operator_catalog::concepts::columns::service::{append, field, first, named};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
@@ -30,7 +30,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         arguments: &RankArguments,
         ranks: &Result<RankLayers, OperatorFault>,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
@@ -42,7 +42,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     all_columns, ordinal, row_numbers,
                 };
 
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let output_columns = all_columns(input)?;
                 let id = ordinal(shape, &arguments.column)?;
                 let column = input.column(id);
@@ -103,7 +103,7 @@ fn ranks(sets: &PlanConstant) -> Result<RankLayers, OperatorFault> {
         let PlanConstant::List(values) = layer else {
             return Err(OperatorFault::WrongBinding);
         };
-        let rank = ryo_table::CellWord::from(
+        let rank = ryo_table::table::types::CellWord::from(
             u64::try_from(index).map_err(|_cause| OperatorFault::WrongBinding)?,
         );
         for value in values {

@@ -5,7 +5,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Comment, CommentRow, Flag, TreeRead as _};
+use ryo_language::{Comment, CommentRow, Flag};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
@@ -26,11 +26,11 @@ impl<I, R> CommentItem<I, R> {
 impl<I, R> FillItem for CommentItem<I, R>
 where
     I: Instruments,
-    R: FileViewServicePort<I>,
+    R: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = Comment;
-    type File<'a> = CssFile<'a, I>;
+    type File<'a> = CssFile<'a>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
@@ -40,7 +40,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let syntax = file.syntax;
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Extra(Extra::Comment))) {
+            for &id in &syntax.table[kind_bits(Kind::Extra(Extra::Comment))] {
                 let Some(text) = self.view.decoded(&syntax, id) else {
                     continue;
                 };

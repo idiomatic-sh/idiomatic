@@ -56,13 +56,23 @@ type QueryEnvMarker<L, C, G, K, R, F, S, I> =
     PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
 
 /// Concrete `PipelineEnv` over replay doubles and real adapters.
-pub(crate) struct ReplayQueryEnv<D, L, C, G, K, R, F, S, I>(
+pub(crate) struct ReplayQueryEnv<Trees, D, L, C, G, K, R, F, S, I>(
     QueryEnvMarker<L, C, G, K, R, F, S, I>,
-    PhantomData<fn() -> D>,
+    PhantomData<fn() -> (Trees, D)>,
 );
 
-impl<D: ryo_language::Dictionaries<Instruments = I>, L, C, G, K, R, F, S, I> PipelineEnv
-    for ReplayQueryEnv<D, L, C, G, K, R, F, S, I>
+impl<
+    Trees: ryo_language::FileTrees,
+    D: ryo_language::Dictionaries<Instruments = I>,
+    L,
+    C,
+    G,
+    K,
+    R,
+    F,
+    S,
+    I,
+> PipelineEnv for ReplayQueryEnv<Trees, D, L, C, G, K, R, F, S, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -73,8 +83,8 @@ where
     S: SchedulerOutboundPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan<I, D>;
-    type CrossFile = ReplayCrossFile<I, D>;
+    type Scan = ReplayScan<Trees, I, D>;
+    type CrossFile = ReplayCrossFile<Trees, I, D>;
     type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
@@ -102,47 +112,51 @@ pub(crate) struct QueryState<I> {
 pub(crate) struct QueryReplay<I>(PhantomData<I>);
 
 /// Builds one replay `QueryUseCase` over `repo_dir` and `cache_dir`.
-fn build_replay_query_uc<I, D>(
+fn build_replay_query_uc<Trees, I, D>(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
     kit: &I,
-    scan: ReplayScan<I, D>,
+    scan: ReplayScan<Trees, I, D>,
     dictionaries: D,
+    trees: Trees,
     build_id: &'static str,
 ) -> impl ryo_query::inbound::use_cases::query::interface::QueryUseCase
 where
+    Trees: ryo_language::FileTrees,
     I: Instruments + 'static,
     D: ryo_language::Dictionaries<Instruments = I>,
 {
     let root_str = repo_dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    ryo_query::factory::new(PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _>> {
-        scan,
-        cross_file: ReplayCrossFile::new(kit.clone(), dictionaries),
-        language: ryo_language::LanguagePortService::new(
-            ryo_language::Languages::default(),
-            kit.clone(),
-        ),
-        load: programs_load(ReplayProgramsLoad, kit.clone()),
-        corpus: ignore_corpus(
-            RootPath::from(root_str),
-            Vec::new(),
-            SkippedDirectories::default(),
-            kit.clone(),
-        ),
-        path_globs: globset_globs(kit.clone()),
-        cache: file_cache(
-            CacheLocation {
-                directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
-                build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
-            },
-            kit.clone(),
-        ),
-        session_report: check_session_line(conn, kit.clone()),
-        refusal: unspanned_refusal(kit.clone()),
-        scheduler: sequential_scheduler(kit.clone()),
-        instruments: kit.clone(),
-    })
+    ryo_query::factory::new(
+        PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
+            scan,
+            cross_file: ReplayCrossFile::new(kit.clone(), dictionaries, trees),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
+            load: programs_load(ReplayProgramsLoad, kit.clone()),
+            corpus: ignore_corpus(
+                RootPath::from(root_str),
+                Vec::new(),
+                SkippedDirectories::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: file_cache(
+                CacheLocation {
+                    directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
+                    build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
+                },
+                kit.clone(),
+            ),
+            session_report: check_session_line(conn, kit.clone()),
+            refusal: unspanned_refusal(kit.clone()),
+            scheduler: sequential_scheduler(kit.clone()),
+            instruments: kit.clone(),
+        },
+    )
     .bind_findings()
 }
 
@@ -168,6 +182,7 @@ where
         &state.kit,
         scan1.clone(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-warm",
     );
     let req = build_request(
@@ -189,6 +204,7 @@ where
         &state.kit,
         scan2.clone(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-warm",
     );
     let warm_report = single_report(uc2.query(vec![req]))?;
@@ -213,6 +229,7 @@ where
         &state.kit,
         scan1.clone(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-edit",
     );
     let req = build_request(
@@ -240,6 +257,7 @@ where
         &state.kit,
         scan2.clone(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-edit",
     );
     let after_report = single_report(uc2.query(vec![req]))?;
@@ -263,6 +281,7 @@ where
         &state.kit,
         ReplayScan::default(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-refusal",
     );
     let req_broken = build_request(
@@ -311,6 +330,7 @@ where
         &state.kit,
         scan.clone(),
         ryo_symbols::factory::new(state.kit.clone()),
+        ryo_language::testing::trees::factory::new(state.kit.clone()),
         "replay-cross",
     );
     let req = build_request(
@@ -404,22 +424,28 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         corpus: Corpus::Given(given),
         beside: Vec::new(),
     };
-    let uc = ryo_query::factory::new(PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _>> {
-        scan: ReplayScan::default(),
-        cross_file: ReplayCrossFile::new(InnerOff, ryo_symbols::factory::new(InnerOff)),
-        language: ryo_language::LanguagePortService::new(
-            ryo_language::Languages::default(),
-            InnerOff,
-        ),
-        load: programs_load(ReplayProgramsLoad, InnerOff),
-        corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
-        path_globs: globset_globs(InnerOff),
-        cache: discard_cache(InnerOff),
-        session_report: off_report(InnerOff),
-        refusal: unspanned_refusal(InnerOff),
-        scheduler: sequential_scheduler(InnerOff),
-        instruments: InnerOff,
-    })
+    let uc = ryo_query::factory::new(
+        PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
+            scan: ReplayScan::default(),
+            cross_file: ReplayCrossFile::new(
+                InnerOff,
+                ryo_symbols::factory::new(InnerOff),
+                ryo_language::testing::trees::factory::new(InnerOff),
+            ),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
+            load: programs_load(ReplayProgramsLoad, InnerOff),
+            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
+            path_globs: globset_globs(InnerOff),
+            cache: discard_cache(InnerOff),
+            session_report: off_report(InnerOff),
+            refusal: unspanned_refusal(InnerOff),
+            scheduler: sequential_scheduler(InnerOff),
+            instruments: InnerOff,
+        },
+    )
     .bind_findings();
     bencher
         .with_inputs(|| request.clone())

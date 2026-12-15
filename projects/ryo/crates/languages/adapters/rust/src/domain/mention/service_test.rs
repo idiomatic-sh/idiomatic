@@ -45,10 +45,8 @@ impl<
     W: ryo_language::Fillers<Instruments = CountingKit>,
 > ryo_language::ParsedVisitServicePort<W> for MentionVisitor<'_, W, D>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -85,11 +83,8 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
     };
     let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
-    let mut tree = ryo_language::writer(
-        &mut file_tree,
-        ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
-    );
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone()));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, Count(kinds().count()));
     let mut visitor = MentionVisitor {
         worker: &instance,
         dictionaries: ryo_language::testing::dictionaries::factory::new(kit.clone()),
@@ -101,8 +96,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         complete: false,
     };
     let walk_res =
-        ryo_language::walk::factory::new(&instance, &mut tree, &mut scratch, &mut visitor)
-            .walk(request);
+        ryo_language::walk::factory::new(&instance, tree, &mut scratch, &mut visitor).walk(request);
     assert_eq!(walk_res, Ok(()));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);

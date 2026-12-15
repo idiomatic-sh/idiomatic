@@ -1,7 +1,7 @@
 //! Data types for crossing demand proofs.
 
 use crate::partition::types::NodeDemand;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Keyed node demand proved for a crossing step.
 #[derive(Clone, Debug)]

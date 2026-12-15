@@ -1,9 +1,16 @@
 //! Column-backed tables for exercising the real operator kernels at their port.
 mod builder;
-use ryo_table::table::service::columns;
+
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, Shape, StoredRead,
-    TableColumns, TableFill, TableWrite,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_write::interface::TableWriteServicePort as TableWrite,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -97,7 +104,7 @@ fn observe<const COUNTED: bool>(call: PortCall) {
 impl TestTable {
     /// Store the file's grammar vocabulary as one physical symbol column.
     pub(crate) fn vocabulary(words: impl IntoIterator<Item = CellWord>) -> Self {
-        let shape = vec![ryo_table::ShapeColumn {
+        let shape = vec![ryo_table::table::types::ShapeColumn {
             name: String::from("word").into(),
             kind: CellKind::Symbol,
         }]
@@ -112,7 +119,7 @@ impl TestTable {
     }
     /// Column names in their original physical order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        columns(&self.0.shape).iter().map(|col| col.name.as_ref())
+        self.0.shape.as_ref().iter().map(|col| col.name.as_ref())
     }
     /// Build a fixture from complete rows, retaining the zero-width row count.
     pub(crate) fn from_rows(shape: &Shape, rows: &[&[u64]]) -> Self {
@@ -153,8 +160,8 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 /// Reader passed straight to real operators.
@@ -179,7 +186,7 @@ impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         required(
-            columns(&self.0.shape).get(address(u32::from(column))),
+            self.0.shape.as_ref().get(address(u32::from(column))),
             "requested fixture column",
         )
         .kind
@@ -226,7 +233,7 @@ impl TestWriter {
             recycled: None,
             shape: shape.clone(),
             columns: std::iter::repeat_with(Vec::new)
-                .take(columns(shape).len())
+                .take(shape.as_ref().len())
                 .collect(),
             rows: 0,
             next: 0,
@@ -249,23 +256,23 @@ impl TableWrite for TestWriter {
     fn column(&mut self, cells: Vec<CellWord>) {
         TableFill::column(self, cells);
     }
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        for (slot, at) in self.columns.iter_mut().zip(columns) {
-            let source = from.column(*at);
-            slot.extend(rows.iter().map(|row| source.at(*row)));
-        }
-        self.rows += rows.len();
-        self.next = columns.len();
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.append(columns, rows);
     }
-    fn append(&mut self, from: &impl TableColumns) {
-        let width = usize::from(from.width());
-        let rows = usize::from(from.rows());
-        for (index, slot) in self.columns.iter_mut().take(width).enumerate() {
-            let source = from.column(coordinate(index).into());
-            slot.extend((0..rows).map(|row| source.at(coordinate(row).into())));
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.next = columns.len();
+        for (slot, values) in self.columns.iter_mut().zip(columns) {
+            slot.extend(values);
         }
-        self.rows += rows;
-        self.next = width;
+        self.rows += usize::from(rows);
     }
     fn finish(self) -> Self::Table {
         assert!(
@@ -307,7 +314,11 @@ impl TableFill for TestWriter {
     }
 }
 
-use ryo_table::{AnswerLocation, AnswerWrite, MatchedRows, RowHit, TableRead};
+use ryo_table::{
+    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
+    table::types::{AnswerLocation, MatchedRows},
+    table_read::interface::TableReadServicePort as TableRead,
+};
 impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
@@ -324,22 +335,8 @@ impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
         });
         MatchedRows(index.get(&key).map_or(&[], Vec::as_slice))
     }
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        if self
-            .rows_of(column, key)
-            .0
-            .iter()
-            .any(|row| hit(*row) == RowHit::Hit)
-        {
-            RowHit::Hit
-        } else {
-            RowHit::Miss
-        }
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        self.rows_of(column, key).0.iter().copied()
     }
 }
 impl StoredRead for TestTable {
@@ -395,9 +392,16 @@ pub(crate) struct DistinctKeys {
     /// Next value yielded to the caller.
     offset: usize,
 }
-impl<const COUNTED: bool> ryo_table::StoreFactory for Store<COUNTED> {
+impl<const COUNTED: bool> ryo_table::tables::interface::TablesServicePort for Store<COUNTED> {
     type Store = Self;
-    fn worker(&self, _: ryo_table::WorkerShare) -> Self {
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
+    where
+        Self: 'a,
+    {
+        ryo_table::pack_tables::interface::PackTablesServicePort::packed(self, packed)
+    }
+
+    fn worker(&self, _: ryo_table::tables::types::WorkerShare) -> Self {
         Self::default()
     }
 }

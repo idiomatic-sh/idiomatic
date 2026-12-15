@@ -30,7 +30,10 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{ColumnName, ColumnNumber, Count};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{ColumnName, Count},
+};
 
 /// Concrete operator prepare service alias used by program construction.
 type BenchPrepare<O> = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;

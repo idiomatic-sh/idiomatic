@@ -29,8 +29,8 @@ use ryo_symbols::{
     intern::interface::InternServicePort as Intern,
     lookup::types::{TextBytes, TextId},
 };
-use ryo_table::{Count, NameText};
-use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, KindsPresent, Presence};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -314,7 +314,7 @@ where
         let Ok(code) = u16::try_from(idx) else {
             break;
         };
-        if !tree.ids_of_field(FieldCode::from(code)).is_empty() {
+        if !tree[FieldCode::from(code)].is_empty() {
             let _inserted = clause_state
                 .present_fields
                 .insert(FieldWordKey(u64::from(word)));
@@ -368,8 +368,7 @@ where
         let complete = file.complete();
         let kinds_missing = if clause.has_kinds == Presence::Present {
             if complete.kinds == ProjectionCoverage::Complete {
-                ryo_tree::tree_read::service::intersects(file.tree().kinds_present(), &clause.kinds)
-                    == Presence::Absent
+                file.intersects(&clause.kinds) == Presence::Absent
             } else {
                 false
             }

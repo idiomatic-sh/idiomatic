@@ -69,7 +69,7 @@ where
     /// Collects string tokens of `node` and parses each token body with the injected port.
     fn raw_segments(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<ryo_language::Position>,
         parses: &mut Vec<Option<FormatParseResult>>,
@@ -77,7 +77,7 @@ where
         parses.clear();
         self.literals.string_tokens(file, node, tokens);
         parses.extend(tokens.iter().map(|token| {
-            let spelling = match ryo_language::TreeText::decoded_of(file.table, *token) {
+            let spelling = match self.writer.decoded(file.table, *token) {
                 ryo_language::TokenText::Decoded(text) => text,
                 ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
             };
@@ -93,7 +93,7 @@ where
     /// Writes `raw-format-segment` rows for one string node.
     fn segment_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
         read: &mut SegmentRead<'_>,
         Numbered { id, node }: Numbered<'_>,

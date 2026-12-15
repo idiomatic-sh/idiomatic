@@ -5,7 +5,7 @@ use crate::typing::constants::{ARITY_ONE, FAULT_MISSING};
 use crate::typing::errors::TypingError;
 use crate::typing::types::LocatedFault;
 use ryo_ryoql::{Attribution, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryView};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 fn sample_span() -> QuerySpan {
     QuerySpan {

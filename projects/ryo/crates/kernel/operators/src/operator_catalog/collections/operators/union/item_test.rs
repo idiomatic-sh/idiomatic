@@ -2,7 +2,10 @@
 
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::test_tables::{Store, TestTable};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 #[test]
 fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     let shape = Shape::from(vec![
@@ -88,6 +91,7 @@ fn union_succeeds() -> Result<(), crate::OperatorFault> {
     let run = |inputs: [[PlanInput<'_>; 2]; 3]| {
         let steps = inputs.each_ref().map(|pair| (&call, pair.as_slice()));
         let mut work = crate::test_worker::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &steps,
             &vec![shape.clone(); 4],

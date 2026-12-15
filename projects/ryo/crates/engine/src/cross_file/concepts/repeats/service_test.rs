@@ -9,10 +9,14 @@ use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
-use ryo_table::StoreFactory as _;
+use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn, TableWrite as _,
-    WorkerShare,
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
 };
 
 type TestStore = Store;
@@ -22,7 +26,7 @@ fn make_table(
     width: usize,
     rows: usize,
     seed: u64,
-) -> <TestStore as ryo_table::PackTables>::Table {
+) -> <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table {
     let cols: Vec<ShapeColumn> = (0_usize..width)
         .map(|i| ShapeColumn {
             name: ColumnName::from(format!("c{i}")),

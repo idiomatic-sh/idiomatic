@@ -14,10 +14,15 @@ use ryo_relations::{
     terms::types::{AbsenceCause, Symbol},
 };
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, Offset, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, Tables as _,
+    pack_tables::interface::PackTablesServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, CellKind, CellWord, Offset, RowNumber, ShapeColumn},
+    },
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
-use ryo_tree::ChildOrdinal;
+use ryo_tree::tree_read::types::ChildOrdinal;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -190,11 +195,16 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(u64::from(finished.rows), 2_u64, "reports two written rows");
     assert_eq!(probe.takes(), 7_usize, "takes once per catalog column");
     assert_eq!(probe.columns(), 7_usize, "submits once per catalog column");
-    let validated = match store.filled(sink) {
+    let validated = match sink.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("filled table should validate: {error:?}"),
     };
     let table = store.bound(&validated);
+    let packed = store.packed(&table);
+    assert_eq!(
+        packed.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32)),
+        CellWord::from(200_u64)
+    );
     let reader = store.read(&table);
     assert_eq!(
         usize::from(reader.rows()),
@@ -280,3 +290,5 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
         "repeated partial and partial_at calls preserve only the first report"
     );
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

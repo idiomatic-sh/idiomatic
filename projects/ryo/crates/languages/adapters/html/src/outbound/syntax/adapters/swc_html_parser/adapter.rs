@@ -22,10 +22,7 @@ use crate::domain::{
     tokens::types::Token,
 };
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, Trees, WalkError, WalkRequest,
-    WrittenTarget,
-};
+use ryo_language::{ByteSpan, NameText, Offset, Trees, WalkError, WalkRequest, WrittenTarget};
 use std::collections::HashSet;
 use swc_atoms::Atom;
 use swc_common::{BytePos, Span, input::StringInput};
@@ -341,28 +338,28 @@ impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static> SyntaxOutbo
     for SyntaxSwcHtmlParserAdapter<I, T>
 {
     type Scratch = ();
-    type Reader<'a, 'tree: 'a> = SyntaxSwcHtmlParserReader<'a, 'tree, I, T>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T>;
 }
 
 /// The worker and its destination for one HTML file. SWC keeps no buffers across visits.
-pub(super) struct SyntaxSwcHtmlParserReader<'a, 'tree, I, T> {
+pub(super) struct SyntaxSwcHtmlParserReader<'a, Tree, I, T> {
     /// The source, base URL and lexical readers configured at the edge.
     worker: &'a SyntaxSwcHtmlParserAdapter<I, T>,
     /// The numbered file tree for this visit.
-    writer: Numbered<'a, 'tree, I>,
+    writer: Numbered<'a, Tree>,
 }
 
-impl<'a, 'tree, I, T>
+impl<'a, Tree, I, T>
     From<(
         &'a SyntaxSwcHtmlParserAdapter<I, T>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut (),
-    )> for SyntaxSwcHtmlParserReader<'a, 'tree, I, T>
+    )> for SyntaxSwcHtmlParserReader<'a, Tree, I, T>
 {
     fn from(
         (worker, writer, ()): (
             &'a SyntaxSwcHtmlParserAdapter<I, T>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut (),
         ),
     ) -> Self {
@@ -373,8 +370,8 @@ impl<'a, 'tree, I, T>
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees> SyntaxReadServicePort
-    for SyntaxSwcHtmlParserReader<'_, '_, I, T>
+impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees> SyntaxReadServicePort
+    for SyntaxSwcHtmlParserReader<'_, Tree, I, T>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let worker = self.worker;
@@ -435,7 +432,7 @@ impl<I: ryo_language::Instruments, T: Trees> SyntaxReadServicePort
             let message = error.message();
             let span = error.into_inner().0;
             let location = if span.is_dummy() {
-                NO_SPAN
+                ByteSpan::NO_SPAN
             } else {
                 ByteSpan {
                     start: start(span),

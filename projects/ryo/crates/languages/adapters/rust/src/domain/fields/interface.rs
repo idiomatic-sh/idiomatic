@@ -22,5 +22,5 @@ pub(crate) trait FieldsServicePort {
     fn classify<'a>(
         &'a self,
         token_bits: &'a [TokenBitWord],
-    ) -> impl Fn(&ryo_language::FileTree<Self::Instruments>, Position) -> FieldCode + 'a;
+    ) -> impl Fn(&ryo_language::FileColumns, Position) -> FieldCode + 'a;
 }

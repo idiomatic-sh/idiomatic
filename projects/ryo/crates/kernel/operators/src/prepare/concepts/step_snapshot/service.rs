@@ -34,7 +34,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::sync::Arc;
 
 /// Validate and restore [`StopDeps`] ensuring every dependency strictly precedes `own`.
@@ -155,7 +155,7 @@ fn restore_node(
 
 /// Intern `shape` in `pools` and return its dense [`ShapePoolId`].
 pub(super) fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
-    let key = SnapshotShapeKey(ryo_table::table::service::columns(shape).to_vec());
+    let key = SnapshotShapeKey(shape.as_ref().to_vec());
     if let Some(&existing) = pools.shape_index.get(&key) {
         return existing;
     }

@@ -21,8 +21,14 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextId},
 };
-use ryo_table::{Count, ReservedWords, Shape, Tables};
-use ryo_tree::{FileTree, Presence};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{Count, ReservedWords},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -179,17 +185,14 @@ impl<P> Default for SharedHostTables<P> {
 
 /// Shared immutable call preparation produced by `ScanWorkers::share`, pairing [`FrozenScan`] with
 /// once-materialized `SharedHostTables` lent across every worker.
-pub struct SharedScan<'p, H, P, I> {
+pub struct SharedScan<'p, H, P> {
     /// Core frozen scan preparation borrowed by worker passes.
-    pub(crate) frozen: FrozenScan<'p, H, I>,
+    pub(crate) frozen: FrozenScan<'p, H>,
     /// Host tables materialized once per load during `share`.
     pub(crate) host_tables: SharedHostTables<P>,
 }
 
-impl<H, P, I> fmt::Debug for SharedScan<'_, H, P, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(SharedScan))
             .field(stringify!(frozen), &self.frozen)
@@ -199,11 +202,11 @@ where
 }
 
 /// Shared immutable call preparation produced by `ScanWorkers::share` and borrowed by every worker.
-pub struct FrozenScan<'p, H, I> {
+pub struct FrozenScan<'p, H> {
     /// Canonical call bindings indexed by [`BindingPlace`].
     pub(crate) bindings: &'p [ScanBinding],
     /// Linked languages indexed by `LanguageNumber`.
-    pub(crate) languages: &'p [ScanLanguage<'p, I>],
+    pub(crate) languages: &'p [ScanLanguage<'p>],
     /// Run-wide repository paths.
     pub(crate) paths: &'p [SourcePath<'p>],
     /// Request host table suppliers.
@@ -220,10 +223,7 @@ pub struct FrozenScan<'p, H, I> {
     pub(crate) open_counters: OpenCounters,
 }
 
-impl<H, I> fmt::Debug for FrozenScan<'_, H, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<H> fmt::Debug for FrozenScan<'_, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FrozenScan))
             .field(stringify!(hosted), &self.hosted.len())
@@ -326,12 +326,12 @@ where
 }
 
 /// Core per-worker state independent of the concrete language worker type `W`.
-pub(crate) struct ScanScratchCore<'s, S, L, H, I>
+pub(crate) struct ScanScratchCore<'s, S, L, H>
 where
     S: Tables,
 {
     /// Shared immutable call preparation.
-    pub shared: &'s FrozenScan<'s, H, I>,
+    pub shared: &'s FrozenScan<'s, H>,
     /// Cloned per-worker line locator.
     pub locator: WorkerLocator<L>,
     /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
@@ -349,9 +349,7 @@ where
     /// Optional lazy group opener installed by `open_core_with_hosts`.
     pub lazy_opener: Option<LazyGroupOpener<'s, S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.
-    pub empty_tree: FileTree<I>,
-    /// Reusable syntax tree overwritten by each claimed file walk.
-    pub visit_tree: Option<FileTree<I>>,
+    pub empty_tree: FileColumns,
     /// Reusable per-file symbol arena cleared at every file boundary.
     pub visit_symbols: Symbols,
     /// Reusable per-file field word buffer for non-fixed vocabularies.
@@ -367,12 +365,12 @@ where
 }
 
 /// Disjoint mutable views into [`ScanScratch`] so demand borrows stay live across visits.
-pub(crate) struct ScanScratchSplit<'a, 's, S, L, H, W, I>
+pub(crate) struct ScanScratchSplit<'a, 's, S, L, H, W>
 where
     S: Tables,
 {
     /// Core worker state slot moved into pass scratch during a visit.
-    pub core: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
+    pub core: &'a mut Option<ScanScratchCore<'s, S, L, H>>,
     /// Worker-local interned demand cache borrowed immutably during the visit.
     pub common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
     /// Opened per-language typed workers.
@@ -387,7 +385,7 @@ where
     S: Tables,
 {
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
-    pub(crate) core: Option<ScanScratchCore<'s, S, L, H, I>>,
+    pub(crate) core: Option<ScanScratchCore<'s, S, L, H>>,
     /// Cached demands keyed by `(FileLanguage, SelectionNumber)`, borrowed without cloning.
     pub(crate) common_demands: FxHashMap<SelectionKey, FileDemand>,
     /// Setup counters observed once after `open`.

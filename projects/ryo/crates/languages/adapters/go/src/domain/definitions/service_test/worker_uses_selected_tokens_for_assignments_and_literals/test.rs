@@ -33,11 +33,7 @@ struct RawStrings<T>(T);
 impl<T: crate::domain::string_token::interface::StringTokenServicePort>
     crate::domain::string_token::interface::StringTokenServicePort for RawStrings<T>
 {
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
         self.0.string_token(tree, at).filter(|token| {
             crate::domain::syntax::service::written(tree, *token)
                 .0
@@ -64,12 +60,12 @@ fn subject(source: Input) -> Value {
     let ordinary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ordinary,
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     );
     let raw = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         raw,
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     );
     [
         (Relation::Assigns, Assigns::columns().len()),

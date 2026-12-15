@@ -17,15 +17,15 @@ use instrumentation::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, Element,
+    Expansions, FieldNames, FileColumns, FileCompleteness, FileRelation, FileSummary, Fill,
     FillCompleteness, Fillers, FixedNames, Function, FunctionRow, GivenProjectInventory, KindBits,
-    LanguageBuild, LanguageName, ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
-    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    LanguageBuild, LanguageName, ManifestName, NameText, NumberedWalk, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerParts;
@@ -51,8 +51,8 @@ use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
     QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
-use ryo_table::{CellKind, Count};
-use ryo_tree::FieldCode;
+use ryo_table::table::types::{CellKind, Count};
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
@@ -967,14 +967,16 @@ fn check_headings_spec_parity() -> RunVerdict {
     };
 
     // Conflicting named declarations across two LanguageConnections must be refused.
+    let workers = LanguageRegistrations::instrumented(InstrumentsOff).workers;
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkA,
-            ryo_symbols::factory::new(InstrumentsOff),
+            workers.dictionaries.clone(),
             || ryo_language::SymbolTableService,
             InstrumentsOff,
+            workers.trees.clone(),
         ))
         .expect("walk a"),
         MiniProjectEngine,
@@ -984,9 +986,10 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkB,
-            ryo_symbols::factory::new(InstrumentsOff),
+            workers.dictionaries,
             || ryo_language::SymbolTableService,
             InstrumentsOff,
+            workers.trees,
         ))
         .expect("walk b"),
         MiniProjectEngine,
@@ -1045,9 +1048,9 @@ struct MiniWalk<K, Words>(
 );
 
 /// Per-file state lent to `MiniWalk`'s fillers.
-struct MiniFileState<'f, K> {
+struct MiniFileState<'f> {
     /// Finished syntax tree for this file.
-    tree: &'f FileTree<K>,
+    tree: &'f FileColumns,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -1074,12 +1077,14 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ryo_lan
             words: &mut Dictionary,
             rows: &mut impl Rows<FunctionRow>,
         ) {
-        for idx in 0_usize..usize::from(file.tree.element_count()) {
+        // These fixtures publish one segment, with all tokens following the nodes.
+        let summary = FileSummary::from(file.tree);
+        for idx in usize::from(summary.nodes)..usize::from(summary.elements) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token
-                && file.tree.kind_of(at) == KindBits::from(2_u16)
+            let element = Element::from((file.tree, at));
+            if element.kind == KindBits::from(2_u16)
             {
-                let span = file.tree.span_of(at);
+                let span = element.span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
@@ -1116,7 +1121,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
     fn instruments(&self) -> &Self::Instruments {
         &self.0
     }
-    type File<'f> = MiniFileState<'f, K>;
+    type File<'f> = MiniFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
@@ -1210,14 +1215,9 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
     for MiniWalk<K, Words>
 {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, K>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    const KIND_COUNT: Count = Count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1266,20 +1266,19 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
 impl<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
+    Tree: TreeRead,
     V: ryo_language::ParsedVisitServicePort<MiniWalk<K, Words>>,
-> WalkUseCase
-    for WalkUseCaseImpl<(
-        &MiniWalk<K, Words>,
-        &mut FileTreeWriter<'_, K>,
-        &mut (),
-        &mut V,
-    )>
+> WalkUseCase for WalkUseCaseImpl<(&MiniWalk<K, Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
-        tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+        tree.enter_node(
+            KindBits::from(1_u16),
+            FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         let mut idx = 0_usize;
         while idx < raw.len() {
             while raw.get(idx).is_some_and(u8::is_ascii_whitespace) {
@@ -1301,7 +1300,7 @@ impl<
             }
         }
         tree.leave_node(end);
-        let finished = ryo_tree::tree_write::service::finished(tree);
+        let finished = tree.finished().as_ref();
         let mut state = MiniFileState {
             tree: finished,
             file: request.file,
@@ -1397,15 +1396,9 @@ macro_rules! impl_named_stub_walk {
         }
         impl WalkProviderServicePort for $ty {
             type Scratch = ();
-            type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-                WalkUseCaseImpl<(
-                    &'a Self,
-                    &'a mut FileTreeWriter<'tree, InstrumentsOff>,
-                    &'a mut Self::Scratch,
-                    &'a mut V,
-                )>;
-            const KIND_COUNT: Count =
-                ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
+            type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+                WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+            const KIND_COUNT: Count = Count(1_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
                 &[]
             }
@@ -1435,13 +1428,8 @@ macro_rules! impl_named_stub_walk {
             }
         }
 
-        impl<V: ryo_language::ParsedVisitServicePort<$ty>> WalkUseCase
-            for WalkUseCaseImpl<(
-                &$ty,
-                &mut FileTreeWriter<'_, InstrumentsOff>,
-                &mut (),
-                &mut V,
-            )>
+        impl<Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<$ty>> WalkUseCase
+            for WalkUseCaseImpl<(&$ty, &mut Tree, &mut (), &mut V)>
         {
             fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
                 Ok(())
@@ -1513,37 +1501,41 @@ impl ProjectEngine for MiniProjectEngine {
 /// Registers the disk fixture with the caller's measurement kit.
 fn mini_languages<K>(
     kit: K,
-) -> LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>
+) -> LanguageRegistrations<
+    K,
+    impl ryo_language::Dictionaries<Instruments = K>,
+    impl ryo_tree::trees::interface::TreesServicePort,
+>
 where
     K: Instruments,
 {
     let mut languages = LanguageRegistrations::instrumented(kit);
-    let _ordinal =
-        languages
-            .register_provider(|worker, dictionaries, registrar| {
-                let numbered = NumberedWalk::try_from((
-                    {
-                        let selected = worker.clone();
-                        let words = dictionaries.clone();
-                        move || MiniWalk(selected.clone(), words.clone())
-                    },
-                    dictionaries,
-                    || ryo_language::LanguageRegistration::<K>::symbol_table(&*registrar),
-                    worker,
-                ))?;
-                Ok(ryo_language::RegistrationServicePort::register(
-                    <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
-                        K,
-                    >>::Pending::from((
-                        registrar,
-                        LanguageName::from(String::from("mini")),
-                        LanguageBuild::from(String::from("mini-test")),
-                        numbered,
-                        MiniProjectEngine,
-                    )),
-                ))
-            })
-            .expect("unique registration");
+    let _ordinal = languages
+        .register_provider(|worker, dictionaries, registrar| {
+            let numbered = NumberedWalk::try_from((
+                {
+                    let selected = worker.clone();
+                    let words = dictionaries.clone();
+                    move || MiniWalk(selected.clone(), words.clone())
+                },
+                dictionaries,
+                || ryo_language::LanguageRegistration::<K>::symbol_table(&*registrar),
+                worker,
+                ryo_language::LanguageRegistration::<K>::trees(&*registrar).clone(),
+            ))?;
+            Ok(ryo_language::RegistrationServicePort::register(
+                <ryo_language::OrdinaryRegistration<_, _> as ryo_language::LanguageRegistration<
+                    K,
+                >>::Pending::from((
+                    registrar,
+                    LanguageName::from(String::from("mini")),
+                    LanguageBuild::from(String::from("mini-test")),
+                    numbered,
+                    MiniProjectEngine,
+                )),
+            ))
+        })
+        .expect("unique registration");
     languages
 }
 

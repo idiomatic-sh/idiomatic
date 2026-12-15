@@ -1,18 +1,23 @@
-//! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
+//! `StoredReadServicePort`, schema interning, and coordinator renumbering for `PackedTable`.
+#[cfg(test)]
+use crate::tables::concepts::packed_words::types::OriginId;
 
 use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
-use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
 use crate::tables::types::{StoreCount, StorePoint};
 use core::hash::{Hash as _, Hasher as _};
 use rustc_hash::FxHasher;
-use ryo_table::table::service::columns;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
-    StoredRead, WordRenumbering,
-};
+
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::FileRenumbering;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::WordRenumbering;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,7 +27,7 @@ impl PackedId {
     #[must_use = "discarding the packed id loses the minted test identity"]
     pub(crate) fn standalone() -> Self {
         Self {
-            origin: words_service::random_origin_id(),
+            origin: OriginId::default(),
             seq: SequenceNumber(0),
         }
     }
@@ -79,72 +84,34 @@ impl PackedTable {
     ) -> Self {
         Self::from_parts_with_id(PackedId::standalone(), shape, rows, home, columns)
     }
-
-    /// Returns the stable domain identifier of this packed block.
-    pub(crate) fn id(&self) -> PackedId {
-        self.id
-    }
-
-    /// Borrows the canonical `Shape`.
-    pub(crate) fn shape(&self) -> &Shape {
-        &self.shape
-    }
-
-    /// Returns the row count of this packed block.
-    pub(crate) fn row_count(&self) -> RowCount {
-        self.rows
-    }
-
-    /// Returns the home file ordinal of this packed block.
-    pub(crate) fn home(&self) -> HomeFile {
-        self.home
-    }
-
-    /// Borrows the shared packed column slice.
-    pub(crate) fn columns(&self) -> &Arc<[Arc<StoredWords>]> {
-        &self.columns
+}
+impl From<&Shape> for SchemaHash {
+    /// Computes a content hash of a `Shape`'s ordered column names and kinds.
+    fn from(shape: &Shape) -> Self {
+        let mut hasher = FxHasher::default();
+        for column in shape.as_ref() {
+            column.name.as_ref().hash(&mut hasher);
+            column.kind.hash(&mut hasher);
+        }
+        SchemaHash(hasher.finish())
     }
 }
-
-/// Computes a content hash of a `Shape`'s ordered column names and kinds.
-#[must_use = "discarding the schema hash loses the interning bucket key"]
-pub(crate) fn shape_hash(shape: &Shape) -> SchemaHash {
-    let mut hasher = FxHasher::default();
-    for column in columns(shape) {
-        column.name.as_ref().hash(&mut hasher);
-        column.kind.hash(&mut hasher);
-    }
-    SchemaHash(hasher.finish())
-}
-
-/// Interns `shape` by content (never by pointer identity), returning a shared canonical clone.
-pub(crate) fn intern_shape(interner: &mut SchemaInterner, shape: &Shape) -> Shape {
-    let hash = shape_hash(shape);
-    let bucket = interner.buckets.entry(hash).or_default();
-    if let Some(existing) = bucket.iter().find(|candidate| *candidate == shape) {
-        return existing.clone();
-    }
-    let canonical = shape.clone();
-    bucket.push(canonical.clone());
-    canonical
-}
-
 /// Remaps a packed block once at the coordinator (build 139's `CarriedBlock::receive`).
 /// Untouched columns (`Span`, `Number`, `Flag`) retain their exact `Arc<Words>` backing identity.
 #[must_use = "discarding the renumbered block drops the coordinator mapping"]
-pub(crate) fn renumber(
+fn renumber(
     packed: &PackedTable,
     files: FileRenumbering<'_>,
     words: WordRenumbering<'_>,
+    shape: Shape,
     interner: &mut SchemaInterner,
 ) -> PackedTable {
-    let shape = intern_shape(interner, packed.shape());
-    let row_count = packed.row_count();
+    let row_count = packed.rows;
     let row_len = usize::from(row_count);
     let home = if row_len == 0 {
         HomeFile(0)
     } else {
-        let index = usize::try_from(packed.home().0).unwrap_or(usize::MAX);
+        let index = usize::try_from(packed.home.0).unwrap_or(usize::MAX);
         HomeFile(files.0.get(index).copied().map_or(0, u32::from))
     };
     if row_len == 0 {
@@ -153,17 +120,17 @@ pub(crate) fn renumber(
             shape,
             RowCount::from(0),
             home,
-            Arc::clone(packed.columns()),
+            Arc::clone(&packed.columns),
         );
     }
-    let declared = columns(&shape);
+    let declared = shape.as_ref();
     debug_assert_eq!(
-        packed.columns().len(),
+        packed.columns.len(),
         declared.len(),
         "packed column count must match declared shape width"
     );
-    let mut next_columns = Vec::with_capacity(packed.columns().len());
-    for (col_words, col_decl) in packed.columns().iter().zip(declared.iter()) {
+    let mut next_columns = Vec::with_capacity(packed.columns.len());
+    for (col_words, col_decl) in packed.columns.iter().zip(declared.iter()) {
         if !matches!(
             col_decl.kind,
             CellKind::File | CellKind::Node | CellKind::Symbol
@@ -181,17 +148,17 @@ pub(crate) fn renumber(
             | Words::Int(_, _)
             | Words::Full(_) => {
                 let mut dst = Vec::with_capacity(row_len);
-                words_service::append(&col_words.words, row_count, &mut dst);
+                dst.extend([PackedPrefix(&col_words.words, row_count)]);
                 for cell in &mut dst {
                     *cell = remap_word(col_decl.kind, *cell, files, words);
                 }
-                words_service::pack_owned(dst)
+                Words::from(dst)
             }
         };
-        next_columns.push(Arc::new(StoredWords::new(
-            next_words_id(interner),
-            remapped,
-        )));
+        next_columns.push(Arc::new(StoredWords {
+            id: next_words_id(interner),
+            words: remapped,
+        }));
     }
     PackedTable::from_parts_with_id(
         next_packed_id(interner),
@@ -242,60 +209,56 @@ fn remap_word(
     }
 }
 
-impl StoredRead for PackedTable {
-    fn width(&self) -> Count {
-        Count::from(columns(self.shape()).len())
-    }
+use instrumentation::Instruments;
 
-    fn kind(&self, column: ColumnNumber) -> CellKind {
-        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        columns(self.shape())
-            .get(index)
-            .map_or(CellKind::Number, |decl| decl.kind)
-    }
+use super::interface::PackedTableServicePort;
 
-    fn rows(&self) -> RowCount {
-        self.row_count()
-    }
-
-    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
-        if !usize::try_from(u32::from(row)).is_ok_and(|idx| idx < usize::from(self.row_count())) {
-            return NULL_WORD;
-        }
-        let col_index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        self.columns()
-            .get(col_index)
-            .map_or(NULL_WORD, |stored| words_service::at(&stored.words, row))
-    }
-}
-
-/// Apply file and word maps while receiving a packed block.
-#[derive(Debug)]
-pub(crate) struct ReceiveService<I> {
-    /// Worker-local resources and measurements.
-    room: Rc<WorkerRoom>,
-    /// Worker measurements.
+/// Remap carried tables into a worker’s file and symbol namespaces.
+pub(super) struct PackedTableService<I, R, F>
+where
+    I: Instruments,
+{
+    /// Injected room.
+    room: Rc<R>,
+    /// Bind a read service to a packed block.
+    read: F,
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> ReceiveService<I>
+impl<I, R, F> PackedTableService<I, R, F>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    /// Bind the worker's shared room once when the store opens.
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
-        Self { room, instruments }
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(room: Rc<R>, read: F, instruments: I) -> Self {
+        Self {
+            room,
+            read,
+            instruments,
+        }
     }
-
-    /// Apply file and word maps while receiving a packed block.
-    pub(crate) fn receive(
+}
+impl<I, R, F, V> PackedTableServicePort for PackedTableService<I, R, F>
+where
+    I: Instruments,
+    R: WorkerRoomServicePort,
+    F: Fn(&PackedTable) -> V,
+    V: StoredReadServicePort + 'static,
+{
+    type Reader = V;
+    fn inspect(&self, packed: &PackedTable) -> Self::Reader {
+        (self.read)(packed)
+    }
+    fn receive(
         &self,
         packed: &PackedTable,
         files: FileRenumbering<'_>,
         words: WordRenumbering<'_>,
     ) -> PackedTable {
         let start = self.instruments.enter(StorePoint::TablesRenumber.into());
-        let remapped = renumber(packed, files, words, &mut self.room.schemas.borrow_mut());
+        let shape = self.room.intern_shape(&packed.shape);
+        let room = self.room.share_room();
+        let remapped = renumber(packed, files, words, shape, &mut room.schemas.borrow_mut());
         let count = |name: StoreCount, rows: RowCount| instrumentation::MeasurementCount {
             name: name.into(),
             value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
@@ -303,8 +266,8 @@ where
         self.instruments.leave(
             start,
             &[
-                count(StoreCount::RowsIn, packed.row_count()),
-                count(StoreCount::RowsOut, remapped.row_count()),
+                count(StoreCount::RowsIn, packed.rows),
+                count(StoreCount::RowsOut, remapped.rows),
             ],
         );
         remapped

@@ -11,7 +11,7 @@ fn inputs(arguments: &RenderSyntaxArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RenderSyntaxArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -28,10 +28,10 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn render_syntax(
         &self,
         arguments: &RenderSyntaxArguments,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -42,7 +42,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::errors::RenderContext;
                 use crate::run::concepts::resources::interface::RenderRows as _;
                 use crate::run::types::{RenderOutcome, RenderRequest};
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let output_columns = all_columns(input)?;
                 let nodes = input.column(ordinal(shape, &arguments.node)?);
                 if usize::from(input.rows()) == 0 {

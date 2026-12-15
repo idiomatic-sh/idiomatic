@@ -39,7 +39,7 @@ impl From<IndexKey> for u64 {
 }
 
 /// One run in the index's row array, in two compact posting words.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PostingRange {
     /// Offset of the first matching row in the index.
     pub start: Half,
@@ -57,10 +57,11 @@ pub(super) enum NullBucket {
 }
 
 /// The ordered rows for each key, in one array of row ordinals.
+#[derive(PartialEq, Eq)]
 pub struct ColumnIndex(PostingStorage);
 
 /// Internal representation of the column index buffers.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct PostingStorage {
     /// Minimum present key subtracted from lookup keys in the dense CSR layout.
     pub base: IndexKey,
@@ -95,6 +96,7 @@ impl AsRef<PostingStorage> for ColumnIndex {
 }
 
 /// Working memory shared across index builds by one worker.
+/// A clone starts a separate worker without borrowing or charging the original buffers.
 #[derive(Default)]
 pub struct IndexSpare(PostingBuffers);
 

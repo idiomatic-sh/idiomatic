@@ -67,6 +67,10 @@ where
                 crate::factory::tree_readers(
                     WalkQuietInstruments,
                     ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                        WalkQuietInstruments,
+                    ))
+                    .clone(),
                 ),
                 indexes,
                 keys,
@@ -89,6 +93,10 @@ where
                 crate::factory::tree_readers(
                     WalkQuietInstruments,
                     ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                        WalkQuietInstruments,
+                    ))
+                    .clone(),
                 )
                 .1,
                 WalkQuietInstruments,

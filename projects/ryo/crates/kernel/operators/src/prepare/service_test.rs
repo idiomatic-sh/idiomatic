@@ -6,7 +6,10 @@ use crate::{NodeTable, OperatorCall, PlanInput, Prepare as _, ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[test]
 fn prepared_program_is_send_sync() {
@@ -44,9 +47,9 @@ fn empty_prepared_program_reads_empty() {
     service::reserve_logical(
         &mut logical,
         crate::prepare::types::LogicalCapacity {
-            sources: ryo_table::Count::from(0_usize),
-            nodes: ryo_table::Count::from(0_usize),
-            emits: ryo_table::Count::from(0_usize),
+            sources: ryo_table::table::types::Count::from(0_usize),
+            nodes: ryo_table::table::types::Count::from(0_usize),
+            emits: ryo_table::table::types::Count::from(0_usize),
         },
     );
     let captured = service::capture_logical(&logical);
@@ -85,6 +88,7 @@ fn graph_specific_shared_recipes() {
             columns: vec![column.to_owned().into()],
         });
         let mut work = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &project,
             [PlanInput::Relation(input.into())],
@@ -213,7 +217,10 @@ fn inbound_use_cases_plan_use_case_test_refuses() {
 #[test]
 fn domain_physical_plan_service_test_succeeds() {
     let plan = planned(0, 0).unwrap();
-    assert_eq!(service::node_count(&plan), ryo_table::Count::from(2_usize));
+    assert_eq!(
+        service::node_count(&plan),
+        ryo_table::table::types::Count::from(2_usize)
+    );
     assert_eq!(service::scope(&plan, 0.into()), crate::StepScope::PerFile);
     assert_eq!(service::relation_inputs(&plan, 0.into()).count(), 0);
     crate::cases::check(

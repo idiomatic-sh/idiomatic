@@ -210,7 +210,7 @@ fn subject(input: Input) -> Value {
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(
             crate::fixtures::contract::QuietKit,
         )),
         "x = y\n",
@@ -340,7 +340,7 @@ fn with_schedule(
         instruments: probe.clone(),
     };
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         "x = y\n",
         FileId::from(0),
         &mut |view| {
@@ -513,7 +513,7 @@ fn with_lookups() -> Value {
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         "x = 1\ndel x\nx\nimport package.library\n",
         FileId::from(0),
         &mut |view| {
@@ -569,7 +569,7 @@ fn nested_lookups() -> Value {
         crate::domain::node::factory::new(),
         &lookups,
     );
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));

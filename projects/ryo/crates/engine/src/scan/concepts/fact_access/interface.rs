@@ -7,14 +7,14 @@ use ryo_language::{
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::TableFill;
-use ryo_tree::FileTree;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Static engine-side view over `ryo_language::FactSource` and [`super::types::NoFactSource`].
 ///
 /// Every table sink stays statically typed (`W: TableFill`) so `engine` never names `dyn TableFill`
 /// or `dyn FactSource`.
-pub trait FactAccess<I> {
+pub trait FactAccess {
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 
@@ -42,7 +42,7 @@ pub trait FactAccess<I> {
         W: TableFill;
 
     /// Writes per-file notes into `out`.
-    fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes);
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes);
 
     /// Renders one requested node into `words`.
     ///

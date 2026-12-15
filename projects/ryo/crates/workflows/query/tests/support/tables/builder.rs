@@ -1,10 +1,19 @@
 //! `Tables` implementation for the paired fake test table store in `tests/support/tables/fake.rs`.
 
 use super::{Store, TestReader, TestTable, TestWriter};
-use ryo_table::table::service::{columns as shape_columns, run_word};
+use ryo_table::table::types::{Count, WordBinding};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
-    RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, FileRenumbering, KeyReach, PopulationEquality, RowCount, RowNumber,
+            WordMap, WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -20,7 +29,7 @@ pub(crate) struct TestValidated {
 
 /// Extracts the ordered [`CellKind`] vector for `shape`.
 fn shape_kinds(shape: &Shape) -> Vec<CellKind> {
-    shape_columns(shape).iter().map(|col| col.kind).collect()
+    shape.as_ref().iter().map(|col| col.kind).collect()
 }
 
 impl Tables for Store {
@@ -60,27 +69,11 @@ impl Tables for Store {
         }
     }
 
-    fn write_prefix(&mut self, shape: &Self::Prepared, source: &impl StoredRead) -> Self::Writer {
-        let mut writer = TestWriter {
-            kinds: shape_kinds(shape),
-            columns: Vec::new(),
-            rows: Vec::new(),
-        };
-        let row_total = usize::from(source.rows());
-        let width = usize::from(source.width());
-        for row_idx in 0_usize..row_total {
-            if let Ok(raw_row) = u32::try_from(row_idx) {
-                let row = RowNumber::from(raw_row);
-                let cells: Vec<CellWord> = (0_usize..width)
-                    .filter_map(|col_idx| u32::try_from(col_idx).ok())
-                    .map(|raw_col| source.cell(row, ColumnNumber::from(raw_col)))
-                    .collect();
-                writer.rows.push((cells, 0_u32, 0_u32));
-            }
-        }
+    fn write_prefix(&mut self, shape: &Shape, width: Count, rows: RowCount) -> TestWriter {
+        let mut writer = self.write(shape, rows);
+        writer.columns.reserve(usize::from(width));
         writer
     }
-
     fn write_retained(&mut self, shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
         TestWriter {
             kinds: shape_kinds(shape),
@@ -97,13 +90,6 @@ impl Tables for Store {
         }
     }
 
-    fn filled(&mut self, fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(TestValidated {
-            table: fill.into_table(),
-            words: OnceCell::new(),
-        })
-    }
-
     fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
     where
         Self: 't,
@@ -111,10 +97,15 @@ impl Tables for Store {
         TestReader(&slot.table)
     }
 
-    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
-        if !slot.table.rows.is_empty() && slot.table.kinds.contains(&CellKind::Symbol) {
-            let _map = slot.words.get_or_init(make);
+    fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
+        if slot.words.get().is_some() {
+            WordBinding::Bound
+        } else {
+            WordBinding::Unbound
         }
+    }
+    fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
+        let _map = slot.words.get_or_init(|| map);
     }
 
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
@@ -123,7 +114,7 @@ impl Tables for Store {
             for (cells, _, _) in &mut rows {
                 for (cell, &kind) in cells.iter_mut().zip(slot.table.kinds.iter()) {
                     if kind == CellKind::Symbol {
-                        *cell = run_word(mapping, *cell);
+                        *cell = CellWord::from(u64::from(u32::from(mapping[*cell])));
                     }
                 }
             }
@@ -206,5 +197,30 @@ impl Tables for Store {
 
     fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
         KeyReach::EveryPiece
+    }
+}
+
+impl ryo_table::fill_writer::interface::FillWriterServicePort for TestWriter {
+    type Validated = TestValidated;
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        if let Some(first) = self.columns.first() {
+            if self
+                .columns
+                .iter()
+                .any(|column| column.len() != first.len())
+            {
+                return Err(TableError::UnequalColumnLengths);
+            }
+            if !first.is_empty() && self.columns.len() != self.kinds.len() {
+                return Err(TableError::WrongColumnCount {
+                    filled: self.columns.len().into(),
+                    shape: self.kinds.len().into(),
+                });
+            }
+        }
+        Ok(TestValidated {
+            table: self.into_table(),
+            words: OnceCell::new(),
+        })
     }
 }

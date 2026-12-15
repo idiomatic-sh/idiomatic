@@ -60,19 +60,14 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
 
     fn siblings<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         children(tree, parent(tree, at))
             .filter(move |each| self.triviality(kind(tree, *each)) == Triviality::Significant)
     }
 
-    fn before(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-        wanted: WantedSibling,
-    ) -> Count {
+    fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .take_while(|each| *each != at)
@@ -81,12 +76,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         )
     }
 
-    fn among(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-        wanted: WantedSibling,
-    ) -> Count {
+    fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
@@ -94,11 +84,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         )
     }
 
-    fn nodes_after(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Count {
+    fn nodes_after(&self, tree: &WalkedTree<'_>, at: Position) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .skip_while(|each| *each != at)
@@ -108,22 +94,14 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         )
     }
 
-    fn previous(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Kind> {
+    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind> {
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
             .map(|each| kind(tree, each))
     }
 
-    fn first(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Standing {
+    fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
         if self.siblings(tree, at).next() == Some(at) {
             Standing::Edge
         } else {
@@ -131,11 +109,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         }
     }
 
-    fn last(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Standing {
+    fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
         if self.siblings(tree, at).last() == Some(at) {
             Standing::Edge
         } else {
@@ -143,11 +117,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         }
     }
 
-    fn opening(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Token> {
+    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token> {
         let first = children(tree, list)
             .find(|each| self.triviality(kind(tree, *each)) == Triviality::Significant)?;
         match kind(tree, first) {
@@ -155,11 +125,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
             Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
         }
     }
-    fn name_or_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> DeclarationPart {
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

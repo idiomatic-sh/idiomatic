@@ -41,19 +41,21 @@ use ryo_symbols::{
         types::{TextBytes, TextId, TextLookup},
     },
 };
-use ryo_table::{Count, Tables};
-use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{
+    locate::interface::LocateServicePort as Locate, tree_read::types::FileColumns,
+    tree_read::types::Presence,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-impl<'l, 'a, F, I> LentWalk<'l, 'a, F, I>
+impl<'l, 'a, F> LentWalk<'l, 'a, F>
 where
-    I: Instruments,
-    F: FactSource<Instruments = I>,
+    F: FactSource,
 {
     /// Borrows all fields from a `NumberedFile` and its `Symbols` arena.
     #[must_use = "Pass LentWalk into FileLend::Lent for screening."]
-    pub fn from_numbered(file: &'l mut NumberedFile<'a, I, F>, symbols: &'l mut Symbols) -> Self {
+    pub fn from_numbered(file: &'l mut NumberedFile<'a, F>, symbols: &'l mut Symbols) -> Self {
         Self {
             tree: file.tree,
             words: file.words,
@@ -105,12 +107,9 @@ fn build_fill_ctx<'a, P, O>(
 
 /// Returns the lent syntax tree when lent, or `empty_tree` on the no-lend path.
 #[must_use = "Pass the selected tree into ScreenViewContext."]
-fn lend_tree<'a, F, I>(
-    lend: &'a FileLend<'a, '_, F, I>,
-    empty_tree: &'a FileTree<I>,
-) -> &'a FileTree<I>
+fn lend_tree<'a, F>(lend: &'a FileLend<'a, '_, F>, empty_tree: &'a FileColumns) -> &'a FileColumns
 where
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     match lend {
         FileLend::Lent(num_file) => num_file.tree,
@@ -122,6 +121,10 @@ where
 pub trait ScreeningPassEnv: Send + Sync {
     /// Two-pass file screener (`contents` and `checks`).
     type Screen: Screen;
+    /// Table mappings selected for the worker.
+    type Table: ryo_table::table::interface::TableServicePort;
+    /// Worker-owned syntax services.
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
     /// Resolve screening vocabulary.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader for position word projection.
@@ -139,13 +142,16 @@ struct ChecksCounts {
 }
 
 /// Concrete [`ScreeningPass`] driving contents screening, up-front filling, and witness checks.
-#[derive(Debug)]
 pub struct ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
     /// Fill file inputs.
-    upfront: UpfrontWords<E::Dictionaries>,
+    upfront: UpfrontWords<
+        E::Dictionaries,
+        E::Table,
+        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
+    >,
     /// Bind grammar fields.
     fields: crate::scan::concepts::word_projection::service::FieldWords<E::Dictionaries>,
     /// Clears fact state at each file boundary.
@@ -160,23 +166,38 @@ where
     instruments: E::Instruments,
 }
 
+impl<E: ScreeningPassEnv> core::fmt::Debug for ScreeningPassService<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ScreeningPassService")
+            .finish_non_exhaustive()
+    }
+}
+
 impl<E> ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
     /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
     #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-    pub(super) fn make_screen_view<'a, 'f, S, F, I>(
+    pub(super) fn make_screen_view<'a, 'f, S, F>(
         &'a self,
         inputs: &'a GroupViewInputs<'a, S>,
-        tree: &'a FileTree<I>,
+        tree: &'a FileColumns,
         cache: &'a FileFactCache<S>,
         run_words: RunWordsView<'a>,
         lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<'a, 'f, S, F, I, E::Dictionaries>
+    ) -> FileInputs<
+        'a,
+        'f,
+        S,
+        F,
+        E::Dictionaries,
+        E::Table,
+        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
+    >
     where
         S: Tables,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let (provider, lazy_buffers) = match lazy {
             Some(handles) => (Some(handles.provider), Some(handles.buffers)),
@@ -242,13 +263,19 @@ where
         screen: E::Screen,
         symbols: E::Symbols,
         dictionaries: E::Dictionaries,
+        table: E::Table,
+        trees: &E::Trees,
         instruments: E::Instruments,
     ) -> Self {
         Self {
             fields: crate::scan::concepts::word_projection::service::FieldWords::new(
                 dictionaries.clone(),
             ),
-            upfront: UpfrontWords::new(dictionaries),
+            upfront: UpfrontWords::new(
+                dictionaries,
+                table,
+                ryo_tree::trees::interface::TreesServicePort::lookup(trees).clone(),
+            ),
             cache_reset: FactCacheReset::new(instruments.clone()),
             grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
@@ -263,7 +290,7 @@ where
     /// bare non-ASCII identifier-like word whose Unicode normalization could differ from raw bytes.
     pub(crate) fn project_position_words<F>(
         &self,
-        lend: &FileLend<'_, '_, F, E::Instruments>,
+        lend: &FileLend<'_, '_, F>,
         source: FileBytes<'_>,
         dict: &mut Dictionary,
         mode: WordProjectionMode,
@@ -271,7 +298,7 @@ where
         out: &mut Vec<TextId>,
     ) -> NonAsciiBareWord
     where
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
         const MAX_CACHED_SYMBOL: usize = 65_536;
@@ -349,12 +376,12 @@ where
         group: &PreparedGroup,
         contents_words: Option<WordProjectionRequest<'_>>,
         worker_group: &mut GroupWorkerState<S>,
-        lend: &FileLend<'_, '_, F, E::Instruments>,
+        lend: &FileLend<'_, '_, F>,
         proj_bufs: &mut GroupProjectionBuffers<'_>,
     ) -> GroupProjectionState
     where
         S: Tables,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         self.cache_reset.reset(
             &mut worker_group.fact_cache,
@@ -399,16 +426,16 @@ where
         file: &ScanFile<'_, P, O>,
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
-        tree: &FileTree<E::Instruments>,
+        tree: &FileColumns,
         worker_group: &mut GroupWorkerState<S>,
         verdicts: &mut [Verdict],
     ) where
         S: Tables,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         let contents_start = self.instruments.enter(ScanPoint::ScanContents.into());
         if matches!(file.read, FileRead::Available { .. }) {
-            let view = self.make_screen_view::<S, F, E::Instruments>(
+            let view = self.make_screen_view::<S, F>(
                 view_inputs,
                 tree,
                 &worker_group.fact_cache,
@@ -438,16 +465,16 @@ where
     /// wiring lazy first-use catalog fills when a language file is lent.
     fn run_group_checks<S, F>(
         &self,
-        empty_tree: &FileTree<E::Instruments>,
+        empty_tree: &FileColumns,
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
-        lend: &mut FileLend<'_, '_, F, E::Instruments>,
+        lend: &mut FileLend<'_, '_, F>,
         worker_group: &mut GroupWorkerState<S>,
         verdicts: &mut [Verdict],
     ) -> ChecksCounts
     where
         S: Tables,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         let checks_start = self.instruments.enter(ScanPoint::ScanChecks.into());
         let mut counts = ChecksCounts {
@@ -459,7 +486,9 @@ where
                 FileLend::Lent(num_file) => {
                     let bounds = ExtentBounds {
                         home: view_inputs.file_id,
-                        elements: Count::from(usize::from(num_file.tree.element_count())),
+                        elements: Count::from(usize::from(
+                            ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                        )),
                         bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
                     };
                     let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -479,7 +508,7 @@ where
                         },
                         buffers: &buffers_cell,
                     };
-                    let view = self.make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F>(
                         view_inputs,
                         num_file.tree,
                         &worker_group.fact_cache,
@@ -496,7 +525,7 @@ where
                     worker_group.file_word_cache = word_cache_cell.into_inner();
                 }
                 FileLend::NotLent => {
-                    let view = self.make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F>(
                         view_inputs,
                         empty_tree,
                         &worker_group.fact_cache,
@@ -527,13 +556,13 @@ where
         key: GroupKey,
         entries: &[GroupRuleEntry],
         ctx: &GroupScreenContext<'_, P, O>,
-        lend: &mut FileLend<'_, '_, F, E::Instruments>,
-        core: &mut ScanScratchCore<'_, S, L, H, E::Instruments>,
+        lend: &mut FileLend<'_, '_, F>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         results: &mut [ScreenedRule],
     ) where
         S: Tables,
         P: ProjectTables<E::Instruments>,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         let catalog = &core.shared.state().catalog;
         let Some(group) = core.shared.state().groups.get(&key) else {
@@ -630,14 +659,14 @@ where
         key: GroupKey,
         entries: &[GroupRuleEntry],
         ctx: &GroupScreenContext<'_, P, O>,
-        lend: &FileLend<'_, '_, F, E::Instruments>,
-        core: &mut ScanScratchCore<'_, S, L, H, E::Instruments>,
+        lend: &FileLend<'_, '_, F>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         verdicts: &mut [Verdict],
     ) -> Option<ContentsPhaseState>
     where
         S: Tables,
         P: ProjectTables<E::Instruments>,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
         let catalog = &core.shared.state().catalog;
@@ -703,7 +732,7 @@ where
 /// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
 struct ViewStorage<'a, S> {
     /// Per-file field words buffer.
-    file_field_words: &'a [ryo_table::CellWord],
+    file_field_words: &'a [ryo_table::table::types::CellWord],
     /// Per-file projected position words buffer.
     position_words: &'a [TextId],
     /// Lightweight store handle.
@@ -758,12 +787,12 @@ where
     fn pass<O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
-        mut lend: FileLend<'_, '_, F, E::Instruments>,
+        mut lend: FileLend<'_, '_, F>,
         scratch: &mut ScanScratch<'_, S, L, H, (), E::Instruments>,
     ) -> ScreenedFile
     where
         O: FileProject,
-        F: FactAccess<E::Instruments>,
+        F: FactAccess,
     {
         let mut results: Vec<ScreenedRule> = file
             .rules

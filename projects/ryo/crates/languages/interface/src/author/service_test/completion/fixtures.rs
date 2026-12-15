@@ -10,8 +10,8 @@ use crate::author::concepts::symbol_table::service::{SymbolTableService, hash_of
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::{NO_SYMBOL, cells::types::FileId};
-use ryo_table::{Count, NameText};
-use ryo_tree::{FieldCode, KindBits, TOKEN};
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 /// Mixing constant combining a kind's code and spelling hash into the vocabulary checksum.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -49,7 +49,7 @@ fn intern_decoded_from(
     from: Count,
 ) {
     let count = elements.inner().engine.decoded.len();
-    let token_bit = u16::from(TOKEN);
+    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
     for at in usize::from(from)..count {
         let Some(decoded) = elements.inner().engine.decoded.get(at).copied() else {
             break;

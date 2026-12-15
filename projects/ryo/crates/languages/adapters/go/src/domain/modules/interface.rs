@@ -36,23 +36,11 @@ pub(crate) trait Modules {
     /// Assigns each file in `files` to its nearest enclosing Go module.
     fn placed_in(&self, files: &[FilePath], modules: &GoModules) -> Wired<FilePlacement>;
     /// Decodes a `go.mod` word token (unquoting if quoted).
-    fn word_text<'a>(
-        &self,
-        tree: &WalkedTree<'a, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Unquoted<'a>;
+    fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a>;
     /// Returns the requirement written on a `go.mod` `ModLine`, if any.
-    fn required_at(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<RequiredLine>;
+    fn required_at(&self, tree: &WalkedTree<'_>, at: Position) -> Option<RequiredLine>;
     /// Returns the `Mapping` row info for a `go.mod` file or `require` block.
-    fn mapping_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ModuleMapping>;
+    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping>;
 }
 
 /// Assemble the accepted and refused manifests in deterministic repository order.

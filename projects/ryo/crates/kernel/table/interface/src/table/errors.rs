@@ -8,7 +8,7 @@ use core::fmt;
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TableError {
-    /// The shape has no column of that name ([`crate::table::service::column_number`]): `no column {name} in {names:?}`.
+    /// The shape has no column of that name ([`crate::table::interface::TableServicePort::column_number`]): `no column {name} in {names:?}`.
     #[error(fmt = no_such_column)]
     NoSuchColumn {
         /// The name asked.
@@ -92,7 +92,7 @@ fn differing_schemas(
 
 /// Write the ordered column names using the caller’s debug-list formatting.
 fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let columns: &[ShapeColumn] = shape.as_ref().as_ref();
+    let columns: &[ShapeColumn] = shape.as_ref();
     output
         .debug_list()
         .entries(columns.iter().map(|column| column.name.as_ref()))
@@ -101,7 +101,7 @@ fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
 
 /// Writes the spellings used by the provider schema diagnostic.
 fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let columns: &[ShapeColumn] = shape.as_ref().as_ref();
+    let columns: &[ShapeColumn] = shape.as_ref();
     names(shape, output)?;
     write!(output, " ")?;
     output

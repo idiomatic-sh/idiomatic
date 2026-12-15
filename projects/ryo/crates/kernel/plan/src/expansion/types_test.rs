@@ -7,8 +7,8 @@ use crate::lower::types::RuleEmit;
 use ryo_operators::{
     OperatorCall, RelationInput, RuleOrdinal, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_table::Shape;
-use ryo_tree::Presence;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
 /// Construct an empty [`Steps`] container for unit tests.
@@ -83,7 +83,9 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         "out-of-range step should return empty base slice"
     );
     assert!(
-        ryo_table::table::service::columns(shape(&steps, StepNumber::from(99_usize))).is_empty(),
+        shape(&steps, StepNumber::from(99_usize))
+            .as_ref()
+            .is_empty(),
         "out-of-range step should fall back to empty shape"
     );
     assert!(

@@ -30,7 +30,7 @@ fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
         owner.collect_unique_keys(&plan.relations),
-        [Some(ryo_table::NameText::from("id"))]
+        [Some(ryo_table::table::types::NameText::from("id"))]
     );
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);

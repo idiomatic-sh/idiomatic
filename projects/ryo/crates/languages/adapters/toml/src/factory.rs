@@ -9,7 +9,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
@@ -46,7 +46,7 @@ where
 pub(crate) fn build_readers<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
     slots: impl crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
     model: impl crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>

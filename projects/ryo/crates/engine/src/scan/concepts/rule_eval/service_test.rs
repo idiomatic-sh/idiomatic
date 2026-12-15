@@ -35,18 +35,32 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn,
-    StoreFactory as _, StoredRead as _, TableWrite as _, WorkerShare,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
 };
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use ryo_tree::{
-    Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, Presence, TreeWrite as _,
+    locate::types::{Line, LineColumn, Place, PlaceBytes},
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::Presence,
 };
 use std::collections::BTreeMap;
 
 type TestStore = Store;
 
-fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan) -> AnswerPlace {
+fn locate_test_span(
+    locator: &mut impl ryo_tree::locate::interface::LocateServicePort,
+    raw: &[u8],
+    span: ByteSpan,
+) -> AnswerPlace {
     let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
     if end <= raw.len()
         && let Place::At { line, column } = locator.place_of(PlaceBytes::from(raw), span.start)
@@ -82,15 +96,17 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         CellWord::from(0_u64),
     ]);
     let table = writer.finish();
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     {
-        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
         sink.leave_node(4_u32.into());
-        let _fin = ryo_tree::tree_write::service::finished(&mut sink);
+        let _fin = sink.finished();
     }
-    let mut locator = LocateService::new(Off);
-    let places = locate_answer_rows(&mut buffers, &table, &shape, &tree, |span| {
+    let mut locator = crate::scan::service_test::fake_store::trees(Off).locate();
+    let places = locate_answer_rows(&mut buffers, &table, &shape, tree.as_ref(), |span| {
         locate_test_span(&mut locator, b"a\nbc", span)
     });
     assert_eq!(places.len(), 1_usize);
@@ -180,6 +196,10 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         runner_svc,
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        crate::scan::service_test::fake_store::trees(Off)
+            .lookup()
+            .clone(),
         Off,
     );
     let built =
@@ -265,7 +285,8 @@ fn antijoin_group(
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(Off)
+            .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -285,11 +306,7 @@ fn with_antijoin(
     right_input: PlanInput<'_>,
     right_source: InputSource,
     language: crate::scan::types::FileLanguage,
-    check: impl FnOnce(
-        NodeEvalContext<'_, TestStore, Off>,
-        &mut GroupWorkerState<TestStore>,
-        PlanNodeId,
-    ),
+    check: impl FnOnce(NodeEvalContext<'_, TestStore>, &mut GroupWorkerState<TestStore>, PlanNodeId),
 ) {
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let walk = LanguageWalkSnapshot::default();
@@ -316,7 +333,8 @@ fn with_antijoin(
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(Off)
+            .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
@@ -351,14 +369,16 @@ fn with_antijoin(
         },
     ];
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
     let eval_ctx = NodeEvalContext {
         file: FileId::from(0_u32),
         path: paths[0],
         source_bytes: FileBytes::from(&b""[..]),
-        tree: &tree,
+        tree: tree.as_ref(),
         bounds: ExtentBounds {
             home: FileId::from(0_u32),
             elements: Count::from(0_usize),
@@ -403,10 +423,14 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 runner,
                 crate::scan::service_test::test_catalog(),
                 ryo_symbols::factory::new(Off),
+                crate::scan::service_test::fake_store::table(Off),
+                crate::scan::service_test::fake_store::trees(Off)
+                    .lookup()
+                    .clone(),
                 Off,
             );
-            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
-            let mut locator = LocateService::new(Off);
+            let mut lent: Option<LentFile<'_, NoFactSource>> = None;
+            let mut locator = crate::scan::service_test::fake_store::trees(Off).locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
             let mut partials = Vec::new();
@@ -448,13 +472,17 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 runner,
                 crate::scan::service_test::test_catalog(),
                 ryo_symbols::factory::new(Off),
+                crate::scan::service_test::fake_store::table(Off),
+                crate::scan::service_test::fake_store::trees(Off)
+                    .lookup()
+                    .clone(),
                 Off,
             );
-            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+            let mut lent: Option<LentFile<'_, NoFactSource>> = None;
 
             // 1) Complete right input: Antijoin produces 1 row.
             let mut no_partials = Vec::new();
-            let mut locator = LocateService::new(Off);
+            let mut locator = crate::scan::service_test::fake_store::trees(Off).locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
             let complete_rows =
@@ -525,6 +553,10 @@ fn no_emit_table_records_its_outcome_without_starting_another_clock() {
         (),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(kit.clone()),
+        crate::scan::service_test::fake_store::table(kit.clone()),
+        crate::scan::service_test::fake_store::trees(kit.clone())
+            .lookup()
+            .clone(),
         kit.clone(),
     );
     assert_eq!(eval.emit_table::<u32>(NodeTable::Absent), None);

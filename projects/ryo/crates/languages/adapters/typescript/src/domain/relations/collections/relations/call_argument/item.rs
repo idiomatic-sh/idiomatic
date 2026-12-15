@@ -30,7 +30,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::CallArgument;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method CallArgumentItem, self, kit = &self.instruments;

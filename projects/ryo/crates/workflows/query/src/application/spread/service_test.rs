@@ -14,6 +14,7 @@ use ryo_engine::{
     CrossFileService, FileBytes, Handovers, MissingContribution, ProjectAuthority, ProjectInputs,
     ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleBudget, ScanBinding, UnboundedBudget,
 };
+use ryo_language::FileTrees;
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
     LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
@@ -50,8 +51,10 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::LocateService;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{ColumnName, Count, ShapeColumn},
+};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -63,7 +66,7 @@ struct EmptyLanguage;
 
 impl LanguagePort for EmptyLanguage {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -156,9 +159,10 @@ impl RuleBudget for FailOnNthRuleBudget {
 }
 
 /// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudget`.
-struct SpreadTestEnv<S, B, D>(core::marker::PhantomData<(S, B, D)>);
+struct SpreadTestEnv<S, B, D, Trees>(core::marker::PhantomData<(S, B, D, Trees)>);
 
-impl<S, B, D: ryo_language::Dictionaries<Instruments = Off>> CrossFileEnv for SpreadTestEnv<S, B, D>
+impl<S, B, Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> CrossFileEnv
+    for SpreadTestEnv<S, B, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
@@ -188,12 +192,12 @@ where
         Self::Instruments,
     >;
     type Run = RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
-    type Locate = LocateService<Off>;
+    type Locate = Trees::Locate;
     type Spread = S;
     type Budget = B;
     type Missing = EmptyMissing;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Trees = Trees;
     type Instruments = Off;
 }
 
@@ -201,7 +205,9 @@ where
 fn build_service_with_budget<S, B>(
     spread: S,
     budget: B,
-) -> CrossFileService<SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>>>
+) -> CrossFileService<
+    SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>, impl FileTrees>,
+>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
@@ -216,10 +222,11 @@ where
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
+    let trees = ryo_language::testing::trees::factory::new(Off);
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: trees.clone(),
         language: EmptyLanguage,
         stores: MinimalStore,
         catalog: CatalogService,
@@ -227,7 +234,7 @@ where
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         run,
-        locate: LocateService::new(Off),
+        locate: trees.locate(),
         spread,
         budget,
         missing: EmptyMissing,
@@ -249,6 +256,7 @@ fn build_service<S>(
         impl ryo_engine::CrossFileSpread<MinimalStore>,
         UnboundedBudget<Off>,
         impl ryo_language::Dictionaries<Instruments = Off>,
+        impl FileTrees,
     >,
 >
 where
@@ -492,7 +500,7 @@ fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) 
 /// Runs a non-empty two-group cross-file batch through `service`.
 fn run_two_groups<S, B>(
     service: &CrossFileService<
-        SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>>,
+        SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>, impl FileTrees>,
     >,
     loaded: &Programs,
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>

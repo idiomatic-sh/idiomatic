@@ -44,7 +44,7 @@ fn subject(source: Input) -> Value {
         crate::fixtures::contracts::names(),
     );
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
 
     let mut dictionary = ryo_language::Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -59,7 +59,7 @@ fn subject(source: Input) -> Value {
 fn check(projection: &impl SignaturesServicePort) {
     let source = b"package p\nfunc f(a int) {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
 
     let seeded = crate::fixtures::reading::seeded(["parameter", "a", "f"]);

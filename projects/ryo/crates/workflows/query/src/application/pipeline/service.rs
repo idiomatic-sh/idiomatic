@@ -84,7 +84,7 @@ use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 
 use core::fmt;
 use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+    CountAmount, CountName, Instruments as _, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_engine::{
     AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,
@@ -116,7 +116,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{table::types::Count, tables::types::WorkerShare};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -384,7 +384,7 @@ pub(super) struct ClosedProjectNeeds {
 pub(super) fn compute_closed_project_needs(
     closed_rules: &[ryo_engine::ClosedRule],
     programs: &Programs,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ClosedProjectNeeds {
     if closed_rules.is_empty() {
         return ClosedProjectNeeds::default();
@@ -422,7 +422,7 @@ pub(super) fn compute_closed_project_needs(
 fn wanted_manifest_role(
     path: &FilePath,
     manifest_languages: &BTreeSet<LanguageNumber>,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ManifestRole {
     if manifest_languages.is_empty() {
         return ManifestRole::NotManifest;
@@ -464,7 +464,7 @@ fn project_notes_for_file(
     file_lang: FileLanguage,
     path: &FilePath,
     needs: &ClosedProjectNeeds,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ProjectNotes {
     let wants_notes = matches!(
         file_lang,
@@ -489,7 +489,7 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Prepared host tables and bindings.
     plan: &'a SlotExecutionPlan,
     /// Linked language connections.
-    connections: &'a [LanguageConnection<E::Instruments>],
+    connections: &'a [LanguageConnection],
     /// Prepared language metadata.
     prepared_languages: &'a [PreparedLanguage],
     /// Pre-recognized language per file ordinal.
@@ -551,7 +551,7 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 }
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
-struct WorkerBatchState<S: ryo_table::Tables> {
+struct WorkerBatchState<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Earliest failure seen by this worker in canonical file order.
     scan_failure: Option<WorkerScanFailure>,
     /// Reusable per-file answers scratch buffer.
@@ -568,7 +568,7 @@ struct WorkerBatchState<S: ryo_table::Tables> {
     file_digests: Vec<WorkerFileDigest>,
 }
 
-impl<S: ryo_table::Tables> WorkerBatchState<S> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> WorkerBatchState<S> {
     /// Count all work, but retain answers only for files whose scans completed.
     fn finish_scan(
         &mut self,
@@ -750,7 +750,7 @@ fn merge_disk_read_failures(
 fn classify_slot_languages(
     files: &[HeldFile],
     source_language: ResolvedSourceLanguage,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> Vec<FileLanguage> {
     files
         .iter()
@@ -1733,7 +1733,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn admit_slot(
         &self,
         listed: ListedSlot,
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
     ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>, PipelineError>
     {
@@ -2007,7 +2007,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn execute_pending_slots(
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
         entries: &mut Vec<KeptEntry>,
@@ -2378,7 +2378,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded: &LoadedGroupState,
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
     ) -> Result<ExecutedSlotReport, PipelineError> {
@@ -2672,7 +2672,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
-        let scan_languages: Vec<ScanLanguage<'_, E::Instruments>> = ctx
+        let scan_languages: Vec<ScanLanguage<'_>> = ctx
             .connections
             .iter()
             .zip(ctx.prepared_languages.iter())
@@ -3155,7 +3155,7 @@ fn merge_worker_batch_outputs<S>(
     counters: &mut BatchCounters,
 ) -> Result<ScanShardOutputs<S>, PipelineError>
 where
-    S: ryo_table::Tables,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
 {
     if let Some(first) = worker_results.first() {
         counters.requirement_programs = Count::from(

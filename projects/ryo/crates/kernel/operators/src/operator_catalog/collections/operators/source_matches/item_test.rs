@@ -9,7 +9,10 @@ use crate::{
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/source_matches/service_test.rs";
 const SPAN: &str =
@@ -49,6 +52,7 @@ fn execute(
     ]);
     let input = TestTable::from_rows(&shape, &[&[span, 1]]);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &OperatorCall::SourceMatches(arguments),
         [PlanInput::Relation(0.into())],

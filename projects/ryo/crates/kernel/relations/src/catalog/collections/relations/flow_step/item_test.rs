@@ -6,7 +6,7 @@ use crate::catalog::types::FlowStepRow;
 
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_step_preserves_typed_columns() {

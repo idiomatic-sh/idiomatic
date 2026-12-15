@@ -8,8 +8,8 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TableHandle;
 use crate::steps::types::PlanNodeId;
-use ryo_table::Tables;
-use ryo_tree::Presence;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Presence;
 /// Dispatch direct materialization for the active prefix.
 pub(crate) trait PrefixExecution {
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.

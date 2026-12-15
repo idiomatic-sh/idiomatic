@@ -118,18 +118,18 @@ pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayEr
                         .split_once('\t')
                         .ok_or_else(|| ReplayError::new("missing column kind"))?;
                     let kind = match kind {
-                        "Node" => ryo_table::CellKind::Node,
-                        "Symbol" => ryo_table::CellKind::Symbol,
-                        "Number" => ryo_table::CellKind::Number,
-                        "File" => ryo_table::CellKind::File,
-                        "Span" => ryo_table::CellKind::Span,
+                        "Node" => ryo_table::table::types::CellKind::Node,
+                        "Symbol" => ryo_table::table::types::CellKind::Symbol,
+                        "Number" => ryo_table::table::types::CellKind::Number,
+                        "File" => ryo_table::table::types::CellKind::File,
+                        "Span" => ryo_table::table::types::CellKind::Span,
                         other => {
                             return Err(ReplayError::new(format!(
                                 "unexpected captured column kind {other}"
                             )));
                         }
                     };
-                    Ok(ryo_table::ShapeColumn {
+                    Ok(ryo_table::table::types::ShapeColumn {
                         name: name.to_owned().into(),
                         kind,
                     })

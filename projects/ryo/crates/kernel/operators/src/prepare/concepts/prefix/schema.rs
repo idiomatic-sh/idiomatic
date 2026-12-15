@@ -11,7 +11,7 @@ use crate::operands::types::ExistsMark;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use rustc_hash::FxHashMap;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Zero-allocation column lookup over either a single-source or two-source `Select` input map.
 #[derive(Clone, Copy)]

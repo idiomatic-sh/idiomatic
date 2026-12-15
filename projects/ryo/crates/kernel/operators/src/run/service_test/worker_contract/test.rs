@@ -7,7 +7,7 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_table::WorkerShare;
+use ryo_table::tables::types::WorkerShare;
 
 use crate::test_dispatch::Proceed;
 
@@ -108,8 +108,17 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
 fn file_buffers_keep_their_tables_on_the_worker() {
     #[derive(Default)]
     struct Factory(std::sync::Mutex<Vec<std::thread::ThreadId>>);
-    impl ryo_table::StoreFactory for Factory {
+    impl ryo_table::tables::interface::TablesServicePort for Factory {
         type Store = Store;
+        fn packed<'a>(
+            &self,
+            packed: &'a TestTable,
+        ) -> impl ryo_table::stored_read::interface::StoredReadServicePort + 'a + use<'a>
+        where
+            Self: 'a,
+        {
+            packed.reader()
+        }
         fn worker(&self, share: WorkerShare) -> Store {
             assert_eq!(usize::from(share.0), 1);
             self.0.lock().unwrap().push(std::thread::current().id());
@@ -121,10 +130,12 @@ fn file_buffers_keep_their_tables_on_the_worker() {
         scope
             .spawn(|| {
                 let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-                work.worker = crate::FileBuffers::from(ryo_table::StoreFactory::worker(
-                    &factory,
-                    WorkerShare(1.into()),
-                ));
+                work.worker = crate::FileBuffers::from(
+                    ryo_table::tables::interface::TablesServicePort::worker(
+                        &factory,
+                        WorkerShare(1.into()),
+                    ),
+                );
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
                     panic!("projected rows were not published")
@@ -187,7 +198,10 @@ fn the_three_switchable_operations_preserve_their_rows() -> Result<(), OperatorF
 #[test]
 fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
     use crate::{AsOfArguments, AsOfBound, OperatorCall, OutputColumn, PlanInput, Side};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let shape = Shape::from(
         [
             ("file", CellKind::File),
@@ -222,6 +236,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         ],
     });
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -296,7 +311,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 identities.push(std::sync::Arc::as_ptr(input.as_ref()).addr());
             }
             let mut buffers = crate::FileBuffers::from(Store::<true>::default());
-            let mut inputs = test_worker::Inputs::<true>::from(work.input);
+            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
             for first in [true, false] {
                 let _previous = PORTS.replace(Some(Vec::new()));
                 let result = work.driver.run(

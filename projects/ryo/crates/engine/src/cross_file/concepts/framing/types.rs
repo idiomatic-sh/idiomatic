@@ -23,7 +23,7 @@ use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

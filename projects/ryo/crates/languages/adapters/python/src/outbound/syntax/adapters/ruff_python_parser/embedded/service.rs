@@ -14,10 +14,7 @@ use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::{parse_expression, parse_string_annotation};
 use ruff_text_size::{Ranged as _, TextRange, TextSize};
-use ryo_language::{
-    EmbeddedMapping, EmbeddedText, FieldRequest, FileTreeWriter, Flag, NameText, Offset, Position,
-    TreeWrite as _,
-};
+use ryo_language::{EmbeddedMapping, EmbeddedText, FieldRequest, Flag, NameText, Offset, Position};
 
 /// Drops a reusable buffer if its capacity exceeds `RETAINED_WALK_NODE_CAP`, otherwise clears it.
 fn bound_vec<T>(mut buf: Vec<T>) -> Vec<T> {
@@ -130,7 +127,7 @@ impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
 }
 
 /// Finishes multi-round embedding by dropping `tree.nodes` and bounding temporary buffers so the
-/// caller can drop the module's token stream before `FileTree` finalization.
+/// caller can drop the module's token stream before `FileColumns` finalization.
 pub(in super::super) fn finish_embedded(
     tree: WalkedTree<'_>,
     open_ends: Vec<Offset>,
@@ -177,7 +174,7 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     /// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
     fn write_segment<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -188,7 +185,7 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     /// Releases each token stream before parsing the next selected string.
     fn write_round<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],
@@ -205,7 +202,7 @@ impl<
 {
     fn write_segment<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -282,7 +279,7 @@ impl<
 
     fn write_round<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_, I>,
+        builder: &mut impl ryo_language::TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],

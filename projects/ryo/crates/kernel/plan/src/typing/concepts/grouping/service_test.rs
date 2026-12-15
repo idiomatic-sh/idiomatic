@@ -37,8 +37,8 @@ fn typing_operators_validates_group_count_and_span_bounds() {
             .map(|field| (field.name.as_ref(), field.kind))
             .collect::<Vec<_>>(),
         [
-            ("s", ryo_table::CellKind::Number),
-            ("e", ryo_table::CellKind::Number)
+            ("s", ryo_table::table::types::CellKind::Number),
+            ("e", ryo_table::table::types::CellKind::Number)
         ]
     );
     state.steps.push(second);
@@ -66,7 +66,7 @@ fn grouping_contract() {
 
 fn check(service: &impl GroupingServicePort) {
     use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use ryo_table::CellKind::{File, Node, Number, Span, Symbol};
+    use ryo_table::table::types::CellKind::{File, Node, Number, Span, Symbol};
 
     let count_query = operator_query(r#"group-count(from=n, keys=["file"], count="cnt")"#);
     let (count_state, count_name, count_call) =

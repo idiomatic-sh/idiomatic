@@ -3,7 +3,7 @@
 use super::types::{ClauseAnswer, ClauseList, ClauseSpelling, FileClauseState, RawClause};
 use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

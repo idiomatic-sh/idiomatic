@@ -1,7 +1,10 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{StoredRead as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {
@@ -43,7 +46,7 @@ pub(crate) struct FactSource<'a> {
     /// Physical source bound to this logical input.
     pub relation: RelationInput,
     /// Required width, resolved at preparation.
-    pub shape: &'a ryo_table::Shape,
+    pub shape: &'a ryo_table::table::schema::Shape,
 }
 
 /// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.

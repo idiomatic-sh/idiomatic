@@ -18,7 +18,7 @@ use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
     RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
-use ryo_table::RowCount;
+use ryo_table::table::types::RowCount;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
@@ -372,6 +372,7 @@ fn edge_of<I>(
     I,
     impl crate::output::render::interface::Render,
     impl ryo_language::Dictionaries<Instruments = I>,
+    impl ryo_tree::trees::interface::TreesServicePort,
 >
 where
     I: instrumentation::Instruments,

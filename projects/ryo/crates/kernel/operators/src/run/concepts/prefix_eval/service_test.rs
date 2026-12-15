@@ -11,10 +11,8 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
-use instrumentation::Off;
-use ryo_table::{CellWord, Count, Offset, Position};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
-use ryo_tree::{Presence, TreeWrite as _};
+use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 #[test]
 fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
@@ -25,8 +23,8 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     assert_eq!(bump_file_epoch(&mut scratch), PrefixEpoch(1));
 
     let source = b"match_me other".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    let mut tree = crate::builder::empty_tree();
+    let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
     sink.token(
@@ -36,7 +34,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         Offset::from(14),
     );
     sink.leave_node(Offset::from(14));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
 
     let program = SyntaxPrefixProgram {
         fingerprint: PrefixFingerprint(42),
@@ -71,11 +69,11 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::prefix::PrefixService::new(kit.clone());
+    let service = crate::prefix::PrefixService::new(kit.clone(), tree.lookup().clone());
     service.run_active_pass(
         &program,
         &PrefixPassInput {
-            tree: &tree,
+            tree: tree.as_ref(),
             source: OpenFileBytes::from(source.as_slice()),
             kind_words: &kind_words,
             field_words: &[],
@@ -90,7 +88,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         service.run_active_pass(
             &program,
             &PrefixPassInput {
-                tree: &tree,
+                tree: tree.as_ref(),
                 source: OpenFileBytes::from(source.as_slice()),
                 kind_words: words,
                 field_words: &[],
@@ -105,3 +103,5 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_eval::service::run_active_pass"];
     assert_eq!(point.calls, 3);
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

@@ -19,7 +19,7 @@ pub trait Catalog: ResolveCatalog {
     /// The relation a column belongs to.
     fn relation_of(&self, column: Column) -> Relation;
     /// The relation's number, its index in `all()`.
-    fn number_of(&self, relation: Relation) -> ryo_table::Count;
+    fn number_of(&self, relation: Relation) -> ryo_table::table::types::Count;
     /// The relation's columns in row order; a static slice, so no allocation per call.
     fn columns(&self, relation: Relation) -> &'static [Column];
     /// The column's name as rule text writes it.
@@ -27,9 +27,9 @@ pub trait Catalog: ResolveCatalog {
     /// The column of `r` that `text` names, or `NotAColumn`.
     fn column_named(&self, relation: Relation, text: NameRef<'_>) -> ColumnLookup;
     /// The cell kind a column holds.
-    fn kind(&self, column: Column) -> ryo_table::CellKind;
+    fn kind(&self, column: Column) -> ryo_table::table::types::CellKind;
     /// The cell kinds of the relation's columns, in row order.
-    fn kinds(&self, relation: Relation) -> &'static [ryo_table::CellKind];
+    fn kinds(&self, relation: Relation) -> &'static [ryo_table::table::types::CellKind];
     /// How the relation's rows come about: read from the tree with its extent, or filled with its key and size.
     ///
     /// # Examples
@@ -126,7 +126,7 @@ pub trait Catalog: ResolveCatalog {
     /// Static native eligibility for the plan. The file binding selects the provider.
     fn tree_reading(&self, relation: Relation) -> TreeReading;
     /// The table cell kind a host-declared column of kind `k` is stored as.
-    fn host_cell_kind(&self, kind: HostKind) -> ryo_table::CellKind;
+    fn host_cell_kind(&self, kind: HostKind) -> ryo_table::table::types::CellKind;
 }
 
 /// Catalog services used when binding declared and hosted schemas.
@@ -138,7 +138,7 @@ pub trait ResolveCatalog {
     /// Resolve a column's spelling and storage kind.
     fn field(&self, column: Column) -> super::types::CatalogField;
     /// Map the public representation of a hosted cell to its storage kind.
-    fn host_kind(&self, kind: HostKind) -> ryo_table::CellKind;
+    fn host_kind(&self, kind: HostKind) -> ryo_table::table::types::CellKind;
 }
 
 /// One relation's declaration, sealed to this crate's items. Languages write rows through
@@ -182,5 +182,5 @@ where
 /// Position of a typed column in the declaration stored by the catalog.
 pub(crate) trait ColumnOrdinal {
     /// Erase the typed identity to its zero-based position.
-    fn ordinal(self) -> ryo_table::ColumnNumber;
+    fn ordinal(self) -> ryo_table::table::schema::ColumnNumber;
 }

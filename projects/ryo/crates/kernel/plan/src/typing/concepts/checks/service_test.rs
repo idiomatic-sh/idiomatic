@@ -6,7 +6,7 @@ use crate::typing::concepts::checks::service::{
 };
 use crate::typing::types::{ArgWord, ColumnKey, ColumnPresence};
 use ryo_ryoql::QuerySpan;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 #[test]
 fn typing_arguments_checks_columns_and_duplicates() {
@@ -32,7 +32,7 @@ fn typing_arguments_checks_columns_and_duplicates() {
 
 #[test]
 fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
-    use ryo_table::ColumnName;
+    use ryo_table::table::types::ColumnName;
     let log = crate::cases::TestEventLog::default();
     let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::checks::service::output_headings";
@@ -71,7 +71,7 @@ fn checks_contract() {
 }
 
 fn check(service: &impl ChecksServicePort) {
-    use ryo_table::ColumnName;
+    use ryo_table::table::types::ColumnName;
     let fields = [
         open_col(ArgWord("file".to_owned()), CellKind::File),
         open_col(ArgWord("id".to_owned()), CellKind::Node),

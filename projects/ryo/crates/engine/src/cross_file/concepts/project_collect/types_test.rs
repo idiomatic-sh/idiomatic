@@ -53,7 +53,7 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
         target: 7_u32.into(),
-        span: ryo_table::ByteSpan {
+        span: ryo_table::table::types::ByteSpan {
             start: 2_u32.into(),
             end: 11_u32.into(),
         },

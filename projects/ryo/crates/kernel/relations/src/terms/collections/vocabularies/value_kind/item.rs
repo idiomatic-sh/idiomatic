@@ -1,7 +1,7 @@
 //! The value kind vocabulary.
 use super::super::interface::{Term, VocabulariesItem, WordBlock};
-use ryo_table::NameText;
-use ryo_tree::ChildOrdinal;
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// The value kind codec and its caller's projection policy.
 pub(super) struct ValueKind<P>(pub(super) P);

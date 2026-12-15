@@ -11,7 +11,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, Symbol, TextBytes,
-    TreeRead as _,
 };
 
 /// Opens the finished syntax tree and resolves its source text and relation cells.
@@ -38,18 +37,19 @@ impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instrument
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = I>, I, C> FileViewServicePort<I>
+impl<D: ryo_language::Dictionaries<Instruments = I>, I, C> FileViewServicePort
     for FileViewService<I, ViewPorts<C, D>>
 where
     I: ryo_language::Instruments,
     C: ryo_language::Cells + Clone + Send + Sync + 'static,
 {
+    type Instruments = I;
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut TomlScratch>
     where
         Self: 'worker;
 
-    fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a> {
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a>, at: Position) -> KeyText<'a> {
         KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
             self.written(tree, at).0
         } else {
@@ -58,34 +58,29 @@ where
         })
     }
 
-    fn kind(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+    fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
+        kind_of(ryo_language::Element::from((syntax.table, at)).kind)
     }
 
-    fn children<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> &'f [Position] {
-        syntax.table.children_of(at)
+    fn children<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> &'f [Position] {
+        ryo_language::Element::from((syntax.table, at)).children
     }
 
-    fn parent(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+    fn parent(&self, syntax: &TomlSyntax<'_>, at: Position) -> Position {
+        ryo_language::Element::from((syntax.table, at)).parent
     }
 
-    fn between<'f>(
-        &self,
-        syntax: &TomlSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> WrittenSlice<'f> {
+    fn between<'f>(&self, syntax: &TomlSyntax<'f>, start: Offset, end: Offset) -> WrittenSlice<'f> {
         WrittenSlice(<&str>::from(syntax.text.row_text(start, end)))
     }
 
-    fn written<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> WrittenSlice<'f> {
-        let span = syntax.table.span_of(at);
+    fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> Option<DecodedSlice<'f>> {
-        let span = syntax.table.span_of(at);
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>> {
+        let span = ryo_language::Element::from((syntax.table, at)).span;
         let slice = *syntax.decodings.places.get(&span)?;
         syntax
             .decodings
@@ -95,11 +90,11 @@ where
             .map(DecodedSlice)
     }
 
-    fn span_at(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+    fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan {
+        ryo_language::Element::from((syntax.table, at)).span
     }
 
-    fn node_cell(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> NodeId {
+    fn node_cell(&self, syntax: &TomlSyntax<'_>, at: Position) -> NodeId {
         self.state.cells.node_id(syntax.file, at)
     }
 
@@ -156,9 +151,9 @@ impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
 {
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> TomlFile<'f, I> {
+    ) -> TomlFile<'f> {
         let Self {
             instruments,
             state: scratch,

@@ -6,8 +6,8 @@ use core::fmt;
 use ryo_language::FilePath;
 use ryo_plan::lower::types::RuleId;
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{ByteSpan, ColumnName, RowCount};
-use ryo_tree::Place;
+use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
+use ryo_tree::locate::types::Place;
 
 /// Decoded UTF-8 symbol or text value inside [`Cell::Symbol`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

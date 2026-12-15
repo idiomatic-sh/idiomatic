@@ -6,7 +6,7 @@ use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// One enabled rule entry grouped under its target `(load, language)` group.
 #[derive(Clone, Copy, Debug)]

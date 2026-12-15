@@ -9,9 +9,7 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    Count, NameText, Position, SourceWords, TreeRead as _, WordForm, finished, writer,
-};
+use ryo_language::{Count, NameText, Position, SourceWords, WordForm};
 use strum::EnumCount as _;
 
 /// Requests use the same native path rules as the walk.
@@ -27,7 +25,7 @@ pub(crate) fn request<'a>(source: &'a [u8], path: &'a str) -> ryo_language::Walk
 /// Bind the writer and scratch before submitting a file.
 pub(crate) fn read<I, S>(
     adapter: &S,
-    writer: &mut ryo_language::FileTreeWriter<'_, I>,
+    writer: &mut impl ryo_language::TreeRead,
     scratch: &mut S::Scratch,
     request: &ryo_language::WalkRequest<'_>,
 ) -> Result<(), ryo_language::WalkError>
@@ -67,15 +65,15 @@ pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
     S: ScriptParserServicePort<crate::fixtures::contract::QuietKit>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut file_writer = writer(&mut tree, kind_count);
+    let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
     let walked = read(
         adapter,
-        &mut file_writer,
+        &mut *file_writer,
         &mut scratch,
         &request(source.as_bytes(), "sample.ts"),
     );
@@ -83,13 +81,13 @@ where
         walked.is_ok(),
         "syntax adapter must read valid source: {walked:?}"
     );
-    let finalized = finished(&mut file_writer);
-    let total = usize::from(finalized.element_count());
+    let finalized = ryo_language::TreeRead::finished(file_writer).as_ref();
+    let total = usize::from(ryo_language::FileSummary::from(finalized).elements);
     let mut collected = Vec::with_capacity(total);
     for index in 0..total {
         let pos = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-        let kind = kind_of(finalized.kind_of(pos));
-        let span = finalized.span_of(pos);
+        let kind = kind_of(ryo_language::Element::from((finalized, pos)).kind);
+        let span = ryo_language::Element::from((finalized, pos)).span;
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
         let slice = source.get(start..end).unwrap_or_default().to_owned();
@@ -120,20 +118,20 @@ where
         Ok(ok)
     });
     let sample = "function f(x: number) { if (x > 0) return /a+/g.test('a'); return x; }\n";
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut file_writer = writer(&mut tree, kind_count);
+    let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
     let walked = read(
         adapter,
-        &mut file_writer,
+        &mut *file_writer,
         &mut scratch,
         &request(sample.as_bytes(), "sample.ts"),
     );
     assert!(walked.is_ok(), "contract read failed: {walked:?}");
-    let finalized = finished(&mut file_writer);
+    let finalized = ryo_language::TreeRead::finished(file_writer).as_ref();
     let ParserScratch {
         walk: buffers,
         projection: scratch,
@@ -181,8 +179,9 @@ where
     S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
 {
     use crate::fixtures::contract::QuietKit;
-    use ryo_language::{SyntaxAcceptance, TreeText as _};
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    use ryo_language::SyntaxAcceptance;
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = S::Scratch::default();
     let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (source, child, acceptance, errors) in [
@@ -205,23 +204,35 @@ where
             0,
         ),
     ] {
-        let mut output = writer(&mut tree, kinds);
+        let output = ryo_language::TreeRead::writer(&mut tree, kinds);
         read(
             adapter,
-            &mut output,
+            &mut *output,
             &mut scratch,
             &request(source, "sample.ts"),
         )
         .expect("recover invalid source");
-        let table = finished(&mut output);
-        assert_eq!(table.acceptance_of(), acceptance);
-        assert_eq!(usize::from(table.syntax_error_count()), errors);
-        assert_eq!(usize::from(table.element_count()), 2);
+        let table = ryo_language::TreeRead::finished(output).as_ref();
+        assert_eq!(
+            ryo_language::FileSummary::from(table).acceptance,
+            acceptance
+        );
+        assert_eq!(
+            usize::from(ryo_language::FileSummary::from(table).errors),
+            errors
+        );
+        assert_eq!(
+            usize::from(ryo_language::FileSummary::from(table).elements),
+            2
+        );
         for (index, kind) in [(0_u32, Kind::Node(Node::Program)), (1_u32, child)] {
             let at = Position::from(index);
-            assert_eq!(kind_of(table.kind_of(at)), kind);
-            assert_eq!(table.parent_of(at), Position::from(0_u32));
-            let span = table.span_of(at);
+            assert_eq!(kind_of(ryo_language::Element::from((table, at)).kind), kind);
+            assert_eq!(
+                ryo_language::Element::from((table, at)).parent,
+                Position::from(0_u32)
+            );
+            let span = ryo_language::Element::from((table, at)).span;
             assert_eq!(u32::from(span.start), 0);
             assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
         }
@@ -235,38 +246,39 @@ where
 {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{SyntaxAcceptance, TreeText as _, WalkError};
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = ParserScratch::default();
     let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let source = b"const node: JSX.Element = <p/>;";
     for host in ["page.vue", "page.svelte"] {
         let embedded = request(source, host);
-        let mut output = writer(&mut tree, kinds);
+        let output = ryo_language::TreeRead::writer(&mut tree, kinds);
         S::with_dialect(
-            S::Reader::from((adapter, &mut output, &mut scratch)),
+            S::Reader::from((adapter, &mut *output, &mut scratch)),
             Dialect::Tsx,
         )
         .read(&embedded)
         .expect("the host selected TSX");
         assert_eq!(
-            finished(&mut output).acceptance_of(),
+            ryo_language::TreeRead::finished(output).acceptance_of(),
             SyntaxAcceptance::Accepted
         );
-        let mut unbound = writer(&mut tree, kinds);
+        let unbound = ryo_language::TreeRead::writer(&mut tree, kinds);
         assert_eq!(
-            read(adapter, &mut unbound, &mut scratch, &embedded),
+            read(adapter, &mut *unbound, &mut scratch, &embedded),
             Err(WalkError::Unsupported)
         );
-        let mut native = writer(&mut tree, kinds);
+        let native = ryo_language::TreeRead::writer(&mut tree, kinds);
         read(
             adapter,
-            &mut native,
+            &mut *native,
             &mut scratch,
             &request(source, "page.tsx"),
         )
         .expect("the native path selects TSX");
         assert_eq!(
-            finished(&mut native).acceptance_of(),
+            ryo_language::TreeRead::finished(native).acceptance_of(),
             SyntaxAcceptance::Accepted
         );
     }

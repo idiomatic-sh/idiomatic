@@ -108,7 +108,13 @@ fn check(service: &impl NodeServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     let file = fixture.file();
     let [module, assignment, target, value] = file.nodes else {
         panic!("an assignment with two names")
@@ -174,14 +180,7 @@ fn check(service: &impl NodeServicePort) {
     service.collect_mod_nodes(parsed.syntax(), &mut nodes);
     assert_eq!(nodes, expected);
 
-    let exprs = [ruff_python_parser::parse_expression("T")
-        .expect("annotation")
-        .into_syntax()];
-    let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
-    let mut embedded = Vec::new();
-    assert_ne!(embedded, expression);
-    service.collect_expr_nodes(&exprs, &mut embedded);
-    assert_eq!(embedded, expression);
+    check_embedded_expression(service);
 
     let ast = super::types::WalkedAst {
         module: Some(parsed.syntax().clone()),
@@ -198,6 +197,17 @@ fn check(service: &impl NodeServicePort) {
     assert_eq!(service.index_ast(&ast).nodes, expected);
 
     check_round_trips(service);
+}
+
+fn check_embedded_expression(service: &impl NodeServicePort) {
+    let exprs = [ruff_python_parser::parse_expression("T")
+        .expect("annotation")
+        .into_syntax()];
+    let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
+    let mut embedded = Vec::new();
+    assert_ne!(embedded, expression);
+    service.collect_expr_nodes(&exprs, &mut embedded);
+    assert_eq!(embedded, expression);
 }
 
 fn check_round_trips(service: &impl NodeServicePort) {

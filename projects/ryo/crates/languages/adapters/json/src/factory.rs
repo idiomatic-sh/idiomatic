@@ -9,7 +9,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
@@ -25,6 +25,7 @@ where
 fn build_walk<I, L>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -37,6 +38,7 @@ where
         build_worker(
             instruments.clone(),
             dictionaries.clone(),
+            lookup.clone(),
             language(instruments.clone()),
         )
     }
@@ -46,7 +48,7 @@ where
 pub(crate) fn build_readers<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
     decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
@@ -88,13 +90,17 @@ where
 pub(crate) fn build_worker<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
     I: Instruments,
 {
-    let grammar =
-        crate::domain::syntax::factory::new(instruments.clone(), ryo_language::CellsService);
+    let grammar = crate::domain::syntax::factory::new(
+        instruments.clone(),
+        ryo_language::CellsService,
+        lookup,
+    );
     let views = crate::domain::file_view::factory::new(
         instruments.clone(),
         dictionaries.clone(),
@@ -148,6 +154,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         dictionaries.clone(),
+        ryo_language::FileTrees::lookup(registrar.trees()).clone(),
         crate::domain::language::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);

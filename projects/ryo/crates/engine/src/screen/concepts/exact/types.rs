@@ -2,7 +2,7 @@
 
 use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::{CellKind, ColumnNumber};
+use ryo_table::table::{schema::ColumnNumber, types::CellKind};
 
 /// A location column of a certified exact answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

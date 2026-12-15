@@ -16,7 +16,11 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::{CellWord, Count, RowCount, StoredRead as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{CellWord, Count, RowCount},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::sync::Arc;
 
 /// Look up the bound node metadata for `node`.
@@ -303,9 +307,10 @@ macro_rules! evaluate_demanded {
                             source,
                             &frame_slots[0],
                         );
-                        let rows_filled = filled
-                            .as_ref()
-                            .map_or(RowCount::from(0), ryo_table::StoredRead::rows);
+                        let rows_filled = filled.as_ref().map_or(
+                            RowCount::from(0),
+                            ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                        );
                         instruments_of($self).leave(fill, &rows_out_count(rows_filled));
                         filled?
                     }
@@ -391,32 +396,26 @@ macro_rules! evaluate_demanded {
 impl<Store: Tables, K: Kernels<Store>, T: Stops<Store>, I: Instruments> Run<Store>
     for crate::run::service::RunService<K, T, I>
 {
-    fn run<Worker>(
+    fn run(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: Instruments,
-    {
+        inputs: &mut impl PlanInputs<Store>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
     }
 
-    fn as_of_excluding<Worker>(
+    fn as_of_excluding(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: Instruments,
-    {
+        inputs: &mut impl PlanInputs<Store>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         if !matches!(
             crate::prepare::service::call(program, node),
             crate::operator_catalog::types::OperatorCall::AsOf(_)

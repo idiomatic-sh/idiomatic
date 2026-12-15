@@ -2,12 +2,12 @@
 
 use crate::domain::file_view::types::{OpenFrame, ParserScratch, TextBuffer, TextRange};
 use crate::domain::nodes::types::Node;
-use ryo_language::{FileTreeWriter, ReportText};
+use ryo_language::ReportText;
 
 /// The destination and reusable buffers borrowed for one stylesheet.
-pub(super) struct FileOutput<'a, 'tree, I> {
+pub(super) struct FileOutput<'a, Tree> {
     /// Destination for this file's syntax.
-    pub(super) builder: &'a mut FileTreeWriter<'tree, I>,
+    pub(super) builder: &'a mut Tree,
     /// Parser workspace reused across files.
     pub(super) scratch: &'a mut ParserScratch,
 }
@@ -56,7 +56,7 @@ pub(crate) enum Pieces {
 /// Whether the numbered tree writer is streaming directly or buffering a declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HoldState {
-    /// Events stream directly into `FileTreeWriter`.
+    /// Events stream directly into the tree writer.
     Direct,
     /// Events inside an open declaration are buffered until its child roles are known.
     Buffering,

@@ -7,7 +7,7 @@ use crate::catalog::types::NumericLiteralRow;
 use crate::cells::types::Value as CellValue;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 const CELL_VALUE_BYTES: usize = 16;
 

@@ -23,8 +23,8 @@ use ryo_symbols::{
     intern::interface::InternServicePort as Dictionaries,
     lookup::types::{FrozenDictionary, TextBytes},
 };
-use ryo_table::{NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 
 /// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
@@ -274,7 +274,7 @@ impl AuthorService {
 #[inline]
 #[must_use = "discarding the decoded kind bits drops the grammar code"]
 pub const fn kind_bits_from_le_bytes(bytes: KindRawBytes) -> KindBits {
-    ryo_tree::tree_read::service::kind_bits_from_le_bytes(bytes)
+    KindBits(u16::from_le_bytes(bytes))
 }
 
 /// Converts a vocabulary enum variant count into `u16` inside `const` `kinds!` expansions.
@@ -294,19 +294,19 @@ pub const fn count_to_u16(count: KindVariantCount) -> KindOffsetWord {
     u16::from_le_bytes([low, high])
 }
 
-/// Verifies at compile time that a `kinds!` vocabulary does not exceed `ryo_tree::KIND_LIMIT`.
+/// Verifies at compile time that a `kinds!` vocabulary does not exceed `ryo_tree::tree_read::types::KindBits::KIND_LIMIT`.
 ///
 /// # Panics
 ///
-/// Panics if `total` exceeds `ryo_tree::KIND_LIMIT`.
+/// Panics if `total` exceeds `ryo_tree::tree_read::types::KindBits::KIND_LIMIT`.
 #[doc(hidden)]
 #[inline]
 pub const fn assert_within_kind_limit(total: KindOffsetWord) {
     let mut small = 0_u16;
     let mut wide = 0_usize;
     let limit = loop {
-        let candidate = ryo_table::table::service::count_from_le_bytes(wide.to_le_bytes());
-        if let ryo_tree::KIND_LIMIT = candidate {
+        let candidate = ryo_table::table::types::Count(wide);
+        if let KindBits::KIND_LIMIT = candidate {
             break small;
         }
         match small.checked_add(1_u16) {

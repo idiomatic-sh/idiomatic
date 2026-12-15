@@ -27,14 +27,19 @@ use ryo_relations::{
     catalog::types::FilesystemFile, cells::types::FileId, description::types::RelationName,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::StoreFactory as _;
+use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
-    TableWrite as _, WorkerShare,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
 };
-use ryo_tree::{Line, LineColumn, LocateService};
+use ryo_tree::locate::types::{Line, LineColumn};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -175,7 +180,10 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     );
     let observer = LazyReadObserver::new();
     let kit = LocationRows::default();
-    let mut cache = LocateCache::new(LocateService::new(Off), kit.clone());
+    let mut cache = LocateCache::new(
+        crate::scan::service_test::fake_store::trees(Off).locate(),
+        kit.clone(),
+    );
 
     // Reversed span (start=4, end=2) is rejected.
     let mut w_rev =
@@ -436,8 +444,11 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
         subject: ColumnNumber::from(0_u32),
     };
     let observer = LazyReadObserver::new();
-    let mut cache =
-        LocateCache::with_byte_budget(LocateService::new(Off), Off, Count::from(6_usize));
+    let mut cache = LocateCache::with_byte_budget(
+        crate::scan::service_test::fake_store::trees(Off).locate(),
+        Off,
+        Count::from(6_usize),
+    );
     let places = cache
         .locate_emit_candidates(&mut buffers, &tbl, &shape, &emit, &sources, &observer)
         .expect("locate");

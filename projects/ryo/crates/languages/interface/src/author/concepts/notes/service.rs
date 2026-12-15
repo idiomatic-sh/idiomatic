@@ -5,7 +5,7 @@ use super::types::Noted;
 use crate::author::concepts::symbol_table::types::{NoteWord, Symbols};
 use crate::author::types::NameNote;
 use ryo_relations::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Stateless unit service for `Notes` operations.
 #[derive(Clone, Copy, Debug, Default)]
