@@ -479,13 +479,18 @@ pub fn bind_words<S>(
 
 /// Immutable collaborators shared by every demanded node.
 pub(super) struct RunService<K, T, E, I> {
+    /// Bind and execute prepared operations.
     kernels: K,
+    /// Detect empty results before demanding upstream inputs.
     stops: T,
+    /// Publish node results into the active worker frame.
     evaluator: E,
+    /// Record nested producer calls and their row counts.
     instruments: I,
 }
 
 impl<K, T, E: EvaluateServicePort, I: Instruments> RunService<K, T, E, I> {
+    /// Retain the selected collaborators for recursive producer calls.
     pub(super) fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
         Self {
             kernels,

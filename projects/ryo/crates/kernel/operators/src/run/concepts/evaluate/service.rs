@@ -18,9 +18,11 @@ use std::sync::Arc;
 
 /// Own the recorder that observes frame and constant replacement.
 pub(super) struct EvaluateService<I> {
+    /// Observer shared with the execution that opened this service.
     instruments: I,
 }
 impl<I: Instruments> EvaluateService<I> {
+    /// Keep the same observer for constant and file-frame writes.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }

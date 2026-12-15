@@ -227,10 +227,13 @@ where
 
 /// Resolve physical inputs with the selected native reader.
 pub(super) struct InputsService<'a, I, T> {
+    /// Observer shared with the execution that opened this service.
     instruments: &'a I,
+    /// Native reader for projected tree inputs.
     tables: T,
 }
 impl<'a, I: Instruments, T: NativeTablesServicePort> InputsService<'a, I, T> {
+    /// Bind the native projection reader before resolving any input.
     pub(super) fn new(instruments: &'a I, tables: T) -> Self {
         Self {
             instruments,

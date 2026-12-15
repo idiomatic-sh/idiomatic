@@ -446,9 +446,11 @@ where
 
 /// Probe the selected native index and record its result.
 pub(super) struct NativeKeyedService<'a, I> {
+    /// Observer shared with the execution that opened this service.
     instruments: &'a I,
 }
 impl<'a, I: Instruments> NativeKeyedService<'a, I> {
+    /// Observe native index probes through the current execution.
     pub(super) fn new(instruments: &'a I) -> Self {
         Self { instruments }
     }

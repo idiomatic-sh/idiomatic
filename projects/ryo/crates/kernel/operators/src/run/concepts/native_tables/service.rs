@@ -307,9 +307,11 @@ where
 
 /// Read and measure the worker’s native relation projections.
 pub(super) struct NativeTablesService<'a, I> {
+    /// Observer shared with the execution that opened this service.
     instruments: &'a I,
 }
 impl<'a, I: Instruments> NativeTablesService<'a, I> {
+    /// Report projection results to the current execution.
     pub(super) fn new(instruments: &'a I) -> Self {
         Self { instruments }
     }
