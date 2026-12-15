@@ -181,7 +181,7 @@ where
             session_report: off_report(kit.clone()),
             refusal: unspanned_refusal(kit.clone()),
             scheduler: sequential_scheduler(kit.clone()),
-            instruments: kit.clone(),
+            instruments: kit,
         },
         ryo_engine::RowKeeping::OnePerKey,
         ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,

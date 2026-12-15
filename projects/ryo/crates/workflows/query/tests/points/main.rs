@@ -1300,10 +1300,26 @@ fn discover_declared_point_literals() -> BTreeSet<String> {
     found
 }
 
+/// Selecting one execution graph binds exactly one syntax prefix.
+const WORKER_PREFIX: &str = "ryo_operators::worker::service::prefix";
+
+/// Verify construction counts independently of the query and cross-file spans.
+fn assert_prefix_selections(kit: &TestInstruments, expected: usize) {
+    let events = kit.snapshot();
+    let selections = events.iter().filter(|event| {
+        matches!(event, RecordedEvent::Entered(point) if <&str>::from(*point) == WORKER_PREFIX)
+    });
+    assert_eq!(
+        selections.count(),
+        expected,
+        "one prefix per constructed worker"
+    );
+}
+
 /// Verifies every declared measuring point was entered and strictly balanced (LIFO per thread).
 fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
     let mut expected_points = discover_declared_point_literals();
-    // The query fixtures run the engine's real population and spread services.
+    // The query fixtures bind worker graphs and run the engine's population and spread services.
     // These nested phases must reach the query recorder and balance on the same thread.
     expected_points.extend(
         [
@@ -1312,6 +1328,7 @@ fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
             "cross_file.last_reader.count",
             "cross_file.project_population",
             "cross_file.share",
+            WORKER_PREFIX,
         ]
         .map(String::from),
     );
@@ -1372,6 +1389,7 @@ fn assert_warm_cache_hit_outcomes(
         warm_report.rows, cold_rows,
         "warm query must return exact same rows as cold query"
     );
+    assert_prefix_selections(&warm_kit, 1);
     let warm_events = warm_kit.snapshot();
     let calls = |name: &str| {
         warm_events
@@ -1567,7 +1585,13 @@ fn every_declared_measuring_point_is_entered_and_strictly_balanced() {
         "broken rule refuses via RefusalOutboundPort"
     );
 
+    // The refused request reuses the edited query graph. The warm hit owns its own recorder.
+    assert_prefix_selections(&kit, 2);
     exercise_rows_points(repo_dir.path(), cache_dir.path(), local_q, &kit);
+    // Within-budget and over-budget row readers each bind a cross-file worker.
+    assert_prefix_selections(&kit, 4);
     exercise_outbound_points(repo_dir.path(), &kit);
+    // The direct scheduler-backed spread binds the final worker.
+    assert_prefix_selections(&kit, 5);
     assert_all_points_entered_and_balanced(&kit);
 }
