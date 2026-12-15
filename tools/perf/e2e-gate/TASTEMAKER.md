@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 83 | 4 |
+| [Asset bugs](#asset-bugs) | 84 | 5 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Generated kind collector constructs its own service** · The shared kinds! expansion currently constructs KindIndexService from the supplied worker kit. Select the collector once at construction and use the bound contract without losing the service measurement point. Current placement checks inspect written macro calls and cannot prove the expanded dependency graph.
+- [x] **Provider syntax template split generation from vocabulary measurement** · All nine providers now declare their variant families and fallback beside Kind and retain the measured name collector in the service. The template and structural check agree on both placements. All 16 new obligations on eight legacy providers cleared in a focused scan. The already migrated JSON provider preserved its ordered vocabulary and point.
 - [x] **Workflow templates required unreachable public items and reexported fixture types** · A workflow scaffold required public declarations inside private modules and visible aliases for inbound data. Those conflicted with Rust visibility checks and the reexport rule. Keep outbound, application and test helpers crate-visible and reference the original contract types. All 13 affected definitions passed. A filled scaffold passed five tests with unreachable public items denied. Ten mutations failed, including seven visibility rewrites rejected independently by TM and rustc.
 - [x] **Direct replays of private operations lack a supported workflow entry** · [#1041](https://github.com/idiomatic-sh/idiomatic/pull/1041) adds batch clocks. [#1042](https://github.com/idiomatic-sh/idiomatic/pull/1042) keeps private contracts crate-visible. The validation benchmark invokes the public workflow, prices only the adapter calls, compares actual reports and uses separate untimed probes for attribution and headings. Do not expose internals or compile a second copy. All 28 challenges rejected a changed answer. The full workspace scan cleared all 36 validation findings.
 - [ ] **Language binding examples reference missing shared capabilities** · The language factory scaffold expects WalkDependenciesServicePort and BoundWalkServicePort. The shared language crate has neither. Confirm an actual generic edge-to-worker construction path for all nine providers before treating the scaffold as ready.

@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Provider kind declarations and JSON.** The new language assets require both conversion and vocabulary declarations. The eight legacy implementations cleared all 16 new findings in the scoped check. JSON cleared eight findings in its own focused comparison. Opus verified the code ordering and point identities, and highlighted the difference between generated conversions and authored service logic. The remaining generated service constructor is tracked in the TM ledger. All nine providers declare their constants module.
+
+**Local evidence.** All 395 definitions validated. The eight-provider run passed strict Clippy, 565 tests, 6,435 audit checks and 5,894 measurement checks. JSON passed 210 audit and 191 measurement checks. These are provider-level proofs. A combined workspace scan will supersede the table. [#1044](https://github.com/idiomatic-sh/idiomatic/pull/1044) is the published parent.
+
 **Timing inventory across extraction.** [#1030](https://github.com/idiomatic-sh/idiomatic/pull/1030) moved two pool operations but removed a pinned expected file needed to identify 64 store comparisons. This batch restores all four original width files and checks both decoded name and kind counts before timing. Opus requested the second dimension check and a regression for a changed sibling oracle during a move. A digest-correct wrong width failed the replay. All 80 store challenges passed after restoration.
 
 **Evidence and limits.** The comparison follows a unique owner change only for a complete one-to-one match of the existing component workload and evidence contract. Both binaries must still run. The metadata comparison with `ad7441fa2` now pairs all 1,596 baseline captures, up from 1,532. Eight moved captures retain 40 comparable scopes. The CI scripts passed 422 tests and seven subtests. This verifies inventory and selection. No speedup or timing pass is claimed. The restored files still describe historical 413-rule captures and do not replace the required 418-rule runs.
