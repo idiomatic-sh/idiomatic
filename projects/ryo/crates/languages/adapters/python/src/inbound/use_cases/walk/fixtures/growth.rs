@@ -1,13 +1,11 @@
 //! Growth checks for Python's fillers across the 5 generated shapes.
-
 use super::super::use_case::PythonWalkScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::contracts::walk as python_walk;
-use crate::fixtures::grown::{GrownShape, SHAPES, grown_source};
-use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
+use crate::fixtures::grown::{GrownShape, SHAPES};
+use crate::fixtures::{contracts, grown, walking};
 use ryo_language::{
-    Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource as _, Relation,
-    WalkError,
+    Catalog as _, CatalogService, Count, Dictionaries, Dictionary, FactAnswer, FactSource as _,
+    FileSummary, FileTrees, Fillers, ParsedFile, ParsedVisitServicePort, Relation, WalkError,
 };
 use std::collections::BTreeMap;
 
@@ -29,17 +27,15 @@ struct CountVisitor<'a, W> {
     counts: BTreeMap<Relation, usize>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for CountVisitor<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for CountVisitor<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        self.elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+        self.elements = usize::from(FileSummary::from(file.tree).elements);
         for &relation in CatalogService.all() {
-            let demand = whole_demand(relation);
+            let demand = walking::whole_demand(relation);
             let mut sink = ColumnSink::default();
             let answer = facts.fill(relation, &demand, self.words, &mut sink);
             if !matches!(answer, FactAnswer::Refused(_)) {
@@ -55,26 +51,25 @@ fn measure(
     shape: GrownShape,
     asked: Count,
 ) -> Result<(usize, BTreeMap<Relation, usize>), WalkError> {
-    let walk = python_walk();
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walk = contracts::walk();
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = PythonWalkScratch::default();
-    let mut words = match walk_words(&walk) {
+    let mut words = match walking::walk_words(&walk) {
         Ok(words) => words,
         Err(_error) => return Err(WalkError::Library),
     };
-    ryo_language::Dictionaries::clear(
+    Dictionaries::clear(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &mut words,
     );
-    let source = grown_source(shape, asked);
+    let source = grown::grown_source(shape, asked);
     let mut visitor = CountVisitor {
         worker: &walk,
         words: &mut words,
         elements: 0_usize,
         counts: BTreeMap::new(),
     };
-    walked_with(
+    walking::walked_with(
         &walk,
         "grown.py",
         source.as_bytes(),

@@ -1,8 +1,9 @@
 //! Typed Python relation fixtures shared with the conformance suite.
+use crate::fixtures::reading::Expected;
+use std::sync::OnceLock;
 
 #[cfg(not(bless))]
 use crate::fixtures::contract::Unfilled;
-use crate::fixtures::reading::Expected;
 
 mod annotates;
 mod annotation_evaluation;
@@ -120,7 +121,7 @@ pub(super) fn expected() -> Vec<Expected> {
 
 /// Select the pinned table for one relation without rebuilding the catalog for each case.
 pub(crate) fn named(folder: &str) -> Expected {
-    static TABLES: std::sync::OnceLock<Vec<Expected>> = std::sync::OnceLock::new();
+    static TABLES: OnceLock<Vec<Expected>> = OnceLock::new();
     TABLES
         .get_or_init(expected)
         .iter()

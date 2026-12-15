@@ -1,19 +1,20 @@
 //! Contract for resolving plain type names and enclosing declaration holders in TypeScript trees.
-
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{NodeId, Position};
+use ryo_language::{
+    Dictionary, Instruments as InstrumentsPort, NodeId, Position, ResolvesRow, Rows,
+};
 
 /// Operations for type-reference name extraction and holder lookup.
 pub(crate) trait ResolutionsServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Stream the requested rows for one complete file.
     fn resolves_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ResolvesRow>,
     );
 
     /// First unqualified identifier child of a `TSTypeReference` at `at`.

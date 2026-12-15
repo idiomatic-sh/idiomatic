@@ -1,15 +1,14 @@
 //! Fixed-name vocabulary checks: uniqueness, cross-file handle identity, and completeness across fixtures.
-
 use super::super::use_case::PythonWalkScratch;
 use crate::domain::token_links::constants::NEXT_TOKEN;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::contracts::walk as python_walk;
-use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
-use crate::outbound::syntax::fixtures::library::fixture_sources;
+use crate::fixtures::{contracts, walking};
+use crate::outbound::syntax::fixtures::library;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
-    Dictionary, FactAnswer, FactSource as _, FixedWord, Relation, TextBytes, WalkError,
+    Dictionaries, Dictionary, FactAnswer, FactSource as _, FileTrees, Fillers, FixedWord,
+    ParsedFile, ParsedVisitServicePort, Relation, TextBytes, TextId, WalkError,
 };
 
 /// Checks every declared fixed name is unique and non-empty.
@@ -37,16 +36,14 @@ struct FirstLinkVisitor<'a, W> {
     cell: Option<CellWord>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for FirstLinkVisitor<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for FirstLinkVisitor<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut sink = ColumnSink::default();
-        let demand = whole_demand(Relation::TokenLink);
+        let demand = walking::whole_demand(Relation::TokenLink);
         let answer = facts.fill(Relation::TokenLink, &demand, self.words, &mut sink);
         if matches!(answer, FactAnswer::Answered(_)) {
             self.cell = sink
@@ -63,20 +60,20 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         W::Scratch::default(),
     );
-    let mut words = match walk_words(walk) {
+    let mut words = match walking::walk_words(walk) {
         Ok(words) => words,
         Err(error) => return Ok(format!("walk_words failed: {error}")),
     };
     let mut cells = Vec::new();
     for source in ["a = 1\n", "import os\nprint(os.name, [1, 2])\n"] {
-        ryo_language::Dictionaries::clear(
+        Dictionaries::clear(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut words,
         );
-        let _own = ryo_language::Dictionaries::intern(
+        let _own = Dictionaries::intern(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut words,
             TextBytes::from(source.as_bytes()),
@@ -86,7 +83,7 @@ where
             words: &mut words,
             cell: None,
         };
-        walked_with(
+        walking::walked_with(
             walk,
             "input.py",
             source.as_bytes(),
@@ -125,7 +122,7 @@ where
             "cell {first:?} did not match fixed handle {expected:?}"
         ));
     }
-    let text_id = ryo_language::TextId::from(u32::try_from(u64::from(first)).unwrap_or(u32::MAX));
+    let text_id = TextId::from(u32::try_from(u64::from(first)).unwrap_or(u32::MAX));
     let text = <&[u8]>::from(TextBytes::from(&words[text_id]));
     if text != NEXT_TOKEN.as_bytes() {
         return Ok(format!("unexpected fixed text: {text:?}"));
@@ -141,16 +138,14 @@ struct AllRelationsVisitor<'a, W> {
     words: &'a mut Dictionary,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for AllRelationsVisitor<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for AllRelationsVisitor<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         for relation in CatalogService.all() {
-            let demand = whole_demand(*relation);
+            let demand = walking::whole_demand(*relation);
             let mut sink = ColumnSink::default();
             let _unused = facts.fill(*relation, &demand, self.words, &mut sink);
         }
@@ -159,17 +154,17 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 
 /// Verifies every fixed text written across all fixture sources was declared in `vocabulary().fixed`.
 pub(in super::super) fn declared() -> Result<String, WalkError> {
-    let walk = python_walk();
+    let walk = contracts::walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
-    let mut words = match walk_words(&walk) {
+    let mut words = match walking::walk_words(&walk) {
         Ok(words) => words,
         Err(error) => return Ok(format!("walk_words failed: {error}")),
     };
-    for (_path, bytes) in fixture_sources().map_err(|_unread| WalkError::Library)? {
-        ryo_language::Dictionaries::clear(
+    for (_path, bytes) in library::fixture_sources().map_err(|_unread| WalkError::Library)? {
+        Dictionaries::clear(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut words,
         );
@@ -177,7 +172,7 @@ pub(in super::super) fn declared() -> Result<String, WalkError> {
             worker: &walk,
             words: &mut words,
         };
-        walked_with(
+        walking::walked_with(
             &walk,
             "input.py",
             &bytes,

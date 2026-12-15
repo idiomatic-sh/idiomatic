@@ -1,9 +1,10 @@
 //! Unit cases for `ManifestsService`.
-
 use super::interface::{LinksDemand, ManifestsServicePort};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::interface::CombineDeclarationsServicePort;
 use crate::domain::packages::types::{Declared, ManifestPath, PackageName};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Relation;
 
 type Input = &'static [Relation];
@@ -32,13 +33,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(wanted: Input) -> Value {
-    super::factory::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
+    super::factory::new(QuietKit).links_demand(wanted)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |wanted| Ok(subject(wanted)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |wanted| Ok(subject(wanted)));
 }
 
 /// Both manifest policy operations use the same project service.

@@ -1,9 +1,11 @@
 //! The `link_state` service: what the language hands from its resolving of the project to the readers of the manifests' relations: what
 //! the manifests declared, read in process on every run. Nothing of it is kept for another run.
-
+use super::interface::LinkState;
 use crate::domain::packages::types::{Located, Packages};
 use crate::domain::paths::types::RepoPath;
+use ryo_language::{FileId, FilePath, Instruments, PointName};
 use std::collections::BTreeSet;
+
 /// Resolves manifest numbers using the reader's worker.
 #[derive(Debug)]
 pub(crate) struct LinkStateService<I> {
@@ -11,22 +13,22 @@ pub(crate) struct LinkStateService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LinkStateService<I> {
+impl<I: Instruments> LinkStateService<I> {
     /// Bind the worker that requested the relation.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateService<I> {
+impl<I: Instruments> LinkState for LinkStateService<I> {
     fn located_of(
         &self,
-        files: &[ryo_language::FilePath],
+        files: &[FilePath],
         names: BTreeSet<RepoPath>,
         packages: Packages,
     ) -> Located {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(LinkStateService.located_of)
@@ -44,10 +46,7 @@ impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateServ
                                 next += 1;
                                 assigned
                             });
-                        (
-                            name,
-                            ryo_language::FileId::from(u32::try_from(index).unwrap_or(u32::MAX)),
-                        )
+                        (name, FileId::from(u32::try_from(index).unwrap_or(u32::MAX)))
                     })
                     .collect();
                 Located {

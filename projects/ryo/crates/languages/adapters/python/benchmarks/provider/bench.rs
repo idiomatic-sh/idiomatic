@@ -1,18 +1,21 @@
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::fmt::Write as _;
 use core::time::Duration;
-use ryo_language::ProjectInputsServicePort as _;
+use divan::{Bencher, Divan};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, Instruments, LanguageBuild,
-    LanguageName, LanguageNaming, LanguageRegistration, MeasurementCount, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectEngine,
+    ByteSlice, Catalog, CatalogService, CellWord, CellsService, ColumnNumber, ColumnSet, Coverage,
+    Demand, DiagnosticRowsService, Dictionaries, FactAnswer, FactSource, FieldRequest, FileId,
+    FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration,
+    MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName,
+    PointName, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
     RegistrationServicePort, Relation, SourcePath, SymbolTable, SymbolTableService, Symbols,
-    TableFill, TypedReader, VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort,
-    WalkRequest, WordRequest,
+    TableFill, TextRoles, TypedReader, VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort,
+    WalkRequest, WalkSelection, WordRequest,
 };
 use ryo_python::settings::Settings;
+use std::io::Result as IoResult;
+use std::path::Path;
 
 /// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
@@ -294,9 +297,9 @@ enum Workload<'a, 'b> {
     /// Check scaling on generated sources.
     Growth,
     /// Fill Function, look up its first key and then fill Reference.
-    Keyed(divan::Bencher<'a, 'b>, String),
+    Keyed(Bencher<'a, 'b>, String),
     /// Time the supplied sources with Divan.
-    Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
+    Replay(Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
@@ -317,8 +320,7 @@ struct BenchRegistration<'a, 'b, S, T>(Option<BenchInputs<'a, 'b>>, S, T);
 /// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b, S, T: ryo_language::FileTrees> LanguageRegistration<QuietKit>
-    for BenchRegistration<'a, 'b, S, T>
+impl<'a, 'b, S, T: FileTrees> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S, T>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
 {
@@ -359,7 +361,7 @@ impl<'a, 'b, W, P, S, T> From<RegistrationInputs<'_, 'a, 'b, W, P, S, T>>
     }
 }
 
-impl<F, D, S, T: ryo_language::FileTrees> RegistrationServicePort
+impl<F, D, S, T: FileTrees> RegistrationServicePort
     for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S, T>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -420,20 +422,20 @@ fn link_provider(workload: Workload<'_, '_>) {
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let trees = ryo_language::testing::trees::factory::new(kit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let lookup = FileTrees::lookup(&trees).clone();
     let project = kit;
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+    let dependencies = ryo_language::factory::new(WalkSelection {
         instruments: kit,
-        project: move || ryo_language::ProjectDependencies {
+        project: move || ProjectDependencies {
             files: ryo_language::factory::new(project).files(),
             context: ryo_language::factory::new(project).context(),
         },
-        worker: move |observer| ryo_language::TextRoles {
+        worker: move |observer| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
             relations: Settings::default(),
         },
     })
@@ -478,20 +480,20 @@ fn complexity() {
 
 /// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
-fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
+fn generated_every_relation(bencher: Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
 /// Time a whole and keyed Function fill followed by a whole Reference fill.
 #[divan::bench(args = [2_000_usize, 8_000_usize])]
-fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
+fn fillers_whole_and_by_key(bencher: Bencher<'_, '_>, functions: usize) {
     link_provider(Workload::Keyed(bencher, generated(functions)));
 }
 
 /// Load only the published Python allocation sample before timing.
-fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
+fn pinned_inputs() -> IoResult<Vec<(String, String)>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
     let path = "bindings.py";
     let contents = std::fs::read_to_string(root.join(path))?;
     Ok(vec![(path.to_owned(), contents)])
@@ -499,7 +501,7 @@ fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
 
 /// Read every pinned sample with one worker.
 #[divan::bench(name = CORPUS_NAME)]
-fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+fn corpus_replay(bencher: Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
         loaded.is_ok(),
@@ -532,7 +534,7 @@ fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
     }
-    divan::Divan::default()
+    Divan::default()
         .max_time(Duration::from_secs(10))
         .config_with_args()
         .main();

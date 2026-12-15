@@ -12,10 +12,13 @@ use crate::domain::model_flow::types::{FlowContext, FlowRead};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::ModelRead;
 use ruff_python_ast::{AnyNodeRef, TypeParam};
-use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows};
+use ryo_language::{
+    Dictionary, Instruments, Integer, LookupScopeRow, NameText, PointName, Position, Rows,
+};
 use std::sync::Arc;
 
 /// Worker-bound lookup path.
@@ -35,8 +38,8 @@ pub(super) struct LookupPathService<I, L, P, D, A, Voc> {
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     L: ModelLexical,
     P: LexicalFactsServicePort,
     D: ModelDeclarationsServicePort,
@@ -151,8 +154,8 @@ impl<
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     L: ModelLexical,
     P: LexicalFactsServicePort,
     D: ModelDeclarationsServicePort,
@@ -244,13 +247,11 @@ impl<
         words: &mut Dictionary,
         rows: &mut impl Rows<LookupScopeRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PathWriter.paths)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PathWriter.paths)
+        )));
         let mut known = read.model.words.borrow_mut();
         for each in &read.model.flow.reads {
             self.path_rows(read, words, &mut known, each, rows);

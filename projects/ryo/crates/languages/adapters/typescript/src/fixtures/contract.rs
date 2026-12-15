@@ -1,11 +1,12 @@
 //! Local test-support contract types owned by the TypeScript language provider.
-
-use super::reading::{Cell, Expected, dfs_order_map, reading, remap_nodes};
+use super::reading as super_reading;
+use super::reading::{Cell, Expected};
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, Instruments, KindBits, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, RelationsItem, SourcePath, Symbols, TableFill,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+    ByteSlice, Catalog as _, CatalogMembership, CatalogService, CellWord, ColumnNumber, ColumnSet,
+    Demand, Dictionary, FactAnswer, FieldRequest, FileId, Instruments, KindBits,
+    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName,
+    RelationsItem, SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
+    WordRequest,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -116,12 +117,12 @@ pub(crate) struct Reading {
 /// Run a relation on an already linked worker with separately instrumented tree storage.
 pub(crate) struct RelationProbe {
     /// The worker chosen at the test edge.
-    language: ryo_language::LanguageConnection,
+    language: LanguageConnection,
 }
 
 impl RelationProbe {
     /// Bind worker and storage before selecting any input.
-    pub(crate) fn new(language: ryo_language::LanguageConnection) -> Self {
+    pub(crate) fn new(language: LanguageConnection) -> Self {
         Self { language }
     }
 
@@ -137,7 +138,7 @@ impl RelationProbe {
     ) -> Result<Reading, WalkError>
     where
         R: RelationsItem,
-        ryo_language::CatalogMembership: From<[R; 0]>,
+        CatalogMembership: From<[R; 0]>,
     {
         let walk = self.language.walk();
         assert_eq!(
@@ -175,7 +176,7 @@ impl RelationProbe {
             let count = sink.columns.first().map_or(0, Vec::len);
             assert!(sink.columns.iter().all(|column| column.len() == count));
             let lookup = &*words;
-            let decoded = reading(
+            let decoded = super_reading::reading(
                 &sink.columns,
                 kinds,
                 lookup,
@@ -187,7 +188,7 @@ impl RelationProbe {
             summary = Some(Reading {
                 answer,
                 columns: sink.columns.len(),
-                rows: remap_nodes(decoded, &dfs_order_map(file.tree)),
+                rows: super_reading::remap_nodes(decoded, &super_reading::dfs_order_map(file.tree)),
             });
         })?;
         Ok(summary.expect("the walk must visit the file"))

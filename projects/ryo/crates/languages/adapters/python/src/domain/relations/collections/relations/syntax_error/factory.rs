@@ -1,18 +1,18 @@
 //! Construct the worker's `syntax_error` reader.
+use super::item::SyntaxErrorItem;
+use crate::types::IndexedFile;
+use ryo_language::{DiagnosticRows, FillItem, Instruments, SyntaxError};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I>(
     instruments: I,
-    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::SyntaxError,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+    diagnostics: impl DiagnosticRows + Send + Sync + 'static,
+) -> impl for<'a> FillItem<Instruments = I, Relation = SyntaxError, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::SyntaxErrorItem::new(instruments, diagnostics)
+    SyntaxErrorItem::new(instruments, diagnostics)
 }

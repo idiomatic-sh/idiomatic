@@ -1,12 +1,14 @@
 //! Check text, source spans and dictionary words as distinct mutations.
-
 use super::interface::WordAssemblyServicePort;
 use super::types::NameMark;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, NameText, Symbol, TextBytes, TextId};
+use ryo_language::{ByteSlice, Dictionaries, Instruments, NameText, Symbol, TextBytes, TextId};
+use ryo_replay::PointProbe;
+use std::fmt::Debug;
 
 /// A name prefix or a special input to the word buffer.
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +85,7 @@ fn succeeds() {
         ),
         QuietKit,
     );
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::word_assembly::service::WordAssemblyService.selection"
     ));
@@ -102,7 +104,7 @@ fn succeeds() {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Intern a composite name against a dictionary with a known complete entry.
@@ -140,7 +142,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buffer);
             let selected = service.selection(&mut sink, Symbol::from(0_u32), Symbol::from(1_u32));
             assert_eq!(sink.built.0, "keep:");
-            let next = ryo_language::Dictionaries::intern(
+            let next = Dictionaries::intern(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 sink.words,
                 TextBytes::from(b"next".as_slice()),
@@ -150,7 +152,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
         }
         Scenario::InvalidName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
-            let bad = Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            let bad = Symbol::from(u32::from(Dictionaries::intern(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &mut words,
                 TextBytes::from(b"part\xff".as_slice()),
@@ -185,7 +187,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
 /// Independently observe the pending text around each mutation.
 fn check<I>(service: &impl WordAssemblyServicePort, storage: I)
 where
-    I: ryo_language::Instruments + std::fmt::Debug,
+    I: Instruments + Debug,
 {
     let mut parts = crate::fixtures::contracts::dictionary(storage.clone(), &["10", "n=1_010"]);
     let mut buffer = WordBuffer::default();
@@ -247,7 +249,7 @@ impl PartialEq<Assembled> for WordSink<'_> {
 
 /// Verify the measured insertion and return the stored key length.
 fn recorded_fixture_key_length() -> Value {
-    let probe = ryo_replay::PointProbe::new("symbols.intern");
+    let probe = PointProbe::new("symbols.intern");
     let words = probe
         .verify_once(|| crate::fixtures::contracts::dictionary(probe.worker(), &["key"]))
         .expect("one recorded fixture insertion");
@@ -258,7 +260,7 @@ fn recorded_fixture_key_length() -> Value {
 
 /// Verify the recorded spelling and return the ID assigned to the new selection.
 fn recorded_selection_id() -> Value {
-    let probe = ryo_replay::PointProbe::new("symbols.intern");
+    let probe = PointProbe::new("symbols.intern");
     let service = super::factory::new(
         probe.storage(),
         ryo_language::testing::dictionaries::factory::new(probe.worker()),

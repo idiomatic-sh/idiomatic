@@ -1,15 +1,15 @@
 //! Implementation of `Shapes`: bottom-up expression-shape equivalence classes over `ShapeIndex`.
-
 use super::interface::RustShapesServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::types::{Kind, Leaf, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Decoded, DecodedText, ElementReads, NameText, Position, PreparedShapes, ShapeClass,
-    ShapeClasses, ShapeExtent, ShapeKey, ShapeStep, ShapeWord, ShapesServicePort, Symbol, Symbols,
-    Tree,
+    ByteSlice, Decoded, DecodedText, ElementReads, FieldCode, Instruments, NameText, PointName,
+    Position, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeKey, ShapeStep,
+    ShapeWord, ShapesServicePort, Symbol, Symbols, Tree,
 };
 
 /// Prepares structural classes for each requested file.
@@ -27,7 +27,7 @@ pub(super) struct RustShapesService<I, E, D, T, S> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, E, D, T, S> RustShapesService<I, E, D, T, S> {
+impl<I: Instruments, E, D, T, S> RustShapesService<I, E, D, T, S> {
     /// Binds the provider's kit for all shape requests.
     #[must_use = "returns the shape reader"]
     pub(super) const fn new(elements: E, decoded: D, intern: T, shapes: S, instruments: I) -> Self {
@@ -42,7 +42,7 @@ impl<I: ryo_language::Instruments, E, D, T, S> RustShapesService<I, E, D, T, S> 
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     E: ElementReads,
     D: Decoded,
     T: Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol,
@@ -55,13 +55,11 @@ impl<
         indexes: &'a ReadIndexes,
         symbols: &mut Symbols,
     ) -> PreparedShapes<'a> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RustShapesService.prepare)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RustShapesService.prepare)
+        )));
         let classes = self.shapes.prepare_shapes(
             &indexes.shapes,
             tree.elements,
@@ -84,7 +82,7 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     E: ElementReads,
     D: Decoded,
     T: Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol,
@@ -99,7 +97,7 @@ impl<
         symbols: &mut Symbols,
         numeric: Option<NameText<'_>>,
     ) -> Option<ShapeWord> {
-        match kind_of(self.elements.kind_at(tree.elements, at)) {
+        match syntax_types::kind_of(self.elements.kind_at(tree.elements, at)) {
             Kind::Token(Token::Whitespace | Token::Newline | Token::Comment)
             | Kind::Extra(_)
             | Kind::Node(_) => None,
@@ -119,7 +117,7 @@ impl<
     /// The one node a parenthesized expression, pattern, or type holds.
     fn parenthesized(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
         if !matches!(
-            kind_of(self.elements.kind_at(tree.elements, at)),
+            syntax_types::kind_of(self.elements.kind_at(tree.elements, at)),
             Kind::Node(Node::ParenExpr | Node::ParenPat | Node::ParenType)
         ) {
             return None;
@@ -166,7 +164,7 @@ impl<
             let word = match Leaf::from(self.elements.flags_at(tree.elements, child)) {
                 Leaf::Node => match self.shapes.child_class(key, child) {
                     ShapeClass::Class(class) => ShapeWord::Child {
-                        field: ryo_language::FieldCode::NO_FIELD,
+                        field: FieldCode::NO_FIELD,
                         child: class,
                     },
                     ShapeClass::Unclassed => return None,

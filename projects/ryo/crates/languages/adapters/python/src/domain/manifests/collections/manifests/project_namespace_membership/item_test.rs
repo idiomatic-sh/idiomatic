@@ -1,9 +1,11 @@
 //! The `project_namespace_membership` item's cases, every row in full: each dotted prefix of an absolute import, and whether the
 //! project holds it as a module, a package or a namespace.
-
 use super::item::ProjectNamespaceMembershipItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{Reading, Show, Shown, WORKSPACE, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{Reading, Show, Shown, WORKSPACE};
+use ryo_language::{ProjectNamespaceMembershipRow, Relation};
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -33,7 +35,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-impl Show for ryo_language::ProjectNamespaceMembershipRow {
+impl Show for ProjectNamespaceMembershipRow {
     /// The importing file, then the root, the prefix, its membership and its kind.
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
@@ -48,15 +50,15 @@ impl Show for ryo_language::ProjectNamespaceMembershipRow {
 }
 
 fn subject(files: Input) -> Value {
-    reading::<ProjectNamespaceMembershipItem>(files)
+    projects::reading::<ProjectNamespaceMembershipItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
         &ProjectNamespaceMembershipItem,
-        ryo_language::Relation::ProjectNamespaceMembership,
+        Relation::ProjectNamespaceMembership,
         CASES,
     );
 }

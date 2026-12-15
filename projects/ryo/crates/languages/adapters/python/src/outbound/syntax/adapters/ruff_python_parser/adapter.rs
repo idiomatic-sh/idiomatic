@@ -1,10 +1,11 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
-
+use super::types::RuffPasses;
+use super::walk::service as walk;
+use super::walk::service::WalkInput;
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::ParsedModuleServicePort;
-use crate::domain::model_view::types::Built;
-use crate::domain::model_view::types::{ParsedModule, PythonScratch};
+use crate::domain::model_view::types::{Built, ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{WalkedAst, WalkedTree};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
@@ -14,14 +15,14 @@ use crate::settings::Settings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    CountName, Instruments, MeasurementCount, PointName, Position, WalkError, WalkRequest,
+    CountName, Instruments, MeasurementCount, PointName, Position, TreeRead, WalkError, WalkRequest,
 };
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug)]
 pub(super) struct SyntaxRuffPythonParserAdapter<I, N, G, H> {
     /// All native passes share one configured measuring kit.
-    passes: super::types::RuffPasses<I, N, G>,
+    passes: RuffPasses<I, N, G>,
     /// Selects embedded expressions using the same model as the visitor.
     annotations: H,
 }
@@ -38,7 +39,7 @@ impl<I: Instruments, N, G, H: StringAnnotationsServicePort>
         annotations: H,
     ) -> Self {
         Self {
-            passes: super::types::RuffPasses {
+            passes: RuffPasses {
                 node_fields,
                 nodes,
                 instruments,
@@ -104,8 +105,7 @@ where
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
     type Scratch = PythonScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> =
-        SyntaxRuffPythonParserReader<'a, Tree, I, N, G, H>;
+    type Reader<'a, Tree: TreeRead> = SyntaxRuffPythonParserReader<'a, Tree, I, N, G, H>;
 }
 
 /// Own the module and keep the parser timing open until the borrowed visit ends.
@@ -151,11 +151,10 @@ impl<'a, Tree, I: Instruments, N, G, H>
 
 impl<Tree, I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H> {
     fn drop(&mut self) {
-        use super::walk::service::return_bounded;
         if let Some(ast) = self.ast.take() {
-            self.scratch.walk.parents = return_bounded(ast.parents);
-            self.scratch.walk.ends = return_bounded(ast.ends);
-            self.scratch.walk.segments = return_bounded(ast.segments);
+            self.scratch.walk.parents = walk::return_bounded(ast.parents);
+            self.scratch.walk.ends = walk::return_bounded(ast.ends);
+            self.scratch.walk.segments = walk::return_bounded(ast.segments);
         }
         if let Some(mark) = self.mark.take() {
             self.worker.passes.instruments.leave(mark, &[]);
@@ -164,7 +163,7 @@ impl<Tree, I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, Tr
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     I: Instruments,
     N: NodeFieldsServicePort,
     G: NodeServicePort,
@@ -182,7 +181,7 @@ impl<
             stringify!(::),
             stringify!(SyntaxRuffPythonParserAdapter.read)
         ))));
-        let input = super::walk::service::WalkInput {
+        let input = WalkInput {
             text: request.source,
             source_kind: PythonSourceKind::from(request.path),
             emit_fields: request.fields,
@@ -211,7 +210,7 @@ where
         reader: &'r mut Self::Reader<'_, Tree>,
     ) -> Result<ParsedModule<'r>, WalkError>
     where
-        Tree: ryo_language::TreeRead,
+        Tree: TreeRead,
     {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         let writer = reader.writer.take().ok_or(WalkError::Library)?;

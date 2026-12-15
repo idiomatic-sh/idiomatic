@@ -1,14 +1,13 @@
 //! The schemas' cases: each event of the parser becomes the adapter's own step, and every kind the library names is mapped to a kind of
 //! the language or named as dropped with its reason.
-
+use super::super::types::Step;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
-
-use super::super::types::Step;
-use super::{kind_of as kind_of_library, step_of};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kind_of};
 
 /// Which event of the parser is converted.
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +89,7 @@ fn library_kinds() -> Vec<SyntaxKind> {
 /// that a kind the language gains is a compile error here until it is said what it is; the library's kinds are named without a
 /// wildcard by `kind_of`, so that a kind the library gains fails to compile there until it is mapped or dropped.
 fn dropped(kind: SyntaxKind) -> Option<&'static str> {
-    match kind_of_library(kind) {
+    match super::kind_of(kind) {
         Kind::Extra(Extra::Other) => Some(
             "the parser's three markers, TOMBSTONE, EOF and __LAST, which no tree it builds holds",
         ),
@@ -107,9 +106,10 @@ fn accounted(kind: SyntaxKind) -> bool {
                 SyntaxKind::TOMBSTONE | SyntaxKind::EOF | SyntaxKind::__LAST
             );
     }
-    let ours = kind_of_library(kind);
-    kind_of(kind_bits(ours)) == ours
-        && <&str>::from(kind_name(ours)) == format!("{kind:?}").to_lowercase().replace('_', "-")
+    let ours = super::kind_of(kind);
+    syntax_types::kind_of(syntax_types::kind_bits(ours)) == ours
+        && <&str>::from(syntax_types::kind_name(ours))
+            == format!("{kind:?}").to_lowercase().replace('_', "-")
 }
 
 fn subject(given: Input) -> Value {
@@ -117,15 +117,15 @@ fn subject(given: Input) -> Value {
         return Seen::Accounted(library_kinds().into_iter().all(accounted));
     };
     let step = match event {
-        Event::Entered => step_of(StrStep::Enter {
+        Event::Entered => super::step_of(StrStep::Enter {
             kind: SyntaxKind::SOURCE_FILE,
         }),
-        Event::Token => step_of(StrStep::Token {
+        Event::Token => super::step_of(StrStep::Token {
             kind: SyntaxKind::IDENT,
             text: "hello",
         }),
-        Event::Left => step_of(StrStep::Exit),
-        Event::Error => step_of(StrStep::Error { msg: "bad", pos: 3 }),
+        Event::Left => super::step_of(StrStep::Exit),
+        Event::Error => super::step_of(StrStep::Error { msg: "bad", pos: 3 }),
     };
     match step {
         Step::Enter(_) => Seen::Step(0, 0),
@@ -139,5 +139,5 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

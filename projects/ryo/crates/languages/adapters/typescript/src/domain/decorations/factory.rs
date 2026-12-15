@@ -1,17 +1,22 @@
 //! Construct the worker's decorations service.
-
 use super::interface::DecorationsServicePort;
+use super::service::DecorationsService;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use crate::domain::word_assembly::interface::WordAssemblyServicePort;
+use ryo_language::Instruments;
 
 /// Bind the worker recorder and selected inputs.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-    names: impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = I>,
-    assembly: impl crate::domain::word_assembly::interface::WordAssemblyServicePort<Instruments = I>,
+    views: impl FileViewServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+    names: impl NameFactsServicePort<Instruments = I>,
+    assembly: impl WordAssemblyServicePort<Instruments = I>,
 ) -> impl DecorationsServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::service::DecorationsService::new(instruments, views, syntax, names, assembly)
+    DecorationsService::new(instruments, views, syntax, names, assembly)
 }

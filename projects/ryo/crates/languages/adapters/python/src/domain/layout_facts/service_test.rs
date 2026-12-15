@@ -1,15 +1,22 @@
 //! The `layout_facts` service's cases: the links between the tokens of a source, its indentation regions and its lines.
-
 use super::interface::LayoutFactsServicePort;
-use super::types::FileLines;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files::with_file;
-use ryo_language::{Offset, SyntaxCompleteness};
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, Count, FileTrees, Integer, NameText, Offset, Position, SyntaxCompleteness,
+};
+use std::cell::Cell;
 
 /// A source.
 type Input = &'static str;
@@ -49,7 +56,7 @@ fn subject(source: Input) -> &'static str {
     let links = crate::domain::token_links::factory::new(QuietKit);
     let layout = super::factory::new(NodeService, links.clone(), QuietKit);
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let mut stack = Vec::new();
         let pairing = layout.token_links(file, &mut stack, &mut |link| {
             let (from, to) = (
@@ -97,7 +104,7 @@ fn succeeds() {
         crate::domain::token_links::factory::new(QuietKit),
         QuietKit,
     ));
-    let scans = std::cell::Cell::new(0);
+    let scans = Cell::new(0);
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         ObservedScanner {
@@ -107,17 +114,17 @@ fn succeeds() {
         QuietKit,
     ));
     assert_eq!(scans.get(), 2);
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Observe whole-file and indexed scans without changing their output.
 struct ObservedScanner<'a, S> {
     inner: S,
-    scans: &'a std::cell::Cell<usize>,
+    scans: &'a Cell<usize>,
 }
 
 impl<S: TokenLinksServicePort> TokenLinksServicePort for ObservedScanner<'_, S> {
-    fn link_kind(&self, kind: LinkKind) -> ryo_language::NameText<'static> {
+    fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
         self.inner.link_kind(kind)
     }
 
@@ -137,18 +144,13 @@ impl<S: TokenLinksServicePort> TokenLinksServicePort for ObservedScanner<'_, S> 
 
 /// The two tokens after the module and pass statement share a single next edge.
 fn check(service: &impl LayoutFactsServicePort) {
-    use super::types::{IndentationRegion, LinePlace, LinkIndex};
-    use crate::domain::tokens::types::Token;
-    use ryo_language::{ByteSpan, Count, Integer, Position};
     let source = "pass\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
     let first = Position::from(2);

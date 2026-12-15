@@ -1,21 +1,24 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
-use super::{conformance::read_relation_file, contract::Cell, relations::catalog_fixtures};
-use ryo_language::Relation;
-use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
-use std::{collections::BTreeSet, path::Path};
+use super::contract::Cell;
+use super::{conformance, relations};
+use crate::support::contract::FixtureLanguage;
+use ryo_language::{PrimaryFileRole, Relation, SourcePath};
+use ryo_replay::rows::{CapturedPath, PathQuery, RowProvider};
+use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage;
+    type Port = FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        crate::support::contract::FixtureLanguage::linked(kit)
-            .map_err(|error| ReplayError::new(error.to_string()))
+        FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        let mut rows = catalog_fixtures()
+        let mut rows = relations::catalog_fixtures()
             .into_iter()
             .find(|(relation, folder, _)| {
                 *relation == selection
@@ -40,12 +43,12 @@ impl RowProvider for Provider {
         Ok(rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage,
+        port: &FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        read_relation_file(port, selection, shown, bytes, &mut BTreeSet::new())
+        conformance::read_relation_file(port, selection, shown, bytes, &mut BTreeSet::new())
             .map_err(ReplayError::new)
     }
 }
@@ -75,7 +78,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     register_manifests(&mut suite)?;
-    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
+    suite.run::<CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
     register_grammar(&mut suite, manifest_dir)?;
@@ -167,19 +170,16 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl ryo_replay::rows::PathQuery for ProjectRole {
+impl PathQuery for ProjectRole {
     type Provider = Provider;
-    const OPERATION: ryo_replay::OperationId = ryo_replay::OperationId::new("project.primary_role");
+    const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_typescript::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &crate::support::contract::FixtureLanguage, path: &str) -> &'static str {
-        match port
-            .project()
-            .primary_role(ryo_language::SourcePath::from(path))
-        {
-            ryo_language::PrimaryFileRole::Configuration => "configuration",
-            ryo_language::PrimaryFileRole::Source => "source",
+    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
+        match port.project().primary_role(SourcePath::from(path)) {
+            PrimaryFileRole::Configuration => "configuration",
+            PrimaryFileRole::Source => "source",
         }
     }
 }
@@ -187,8 +187,8 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
 /// Register one independently selected run per project manifest item.
 fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
     ryo_replay::manifest_cases!(
-        suite, Provider, super::conformance::CollectedProject,
-        super::conformance::load_replay_manifest, super::conformance::replay_manifest;
+        suite, Provider, conformance::CollectedProject,
+        conformance::load_replay_manifest, conformance::replay_manifest;
         AnalyzedSource, "analyzed_source", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read";
         FilePackage, "file_package", "workspace",
@@ -284,7 +284,7 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
     Ok(())
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+impl<Owner: ?Sized> Counterexample<Owner> for Cell {
     fn change(&mut self) -> Result<(), ReplayError> {
         if let Self::Node(id) = self {
             *id ^= 1;

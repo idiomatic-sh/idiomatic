@@ -1,9 +1,8 @@
 //! The `resolves` relation of the language: each type written as a path of one name, with the declaration, import or type parameter
 //! that binds the name where it is written.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
-use ryo_language::{Dictionary, FillItem, Resolves, ResolvesRow, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, Resolves, ResolvesRow, Rows};
 
 /// The reader implementing the `resolves` relation's rows.
 pub(super) struct ResolvesItem<I, W> {
@@ -23,7 +22,7 @@ impl<I, W> ResolvesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: ResolutionsServicePort> FillItem for ResolvesItem<I, W> {
+impl<I: Instruments, W: ResolutionsServicePort> FillItem for ResolvesItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Resolves;

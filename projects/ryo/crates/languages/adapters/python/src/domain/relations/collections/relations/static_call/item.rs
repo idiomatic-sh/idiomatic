@@ -1,27 +1,21 @@
 //! The `static_call` relation of the language: every call, by the dotted name it calls; a callee that is no dotted name has the
 //! unknown value of a dynamic callee.
-
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_view::interface::BuildModel as _;
-
+use crate::domain::model_view::types::ModelPart;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::Numbered;
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
-
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use crate::domain::unresolved_names::types::Unresolved;
-
-use crate::domain::nodes::types::Node;
-
-use crate::domain::syntax::types::Kind;
+use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use crate::types::IndexedFile;
-
-use crate::domain::model_view::types::ModelPart;
-
-use crate::domain::unresolved_names::types::Dottedness;
-
-use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
+use ryo_language::{FillItem, Instruments, StaticCall};
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.
 pub(super) struct StaticCallItem<I, G, C, Voc> {
@@ -35,9 +29,7 @@ pub(super) struct StaticCallItem<I, G, C, Voc> {
     children: C,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
-    StaticCallItem<I, G, C, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G, C> StaticCallItem<I, G, C, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, children: C) -> Self {
         Self {
@@ -49,16 +41,12 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    C: NodeCategoriesServicePort,
-> ryo_language::FillItem for StaticCallItem<I, G, C, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort>
+    FillItem for StaticCallItem<I, G, C, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::StaticCall;
+    type Relation = StaticCall;
     ryo_language::fills! {
         method StaticCallItem, self, kit = &self.instruments;
         fn fill(
@@ -67,7 +55,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
+            type Row = <StaticCall as ryo_language::RelationsItem>::Row;
             let children = &self.children;
             file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
             let scope_of = &file.model.lexical.scope_of;

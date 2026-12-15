@@ -1,17 +1,18 @@
 //! Unit tests for the `shapes` domain service.
-
 use super::interface::RustShapesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::decode::RewrittenText;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::{ByteSlice, FileId, Tree};
+use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::{
-    Position, PreparedShapes, ProjectInputsServicePort as _, ShapeClass, Shapes as _,
+    ByteSlice, DecodedService, ElementReadsService, FileId, NameText, Position, PreparedShapes,
+    ProjectInputsServicePort as _, ShapeClass, Shapes as _, ShapesService, Symbol,
+    SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `RustShapesService`.
 #[derive(Clone, Copy)]
@@ -50,9 +51,9 @@ fn subject(scenario: Scenario) -> &'static str {
     match scenario {
         Scenario::Injected => shape_keys_consult_the_selected_decoder(),
         Scenario::CleanTree => {
-            let piece =
-                tree_of("fn f() {}").unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
-            let (elements, mut symbols, text) = table_of(&piece);
+            let piece = trees::tree_of("fn f() {}")
+                .unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
+            let (elements, mut symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
@@ -61,8 +62,8 @@ fn subject(scenario: Scenario) -> &'static str {
             let model = ReadIndexes::default();
             let reader = super::factory::new(
                 QuietKit,
-                ryo_language::ElementReadsService,
-                ryo_language::DecodedService,
+                ElementReadsService,
+                DecodedService,
                 intern,
                 ryo_language::factory::new(QuietKit).shapes(),
             );
@@ -83,8 +84,8 @@ fn succeeds() {
     };
     check(&super::factory::new(
         QuietKit,
-        ryo_language::ElementReadsService,
-        ryo_language::DecodedService,
+        ElementReadsService,
+        DecodedService,
         intern,
         ryo_language::factory::new(kit.clone()).shapes(),
     ));
@@ -93,19 +94,17 @@ fn succeeds() {
     assert_eq!(kit.elements.load(Ordering::Relaxed), 5);
     check(&super::factory::new(
         QuietKit,
-        ryo_language::ElementReadsService,
-        ryo_language::DecodedService,
+        ElementReadsService,
+        DecodedService,
         intern,
         ryo_language::factory::new(QuietKit).shapes(),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn shape_keys_consult_the_selected_decoder() -> Value {
-    use crate::fixtures::decode::RewrittenText;
-    use std::sync::atomic::AtomicUsize;
-    let piece = tree_of("fn f() {}").expect("function fixture");
-    let (elements, mut symbols, text) = table_of(&piece);
+    let piece = trees::tree_of("fn f() {}").expect("function fixture");
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let tree = Tree {
         elements: &elements,
         source: ByteSlice::from(text.as_bytes()),
@@ -114,7 +113,7 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
     let count = AtomicUsize::new(0);
     let swapped = super::factory::new(
         QuietKit,
-        ryo_language::ElementReadsService,
+        ElementReadsService,
         RewrittenText(&count),
         intern,
         ryo_language::factory::new(QuietKit).shapes(),
@@ -136,15 +135,15 @@ impl PartialEq<Representatives> for PreparedShapes<'_> {
         let Self::Ready(classes) = self else {
             return false;
         };
-        (0_u32..5).zip(other.0).all(|(at, class)| {
-            ryo_language::ShapesService.shape_class_at(classes, Position::from(at)) == class
-        })
+        (0_u32..5)
+            .zip(other.0)
+            .all(|(at, class)| ShapesService.shape_class_at(classes, Position::from(at)) == class)
     }
 }
 
 fn check(service: &impl RustShapesServicePort) {
     let piece = crate::scripted_tree!(SourceFile { Name { Ident("x") }, Name { Ident("x") } });
-    let (elements, mut symbols, text) = table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let tree = Tree {
         elements: &elements,
         source: ByteSlice::from(text.as_bytes()),
@@ -166,11 +165,6 @@ fn check(service: &impl RustShapesServicePort) {
     assert_eq!(service.class_at(&classes, Position::from(1_u32)), twin);
 }
 
-fn intern(
-    symbols: &mut ryo_language::Symbols,
-    source: ByteSlice<'_>,
-    text: ryo_language::NameText<'_>,
-) -> ryo_language::Symbol {
-    use ryo_language::SymbolTable as _;
-    ryo_language::SymbolTableService.intern_derived(symbols, source, text)
+fn intern(symbols: &mut Symbols, source: ByteSlice<'_>, text: NameText<'_>) -> Symbol {
+    SymbolTableService.intern_derived(symbols, source, text)
 }

@@ -1,7 +1,7 @@
 //! What every `job_scheduling` adapter must pass.
-
 use super::super::interface::JobSchedulingOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What a row of the contract is given: how many jobs to run.
@@ -40,7 +40,7 @@ pub(crate) fn turns(adapter: &impl JobSchedulingOutboundPort, count: u32) -> Vec
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl JobSchedulingOutboundPort) {
-    run(CASES, Word::Succeeds, |count| {
+    cases::run(CASES, Word::Succeeds, |count| {
         let mut ran = turns(adapter, count);
         ran.sort_unstable();
         let leaked: &'static [u32] = Box::leak(ran.into_boxed_slice());

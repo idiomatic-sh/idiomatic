@@ -1,13 +1,13 @@
 //! Regression cases for ruff literal cformat bindings.
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::format_syntax::types::FlagSpelling;
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::format_syntax::fixtures::contract::check;
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::format_syntax::types::{
-    FormatArgument, FormatDialect, FormatErrorKind, FormatInput, FormatParseError,
+    FlagSpelling, FormatArgument, FormatDialect, FormatErrorKind, FormatInput, FormatParseError,
     FormatParseResult, FormatQuantityMode, FormatSummary, ParsedFormat,
 };
+use crate::domain::percent_grammar::interface::PercentGrammarServicePort;
+use crate::domain::percent_grammar::types::Failure;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
 fn adapter() -> impl FormatSyntaxOutboundPort {
@@ -219,7 +219,7 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    crate::outbound::format_syntax::fixtures::contract::check(&super::factory::new(
         crate::domain::percent_grammar::factory::new(QuietKit),
         QuietKit,
     ));
@@ -229,13 +229,13 @@ fn succeeds() {
         input: || FormatInput("%s"),
         expect: Expect::Value(FormatParseResult::Unavailable),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(
             super::factory::new(UnavailableGrammar, QuietKit)
                 .parse(input, FormatDialect::PercentString),
         )
     });
-    run(CASES, Word::Succeeds, |given| {
+    cases::run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())
     });
@@ -244,12 +244,9 @@ fn succeeds() {
 /// A substitute for a grammar that cannot retain the parsed fields.
 struct UnavailableGrammar;
 
-impl crate::domain::percent_grammar::interface::PercentGrammarServicePort for UnavailableGrammar {
-    fn parse_percent_string(
-        &self,
-        input: FormatInput<'_>,
-    ) -> Result<ParsedFormat, crate::domain::percent_grammar::types::Failure> {
+impl PercentGrammarServicePort for UnavailableGrammar {
+    fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
         assert_eq!(input, FormatInput("%s"));
-        Err(crate::domain::percent_grammar::types::Failure::Unavailable)
+        Err(Failure::Unavailable)
     }
 }

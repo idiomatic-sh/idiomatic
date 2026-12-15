@@ -1,18 +1,20 @@
 //! Bind the file reader for this worker.
-
 use super::interface::SyntaxRowsServicePort;
+use super::service::SyntaxRowsService;
+use super::types::SyntaxRowsPorts;
 use crate::domain::file_view::interface::FileViewServicePort;
+use ryo_language::{Cells, ElementReads, Instruments};
 
 /// Keep the caller's traversal policy and measurements across files.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
     view: impl FileViewServicePort + Clone + Send + Sync,
-    elements: impl ryo_language::ElementReads + Clone + Send + Sync,
-    cells: impl ryo_language::Cells + Clone + Send + Sync,
+    elements: impl ElementReads + Clone + Send + Sync,
+    cells: impl Cells + Clone + Send + Sync,
 ) -> impl SyntaxRowsServicePort + Clone + Send + Sync {
-    super::service::SyntaxRowsService::new(
+    SyntaxRowsService::new(
         instruments,
-        super::types::SyntaxRowsPorts {
+        SyntaxRowsPorts {
             view,
             elements,
             cells,

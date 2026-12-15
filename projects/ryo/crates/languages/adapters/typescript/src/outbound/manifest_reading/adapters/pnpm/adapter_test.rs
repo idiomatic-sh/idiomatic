@@ -1,12 +1,14 @@
 //! The pnpm adapter runs the manifest reading port's shared cases.
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::types::ManifestPath;
-use crate::domain::packages::types::{PackageName, Version};
-use crate::outbound::manifest_reading::fixtures::contract::check;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::catalogs::service::CatalogsService;
+use crate::domain::packages::types::{ManifestPath, PackageName, Version};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::{Relocated, SelectedCatalog};
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
+
 type Input = ();
 type Value = ();
 type Failure = ();
@@ -18,13 +20,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |()| {
+    cases::run(CASES, Word::Succeeds, |()| {
         let adapter = super::factory::new(
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
             crate::fixtures::contracts::packages(),
-            crate::domain::catalogs::service::CatalogsService,
+            CatalogsService,
         );
-        check(&adapter);
+        crate::outbound::manifest_reading::fixtures::contract::check(&adapter);
         let read = |text: &str| {
             adapter.declared(ManifestRequest {
                 manifest: &ManifestFile {
@@ -63,7 +65,7 @@ fn succeeds() {
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
     let adapter = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         Relocated(crate::fixtures::contracts::packages()),
         SelectedCatalog,
     );

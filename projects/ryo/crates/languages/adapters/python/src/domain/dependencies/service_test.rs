@@ -1,8 +1,8 @@
 //! The `dependencies` service's cases: a requirement is found by name, by the directory it names, or by the directory its manifest sends
 //! the name to, and a requirement that names no package of the repository has no target; each says where its package comes from.
-
 use super::interface::DependenciesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Cause, Checkout, Declared, Dependency, DependencyName, FilePlacement, Interpreter,
@@ -10,17 +10,14 @@ use crate::domain::packages::types::{
     Parsed, Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
     WorkspaceMembership, Written,
 };
-use crate::domain::patterns::types::PackageMembership;
-use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
+use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     DependencyKind, DependencyOrigin, FileId, FilePath, Flag, Instruments, MeasurementCount,
-    Optionality, OutcomeName, PointName,
+    Optionality, OutcomeName, PointName, Terms, TermsService, UnknownReason,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One source the manifest gives the package: the directory it sends to (none when outside the repository), its marker and the tag of
 /// a git repository it names (empty for none).
@@ -263,8 +260,8 @@ fn succeeds() {
         crate::fixtures::contract::unnamed_requirement(),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(WIRING_CASES, Word::Succeeds, |set| {
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(WIRING_CASES, Word::Succeeds, |set| {
         Ok(selected_wiring(&set))
     });
 }
@@ -329,10 +326,7 @@ fn check(service: &impl DependenciesServicePort) {
     requirement.origin = DependencyOrigin::Path;
     requirement.specifier = Specifier("".into());
     requirement.exact = Flag::Lowered;
-    let term = ryo_language::Terms::unknown_symbol(
-        &ryo_language::TermsService,
-        ryo_language::UnknownReason::from(22),
-    );
+    let term = Terms::unknown_symbol(&TermsService, UnknownReason::from(22));
     assert_eq!(
         service.dependencies_of(&unnamed),
         vec![Dependency {

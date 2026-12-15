@@ -1,11 +1,5 @@
 //! What postcard writes and reads, which the adapter does not control, and its conversion from and into the language's own types: the
 //! wire shape of a file's note, written from the note without making a copy of it, and read into one that borrows the bytes.
-
-use std::borrow::Cow;
-
-use serde::ser::SerializeStruct as _;
-use serde::{Deserialize, Serialize, Serializer};
-
 use super::constants::{
     AROUND, BOUND, CLEAN, DECLARED, DECLARED_FIELD, DECLARED_FIELDS, ENCLOSING, END, EXPORTED,
     INLINE, NAME, NOTE, NOTE_FIELDS, PATH, SCOPE, SEGMENTS, START, STEP, STEP_FIELDS, TEST_ONLY,
@@ -16,7 +10,10 @@ use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSpan, Bytes, Offset};
+use ryo_language::{ByteSlice, ByteSpan, Bytes, Offset};
+use serde::ser::SerializeStruct as _;
+use serde::{Deserialize, Serialize, Serializer};
+use std::borrow::Cow;
 
 /// A flag, as it is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,7 +285,7 @@ pub(super) fn write_as(note: &Note<'_>, out: &mut Bytes) {
 }
 
 /// The note `bytes` hold, when they hold exactly one.
-pub(super) fn note_from(bytes: ryo_language::ByteSlice<'_>) -> Result<Note<'_>, NotesError> {
+pub(super) fn note_from(bytes: ByteSlice<'_>) -> Result<Note<'_>, NotesError> {
     let raw: &[u8] = bytes.into();
     let (schema, rest) = postcard::take_from_bytes::<NoteSchema<'_>>(raw)
         .map_err(|_not_a_note| NotesError::NotANote)?;

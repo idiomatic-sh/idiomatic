@@ -1,21 +1,19 @@
 //! The `targets` service's cases, on repositories held in memory.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::Batch as _;
+use super::types::TargetBatch;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::service::PathsService;
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::domain::paths::types::{Asked, RepoPath, Section};
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
-use crate::domain::rust_targets::types::Build;
-use crate::domain::rust_targets::types::Discovery;
-use crate::domain::rust_targets::types::LibrarySection;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::PackageSection;
-use crate::domain::rust_targets::types::TargetDiscovery;
-use crate::domain::rust_targets::types::TargetName;
-use crate::domain::rust_targets::types::TargetSection;
-use crate::domain::rust_targets::types::WrittenPath;
-use crate::domain::workspaces::fixtures::answering;
+use crate::domain::rust_targets::types::{
+    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, TargetDiscovery,
+    TargetName, TargetSection, WrittenPath,
+};
+use crate::domain::workspaces::fixtures;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
+use std::collections::BTreeMap;
 
 /// What a row of the cases does: the files of the package and the manifest it has.
 #[derive(Clone, Copy)]
@@ -145,7 +143,7 @@ fn subject(scenario: Input) -> Value {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
-    let found = answering(held, |looking| {
+    let found = fixtures::answering(held, |looking| {
         TargetDiscovery::new(PathsService).targets_of(
             &RepoPath(directory.into()),
             &manifest,
@@ -213,13 +211,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Omit missing files, absent manifests and paths that escape the repository.
 fn retained() -> Value {
-    use super::interface::Batch as _;
-    use crate::fixtures::project::RestrictedPaths;
     let path = |name: &str| RepoPath(name.into());
     let files = [
         "app/Cargo.toml",
@@ -230,7 +226,7 @@ fn retained() -> Value {
     .map(path)
     .into_iter()
     .collect();
-    let roots = std::collections::BTreeMap::from([
+    let roots = BTreeMap::from([
         (
             path("app"),
             [
@@ -248,14 +244,14 @@ fn retained() -> Value {
         ),
     ]);
     let mut visited = Vec::new();
-    super::types::TargetBatch::new(
-        RestrictedPaths(PathsService),
-        crate::fixtures::contract::QuietKit,
-    )
-    .visit_roots(&files, &roots, |directory, targets| {
-        assert_eq!(targets, Vec::<RepoPath>::new());
-        visited.push(directory);
-    });
+    TargetBatch::new(RestrictedPaths(PathsService), QuietKit).visit_roots(
+        &files,
+        &roots,
+        |directory, targets| {
+            assert_eq!(targets, Vec::<RepoPath>::new());
+            visited.push(directory);
+        },
+    );
     assert_eq!(visited, [path("app"), path("empty")]);
     let explicit = Manifest {
         lib: library("explicit.rs"),
@@ -263,7 +259,7 @@ fn retained() -> Value {
     };
     let app = path("app");
     let package = package("app");
-    let mut entries = crate::domain::paths::types::Asked::default();
+    let mut entries = Asked::default();
     assert_eq!(
         TargetDiscovery::new(PathsService).library_of(&app, &explicit, &package, &mut entries),
         Some(path("app/explicit.rs"))
@@ -278,17 +274,13 @@ fn retained() -> Value {
         None
     );
     let mut actual = Vec::new();
-    crate::factory::target_batch(crate::fixtures::contract::QuietKit).visit_roots(
-        &files,
-        &roots,
-        |directory, roots| {
-            let names = roots
-                .into_iter()
-                .map(|root| root.0)
-                .collect::<Vec<_>>()
-                .join(",");
-            actual.push(format!("{}={names}", directory.0));
-        },
-    );
+    crate::factory::target_batch(QuietKit).visit_roots(&files, &roots, |directory, roots| {
+        let names = roots
+            .into_iter()
+            .map(|root| root.0)
+            .collect::<Vec<_>>()
+            .join(",");
+        actual.push(format!("{}={names}", directory.0));
+    });
     Box::leak(actual.join(";").into_boxed_str())
 }

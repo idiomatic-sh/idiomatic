@@ -1,27 +1,24 @@
 //! The `scope` relation of the language: the module of a file, and a function, a class, a lambda or a comprehension, each under the
 //! scope that encloses it, the module's for the outermost; the module encloses itself.
-
 use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, KeyedFillItem, Scope};
+use std::sync::Arc;
 
 /// Reads the `scope` rows of one Python file from its syntax tree.
 pub(super) struct ScopeItem<I, W, K> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    lexical: std::sync::Arc<W>,
+    lexical: Arc<W>,
     /// Projection for a single key.
-    keyed: std::sync::Arc<K>,
+    keyed: Arc<K>,
 }
 
 impl<I, W, K> ScopeItem<I, W, K> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(
-        instruments: I,
-        lexical: std::sync::Arc<W>,
-        keyed: std::sync::Arc<K>,
-    ) -> Self {
+    pub(super) const fn new(instruments: I, lexical: Arc<W>, keyed: Arc<K>) -> Self {
         Self {
             instruments,
             lexical,
@@ -30,12 +27,12 @@ impl<I, W, K> ScopeItem<I, W, K> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort>
-    ryo_language::FillItem for ScopeItem<I, W, K>
+impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> FillItem
+    for ScopeItem<I, W, K>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Scope;
+    type Relation = Scope;
 
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;
@@ -49,12 +46,12 @@ impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServi
     }
 }
 
-impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort>
-    ryo_language::KeyedFillItem for ScopeItem<I, W, K>
+impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
+    for ScopeItem<I, W, K>
 {
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;
-        keys(ryo_language::Scope);
+        keys(Scope);
         key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {
             self.keyed.scope_rows_of(file, key, rows);
         }

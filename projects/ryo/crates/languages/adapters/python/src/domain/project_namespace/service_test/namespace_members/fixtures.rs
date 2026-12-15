@@ -1,13 +1,15 @@
 //! The support of the group's tests.
-
 use super::super::super::interface::ProjectNamespaceServicePort;
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
 };
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{FileId, FilePath};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 fn namespace() -> impl ProjectNamespaceServicePort {
-    crate::domain::project_namespace::factory::new(crate::fixtures::contract::QuietKit)
+    crate::domain::project_namespace::factory::new(QuietKit)
 }
 
 /// Adapt an observation written over booleans (is it a file, does it exist) to the typed callback.
@@ -317,8 +319,6 @@ pub(super) fn positive_entries_keep_uncertainty_from_an_unobserved_search_root()
 /// REQ-LANGUAGES-8: child probes below an `Absent` parent directory are skipped per root, while
 /// child probes below an `Unknown` parent directory still execute all 5 probes.
 pub(super) fn absent_parent_skips_child_probes() -> String {
-    use std::cell::RefCell;
-
     let search = [
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_unknown".to_owned()),
@@ -368,8 +368,6 @@ pub(super) fn absent_parent_skips_child_probes() -> String {
 /// REQ-LANGUAGES-8: `Absent` in root A plus `Present` in root B resolves to `Present` and skips
 /// child probes only under root A; skip-on and skip-off produce identical membership rows.
 pub(super) fn absent_in_one_root_preserves_present_in_another_root() -> String {
-    use std::cell::RefCell;
-
     let search = [
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_present".to_owned()),
@@ -462,9 +460,8 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
             _ => Some(EntryPresence::Absent),
         }
     };
-    let pruned_set: std::collections::BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
-    let unpruned_set: std::collections::BTreeSet<&str> =
-        unpruned.iter().map(AsRef::as_ref).collect();
+    let pruned_set: BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
+    let unpruned_set: BTreeSet<&str> = unpruned.iter().map(AsRef::as_ref).collect();
     let rows_pruned = namespace()
         .memberships(Some(&search), &roots, Vec::new(), |path, shape| {
             if pruned_set.contains(path.as_ref()) {

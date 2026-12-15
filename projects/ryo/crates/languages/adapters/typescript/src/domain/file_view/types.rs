@@ -1,9 +1,8 @@
 //! The types of the `file_view` concept: the language as the engine's walk names it, and the view of one walked file the fillers read.
-
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, FileId, FlowBlockFact, FlowEdgeFact,
+    ByteSlice, ByteSpan, ChildOrdinal, Count, FileColumns, FileId, FlowBlockFact, FlowEdgeFact,
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
@@ -256,7 +255,7 @@ pub(crate) struct OpenedTree<'f> {
     /// Numbered tree with the writer's pending nodes and postings completed.
     pub table: &'f FileColumns,
     /// Count recorded for the enclosing syntax operation.
-    pub elements: ryo_language::Count,
+    pub elements: Count,
 }
 
 /// The native source or a masked host script and the grammar used to read it.

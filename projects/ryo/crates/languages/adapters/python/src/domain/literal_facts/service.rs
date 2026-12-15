@@ -1,35 +1,35 @@
 //! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
 //! decoded payload except when inspecting a token envelope or comparing a float with its written digits.
-
-use super::interface::LiteralFacts;
-
-use crate::domain::node::types::Numbered;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::kind_bits;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use crate::domain::unresolved_names::types::Unresolved;
-
+use super::interface::{LiteralFacts, WriteLiteralFacts};
 use super::types::{LiteralPiece, StringValue};
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
 };
-use crate::domain::syntax::types::{Interpolation, Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Interpolation, Kind};
 use crate::domain::tokens::types::Token;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, FStringPartRef, InterpolatedStringElement,
     InterpolatedStringElements, Number,
 };
-use ryo_language::{Flag, FloatBits, NameText, Position};
+use ryo_language::{
+    BytesLiteralRow, Dictionary, Element, Flag, FloatBits, Instruments,
+    InterpolatedStringLiteralRow, LiteralPropertiesRow, NameText, PointName, Position, Rows,
+    StringLiteralRow,
+};
 use std::fmt::Write as _;
 
 /// The properties of a primitive literal of the kind named.
@@ -224,9 +224,7 @@ pub(crate) struct LiteralWriter<I, G, Voc> {
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
-    LiteralWriter<I, G, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G> LiteralWriter<I, G, Voc> {
     /// Bind the projection at worker construction.
     pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
         Self {
@@ -237,11 +235,8 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> super::interface::WriteLiteralFacts for LiteralWriter<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteLiteralFacts
+    for LiteralWriter<I, G, Voc>
 {
     fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> Option<RawFormatBody<'a>> {
         let bytes = token.as_bytes();
@@ -288,27 +283,24 @@ impl<
                 continue;
             };
             tokens.extend(
-                ryo_language::Element::from((
-                    file.table,
-                    self.nodes.table_id(file.tree.segments, part_id),
-                ))
-                .children
-                .iter()
-                .copied()
-                .filter(|token| {
-                    kind_of(ryo_language::Element::from((file.table, *token)).kind)
-                        == Kind::Token(Token::String)
-                }),
+                Element::from((file.table, self.nodes.table_id(file.tree.segments, part_id)))
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|token| {
+                        syntax_types::kind_of(Element::from((file.table, *token)).kind)
+                            == Kind::Token(Token::String)
+                    }),
             );
         }
     }
 
     fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag {
-        let arguments = ryo_language::Element::from((file.table, id)).parent;
+        let arguments = Element::from((file.table, id)).parent;
         let Some(AnyNodeRef::Arguments(typed)) = self.nodes.semantic_node(file, arguments) else {
             return Flag::Lowered;
         };
-        let call = ryo_language::Element::from((file.table, arguments)).parent;
+        let call = Element::from((file.table, arguments)).parent;
         let Some(AnyNodeRef::ExprCall(calling)) = self.nodes.semantic_node(file, call) else {
             return Flag::Lowered;
         };
@@ -370,19 +362,17 @@ impl<
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BytesLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralWriter.bytes_literal_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LiteralWriter.bytes_literal_rows)
+        )));
         for Numbered { id, node } in self.nodes.nodes_of_kind(syntax, Kind::Node(Node::Constant)) {
             if LiteralFactsService.bytes_hex(node, hex).is_some() {
-                rows.write(ryo_language::BytesLiteralRow {
+                rows.write(BytesLiteralRow {
                     occurrence: self.nodes.node_cell(syntax, id),
                     owner: self.nodes.node_cell(
                         syntax,
@@ -404,16 +394,14 @@ impl<
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StringLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralWriter.string_literal_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LiteralWriter.string_literal_rows)
+        )));
         let tree = syntax.tree;
         for kind in [Node::Constant, Node::JoinedStr, Node::TemplateStr] {
             for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(syntax, Kind::Node(kind))
@@ -425,7 +413,7 @@ impl<
                     }
                     None => continue,
                 };
-                rows.write(ryo_language::StringLiteralRow {
+                rows.write(StringLiteralRow {
                     occurrence: self.nodes.node_cell(syntax, id),
                     owner: self.nodes.node_cell(
                         syntax,
@@ -448,22 +436,20 @@ impl<
     fn interpolated_string_literal_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InterpolatedStringLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralWriter.interpolated_string_literal_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LiteralWriter.interpolated_string_literal_rows)
+        )));
         for Numbered { id, node } in self
             .nodes
             .nodes_of_kind(syntax, Kind::Node(Node::JoinedStr))
         {
             self.fragments(node, |piece| {
-                rows.write(ryo_language::InterpolatedStringLiteralRow {
+                rows.write(InterpolatedStringLiteralRow {
                     id: self.nodes.node_cell(syntax, piece.id),
                     owner: self.nodes.node_cell(syntax, id),
                     value: self.spelling.word(words, piece.value),
@@ -477,19 +463,17 @@ impl<
     fn literal_properties_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        memo: &mut crate::domain::model_names::types::FixedWords,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
+        memo: &mut FixedWords,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<LiteralPropertiesRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralWriter.literal_properties_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LiteralWriter.literal_properties_rows)
+        )));
         let tree = syntax.tree;
-        let kind = kind_bits(Kind::Node(Node::Constant));
+        let kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
         for &id in &(syntax.table)[kind] {
             let Some(place) = self.nodes.place_of_id(tree, id) else {
                 continue;
@@ -497,7 +481,7 @@ impl<
             if let Some(node) = tree.nodes.get(usize::from(self.nodes.index_of(place)))
                 && let Some(found) = LiteralFactsService.properties(*node)
             {
-                rows.write(ryo_language::LiteralPropertiesRow {
+                rows.write(LiteralPropertiesRow {
                     id: self.nodes.node_cell(syntax, id),
                     kind: self.spelling.fixed_word(words, memo, found.kind),
                     zero: found.zero,

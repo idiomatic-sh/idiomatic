@@ -1,24 +1,24 @@
 //! Resolve unqualified type names in the current file.
-
+use super::interface::ResolutionsServicePort;
+use crate::domain::declarations::interface::Declarations;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::ReferencesServicePort;
-use ryo_language::{ByteSpan, ResolvesRow};
-
-use crate::domain::syntax::service::{
-    ancestors, child, end, kind, last_descendant, name_text, start,
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use ryo_language::{
+    ByteSpan, Cells, Dictionary, ElementReads, Instruments, NodeId, PointName, Position,
+    ResolvesRow, Symbol, Tree,
 };
-use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::Tree;
 
 /// What holds the element at `at`: the nearest item it is written in, else the file.
 #[must_use = "discarding the returned value drops computed data"]
-fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Position {
-    ancestors(tree, at)
+fn holder(tree: &Tree<'_>, at: Position) -> Position {
+    syntax::ancestors(tree, at)
         .find(|each| {
             matches!(
-                kind(tree, *each),
+                syntax::kind(tree, *each),
                 Kind::Node(
                     Node::Struct
                         | Node::Enum
@@ -32,7 +32,7 @@ fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Position
                 )
             )
         })
-        .unwrap_or(ryo_language::Position::from(0))
+        .unwrap_or(Position::from(0))
 }
 
 /// Reads resolves rows for one requested file.
@@ -52,7 +52,7 @@ pub(super) struct ResolutionsService<I, V, E, C, P, D> {
     declarations: D,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C, P, D> {
+impl<I: Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C, P, D> {
     /// Bind the worker kit and file access once.
     pub(super) const fn new(
         instruments: I,
@@ -74,26 +74,26 @@ impl<I: ryo_language::Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C,
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort,
-    E: ryo_language::ElementReads,
-    C: ryo_language::Cells,
+    E: ElementReads,
+    C: Cells,
     P: ReferencesServicePort,
-    D: crate::domain::declarations::interface::Declarations,
-> super::interface::ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D>
+    D: Declarations,
+> ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D>
 {
     fn resolves_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = ResolvesRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ResolutionsService.resolves_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let path_type_kind = kind_bits(Kind::Node(Node::PathType));
+        let path_type_kind = syntax_types::kind_bits(Kind::Node(Node::PathType));
         self.view
             .visited(tree.elements, VisitScope::OwnOnly)
             .filter_map(move |at| {
@@ -111,48 +111,40 @@ impl<
                     definition: self.cells.node_id(tree.file, definition),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
+                        start: syntax::start(&tree, at),
+                        end: syntax::end(&tree, at),
                     },
                 })
             })
     }
 
-    fn plain_type_name(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-    ) -> Option<ryo_language::Symbol> {
-        let path = child(tree, at, Kind::Node(Node::Path))?;
+    fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> Option<Symbol> {
+        let path = syntax::child(tree, at, Kind::Node(Node::Path))?;
         let mut parts = self.references.segments(tree, path);
         let name = parts.next()?;
         parts.next().is_none().then_some(name)
     }
 
-    fn binding_of(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-        name: ryo_language::Symbol,
-    ) -> Option<ryo_language::Position> {
-        ancestors(tree, at).find_map(|scope| {
-            let named = |item: ryo_language::Position| {
-                child(tree, item, Kind::Node(Node::Name)).and_then(|each| name_text(tree, each))
+    fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> Option<Position> {
+        syntax::ancestors(tree, at).find_map(|scope| {
+            let named = |item: Position| {
+                syntax::child(tree, item, Kind::Node(Node::Name))
+                    .and_then(|each| syntax::name_text(tree, each))
                     == Some(name)
             };
-            match kind(tree, scope) {
+            match syntax::kind(tree, scope) {
                 Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
                     .elements
                     .children(tree.elements, scope)
-                    .find_map(|item| match kind(tree, item) {
+                    .find_map(|item| match syntax::kind(tree, item) {
                         Kind::Node(
                             Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
                         ) => named(item).then_some(item),
                         Kind::Node(Node::Use) => (u32::from(item) + 1
-                            ..=u32::from(last_descendant(tree, item)))
-                            .map(ryo_language::Position::from)
+                            ..=u32::from(syntax::last_descendant(tree, item)))
+                            .map(Position::from)
                             .find(|each| {
-                                kind(tree, *each) == Kind::Node(Node::UseTree)
+                                syntax::kind(tree, *each) == Kind::Node(Node::UseTree)
                                     && self
                                         .declarations
                                         .imported(tree, *each)
@@ -169,9 +161,9 @@ impl<
                     | Node::TypeAlias
                     | Node::Impl,
                 ) => {
-                    let list = child(tree, scope, Kind::Node(Node::GenericParamList))?;
+                    let list = syntax::child(tree, scope, Kind::Node(Node::GenericParamList))?;
                     self.elements.children(tree.elements, list).find(|each| {
-                        kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
+                        syntax::kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
                     })
                 }
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
@@ -179,7 +171,7 @@ impl<
         })
     }
 
-    fn holder(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
+    fn holder(&self, tree: &Tree<'_>, at: Position) -> NodeId {
         self.cells.node_id(tree.file, holder(tree, at))
     }
 }

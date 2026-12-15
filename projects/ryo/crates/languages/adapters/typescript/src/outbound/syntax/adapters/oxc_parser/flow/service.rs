@@ -1,33 +1,31 @@
 //! The control flow of the adapter: the blocks, edges and steps of the graph `oxc_semantic` builds with its `cfg` feature, and the
 //! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
 //! element position once the projection has written every element.
-
-use super::super::arena::service::{
-    clear_and_shrink_arena_scratch, clear_and_shrink_lazy_scratch, next_sibling, node_at,
-    node_handle, piece_ref, return_allocator, semantic_id_of, span_of, take_allocator,
-};
+use super::super::arena::service as arena;
 use super::super::constants::NO_INDEX;
-use super::super::semantics::service::collect_semantics;
-use super::super::types::OxcPasses;
+use super::super::semantics::service as semantics;
 use super::super::types::{
-    DraftStep, FlatArena, FlowDraft, NodeIndex, OxcWalkScratch, PieceHandle, PieceRef,
+    DraftStep, FlatArena, FlowDraft, NodeIndex, OxcPasses, OxcWalkScratch, PieceHandle, PieceRef,
     WrittenNodePosition,
 };
-use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
-use crate::domain::file_view::types::{FlowInput, SiblingHandle};
+use crate::domain::file_view::types::{
+    FlowFacts, FlowInput, FlowScope, RedeclarationFact, ReferenceFact, SemanticFacts, SiblingHandle,
+};
 use crate::domain::syntax::types::Kind;
 use oxc_ast::AstKind;
-use oxc_cfg::graph::Direction;
-use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
+use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _};
+use oxc_cfg::graph::{Direction, visit};
 use oxc_cfg::{
     BlockNodeId, ControlFlowGraph, EdgeType, ErrorEdgeKind, EvalConstConditionResult, Instruction,
     InstructionKind, IterationInstructionKind, LabeledInstruction, ReturnInstructionKind,
 };
 use oxc_semantic::{AstNodes, Semantic};
 use ryo_language::{
-    BlockNumber, Count, EdgeOrdinal, FileColumns, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind,
-    FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal,
+    BlockNumber, Count, EdgeOrdinal, FileColumns, FileSummary, Flag, FlowBlockFact, FlowEdgeFact,
+    FlowEdgeKind, FlowMemberFact, FlowStepFact, FlowStepKind, Instruments, PointName, Position,
+    StepOrdinal,
 };
+use std::cmp::Reverse;
 
 /// Populates CFG blocks and edges directly onto `out` without node-position remapping or
 /// intermediate draft buffering. `live` is the reach of control once a loop whose test is the
@@ -140,7 +138,7 @@ fn live_blocks(nodes: &AstNodes<'_>, cfg: &ControlFlowGraph, reachable: Vec<Flag
             .filter(|edge| matches!(edge.weight(), EdgeType::Normal))
             .map(|edge| edge.target())
             .collect();
-        let _: Control<()> = set_depth_first_search(graph, starts, |event| match event {
+        let _: Control<()> = visit::set_depth_first_search(graph, starts, |event| match event {
             DfsEvent::Discover(node, _) => {
                 let kept = graph.edges_directed(node, Direction::Incoming).any(|edge| {
                     keeps_reach(cfg, &live, end, edge.source(), edge.weight()) == Flag::Raised
@@ -272,35 +270,35 @@ pub(in super::super) fn finalize_flow_positions(
     let mut next_node = Position::from(0_u32);
     assign_flow_positions(
         &scratch.arena,
-        node_handle(root),
+        arena::node_handle(root),
         &mut scratch.flow_sibling,
         &mut next_node,
         &mut scratch.flow_positions.0,
     );
-    clear_and_shrink_arena_scratch(scratch);
+    arena::clear_and_shrink_arena_scratch(scratch);
     let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
-    let expected_nodes = usize::from(ryo_language::FileSummary::from(tree).nodes);
+    let expected_nodes = usize::from(FileSummary::from(tree).nodes);
     debug_assert_eq!(
         walked_nodes, expected_nodes,
         "lazy CFG projection node count diverged from FileColumns node_count"
     );
     if walked_nodes != expected_nodes {
-        if input.scope == crate::domain::file_view::types::FlowScope::Full {
+        if input.scope == FlowScope::Full {
             out.blocks.clear();
             out.edges.clear();
         }
         if let Some(sem_out) = semantics_target {
-            let fallback_alloc = take_allocator(scratch);
-            collect_semantics(
+            let fallback_alloc = arena::take_allocator(scratch);
+            semantics::collect_semantics(
                 input.script,
                 tree,
                 &fallback_alloc,
                 &mut scratch.sorted_idents,
                 sem_out,
             );
-            return_allocator(scratch, fallback_alloc);
+            arena::return_allocator(scratch, fallback_alloc);
         }
-        clear_and_shrink_lazy_scratch(scratch);
+        arena::clear_and_shrink_lazy_scratch(scratch);
         return;
     }
     remap_flow_and_semantics(
@@ -309,7 +307,7 @@ pub(in super::super) fn finalize_flow_positions(
         out,
         semantics_target,
     );
-    clear_and_shrink_lazy_scratch(scratch);
+    arena::clear_and_shrink_lazy_scratch(scratch);
 }
 
 /// Assigns exact `FileColumns` preorder node positions onto `positions[sem_id]` by walking `arena` in
@@ -321,17 +319,17 @@ fn assign_flow_positions(
     next_node: &mut Position,
     positions: &mut [WrittenNodePosition],
 ) {
-    let Some(PieceRef::Node(node_idx)) = piece_ref(handle) else {
+    let Some(PieceRef::Node(node_idx)) = arena::piece_ref(handle) else {
         return;
     };
-    let Some(&node) = node_at(arena, node_idx) else {
+    let Some(&node) = arena::node_at(arena, node_idx) else {
         return;
     };
     if !matches!(node.kind, Kind::Node(_)) {
         return;
     }
     let current = u32::from(*next_node);
-    if let Some(sem_id) = semantic_id_of(arena, node_idx)
+    if let Some(sem_id) = arena::semantic_id_of(arena, node_idx)
         && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
     {
         *slot = WrittenNodePosition(current);
@@ -341,12 +339,12 @@ fn assign_flow_positions(
     let mut cur = node.first_child;
     while cur.0 != NO_INDEX {
         sibling_buf.push(SiblingHandle(cur.0));
-        cur = next_sibling(arena, cur);
+        cur = arena::next_sibling(arena, cur);
     }
     if let Some(slice) = sibling_buf.get_mut(base..) {
         slice.sort_by_key(|&raw| {
-            let span = span_of(arena, PieceHandle(raw.0));
-            (span.start, std::cmp::Reverse(span.end))
+            let span = arena::span_of(arena, PieceHandle(raw.0));
+            (span.start, Reverse(span.end))
         });
     }
     let count = sibling_buf.len().saturating_sub(base);
@@ -423,15 +421,13 @@ pub(in super::super) trait OxcGraphCollection {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
 }
 
-impl<I: ryo_language::Instruments, R> OxcGraphCollection for OxcPasses<I, R> {
+impl<I: Instruments, R> OxcGraphCollection for OxcPasses<I, R> {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OxcPasses.project_graph)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OxcPasses.project_graph)
+        )));
         collect_flow_graph(semantic, out);
         self.instruments.leave(mark, &[]);
     }

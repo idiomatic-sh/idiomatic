@@ -1,38 +1,51 @@
 //! Test instances of the production language contracts.
-
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::links::types::Linked;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::Instruments;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::walk::interface::WalkProviderServicePort;
+use crate::inbound::use_cases::walk::use_case::RustScratch;
+use crate::types::RustParser;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
+};
+use ryo_language::{
+    BuildersService, Cells, CellsService, Decoded, DecodedService, Dictionaries, ElementReads,
+    ElementReadsService, ExpansionMarksService, ExpansionRoles, FileTrees, FixedNamesError,
+    Instruments, LanguageConnection, NamesService, NoPerFileProject, OrdinaryRegistration,
+    ProjectDependencies, ProjectInputsServicePort as _, ShapesService, SourceWords,
+    SymbolTableService, TextRoles, TreeLookup, WalkFactoryServicePort, WalkParts, WalkSelection,
+};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
-                symbols: ryo_language::SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
+                symbols: SymbolTableService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },
@@ -42,16 +55,14 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> impl WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
-> {
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = RustScratch>
+{
     walk_with(QuietKit)
 }
 
@@ -59,10 +70,7 @@ pub(crate) fn walk() -> impl WalkProviderServicePort<
 #[must_use = "builds the Rust walk with the caller's instruments"]
 pub(crate) fn walk_with<I>(
     instruments: I,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
     I: Instruments,
 {
@@ -71,13 +79,10 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
-pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
-> {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -88,57 +93,47 @@ pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase
 pub(crate) fn worker<I>(
     kit: I,
     storage: I,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
     I: Instruments,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage))
-            .clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage)).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: (),
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
-                symbols: ryo_language::SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
+                symbols: SymbolTableService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },
     })
     .registration();
-    ryo_language::WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
+    WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }
 
 /// Select preorder traversal for a Rust worker.
 pub(crate) fn file_view<I>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    elements: impl ryo_language::ElementReads + Clone + Send + Sync,
-) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync
+    dictionaries: impl Dictionaries<Instruments = I>,
+    elements: impl ElementReads + Clone + Send + Sync,
+) -> impl FileViewServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {
-    crate::domain::file_view::factory::new(
-        instruments,
-        dictionaries,
-        elements,
-        ryo_language::SymbolTableService,
-    )
+    crate::domain::file_view::factory::new(instruments, dictionaries, elements, SymbolTableService)
 }
 
 /// The syntax adapter, its screening declarations and the decoder shared with numeric readers.
@@ -146,7 +141,7 @@ pub(crate) struct RustSyntaxInputs<S, D> {
     /// Parser bound to the worker.
     pub(crate) syntax: S,
     /// Source word coverage declared by the parser.
-    pub(crate) source_words: ryo_language::SourceWords,
+    pub(crate) source_words: SourceWords,
     /// Decode the properties written by this parser.
     pub(crate) decoded: D,
 }
@@ -162,28 +157,23 @@ pub(crate) struct RustLanguageInputs<Q, L> {
 pub(crate) fn build_worker<I>(
     instruments: I,
     language_inputs: RustLanguageInputs<
-        impl ryo_language::TreeLookup,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        impl TreeLookup,
+        impl LanguageServicePort + Send + Sync + 'static,
     >,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Clone + Send + Sync + 'static,
-    decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
->
+    view: impl FileViewServicePort + Clone + Send + Sync + 'static,
+    elements: impl ElementReads + Copy + Send + Sync + 'static,
+    cells: impl Cells + Copy + Send + Sync + 'static,
+    scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
+    decoded: impl Decoded + Clone + Send + Sync + 'static,
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
     I: Instruments,
 {
-    let crate::types::RustParser {
+    let RustParser {
         syntax,
         source_words,
     } = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
-        crate::domain::syntax::types::OpaqueMacros(
-            &crate::domain::syntax::constants::OPAQUE_MACROS,
-        ),
+        OpaqueMacros(&crate::domain::syntax::constants::OPAQUE_MACROS),
         instruments.clone(),
         decoded.clone(),
     );
@@ -206,53 +196,47 @@ where
 pub(crate) fn worker_with_syntax<I>(
     instruments: I,
     RustLanguageInputs { lookup, language }: RustLanguageInputs<
-        impl ryo_language::TreeLookup,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        impl TreeLookup,
+        impl LanguageServicePort + Send + Sync + 'static,
     >,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Clone + Send + Sync + 'static,
+    view: impl FileViewServicePort + Clone + Send + Sync + 'static,
+    elements: impl ElementReads + Copy + Send + Sync + 'static,
+    cells: impl Cells + Copy + Send + Sync + 'static,
+    scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
     RustSyntaxInputs {
         syntax,
         source_words,
         decoded,
     }: RustSyntaxInputs<
-        impl ryo_language::walk::interface::SyntaxOutboundPort<
-            I,
-            Scratch = crate::domain::syntax::types::ParserScratch,
-        >,
-        impl ryo_language::Decoded + Clone + Send + Sync + 'static,
+        impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
+        impl Decoded + Clone + Send + Sync + 'static,
     >,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
     I: Instruments,
 {
     crate::inbound::use_cases::walk::factory::new(
         instruments.clone(),
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: (),
                 lookup,
                 cells,
                 source: (),
                 diagnostics: (),
-                relations: ryo_language::ExpansionRoles {
+                relations: ExpansionRoles {
                     elements,
                     decoded,
-                    symbols: ryo_language::SymbolTableService,
-                    names: ryo_language::NamesService,
-                    builders: ryo_language::BuildersService,
-                    expansion_marks: ryo_language::ExpansionMarksService,
-                    shapes: ryo_language::ShapesService,
+                    symbols: SymbolTableService,
+                    names: NamesService,
+                    builders: BuildersService,
+                    expansion_marks: ExpansionMarksService,
+                    shapes: ShapesService,
                     index: ryo_language::factory::new(instruments).shapes(),
                 },
             },
             constructors: (
-                move |_, _, _| crate::types::RustParser {
+                move |_, _, _| RustParser {
                     syntax,
                     source_words,
                 },

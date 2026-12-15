@@ -1,20 +1,20 @@
 //! The `names` service of the model: free functions named by verb over the names of one file, with no IO and no ports.
-
 use super::constants::{EMPTY_WORD, HASH_START, HASH_STEP, UNKNOWN_NAME};
-use super::interface::ModelNames;
+use super::interface::{FindName, InternNames, ModelNames, NameBatchServicePort};
 use super::types::{
     FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
     NameWords, TextPlace,
 };
 use crate::domain::qualification::constants::BUILTINS;
+use crate::domain::qualification::types::Version;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use std::hash::Hasher;
-
 use crate::domain::unresolved_names::types::Unresolved;
-
-use crate::domain::qualification::types::Version;
-use ryo_language::{Dictionary, FixedWord, NameText, Offset, Symbol, TextBytes, TextId};
+use ryo_language::{
+    Dictionaries, Dictionary, FixedWord, Instruments, NameText, Offset, PointName, Symbol,
+    TextBytes, TextId,
+};
+use std::hash::Hasher;
 
 /// The hash of `text`, eight bytes at a time: the slot a name is looked for in. Codes are given in the order names are first
 /// interned, so the hash places names and never numbers them.
@@ -154,7 +154,7 @@ pub(super) struct NameBatchService<I, P, D> {
     vocabulary: P,
 }
 
-impl<I: ryo_language::Instruments, P, D> NameBatchService<I, P, D> {
+impl<I: Instruments, P, D> NameBatchService<I, P, D> {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(instruments: I, vocabulary: P, dictionaries: D) -> Self {
         Self {
@@ -165,11 +165,8 @@ impl<I: ryo_language::Instruments, P, D> NameBatchService<I, P, D> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    P: ModelNames + Clone + Send + Sync + 'static,
-    D: ryo_language::Dictionaries,
-> super::interface::NameBatchServicePort for NameBatchService<I, P, D>
+impl<I: Instruments, P: ModelNames + Clone + Send + Sync + 'static, D: Dictionaries>
+    NameBatchServicePort for NameBatchService<I, P, D>
 {
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let id = self
@@ -246,20 +243,18 @@ impl<
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N] {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameBatch.fixed_words)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameBatch.fixed_words)
+        )));
         let symbols = names.map(|name| self.fixed_word(words, known, name));
         self.instruments.leave(mark, &[]);
         symbols
     }
 }
 
-impl super::interface::InternNames for ModelNamesService {
+impl InternNames for ModelNamesService {
     fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
         let hash = hashed(text);
         if let Some(code) = found(table, text, hash) {
@@ -285,7 +280,7 @@ impl super::interface::InternNames for ModelNamesService {
     }
 }
 
-impl super::interface::FindName for ModelNamesService {
+impl FindName for ModelNamesService {
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         found(table, text, hashed(text))
     }

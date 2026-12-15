@@ -1,14 +1,12 @@
 //! Implementation of `Links`: resolves relative, `paths`, and `baseUrl` TypeScript module imports.
-
 use super::constants::{
     CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
     ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
 };
 use super::interface::{Links, ResolveLinks};
-use super::types::LinkResolver;
 use super::types::{
-    Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
-    Unresolved,
+    Candidate, Cause, FilePlace, ImportOutcome, LinkResolver, Linked, Matched, Options,
+    TypeScriptImportLink, Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::interface::PackageLocationsServicePort;
@@ -16,7 +14,7 @@ use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PackageView, PathAlias,
     RepositoryPath,
 };
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput, PointName};
 
 impl<'a> From<&ManifestInput<'a, Linked>> for PackageView<'a> {
     fn from(input: &ManifestInput<'a, Linked>) -> Self {
@@ -108,8 +106,7 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
 }
 
 impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments, P: PackageLocationsServicePort> =
-        LinkResolver<I, Self, P>;
+    type Resolver<I: Instruments, P: PackageLocationsServicePort> = LinkResolver<I, Self, P>;
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
@@ -178,7 +175,7 @@ impl Links for LinksService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: Links, P: PackageLocationsServicePort> ResolveLinks
+impl<I: Instruments, L: Links, P: PackageLocationsServicePort> ResolveLinks
     for LinkResolver<I, L, P>
 {
     fn outcome(
@@ -245,13 +242,11 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocationsServicePort> Res
     }
 
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LinkResolver.linked)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LinkResolver.linked)
+        )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
             let Some(note) = note else {

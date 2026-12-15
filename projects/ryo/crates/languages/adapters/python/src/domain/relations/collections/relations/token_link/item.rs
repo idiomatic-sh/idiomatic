@@ -1,7 +1,7 @@
 //! Optional lexical token metadata over the completed native tree only.
-
 use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::NodeServicePort;
@@ -9,7 +9,10 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{Pairing, TokenLink};
 use crate::types::IndexedFile;
-use ryo_language::Instruments;
+use ryo_language::{
+    CellWord, Dictionary, FillItem, Instruments, KeyedFillItem, Position,
+    TokenLink as RyoLanguageTokenLink, TokenLinkRow,
+};
 
 /// Reads the optional lexical links between physical native tokens.
 pub(super) struct TokenLinkItem<I, G, L, A, Voc> {
@@ -27,7 +30,7 @@ pub(super) struct TokenLinkItem<I, G, L, A, Voc> {
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
     L: TokenLinksServicePort,
@@ -49,11 +52,11 @@ impl<
     fn link_row(
         &self,
         syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
         link: TokenLink,
-    ) -> ryo_language::TokenLinkRow {
-        ryo_language::TokenLinkRow {
+    ) -> TokenLinkRow {
+        TokenLinkRow {
             source: self.nodes.node_cell(syntax, link.source),
             target: self.nodes.node_cell(syntax, link.target),
             link_kind: self
@@ -66,11 +69,7 @@ impl<
 
     /// What each token of the file is linked to, made by the first fill of the links of one token; none, with the relation said
     /// partly read when the pairing of the brackets was lost, for a key that names no element of this file.
-    fn indexed(
-        &self,
-        file: &mut IndexedFile<'_, I>,
-        key: ryo_language::CellWord,
-    ) -> Option<ryo_language::Position> {
+    fn indexed(&self, file: &mut IndexedFile<'_, I>, key: CellWord) -> Option<Position> {
         if file.analysed.links == PartState::Pending {
             self.layout.link_index(
                 &file.syntax,
@@ -84,23 +83,23 @@ impl<
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
     L: TokenLinksServicePort,
     A: LayoutFactsServicePort,
-> ryo_language::FillItem for TokenLinkItem<I, G, L, A, Voc>
+> FillItem for TokenLinkItem<I, G, L, A, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::TokenLink;
+    type Relation = RyoLanguageTokenLink;
 
     ryo_language::fills! {
         method TokenLinkItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
+            words: &mut Dictionary,
+            rows: &mut impl ryo_language::Rows<TokenLinkRow>,
         ) {
             let syntax = file.syntax;
             let memo = &mut file.model.words.get_mut().fixed;
@@ -115,12 +114,12 @@ impl<
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
     L: TokenLinksServicePort,
     A: LayoutFactsServicePort,
-> ryo_language::KeyedFillItem for TokenLinkItem<I, G, L, A, Voc>
+> KeyedFillItem for TokenLinkItem<I, G, L, A, Voc>
 {
     ryo_language::fills! {
         method TokenLinkItem, self, kit = &self.instruments;

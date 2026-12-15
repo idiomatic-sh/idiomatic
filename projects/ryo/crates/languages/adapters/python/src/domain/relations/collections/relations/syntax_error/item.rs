@@ -1,6 +1,6 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
-
 use crate::types::IndexedFile;
+use ryo_language::{DiagnosticRows, FillItem, Instruments, SyntaxError};
 
 /// Reads the `syntax-error` rows of one Python file from its syntax tree.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -21,12 +21,10 @@ impl<I, D> SyntaxErrorItem<I, D> {
 }
 
 // The engine fills `syntax-error` from the walked file: every row of the file, once.
-impl<I: ryo_language::Instruments, D: ryo_language::DiagnosticRows> ryo_language::FillItem
-    for SyntaxErrorItem<I, D>
-{
+impl<I: Instruments, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::SyntaxError;
+    type Relation = SyntaxError;
 
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;

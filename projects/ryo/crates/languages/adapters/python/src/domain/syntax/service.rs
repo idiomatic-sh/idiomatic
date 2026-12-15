@@ -1,11 +1,14 @@
 //! Read Python grammar kinds and publish the worker's selected vocabulary.
-
-use super::types::{self, Kind};
-use crate::domain::nodes::types::Category;
-
+use super::types;
+use super::types::Kind;
 use crate::domain::labels::interface::LabelsServicePort;
+use crate::domain::nodes::types::Category;
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NameText, NodeId, Position};
+use ryo_language::{
+    ByteSlice, Cells, Element, ElementForm, FileColumns, FileId, FixedNames, Instruments, NameText,
+    NodeId, Position, TreeLookup, WalkVocabulary,
+};
+
 ryo_language::kinds!(@names pub, types);
 
 /// The standard's category of a kind; `Other` for a token or an extra.
@@ -31,13 +34,8 @@ pub(super) struct SyntaxService<I, C, Q, L, W> {
     instruments: I,
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-    L: LabelsServicePort,
-    W: Copy + Into<ryo_language::FixedNames>,
-> SyntaxService<I, C, Q, L, W>
+impl<Q: TreeLookup, I: Instruments, C: Cells, L: LabelsServicePort, W: Copy + Into<FixedNames>>
+    SyntaxService<I, C, Q, L, W>
 {
     /// Bind the registering worker.
     pub(super) const fn new(instruments: I, cells: C, lookup: Q, labels: L, fixed: W) -> Self {
@@ -51,13 +49,8 @@ impl<
     }
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-    L: LabelsServicePort,
-    W: Copy + Into<ryo_language::FixedNames>,
-> SyntaxServicePort for SyntaxService<I, C, Q, L, W>
+impl<Q: TreeLookup, I: Instruments, C: Cells, L: LabelsServicePort, W: Copy + Into<FixedNames>>
+    SyntaxServicePort for SyntaxService<I, C, Q, L, W>
 {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
@@ -79,11 +72,7 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || {
-                types::kind_name(types::kind_of(
-                    ryo_language::Element::from((table, at)).kind,
-                ))
-            },
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
         )
     }
 
@@ -101,10 +90,10 @@ impl<
             )
             .into(),
             || {
-                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = ryo_language::Element::from((table, at)).span;
+                let span = Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -117,8 +106,8 @@ impl<
         )
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
             kinds: kind_names(&self.instruments),
             fields: self.labels.names(),
             fixed: self.fixed.into(),

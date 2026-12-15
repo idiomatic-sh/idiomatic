@@ -1,18 +1,19 @@
 //! Construct the worker's `decorates` reader.
+use super::item::DecoratesItem;
+use crate::domain::decorations::interface::DecorationsServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use ryo_language::{Decorates, FillItem, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    decorations: impl crate::domain::decorations::interface::DecorationsServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Decorates,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    decorations: impl DecorationsServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Decorates, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::DecoratesItem::new(instruments, decorations)
+    DecoratesItem::new(instruments, decorations)
 }

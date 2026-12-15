@@ -1,18 +1,19 @@
 //! Construct the worker's `function` reader.
+use super::item::FunctionItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::scopes::interface::ScopesServicePort;
+use ryo_language::{FillItem, Function, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Function,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    scopes: impl ScopesServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Function, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::FunctionItem::new(instruments, scopes)
+    FunctionItem::new(instruments, scopes)
 }

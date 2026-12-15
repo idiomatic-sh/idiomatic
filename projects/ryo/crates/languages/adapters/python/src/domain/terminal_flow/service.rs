@@ -1,7 +1,10 @@
 //! One reverse-preorder fold for every function and compound statement.
-
 use super::interface::TerminalFlow;
+use crate::domain::terminal_flow::types::TerminalOutcome::{
+    ConditionalReturn, Implicit, None, Raise, RaiseOrReturn, Return,
+};
 use crate::domain::terminal_flow::types::{Returns, TerminalOutcome};
+use ryo_language::{Instruments, PointName};
 
 /// The `terminal_flow` concept's implementation.
 #[derive(Clone, Copy, Debug)]
@@ -15,20 +18,12 @@ impl<'i, I> TerminalFlowService<'i, I> {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> TerminalFlow for TerminalFlowService<'_, I> {
+impl<I: Instruments> TerminalFlow for TerminalFlowService<'_, I> {
     fn has_return(&self, value: TerminalOutcome) -> Returns {
-        Returns(matches!(
-            value,
-            TerminalOutcome::Return
-                | TerminalOutcome::RaiseOrReturn
-                | TerminalOutcome::ConditionalReturn
-        ))
+        Returns(matches!(value, Return | RaiseOrReturn | ConditionalReturn))
     }
 
     fn and_then(&self, left: TerminalOutcome, right: TerminalOutcome) -> TerminalOutcome {
-        use crate::domain::terminal_flow::types::TerminalOutcome::{
-            ConditionalReturn, Implicit, None, Raise, RaiseOrReturn, Return,
-        };
         match (left, right) {
             (None | Implicit, other) | (other, None | Implicit) => other,
             (ConditionalReturn, ConditionalReturn) => ConditionalReturn,
@@ -42,11 +37,8 @@ impl<I: ryo_language::Instruments> TerminalFlow for TerminalFlowService<'_, I> {
     }
 
     fn branch(&self, left: TerminalOutcome, right: TerminalOutcome) -> TerminalOutcome {
-        use crate::domain::terminal_flow::types::TerminalOutcome::{
-            ConditionalReturn, Implicit, None, Raise, RaiseOrReturn, Return,
-        };
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(TerminalFlowService.branch)

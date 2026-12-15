@@ -2,24 +2,24 @@
 //! holds them equal as dictionary keys: numbers by exact value across `bool`, `int`, `float` and `complex`, a signed number and
 //! `real ± imaginary` folded, strings by their decoded value, bytes, `None`, `...`, and tuples of keyed elements. The key words,
 //! the number keys and the classes are the `constant_keys` and `constant_numbers` concepts'; the keys are interned exactly.
-
 use super::interface::KeyFactsServicePort;
 use super::types::{KeyBuild, KeyOutcome};
 use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
-use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
-use crate::domain::model::service::ModelService;
-use crate::domain::model::types::{KeyClass, KeyWord, LiteralKind};
-use crate::domain::node::interface::NodeServicePort;
-
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
-use crate::domain::model::types::{KeyTable, KeyTableState};
-
+use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
+use crate::domain::model::service::ModelService;
+use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, KeyWord, LiteralKind};
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
-use ryo_language::{Count, KeyWordPush, Keys as _, KeysService, NameText, Position};
-use std::fmt::Write as _;
+use ryo_language::{
+    Count, Instruments, InternedKey, KeyWordPush, Keys as _, KeysService, NameText, PointName,
+    Position,
+};
+use std::fmt::{Result as FmtResult, Write as _};
 
 /// A real number with no imaginary part.
 const fn real(value: RealKey) -> NumberKey {
@@ -58,12 +58,8 @@ pub(super) struct KeyFactsService<I, G, N, Voc> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-    N: ConstantNumbersServicePort,
-> KeyFactsService<I, G, N, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
+    KeyFactsService<I, G, N, Voc>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
@@ -189,7 +185,7 @@ impl<
                         )
                     } else {
                         build.text.0.clear();
-                        let _written: std::fmt::Result = write!(build.text.0, "{integer}");
+                        let _written: FmtResult = write!(build.text.0, "{integer}");
                         let value = self
                             .spelling
                             .word(build.words, NameText::from(build.text.0.as_str()));
@@ -232,7 +228,7 @@ impl<
         } else if let AnyNodeRef::ExprBytesLiteral(bytes) = node {
             build.text.0.clear();
             for byte in bytes.value.bytes() {
-                let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
+                let _written: FmtResult = write!(build.text.0, "{byte:02x}");
             }
             let value = self
                 .spelling
@@ -273,21 +269,15 @@ impl<
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-    N: ConstantNumbersServicePort,
-> KeyFactsServicePort for KeyFactsService<I, G, N, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
+    KeyFactsServicePort for KeyFactsService<I, G, N, Voc>
 {
     fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) -> KeyTableState {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyFactsService.keyed)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyFactsService.keyed)
+        )));
         KeysService.clear_keys(&mut build.index.index);
         if ModelService
             .preparer(&self.instruments)
@@ -314,7 +304,7 @@ impl<
                 }
             }
             let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
-            let ryo_language::InternedKey::Representative(representative) =
+            let InternedKey::Representative(representative) =
                 KeysService.intern_key(&mut build.index.index, at)
             else {
                 ModelService.refuse_key_table(build.index);

@@ -2,10 +2,10 @@
 //! and no inherent impl. A kind of node or token is a node, a token or an extra: the Rust grammar's names as
 //! rust-analyzer's parser spells them, in kebab case (`fn`, `path-segment`, `for-kw`,
 //! `whitespace`); the element table holds its number.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::{Count, Flags};
 
 /// What a node or a token of a Rust syntax tree is: a node or a token of rust-analyzer's parser, or an extra it lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -30,9 +30,9 @@ pub(crate) enum Leaf {
     Node,
 }
 
-impl From<ryo_language::Flags> for Leaf {
-    fn from(flags: ryo_language::Flags) -> Self {
-        if u16::from(flags) & u16::from(ryo_language::Flags::TOKEN) == 0 {
+impl From<Flags> for Leaf {
+    fn from(flags: Flags) -> Self {
+        if u16::from(flags) & u16::from(Flags::TOKEN) == 0 {
             Self::Node
         } else {
             Self::Token
@@ -111,5 +111,5 @@ pub(crate) struct ParserScratch {
     /// Token positions used by field classification and lazy hydration.
     pub(crate) token_bits: Vec<TokenBitWord>,
     /// Number of emitted nodes and tokens including macro expansions.
-    pub(crate) written: ryo_language::Count,
+    pub(crate) written: Count,
 }

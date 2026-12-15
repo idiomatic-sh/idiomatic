@@ -1,8 +1,11 @@
 //! Unit cases for `FieldPlacingService`.
-
 use super::interface::FieldPlacingServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning, Setting};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fields::types::{
+    ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Ordinal, Precedence,
+    Returning, Setting, Sharing, Standing,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -94,14 +97,11 @@ fn subject(service: &impl FieldPlacingServicePort, scenario: Scenario) -> bool {
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     let service = super::factory::new(QuietKit);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Verify the worker's classification against explicit grammar roles.
 fn check(service: &impl FieldPlacingServicePort) {
-    use crate::domain::fields::types::{
-        KindRole, Lastness, Marker, MarkerRole, Ordinal, Precedence, Sharing, Standing,
-    };
     let kinds = [
         Kind::Node(Node::Identifier),
         Kind::Token(Token::Punctuator),

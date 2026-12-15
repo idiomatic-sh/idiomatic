@@ -1,19 +1,20 @@
 //! The `binding_use` relation of the language: pairs of binding events reaching reads in Python control flow.
-
 use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{BindingUse, FillItem, Instruments};
+use std::sync::Arc;
 
 /// Reads the `binding_use` rows of one Python file from its syntax tree.
 pub(super) struct BindingUseItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    bindings: std::sync::Arc<W>,
+    bindings: Arc<W>,
 }
 
 impl<I, W> BindingUseItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, bindings: std::sync::Arc<W>) -> Self {
+    pub(super) const fn new(instruments: I, bindings: Arc<W>) -> Self {
         Self {
             instruments,
             bindings,
@@ -21,12 +22,10 @@ impl<I, W> BindingUseItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: BindingFactsServicePort> ryo_language::FillItem
-    for BindingUseItem<I, W>
-{
+impl<I: Instruments, W: BindingFactsServicePort> FillItem for BindingUseItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::BindingUse;
+    type Relation = BindingUse;
 
     ryo_language::fills! {
         method BindingUseItem, self, kit = &self.instruments;

@@ -1,5 +1,5 @@
 //! Shared test fixtures for `project` use case tests: zero-erasure reader factories and row collectors.
-
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
@@ -10,9 +10,10 @@ use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::notes::adapters::postcard;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
-use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
+use ryo_language::{
+    FileId, ManifestFile, ManifestName, Missing, ProjectInputsServicePort as _, ReportText, Rows,
+};
 
 /// Manifest basename claimed by PEP 621 and the fake manifest reader.
 const PYPROJECT: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];
@@ -89,7 +90,7 @@ impl ReaderFactory for EmptyReaders {
 /// Bind the selected manifest readers and import resolver through the project factory.
 pub(super) fn project_contract(
     readers: impl ReaderFactory,
-    links: impl crate::domain::links::interface::LinksServicePort + Send + Sync,
+    links: impl LinksServicePort + Send + Sync,
 ) -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     project_factory::new(ProjectPorts {
         packages: crate::fixtures::contract::packages(),

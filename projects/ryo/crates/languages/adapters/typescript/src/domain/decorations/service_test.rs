@@ -1,17 +1,21 @@
 //! Unit cases for `DecorationsService`.
-
 use super::interface::DecorationsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, PatternNode, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use fixture::Element::Branch;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
+    ByteSlice, Count, DecoratesRow, Dictionaries, FieldCode, FileId, FileTrees, FrozenDictionary,
+    Offset, Position, TreeRead, TreeWrite as _,
 };
 use strum::EnumCount as _;
 
@@ -27,17 +31,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let builder = ryo_language::TreeRead::writer(&mut tree, kind_count);
+    let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
-        kind_bits(Kind::Node(Node::Decorator)),
+        syntax_types::kind_bits(Kind::Node(Node::Decorator)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     builder.leave_node(Offset::from(0_u32));
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let mut model = ReadIndexes::default();
     let decoded = TokenSpellings::default();
     let file = TypeScriptFile {
@@ -50,7 +53,7 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
         patterns: None,
         decoded: &decoded,
     };
-    let mut dict = ryo_language::Dictionaries::layer(
+    let mut dict = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
@@ -58,8 +61,7 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.arguments(&file, &mut sink, Position::from(0_u32));
@@ -83,13 +85,11 @@ fn succeeds() {
         assembly.clone(),
     ));
     let service = super::factory::new(QuietKit, views, syntax, names, assembly);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Extract the decorator name and the source between its parentheses.
 fn check(service: &impl DecorationsServicePort) {
-    use crate::fixtures::contracts::{dictionary, rows, span};
-    use fixture::Element::Branch;
     let mut sample = fixture::sample(
         b"@f(x) class A{}",
         &[Branch(
@@ -114,7 +114,7 @@ fn check(service: &impl DecorationsServicePort) {
     );
 
     let input = sample.file();
-    let mut words = dictionary(QuietKit, &["f", "x"]);
+    let mut words = fixture::dictionary(QuietKit, &["f", "x"]);
     let mut buf = WordBuffer::default();
     let mut sink = fixture::sink(&mut words, &mut buf);
 
@@ -122,15 +122,15 @@ fn check(service: &impl DecorationsServicePort) {
         service.arguments(&input, &mut sink, 2_u32.into()),
         1_u32.into()
     );
-    let mut decorates_out = rows([]);
-    let decorates_expected = rows([ryo_language::DecoratesRow {
+    let mut decorates_out = fixture::rows([]);
+    let decorates_expected = fixture::rows([DecoratesRow {
         file: 0_u32.into(),
         occurrence: 2_u64.into(),
         declaration: 1_u64.into(),
         ordinal: 0_i64.into(),
         target: 0_u32.into(),
         arguments: 1_u32.into(),
-        span: span(0, 5),
+        span: fixture::span(0, 5),
     }]);
     assert_ne!(decorates_out, decorates_expected);
     service.decorates_rows(&input, &mut words, &mut decorates_out);

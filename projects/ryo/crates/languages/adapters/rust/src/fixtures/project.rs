@@ -1,14 +1,29 @@
 //! The test support of the `project` cases.
-
+use super::contract::Collect;
+use crate::cases::{Case, Expect, Word};
+use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::types::{DeclaredDependency, Shared};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::link_state::interface::LinkState;
+use crate::domain::link_state::service::LinkStateService;
 use crate::domain::links::service::LinksService;
+use crate::domain::links::types::Linked;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
+    Body, Cleanliness, Exposure, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
+    TestGate, WrittenPathRef,
 };
-use crate::domain::paths::types::Section;
-use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
-use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
+use crate::domain::paths::interface::{Paths, SelectProject as _};
+use crate::domain::paths::service::PathsService;
+use crate::domain::paths::types::{
+    Asked, Entry, EntryName, Height, Lying, Ownership, ProjectSelector, Relative, RepoPath,
+    Section, Settlement,
+};
+use crate::domain::rust_targets::types::{Manifest, Platform};
+use crate::factory::CargoSelection;
+use crate::fixtures::contract;
+use crate::fixtures::contract::{QuietKit, Reading};
 use crate::inbound::use_cases::project;
 use crate::outbound::conditions::adapters::cargo_platform;
 use crate::outbound::job_scheduling::fixtures::fake::JobSchedulingFake;
@@ -18,14 +33,19 @@ use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::outbound::pattern_matching::adapters::globset;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
 use crate::types::RustProjectInputs;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::RootPath;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    ByteSlice, Bytes, CatalogMembership, FilePath, GivenProjectInventory, Instruments,
+    ManifestFile, ManifestInput, ManifestItem, ManifestSink, ManifestText, NoPerFileProject,
+    ObservedEntries, ProjectError, ProjectInputsServicePort as _, ProjectRequest,
+    ProjectSearchScope, Relation, RelationsItem, Repository, RootPath, Rows, SourcePath, Symbols,
+};
 
 /// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Wrote {
     /// The relation.
-    pub(crate) relation: ryo_language::Relation,
+    pub(crate) relation: Relation,
     /// Its rows and causes.
     pub(crate) reading: Reading,
 }
@@ -58,26 +78,26 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 }
 
 /// The notes of `facts`, written as the parse writes them.
-pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
-    let mut out = ryo_language::Bytes::default();
+pub(crate) fn encode(facts: &ModuleFacts) -> Bytes {
+    let mut out = Bytes::default();
     postcard::factory::new(QuietKit)
         .write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
     out
 }
 
 /// The package `a`, rooted at `a/src/lib.rs`, which declares `b` and `c`; `b` writes a path into `c`.
-pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>) {
+pub(crate) fn linked() -> (Vec<Bytes>, Vec<FilePath>) {
     let declared = |name: &str| ModDeclaration {
-        gate: crate::domain::module_tree::types::TestGate::Always,
-        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        gate: TestGate::Always,
+        reach: Exposure::Dependents,
         around: Vec::new(),
         name: ModuleSegment(name.into()),
         body: Body::File,
         path: Section::Absent,
     };
     let notes = vec![
-        ryo_language::Bytes::default(),
-        ryo_language::Bytes::default(),
+        Bytes::default(),
+        Bytes::default(),
         encode(&ModuleFacts {
             clean: Cleanliness::Clean,
             declared: Vec::new(),
@@ -104,7 +124,7 @@ pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>
             declared: vec![declared("b"), declared("c")],
             written: Vec::new(),
         }),
-        ryo_language::Bytes::default(),
+        Bytes::default(),
     ];
     let files = [
         "Cargo.toml",
@@ -114,24 +134,21 @@ pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>
         "a/src/lib.rs",
         "b/Cargo.toml",
     ]
-    .map(|path| ryo_language::FilePath::from(path.to_owned()))
+    .map(|path| FilePath::from(path.to_owned()))
     .to_vec();
     (notes, files)
 }
 
 /// The manifest at `path` as the run supplies it, with `text`.
-pub(crate) fn manifest(path: &str, text: &str) -> ryo_language::ManifestFile {
-    ryo_language::ManifestFile {
-        path: ryo_language::FilePath::from(path.to_owned()),
-        text: ryo_language::ManifestText::from(text.to_owned()),
+pub(crate) fn manifest(path: &str, text: &str) -> ManifestFile {
+    ManifestFile {
+        path: FilePath::from(path.to_owned()),
+        text: ManifestText::from(text.to_owned()),
     }
 }
 
 /// The manifest at `path` of the files `held`, with the text it has there.
-pub(crate) fn held_manifest(
-    held: &[(&'static str, &'static str)],
-    path: &str,
-) -> ryo_language::ManifestFile {
+pub(crate) fn held_manifest(held: &[(&'static str, &'static str)], path: &str) -> ManifestFile {
     let text = held
         .iter()
         .find(|(each, _)| *each == path)
@@ -140,7 +157,7 @@ pub(crate) fn held_manifest(
 }
 
 /// A relation that was read and has no row and no cause.
-pub(crate) const fn nothing(relation: ryo_language::Relation) -> Wrote {
+pub(crate) const fn nothing(relation: Relation) -> Wrote {
     Wrote {
         relation,
         reading: Reading {
@@ -152,25 +169,25 @@ pub(crate) const fn nothing(relation: ryo_language::Relation) -> Wrote {
 
 /// `package_dependency` for the workspace of two members, `a` depending on `b`.
 pub(crate) const A_DEPENDS_ON_B: Wrote = Wrote {
-    relation: ryo_language::Relation::PackageDependency,
+    relation: Relation::PackageDependency,
     reading: Reading {
         rows: &[&[
-            want_file("a/Cargo.toml"),
-            want_file("b/Cargo.toml"),
-            want_name("b"),
-            want_name("b"),
-            want_name("normal"),
-            want_name(""),
-            want_flag(false),
-            want_name("path"),
-            want_name(""),
-            want_flag(false),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name(""),
+            contract::want_file("a/Cargo.toml"),
+            contract::want_file("b/Cargo.toml"),
+            contract::want_name("b"),
+            contract::want_name("b"),
+            contract::want_name("normal"),
+            contract::want_name(""),
+            contract::want_flag(false),
+            contract::want_name("path"),
+            contract::want_name(""),
+            contract::want_flag(false),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
         ]],
         causes: &[],
     },
@@ -179,25 +196,25 @@ pub(crate) const A_DEPENDS_ON_B: Wrote = Wrote {
 /// `package_dependency` for the workspace of two members, `a` depending by version on `b`, which the workspace's `[patch]` puts in
 /// its directory.
 pub(crate) const A_DEPENDS_ON_PATCHED_B: Wrote = Wrote {
-    relation: ryo_language::Relation::PackageDependency,
+    relation: Relation::PackageDependency,
     reading: Reading {
         rows: &[&[
-            want_file("a/Cargo.toml"),
-            want_file("b/Cargo.toml"),
-            want_name("b"),
-            want_name("b"),
-            want_name("normal"),
-            want_name(""),
-            want_flag(false),
-            want_name("registry"),
-            want_name("0.1"),
-            want_flag(false),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name(""),
-            want_name("b"),
+            contract::want_file("a/Cargo.toml"),
+            contract::want_file("b/Cargo.toml"),
+            contract::want_name("b"),
+            contract::want_name("b"),
+            contract::want_name("normal"),
+            contract::want_name(""),
+            contract::want_flag(false),
+            contract::want_name("registry"),
+            contract::want_name("0.1"),
+            contract::want_flag(false),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name(""),
+            contract::want_name("b"),
         ]],
         causes: &[],
     },
@@ -205,11 +222,17 @@ pub(crate) const A_DEPENDS_ON_PATCHED_B: Wrote = Wrote {
 
 /// `workspace_member` for the workspace of two members.
 pub(crate) const TWO_MEMBERS: Wrote = Wrote {
-    relation: ryo_language::Relation::WorkspaceMember,
+    relation: Relation::WorkspaceMember,
     reading: Reading {
         rows: &[
-            &[want_file("Cargo.toml"), want_file("a/Cargo.toml")],
-            &[want_file("Cargo.toml"), want_file("b/Cargo.toml")],
+            &[
+                contract::want_file("Cargo.toml"),
+                contract::want_file("a/Cargo.toml"),
+            ],
+            &[
+                contract::want_file("Cargo.toml"),
+                contract::want_file("b/Cargo.toml"),
+            ],
         ],
         causes: &[],
     },
@@ -217,9 +240,12 @@ pub(crate) const TWO_MEMBERS: Wrote = Wrote {
 
 /// `workspace_member` for the package `a` alone.
 pub(crate) const A_ALONE: Wrote = Wrote {
-    relation: ryo_language::Relation::WorkspaceMember,
+    relation: Relation::WorkspaceMember,
     reading: Reading {
-        rows: &[&[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")]],
+        rows: &[&[
+            contract::want_file("a/Cargo.toml"),
+            contract::want_file("a/Cargo.toml"),
+        ]],
         causes: &[],
     },
 };
@@ -227,14 +253,14 @@ pub(crate) const A_ALONE: Wrote = Wrote {
 /// Both manifest relations, read in part because the one manifest was refused.
 pub(crate) const REFUSED: &[Wrote] = &[
     Wrote {
-        relation: ryo_language::Relation::PackageDependency,
+        relation: Relation::PackageDependency,
         reading: Reading {
             rows: &[],
             causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
         },
     },
     Wrote {
-        relation: ryo_language::Relation::WorkspaceMember,
+        relation: Relation::WorkspaceMember,
         reading: Reading {
             rows: &[],
             causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
@@ -244,24 +270,23 @@ pub(crate) const REFUSED: &[Wrote] = &[
 
 /// Runs `body` with a borrowed `ProjectRequest<'_>` over disk for `manifests`, `notes`, `files`, and `relation`.
 pub(crate) fn with_request<R>(
-    manifests: &[ryo_language::ManifestFile],
-    notes: &[ryo_language::Bytes],
-    files: &[ryo_language::FilePath],
-    relation: ryo_language::Relation,
-    body: impl FnOnce(&ryo_language::ProjectRequest<'_>) -> R,
+    manifests: &[ManifestFile],
+    notes: &[Bytes],
+    files: &[FilePath],
+    relation: Relation,
+    body: impl FnOnce(&ProjectRequest<'_>) -> R,
 ) -> R {
-    let search_scope = ryo_language::ProjectSearchScope::default();
-    let given_inventory = ryo_language::GivenProjectInventory::default();
-    let observed_entries = ryo_language::ObservedEntries::default();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
     let root = RootPath::from(".".to_owned());
-    let note_slices: Vec<ryo_language::ByteSlice<'_>> =
-        notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let wanted = [relation];
-    let request = ryo_language::ProjectRequest {
+    let request = ProjectRequest {
         search_scope: &search_scope,
         given_inventory: &given_inventory,
         observed_entries: &observed_entries,
-        repository: ryo_language::Repository::Disk,
+        repository: Repository::Disk,
         root: &root,
         manifests,
         notes: &note_slices,
@@ -274,24 +299,15 @@ pub(crate) fn with_request<R>(
 /// The contract over a repository holding these files, read by the real manifest and matching adapters.
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
-> {
-    use_case_with_listing(
-        held,
-        crate::domain::link_state::service::LinkStateService::new(QuietKit),
-    )
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
+    use_case_with_listing(held, LinkStateService::new(QuietKit))
 }
 
 /// Supply the same repository and selected domain workers to alternative numbering policies.
 pub(crate) fn use_case_with_listing(
     held: Vec<(&'static str, &'static str)>,
-    listing: impl crate::domain::link_state::interface::LinkState,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
-> {
+    listing: impl LinkState,
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
     let mut files: Vec<(String, String)> = held
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
@@ -302,7 +318,7 @@ pub(crate) fn use_case_with_listing(
     project::factory::new(
         RustProjectInputs {
             indexer: crate::factory::package_index(QuietKit),
-            selector: crate::factory::CargoSelection::new(QuietKit),
+            selector: CargoSelection::new(QuietKit),
             paths: PathsService,
             links: LinksService,
             platforms: crate::factory::platform_batch(QuietKit),
@@ -341,20 +357,12 @@ pub(crate) enum RepositoryCase {
 /// Prepend an unrelated file at the workspace root to shift every file ID. Both the complete
 /// project and the one with a missing module must still yield the same paths and partial reports.
 /// Require explicit expectations for both so dropping either scenario cannot yield a receipt.
-pub(crate) fn check_links<Item>(
-    subject: &Item,
-    cases: &[crate::cases::Case<RepositoryCase, Wrote, ryo_language::ProjectError>],
-) where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            super::contract::Collect,
-            Derived = crate::domain::links::types::Linked,
-        >,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
-    super::contract::Collect:
-        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+pub(crate) fn check_links<Item>(subject: &Item, cases: &[Case<RepositoryCase, Wrote, ProjectError>])
+where
+    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
+    CatalogMembership: From<[Item::Relation; 0]>,
+    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
 {
-    use crate::cases::{Expect, Word};
     let mut complete = false;
     let mut missing = false;
     for case in cases {
@@ -372,11 +380,12 @@ pub(crate) fn check_links<Item>(
             case.name
         );
         // The extra file belongs to the root package whenever its manifest was accepted.
-        let extra = [want_file("000.txt"), want_file("Cargo.toml")];
+        let extra = [
+            contract::want_file("000.txt"),
+            contract::want_file("Cargo.toml"),
+        ];
         let mut rows = expected.reading.rows.to_vec();
-        if expected.relation == ryo_language::Relation::FilePackage
-            && !matches!(input, RepositoryCase::Broken)
-        {
+        if expected.relation == Relation::FilePackage && !matches!(input, RepositoryCase::Broken) {
             rows.insert(0, &extra);
         }
         assert_eq!(actual.reading.rows, rows, "{:?}", case.name);
@@ -401,16 +410,11 @@ pub(crate) fn check_links<Item>(
 }
 
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
-pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ryo_language::ProjectError>
+pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ProjectError>
 where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            super::contract::Collect,
-            Derived = crate::domain::links::types::Linked,
-        >,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
-    super::contract::Collect:
-        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
+    CatalogMembership: From<[Item::Relation; 0]>,
+    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
 {
     read_inventory::<Item>(case, Inventory::Original)
 }
@@ -424,19 +428,12 @@ pub(super) enum Inventory {
 pub(super) fn read_inventory<Item>(
     case: RepositoryCase,
     inventory: Inventory,
-) -> Result<Wrote, ryo_language::ProjectError>
+) -> Result<Wrote, ProjectError>
 where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            super::contract::Collect,
-            Derived = crate::domain::links::types::Linked,
-        >,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
-    super::contract::Collect:
-        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
+    CatalogMembership: From<[Item::Relation; 0]>,
+    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
 {
-    use ryo_language::RelationsItem as _;
-    use ryo_language::project::interface::ProjectUseCase as _;
     let (held, mut notes, mut files) = match case {
         RepositoryCase::Linked | RepositoryCase::MissingChild => {
             let (mut notes, mut files) = linked();
@@ -452,13 +449,13 @@ where
         }
         RepositoryCase::Broken => (
             vec![("Cargo.toml", "[package\nbroken")],
-            vec![ryo_language::Bytes::default()],
-            vec![ryo_language::FilePath::from("Cargo.toml".to_owned())],
+            vec![Bytes::default()],
+            vec![FilePath::from("Cargo.toml".to_owned())],
         ),
     };
     if matches!(inventory, Inventory::WithUnrelatedFile) {
-        files.insert(0, ryo_language::FilePath::from("000.txt".to_owned()));
-        notes.insert(0, ryo_language::Bytes::default());
+        files.insert(0, FilePath::from("000.txt".to_owned()));
+        notes.insert(0, Bytes::default());
     }
     let manifests: Vec<_> = held
         .iter()
@@ -468,25 +465,23 @@ where
     let relation = Item::Relation::relation();
     with_request(&manifests, &notes, &files, relation, |request| {
         let resolved = project.resolve(request)?;
-        let mut symbols = ryo_language::Symbols::default();
-        let mut out = super::contract::Collect::default();
+        let mut symbols = Symbols::default();
+        let mut out = Collect::default();
         (Item::READER.read)(
             &QuietKit,
-            &ryo_language::ManifestInput {
+            &ManifestInput {
                 request,
                 derived: &resolved.derived,
             },
             &mut symbols,
-            ryo_language::ManifestSink::from(&mut out),
+            ManifestSink::from(&mut out),
         );
         // The aggregate formatter deduplicates causes. Inspect raw reports before formatting.
         if matches!(case, RepositoryCase::Broken) {
             assert_eq!(out.partials_at, []);
             let expects_refusal = matches!(
                 relation,
-                ryo_language::Relation::FilePackage
-                    | ryo_language::Relation::PackageDependency
-                    | ryo_language::Relation::WorkspaceMember
+                Relation::FilePackage | Relation::PackageDependency | Relation::WorkspaceMember
             );
             assert_eq!(out.partials.len(), usize::from(expects_refusal));
             for (reported, _, missing) in &out.partials {
@@ -501,11 +496,11 @@ where
             .collect();
         Ok(Wrote {
             relation,
-            reading: super::contract::written(
+            reading: contract::written(
                 &out,
                 &symbols,
                 (&paths, &[b'x'; 32]),
-                (ryo_language::SourcePath::from("a/src/b.rs"), relation),
+                (SourcePath::from("a/src/b.rs"), relation),
                 &[],
             ),
         })
@@ -515,11 +510,8 @@ where
 /// Retain the repository layout but deny resolution of relative paths and pending answers.
 pub(crate) struct RestrictedPaths(pub(crate) PathsService);
 
-use crate::domain::paths::types::{
-    Asked, Entry, EntryName, Height, Lying, Ownership, Relative, RepoPath, Settlement,
-};
-impl crate::domain::paths::interface::Paths for RestrictedPaths {
-    type Selector<I: ryo_language::Instruments> = crate::domain::paths::types::ProjectSelector<I>;
+impl Paths for RestrictedPaths {
+    type Selector<I: Instruments> = ProjectSelector<I>;
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         self.0.present(section)
     }
@@ -581,8 +573,8 @@ impl crate::domain::paths::interface::Paths for RestrictedPaths {
 
     fn entries_among(
         &self,
-        files: &[ryo_language::FilePath],
-        supplied: &[ryo_language::ManifestFile],
+        files: &[FilePath],
+        supplied: &[ManifestFile],
         directory: &RepoPath,
     ) -> Vec<Entry> {
         self.0.entries_among(files, supplied, directory)
@@ -599,7 +591,7 @@ impl crate::domain::paths::interface::Paths for RestrictedPaths {
 /// A source that reports no dependencies for any manifest.
 pub(crate) struct NoDeclarations;
 
-impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations {
+impl ReadDeclarations for NoDeclarations {
     type Paths = ();
     type Conditions = ();
     fn new((): (), (): ()) -> Self {
@@ -608,13 +600,10 @@ impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations
     fn declared_of(
         &self,
         _directory: &RepoPath,
-        _manifest: &crate::domain::rust_targets::types::Manifest,
-        _shared: crate::domain::dependencies::types::Shared<'_>,
-        _platforms: &mut Asked<
-            crate::domain::rust_targets::types::Platform,
-            crate::domain::conditions::types::PlatformCondition,
-        >,
-    ) -> Vec<crate::domain::dependencies::types::DeclaredDependency> {
+        _manifest: &Manifest,
+        _shared: Shared<'_>,
+        _platforms: &mut Asked<Platform, PlatformCondition>,
+    ) -> Vec<DeclaredDependency> {
         Vec::new()
     }
 }

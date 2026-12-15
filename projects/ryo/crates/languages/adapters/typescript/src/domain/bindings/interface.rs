@@ -1,16 +1,15 @@
 //! Contract for binding definitions, resolution lookups, and execution phases in TypeScript trees.
-
 use super::types::Definition;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{BindingIndex, BoundName};
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Position, Symbol};
+use ryo_language::{Instruments as InstrumentsPort, Position, Symbol};
 use std::cell::{Ref, RefCell};
 
 /// Operations over lexical bindings and semantic resolutions in a TypeScript syntax tree.
 pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Definitions bound by declaration `at`.
     fn definitions<'a>(

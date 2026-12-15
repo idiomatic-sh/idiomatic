@@ -1,75 +1,77 @@
 //! Link or register this provider with caller-supplied dependencies.
-use ryo_language::{BoundWalkServicePort as _, TextRoles, WalkDependenciesServicePort};
-
-use crate::domain::catalogs::{
-    interface::Catalogs,
-    service::CatalogsService,
-    types::{CatalogResolver, RequirementReader},
-};
+use crate::domain;
+use crate::domain::catalogs::interface::Catalogs;
+use crate::domain::catalogs::service::CatalogsService;
+use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::language::constants::NAME;
-use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
+use crate::domain::links::interface::Links;
+use crate::domain::links::service::LinksService;
+use crate::domain::links::types::{LinkResolver, Linked};
 use crate::domain::manifests::interface::ManifestsServicePort;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
+use crate::domain::relations::collections::relations as rows;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::inbound::use_cases::project;
-
-use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
-
+use crate::inbound::use_cases::walk::readers::fills::interface::{
+    Readers, RelationReadersServicePort,
+};
+use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort;
 use crate::outbound::manifest_reading::adapters::{bun, npm, pnpm, tsconfig};
 use crate::outbound::notes::adapters::postcard as notes_codec;
 use crate::types::ProjectPorts;
-use ryo_language::Instruments;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{
+    BoundWalkServicePort as _, Cells as CellsPort, DiagnosticRows, Dictionaries, FilesServicePort,
+    FixedNamesError, FlowRoles, Instruments, Keys as KeysPort, LanguageRegistration,
+    NoPerFileProject, ProjectContextServicePort, ProjectDependencies, TextRoles, TreeLookup, Trees,
+    WalkDependenciesServicePort, WalkFactoryServicePort,
+};
 
 /// Bind the selected inputs once and construct a walk for each reader.
 pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Keys, Flow, Diagnostics>(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
-                + crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort,
+) -> impl WalkFactoryServicePort<
+    Worker: WalkProviderServicePort<Instruments = I> + EmbeddedReadersServicePort,
 >
 where
     I: Instruments,
     D: WalkDependenciesServicePort<I>,
-    D::Worker: Fn(
-            I,
-        ) -> TextRoles<
-            Words,
-            Lookup,
-            Cells,
-            Text,
-            Diagnostics,
-            ryo_language::FlowRoles<Keys, Flow>,
-        > + Send
+    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow>>
+        + Send
         + Sync
         + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
-    Text: ryo_language::Trees + Send + Sync + 'static,
-    Keys: ryo_language::Keys + Clone + Send + Sync + 'static,
-    Flow: ryo_language::Trees + Send + Sync + 'static,
-    Diagnostics: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Clone + Send + Sync + 'static,
+    Text: Trees + Send + Sync + 'static,
+    Keys: KeysPort + Clone + Send + Sync + 'static,
+    Flow: Trees + Send + Sync + 'static,
+    Diagnostics: DiagnosticRows + Clone + Send + Sync + 'static,
 {
     let selected = D::Bound::from((
         dependencies,
         (
             crate::outbound::syntax::adapters::oxc_parser::factory::new,
-            crate::domain::language::factory::new,
-            crate::domain::syntax::factory::new,
+            domain::language::factory::new,
+            domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
             (
                 crate::outbound::embedded::adapters::vue::factory::new,
                 crate::outbound::embedded::adapters::svelte::factory::new,
             ),
             crate::outbound::notes::adapters::postcard::factory::new,
-            crate::domain::file_view::factory::new,
-            crate::domain::syntax_reading::factory::new,
-            crate::domain::fields::factory::new,
-            crate::domain::model::factory::new,
-            crate::domain::field_placing::factory::new,
-            crate::domain::field_holding::factory::new,
-            crate::domain::numbered_fields::factory::new,
-            crate::domain::fact_notes::factory::new,
+            domain::file_view::factory::new,
+            domain::syntax_reading::factory::new,
+            domain::fields::factory::new,
+            domain::model::factory::new,
+            domain::field_placing::factory::new,
+            domain::field_holding::factory::new,
+            domain::numbered_fields::factory::new,
+            domain::fact_notes::factory::new,
             build_readers,
         ),
     ));
@@ -86,14 +88,12 @@ pub(crate) fn build_readers<I, Words, V, S, M, K>(
 ) -> impl RelationReadersServicePort<I> + use<I, Words, V, S, M, K>
 where
     I: Instruments,
-    K: ryo_language::Keys + Clone + Send + Sync + 'static,
-    M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    K: KeysPort + Clone + Send + Sync + 'static,
+    M: ModelServicePort<Instruments = I>,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
 {
-    use crate::domain;
-    use crate::domain::relations::collections::relations as rows;
     let kit = || instruments.clone();
     let view = || views.clone();
     let tree = || syntax.clone();
@@ -119,7 +119,7 @@ where
     let resolutions =
         domain::resolutions::factory::new(kit(), view(), tree(), facts(), bindings.clone());
     let patterns = domain::patterns::factory::new(kit(), view(), tree());
-    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
+    Readers {
         comment: rows::comment::factory::new(kit(), view(), facts()),
         numeric_literal: rows::numeric_literal::factory::new(kit(), tree()),
         string_literal: rows::string_literal::factory::new(
@@ -176,35 +176,29 @@ where
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
->
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
 {
-    let manifests = crate::domain::manifests::factory::new(instruments.clone());
-    let packages = crate::domain::packages::factory::new(instruments.clone(), manifests.clone());
+    let manifests = domain::manifests::factory::new(instruments.clone());
+    let packages = domain::packages::factory::new(instruments.clone(), manifests.clone());
     project_reader(instruments, dependencies, manifests, packages)
 }
 
 /// Bind the selected manifest policies to all adapters and the project use case.
 pub(crate) fn project_reader<I, F, C>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
+    dependencies: ProjectDependencies<F, C>,
     manifests: impl ManifestsServicePort<Instruments = I>,
     packages: impl PackagesServicePort<Instruments = I>,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
->
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
 {
     let requirements = RequirementReader {
         packages: packages.clone(),
@@ -250,35 +244,27 @@ where
 pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Keys, Flow, Diagnostics>(
     instruments: I,
     dependencies: D,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
     registrar: &mut R,
-) -> Result<R::Registered, ryo_language::FixedNamesError>
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
     D: WalkDependenciesServicePort<I>,
-    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
-    D::Worker: Fn(
-            I,
-        ) -> TextRoles<
-            Words,
-            Lookup,
-            Cells,
-            Text,
-            Diagnostics,
-            ryo_language::FlowRoles<Keys, Flow>,
-        > + Send
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow>>
+        + Send
         + Sync
         + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
-    Text: ryo_language::Trees + Send + Sync + 'static,
-    Keys: ryo_language::Keys + Clone + Send + Sync + 'static,
-    Flow: ryo_language::Trees + Send + Sync + 'static,
-    Diagnostics: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
-    R: ryo_language::LanguageRegistration<I>,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Clone + Send + Sync + 'static,
+    Text: Trees + Send + Sync + 'static,
+    Keys: KeysPort + Clone + Send + Sync + 'static,
+    Flow: Trees + Send + Sync + 'static,
+    Diagnostics: DiagnosticRows + Clone + Send + Sync + 'static,
+    R: LanguageRegistration<I>,
 {
     let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);

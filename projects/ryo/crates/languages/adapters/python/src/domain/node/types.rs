@@ -1,12 +1,11 @@
 //! The types of the `node` concept: the parser's own tree of one file, read in place. A syntax node has the id the walk gave it as it
 //! opened (pre-order, from zero), which the walk also keeps in the parser's own node index, so a typed child answers its id; the
 //! typed node of each id is kept beside the engine's node table.
-
 use crate::domain::labels::types::Field;
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use ruff_python_ast::AnyNodeRef;
-use ryo_language::{FileColumns, FileId, NameText, Position, SyntaxCompleteness};
+use ruff_python_ast::{AnyNodeRef, Mod, ModExpression};
+use ryo_language::{Count, FileColumns, FileId, NameText, Offset, Position, SyntaxCompleteness};
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +28,7 @@ pub(crate) struct WalkedTree<'t> {
     /// Whether the module postpones the evaluation of its annotations.
     pub(crate) annotations: BindingAnnotationTiming,
     /// What a declaration without a value does to its name: binds it in a stub.
-    pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    pub(crate) declarations: AnnotatedDeclarations,
     /// The string literals the walk met since it last asked which of them are type expressions.
     pub(crate) strings: Vec<StringSite>,
     /// The imported names the walk met: the places of the aliases of the file's import statements.
@@ -121,7 +120,7 @@ pub(crate) struct WalkBuffers {
     /// Embedded annotation segments.
     pub(crate) segments: Vec<EmbeddedSite>,
     /// Open node end offsets during syntax walking.
-    pub(crate) open_ends: Vec<ryo_language::Offset>,
+    pub(crate) open_ends: Vec<Offset>,
     /// Reusable host list for string-annotation expansion rounds.
     pub(crate) hosts: Vec<Position>,
 }
@@ -131,11 +130,11 @@ pub(crate) struct WalkBuffers {
 #[derive(Debug)]
 pub(crate) struct WalkedAst {
     /// Parsed module syntax (tokens already dropped); `None` only in syntax-port fakes.
-    pub(crate) module: Option<ruff_python_ast::Mod>,
+    pub(crate) module: Option<Mod>,
     /// Parsed embedded string-annotation expressions in segment order (tokens already dropped).
-    pub(crate) embedded: Vec<ruff_python_ast::ModExpression>,
+    pub(crate) embedded: Vec<ModExpression>,
     /// Total syntax node count across module and embedded segments.
-    pub(crate) node_count: ryo_language::Count,
+    pub(crate) node_count: Count,
     /// The parent of each syntax node, by its id; the root is its own.
     pub(crate) parents: Vec<Position>,
     /// Where the subtree of each syntax node ends, by its id.
@@ -145,7 +144,7 @@ pub(crate) struct WalkedAst {
     /// Whether the module postpones the evaluation of its annotations.
     pub(crate) annotations: BindingAnnotationTiming,
     /// What a declaration without a value does to its name: binds it in a stub.
-    pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    pub(crate) declarations: AnnotatedDeclarations,
     /// Byte-preserving replacement text only for malformed UTF-8. Valid input stays borrowed from the request.
     pub(crate) recovered: Option<String>,
     /// Whether the file was read whole.

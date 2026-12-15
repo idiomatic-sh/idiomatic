@@ -1,20 +1,19 @@
 //! Construct this worker's `inherits` reader.
-
+use super::item::InheritsItem;
 use crate::domain::declarations::interface::WriteDeclarations;
+use crate::domain::file_view::types::FileParts;
+use ryo_language::{FillItem, Inherits, Instruments};
 
 /// Bind the reader to the worker's instruments and collaborators.
 pub(crate) fn new<I>(
     instruments: I,
     writer: impl WriteDeclarations + Send + Sync + 'static,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Inherits,
-    File<'a> = crate::domain::file_view::types::FileParts<'a>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = Inherits, File<'a> = FileParts<'a>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::InheritsItem::new(instruments, writer)
+    InheritsItem::new(instruments, writer)
 }

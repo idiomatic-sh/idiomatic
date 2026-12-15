@@ -1,23 +1,22 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
-
 use super::arguments::service::{ArgumentExpansion as _, Output};
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
-use super::schemas::repaired;
+use super::schemas;
 use super::types::{ArgumentList, Cursor, RustPasses, RustText, StringLiteral, Walker};
-use super::writer::service::{SourceStream as _, decoded_string};
+use super::writer::service as writer;
+use super::writer::service::SourceStream as _;
 use crate::domain::language::constants::EMPTY_TEXT;
 use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
 use crate::domain::numeric_literals::types::{DecodedNumber, NumberValue};
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::types::TokenBitWord;
-use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch};
+use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch, TokenBitWord};
 use ra_ap_syntax::Edition;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    Count, EmbeddedMapping, EmbeddedText, Flag, IdentifierTest, Instruments, KindBits, NameText,
-    Offset, Position, PropertyId, ReportText, SourceWords, WalkError, WalkRequest, WordForm,
+    Count, Decoded, EmbeddedMapping, EmbeddedText, FieldCode, Flag, FloatBuffer, IdentifierTest,
+    Instruments, KindBits, NameText, Offset, PointName, Position, PropertyId, ReportText,
+    SourceWords, TreeRead, WalkError, WalkRequest, WordForm,
 };
-use ryo_language::{Decoded, FloatBuffer};
 use std::fmt::Write as _;
 
 /// Unit classifier implementing `ryo_language::IdentifierTest` over `ra_ap_syntax`.
@@ -70,7 +69,7 @@ impl<I: Instruments, D: Decoded + Send + Sync + 'static> SyntaxOutboundPort<I>
     for SyntaxRaApSyntaxAdapter<I, D>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxRaApSyntaxReader<'a, Tree, I, D>;
+    type Reader<'a, Tree: TreeRead> = SyntaxRaApSyntaxReader<'a, Tree, I, D>;
 }
 
 impl<'a, Tree, I, D>
@@ -100,23 +99,20 @@ impl<'a, Tree, I, D>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded> SyntaxReadServicePort
+impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxReadServicePort
     for SyntaxRaApSyntaxReader<'_, Tree, I, D>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         // A second file needs a fresh writer. Reusing this binding would append a second root.
         let worker = self.worker.take().ok_or(WalkError::Library)?;
-        let mark = worker
-            .passes
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxRaApSyntaxAdapter.read)
-            )));
+        let mark = worker.passes.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxRaApSyntaxAdapter.read)
+        )));
         // Include disposal of file-local parser buffers in the parser measurement.
         {
-            let repaired = repaired(request.source);
+            let repaired = schemas::repaired(request.source);
             let whole = RustText(&repaired.0);
             let mut cursor = Cursor {
                 position: Offset::from(0_u32),
@@ -168,9 +164,7 @@ pub(super) struct SyntaxRaApSyntaxReader<'a, Tree, I, D> {
     place: Position,
 }
 
-impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded>
-    SyntaxRaApSyntaxReader<'_, Tree, I, D>
-{
+impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxRaApSyntaxReader<'_, Tree, I, D> {
     /// Opens an element in the tree writer, embedding under `self.host` when at top level of an
     /// expansion, and records its token/node bit.
     fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
@@ -185,8 +179,7 @@ impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded>
                 },
             );
         }
-        self.writer
-            .enter_node(kind, ryo_language::FieldCode::NO_FIELD, start);
+        self.writer.enter_node(kind, FieldCode::NO_FIELD, start);
         let idx = usize::try_from(u32::from(self.place)).unwrap_or(usize::MAX);
         let word = idx / 64_usize;
         if word >= self.scratch.token_bits.len() {
@@ -203,9 +196,7 @@ impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded> Output
-    for SyntaxRaApSyntaxReader<'_, Tree, I, D>
-{
+impl<Tree: TreeRead, I: Instruments, D: Decoded> Output for SyntaxRaApSyntaxReader<'_, Tree, I, D> {
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
@@ -225,7 +216,7 @@ impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded> Output
     ) {
         self.open(kind, start, Leaf::Token);
         if let Some(written) = literal
-            && let Some(value) = decoded_string(written, &mut self.scratch.scratch_text)
+            && let Some(value) = writer::decoded_string(written, &mut self.scratch.scratch_text)
         {
             self.writer.node_property(PropertyId::from(0_u16), value);
         }

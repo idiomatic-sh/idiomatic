@@ -1,5 +1,4 @@
 //! The svelte adapter: the instance and module `<script>` blocks of a `.svelte` file. Template expressions and styles are not read.
-
 use super::constants::{
     EXTENSION, SVELTE_CLOSE, SVELTE_COMMENT_CLOSE, SVELTE_COMMENT_OPEN, SVELTE_LANG, SVELTE_OPEN,
     SVELTE_SELF_CLOSE, SVELTE_TAG_END, SVELTE_TSX, SVELTE_TYPESCRIPT,
@@ -7,8 +6,7 @@ use super::constants::{
 use crate::domain::syntax::types::{Stretch, Written};
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
-use ryo_language::Count;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::{Count, Instruments, PointName, Recognition, SourcePath};
 
 /// Finds the script blocks of a `.svelte` file.
 #[derive(Debug)]
@@ -19,7 +17,7 @@ pub(super) struct EmbeddedSvelteAdapter<I> {
 
 impl<I> EmbeddedSvelteAdapter<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind this adapter to the worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
@@ -60,7 +58,7 @@ fn dialect(attributes: Markup<'_>) -> Written {
     }
 }
 
-impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(EXTENSION) {
             Recognition::Reads
@@ -71,7 +69,7 @@ impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapte
 
     fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(EmbeddedSvelteAdapter.blocks)

@@ -1,5 +1,4 @@
 //! TypeScript `static_call` rows.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -7,7 +6,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, StaticCall};
 
 /// Reads the `static-call` rows of one TypeScript file from its syntax tree.
 pub(super) struct StaticCallItem<I, V, S, N, L> {
@@ -46,7 +45,7 @@ where
     L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::StaticCall;
+    type Relation = StaticCall;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -57,7 +56,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::StaticCall as RelationsItem>::Row;
+            type Row = <StaticCall as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);

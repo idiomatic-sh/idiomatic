@@ -1,13 +1,16 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every Rust point in pairs.
-
-use super::tables_fake::Collect;
+use super::contract;
+use super::contract::FixtureLanguage;
+use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
-    ByteSlice, Bytes, FieldRequest, FileColumns, FileId, FilePath, GivenProjectInventory,
-    Instruments, LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest,
-    ObservedEntries, OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation,
-    Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Bytes, Catalog as _, CatalogService, Element, FactAnswer, FieldCode, FieldRequest,
+    FileColumns, FileId, FilePath, FillExtent, GivenProjectInventory, Instruments, LanguageNaming,
+    ManifestFile, ManifestText, MeasurementCount, NoteRequest, NumberedReader, ObservedEntries,
+    OutcomeName, PointName, PrimaryFileRole, ProjectFileRows, ProjectRequest, ProjectSearchScope,
+    Relation, Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// Each relation must keep its worker's file view open until the item returns.
@@ -155,7 +158,7 @@ fn check_declined_walk_balanced<R>(
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -184,7 +187,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_relation_writers()?;
     check_line_index_lifetime()?;
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone())
+    let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
@@ -263,7 +266,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_project_selection(req)?;
     let mut proj_symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let mut out = Collect::default();
     let resolved = linked
         .project()
@@ -329,9 +332,6 @@ fn check_writer_cases<const N: usize, const M: usize>(
     writers: [(Relation, &'static str, &'static str); N],
     cases: [(&str, [usize; N], usize); M],
 ) -> Result<(), String> {
-    use super::contract::all_columns;
-    use super::tables_fake::ColumnSink;
-    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
     const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
     const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text";
     const NOTE: &str =
@@ -339,7 +339,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
     for (source, counts, builds) in cases {
         let log = PointLog::default();
         let linked =
-            super::contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+            contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("src/lib.rs"),
@@ -356,7 +356,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
             .open()
             .visit(request, &mut Symbols::default(), &mut |file, _| {
                 for ((relation, _, _), count) in writers.into_iter().zip(counts) {
-                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
                     let mut first = ColumnSink::default();
                     let mut again = ColumnSink::default();
                     for sink in [&mut first, &mut again] {
@@ -592,7 +592,7 @@ fn check_direct_readers() -> Result<(), String> {
         ),
     ];
     let log = PointLog::default();
-    let linked = super::contract::FixtureLanguage::linked(log.clone())
+    let linked = FixtureLanguage::linked(log.clone())
         .map_err(|error| format!("link direct readers: {error}"))?;
     let fixtures = super::relations::catalog_fixtures();
     for (relation, shown, source, item, child) in cases {
@@ -602,7 +602,7 @@ fn check_direct_readers() -> Result<(), String> {
             relation,
             shown,
             source,
-            &mut std::collections::BTreeSet::new(),
+            &mut BTreeSet::new(),
         )?;
         let fixture = fixtures
             .iter()
@@ -634,16 +634,13 @@ fn check_relation_writers() -> Result<(), String> {
 
 /// One worker reuses its buffers across files but builds the line index only on the first request.
 fn check_line_index_lifetime() -> Result<(), String> {
-    use super::contract::all_columns;
-    use super::tables_fake::ColumnSink;
-    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
     const ADOPT: &str =
         "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill";
     let log = PointLog::default();
     let linked =
-        super::contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
+        contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
     let mut reader = linked.walk().open();
 
     let mut symbols = Symbols::default();
@@ -667,7 +664,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
         };
         reader
             .visit(request, &mut symbols, &mut |file, _| {
-                let demand = all_columns(CatalogService.kinds(relation).len());
+                let demand = contract::all_columns(CatalogService.kinds(relation).len());
                 let mut first = ColumnSink::default();
                 let mut repeated = ColumnSink::default();
                 for sink in [&mut first, &mut repeated] {
@@ -746,7 +743,7 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
     const LINKING: &str = "ryo_rust::domain::paths::service::ProjectSelector.linking_of";
     const INDEX: &str = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build";
     let conditional = [conditional_manifest()];
-    let mut batch = ryo_language::ProjectFileRows::new();
+    let mut batch = ProjectFileRows::new();
     for (manifests, wanted, expected, answer) in [
         (
             &conditional[..],
@@ -775,8 +772,8 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked = super::contract::provider(log.clone())
-            .map_err(|err| format!("project selector: {err}"))?;
+        let linked =
+            contract::provider(log.clone()).map_err(|err| format!("project selector: {err}"))?;
         let req = ProjectRequest {
             manifests,
             wanted,
@@ -847,12 +844,11 @@ fn conditional_manifest() -> ManifestFile {
 
 /// Check both explicit roles and the matching worker entry and exit.
 fn check_manifest_roles() -> Result<(), String> {
-    use ryo_language::PrimaryFileRole;
     const POINT: &str = "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
     const FILES: &str =
         "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests";
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     for (path, expected) in [
         ("app/Cargo.toml", PrimaryFileRole::Configuration),
         ("src/main.rs", PrimaryFileRole::Source),
@@ -883,7 +879,7 @@ fn check_field_names() -> Result<(), String> {
     const KINDS: &str = "ryo_rust::domain::syntax::service::kind_names";
     const FIELDS: &str = "ryo_rust::domain::labels::service::OrderedLabels.names";
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     for _ in 0_usize..2 {
         let offset = log.snapshot()?.len();
         let names = linked.walk().vocabulary().fields;
@@ -913,7 +909,7 @@ fn check_field_classification() -> Result<(), String> {
     const FIELDS: &str = "ryo_rust::domain::fields::service::FieldClassifier.classify";
     const SOURCE: &[u8] = b"impl Collect for Store {} impl Reader {} fn main() { if yes { a(); } else { b(); } while ready { c(); } for n in ns { d(); } items[3..=5]; 1 + 2 }";
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
 
     let mut symbols = Symbols::default();
@@ -993,12 +989,11 @@ fn check_field_spans(tree: &FileColumns, source: &[u8]) -> Result<(), String> {
             .lines()
             .position(|spelling| spelling == role)
             .ok_or_else(|| format!("unknown fixture field {role}"))?;
-        let field =
-            ryo_language::FieldCode(u16::try_from(code).map_err(|error| error.to_string())?);
+        let field = FieldCode(u16::try_from(code).map_err(|error| error.to_string())?);
         let found = tree[field]
             .iter()
             .map(|at| {
-                let span = ryo_language::Element::from((tree, *at)).span;
+                let span = Element::from((tree, *at)).span;
                 source.get(
                     usize::try_from(u32::from(span.start)).ok()?
                         ..usize::try_from(u32::from(span.end)).ok()?,

@@ -1,9 +1,10 @@
 //! The `tokens` vocabulary cases: each kind is named in kebab case, every name once.
-
 use super::constants::STANDARD;
 use super::types::Token;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Kind, kind_name};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use strum::IntoEnumIterator as _;
 
 /// The page of the pinned standards, which names each standard and its version.
@@ -25,7 +26,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject(kind: Input) -> Result<Value, Failure> {
     let mut names: Vec<&str> = Token::iter()
-        .map(|each| <&str>::from(kind_name(Kind::Token(each))))
+        .map(|each| <&str>::from(syntax_types::kind_name(Kind::Token(each))))
         .collect();
     let count = names.len();
     names.sort_unstable();
@@ -34,12 +35,12 @@ fn subject(kind: Input) -> Result<Value, Failure> {
         return Err(());
     }
     Ok((
-        <&str>::from(kind_name(Kind::Token(kind))),
+        <&str>::from(syntax_types::kind_name(Kind::Token(kind))),
         PINNED.contains(STANDARD),
     ))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

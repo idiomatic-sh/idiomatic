@@ -1,21 +1,25 @@
 //! Verified whole and keyed Python fills against the provider conformance row fixtures.
-mod render;
-
-use super::{
-    contract::{Cell, dfs_order_map, reading, remap_nodes},
-    relations::catalog_fixtures,
-    table_fill::ColumnSink,
-};
+use super::contract::{Cell, TreeRelation, TreeView};
+use super::table_fill::ColumnSink;
+use super::{contract, relations};
+use crate::support::contract::FixtureLanguage;
+use render::Receiver;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, LanguageNaming, NoteRequest, Position,
-    Relation, SourcePath, Symbols, TextBytes, VisitRequest, WalkRequest, WordRequest,
+    ColumnNumber, Demand, Dictionaries, Dictionary, FactAnswer, FieldRequest, FileId,
+    LanguageNaming, NoteRequest, Position, PrimaryFileRole, Relation, SourcePath, Symbols,
+    TextBytes, VisitRequest, WalkRequest, WordRequest,
 };
+use ryo_python::settings::{PythonTargetVersion, Settings};
+use ryo_replay::rows::{CapturedPath, CapturedRows, PathQuery, RowProvider, RowSelection};
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError, Suite, rows::RowProvider,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError, Suite,
 };
-use std::{marker::PhantomData, path::Path};
+use std::io::Stdout;
+use std::marker::PhantomData;
+use std::path::Path;
+mod render;
 
 /// Exact key column and its independently recorded view of the value.
 struct Key<D> {
@@ -50,11 +54,9 @@ trait KeyFixture {
 /// Replay a provider's independently selected keyed implementation.
 struct KeyFill<K, D>(PhantomData<(K, D)>);
 
-impl<K: KeyFixture, D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
-    for KeyFill<K, D>
-{
+impl<K: KeyFixture, D: Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> for KeyFill<K, D> {
     const OPERATION: OperationId = K::OPERATION;
-    type Prepared = (crate::support::contract::FixtureLanguage, Vec<u8>, Key<D>);
+    type Prepared = (FixtureLanguage, Vec<u8>, Key<D>);
     type Expected = Vec<Vec<Cell>>;
     type Output<'a> = Result<Vec<Vec<Cell>>, ReplayError>;
 
@@ -173,12 +175,12 @@ trait Selection {
         relation: Relation,
         file_id: FileId,
         dfs: &[u32],
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
     ) -> Result<Demand, ReplayError>;
     /// Decode native syntax children or invoke one public fill port with the requested demand.
     fn read_fill(
         &self,
-        linked: &crate::support::contract::FixtureLanguage,
+        linked: &FixtureLanguage,
         relation: Relation,
         shown: &str,
         bytes: &[u8],
@@ -194,9 +196,8 @@ trait Selection {
         ));
         reader
             .visit(visit, &mut symbols, &mut |file, syms| {
-                let dfs = dfs_order_map(file.tree);
+                let dfs = contract::dfs_order_map(file.tree);
                 if let Some(vocabulary) = &vocabulary {
-                    use super::contract::{TreeRelation, TreeView, project_tree_relation};
                     let view = TreeView {
                         tree: file.tree,
                         words: file.words,
@@ -207,8 +208,9 @@ trait Selection {
                         shown,
                         dfs_map: &dfs,
                     };
-                    let mut rows = project_tree_relation(TreeRelation::SyntaxChild, &view);
-                    super::contract::normalize_rows(relation, &mut rows);
+                    let mut rows =
+                        contract::project_tree_relation(TreeRelation::SyntaxChild, &view);
+                    contract::normalize_rows(relation, &mut rows);
                     output = Ok(rows);
                     return;
                 }
@@ -235,7 +237,7 @@ trait Selection {
                     return;
                 }
                 let words = &*file.fact_words;
-                let decoded = reading(
+                let decoded = contract::reading(
                     &sink.columns,
                     kinds,
                     words,
@@ -246,9 +248,9 @@ trait Selection {
                 let mut rows = if relation == Relation::AnnotationEvaluation {
                     decoded
                 } else {
-                    remap_nodes(decoded, &dfs)
+                    contract::remap_nodes(decoded, &dfs)
                 };
-                super::contract::normalize_rows(relation, &mut rows);
+                contract::normalize_rows(relation, &mut rows);
                 output = Ok(rows);
             })
             .map_err(|err| ReplayError::new(format!("relation walk failed: {err:?}")))?;
@@ -263,18 +265,18 @@ impl Selection for Whole {
         relation: Relation,
         _file_id: FileId,
         _dfs: &[u32],
-        _words: &mut ryo_language::Dictionary,
+        _words: &mut Dictionary,
     ) -> Result<Demand, ReplayError> {
         Ok(super::conformance::all_columns_demand(relation))
     }
 }
-impl<D: ryo_language::Dictionaries> Selection for Key<D> {
+impl<D: Dictionaries> Selection for Key<D> {
     fn demand(
         &self,
         _relation: Relation,
         file_id: FileId,
         dfs: &[u32],
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
     ) -> Result<Demand, ReplayError> {
         let value = match &self.value {
             Cell::Node(node) => {
@@ -312,54 +314,53 @@ impl<D: ryo_language::Dictionaries> Selection for Key<D> {
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage;
+    type Port = FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        crate::support::contract::FixtureLanguage::linked(kit)
-            .map_err(|error| ReplayError::new(error.to_string()))
+        FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if (selection, file) == (Relation::FormatParse, Some("percent/malformed.py")) {
-            let mut rows = super::relations::percent_error_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::percent_error_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FormatField, Some("percent/fields.py")) {
-            let mut rows = super::relations::percent_fields_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::percent_fields_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::ConstantKey, Some("number_keys/input.py")) {
-            let mut rows = super::relations::number_keys_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::number_keys_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FunctionTerminal, Some("terminal_branch/input.py")) {
-            let mut rows = super::relations::terminal_branch_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::terminal_branch_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::StaticCall, Some("callee_category/input.py")) {
-            let mut rows = super::relations::callee_category_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::callee_category_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
-            let mut rows = super::relations::format_specs_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::format_specs_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::BindingRead, Some("mutations/input.py")) {
-            let mut rows = super::relations::mutations_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::mutations_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::SyntaxError, Some("semantic_diagnostics/input.py")) {
-            let mut rows = super::relations::semantic_diagnostics_expected().rows;
-            super::contract::normalize_rows(selection, &mut rows);
+            let mut rows = relations::semantic_diagnostics_expected().rows;
+            contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
-        let mut rows = catalog_fixtures()
+        let mut rows = relations::catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
             .map(|fixture| fixture.expected.rows)
@@ -378,11 +379,11 @@ impl RowProvider for Provider {
                     .any(|cell| matches!(cell, Cell::File(path) if path == file))
             });
         }
-        super::contract::normalize_rows(selection, &mut rows);
+        contract::normalize_rows(selection, &mut rows);
         Ok(rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage,
+        port: &FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -400,7 +401,7 @@ enum Named {
 
 impl RowProvider for Named {
     type Selection = Self;
-    type Port = crate::support::contract::FixtureLanguage;
+    type Port = FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         Provider::open(kit)
@@ -412,10 +413,10 @@ impl RowProvider for Named {
         if file.is_some() {
             return Err(ReplayError::new("named rows use a single file"));
         }
-        Ok(super::relations::indent_region_expected().rows)
+        Ok(relations::indent_region_expected().rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage,
+        port: &FixtureLanguage,
         Self::IndentRegion: Self,
         shown: &str,
         bytes: &[u8],
@@ -429,27 +430,24 @@ pub(crate) struct Python37;
 
 impl RowProvider for Python37 {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage;
+    type Port = FixtureLanguage;
     type Cell = Cell;
 
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        use ryo_python::settings::{PythonTargetVersion, Settings};
         let settings = Settings::new(PythonTargetVersion::Py37);
-        crate::support::contract::FixtureLanguage::with(kit, |kit| {
-            super::contract::configured_provider(kit, settings)
-        })
-        .map_err(|error| ReplayError::new(error.to_string()))
+        FixtureLanguage::with(kit, |kit| contract::configured_provider(kit, settings))
+            .map_err(|error| ReplayError::new(error.to_string()))
     }
 
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if (selection, file) != (Relation::SyntaxError, Some("python37/input.py")) {
             return Err(ReplayError::new("unexpected Python 3.7 diagnostic fixture"));
         }
-        Ok(super::relations::python37_expected().rows)
+        Ok(relations::python37_expected().rows)
     }
 
     fn read(
-        port: &crate::support::contract::FixtureLanguage,
+        port: &FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -461,7 +459,7 @@ impl RowProvider for Python37 {
 /// Observe the actual parser options through the diagnostic their target controls.
 struct ModuleOptions;
 
-impl ryo_replay::rows::RowSelection for ModuleOptions {
+impl RowSelection for ModuleOptions {
     type Provider = Python37;
     const OPERATION: OperationId = OperationId::new("ruff.module_options");
     const ENTRY_POINT: Option<&'static str> = Some(
@@ -552,20 +550,14 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Named, Named;
         IndentRegion at "ryo_python::domain::indent_region::service::IndentRegionService.fill" => ("named.indent_region", "indent_region", "input.py"),
     );
-    suite.run::<ryo_replay::rows::CapturedRows<FormatFields>>(
-        fixtures.join("format_specs/case.toml"),
-    )?;
-    suite.run::<ryo_replay::rows::CapturedRows<FStringSpecs>>(
-        fixtures.join("format_specs/case.toml"),
-    )?;
+    suite.run::<CapturedRows<FormatFields>>(fixtures.join("format_specs/case.toml"))?;
+    suite.run::<CapturedRows<FStringSpecs>>(fixtures.join("format_specs/case.toml"))?;
     register_manifests(&mut suite)?;
-    suite.run::<render::Receiver>(fixtures.join("render/case.toml"))?;
-    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
+    suite.run::<Receiver>(fixtures.join("render/case.toml"))?;
+    suite.run::<CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
     register_grammar(&mut suite, &fixtures)?;
     note_cases(&mut suite, &root)?;
-    suite.run::<ryo_replay::rows::CapturedRows<ModuleOptions>>(
-        fixtures.join("python37/case.toml"),
-    )?;
+    suite.run::<CapturedRows<ModuleOptions>>(fixtures.join("python37/case.toml"))?;
     register_syntax(&mut suite, &root, &fixtures.join("diagnostics"))?;
     register_semantics(&mut suite, &root, &fixtures.join("mutations"))?;
     register_writers(&mut suite, &root)?;
@@ -662,22 +654,22 @@ fn register_keyed(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl ryo_replay::rows::PathQuery for ProjectRole {
+impl PathQuery for ProjectRole {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_python::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &crate::support::contract::FixtureLanguage, path: &str) -> &'static str {
+    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
         match port.project().primary_role(SourcePath::from(path)) {
-            ryo_language::PrimaryFileRole::Configuration => "configuration",
-            ryo_language::PrimaryFileRole::Source => "source",
+            PrimaryFileRole::Configuration => "configuration",
+            PrimaryFileRole::Source => "source",
         }
     }
 }
 
 /// Register the linked walk encoder and project decoder for one captured note.
-fn note_cases(suite: &mut Suite<std::io::Stdout>, root: &Path) -> Result<(), ReplayError> {
+fn note_cases(suite: &mut Suite<Stdout>, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::note_read_case!(
         suite,
         root,
@@ -780,7 +772,7 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
 /// Resolve a read whose state depends on a later mutation in a repeating region.
 struct LoopMutation;
 
-impl ryo_replay::rows::RowSelection for LoopMutation {
+impl RowSelection for LoopMutation {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("model.mutations");
     const ENTRY_POINT: Option<&'static str> =
@@ -794,7 +786,7 @@ impl ryo_replay::rows::RowSelection for LoopMutation {
 
 /// Each stage is selected independently through the real fill that consumes it.
 fn register_semantics(suite: &mut Suite, root: &Path, mutations: &Path) -> Result<(), ReplayError> {
-    suite.run::<ryo_replay::rows::CapturedRows<LoopMutation>>(mutations.join("case.toml"))?;
+    suite.run::<CapturedRows<LoopMutation>>(mutations.join("case.toml"))?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Reference at "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical" => ("model.view", "reference", "input.py"),
         ExpressionShape at "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes" => ("analysis.expression_shape", "expression_shape", "input.py"),
@@ -859,7 +851,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
 /// Ordered field ownership observed through real standard format rows.
 struct FormatFields;
 
-impl ryo_replay::rows::RowSelection for FormatFields {
+impl RowSelection for FormatFields {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("spec.owned_fields");
     const ENTRY_POINT: Option<&'static str> =
@@ -874,7 +866,7 @@ impl ryo_replay::rows::RowSelection for FormatFields {
 /// Specification rows for f-string fields.
 struct FStringSpecs;
 
-impl ryo_replay::rows::RowSelection for FStringSpecs {
+impl RowSelection for FStringSpecs {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("rows.fstring_specs");
     const ENTRY_POINT: Option<&'static str> =
@@ -888,19 +880,11 @@ impl ryo_replay::rows::RowSelection for FStringSpecs {
 
 /// Check the linked walk's kind and field catalogs and the provider's filename recognition.
 fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayError> {
-    suite
-        .run::<ryo_replay::rows::CapturedRows<PercentError>>(fixtures.join("percent/case.toml"))?;
-    suite
-        .run::<ryo_replay::rows::CapturedRows<PercentFields>>(fixtures.join("percent/case.toml"))?;
-    suite.run::<ryo_replay::rows::CapturedRows<IntegralFloat>>(
-        fixtures.join("number_keys/case.toml"),
-    )?;
-    suite.run::<ryo_replay::rows::CapturedRows<TerminalBranch>>(
-        fixtures.join("terminal_branch/case.toml"),
-    )?;
-    suite.run::<ryo_replay::rows::CapturedRows<CalleeCategory>>(
-        fixtures.join("callee_category/case.toml"),
-    )?;
+    suite.run::<CapturedRows<PercentError>>(fixtures.join("percent/case.toml"))?;
+    suite.run::<CapturedRows<PercentFields>>(fixtures.join("percent/case.toml"))?;
+    suite.run::<CapturedRows<IntegralFloat>>(fixtures.join("number_keys/case.toml"))?;
+    suite.run::<CapturedRows<TerminalBranch>>(fixtures.join("terminal_branch/case.toml"))?;
+    suite.run::<CapturedRows<CalleeCategory>>(fixtures.join("callee_category/case.toml"))?;
     ryo_replay::vocabulary_case!(
         suite,
         fixtures.join("vocabulary/case.toml"),
@@ -927,7 +911,7 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
 /// A single string through the linked Python percent-format adapter.
 struct PercentError;
 
-impl ryo_replay::rows::RowSelection for PercentError {
+impl RowSelection for PercentError {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("percent.adapter");
     const ENTRY_POINT: Option<&'static str> = Some(
@@ -943,7 +927,7 @@ impl ryo_replay::rows::RowSelection for PercentError {
 /// A single string through the linked Python percent-format grammar.
 struct PercentFields;
 
-impl ryo_replay::rows::RowSelection for PercentFields {
+impl RowSelection for PercentFields {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("percent.grammar");
     const ENTRY_POINT: Option<&'static str> = Some(
@@ -959,7 +943,7 @@ impl ryo_replay::rows::RowSelection for PercentFields {
 /// One `ConstantKey` request selecting the `number_keys` pass.
 struct IntegralFloat;
 
-impl ryo_replay::rows::RowSelection for IntegralFloat {
+impl RowSelection for IntegralFloat {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("numbers.float_key");
     const ENTRY_POINT: Option<&'static str> =
@@ -974,7 +958,7 @@ impl ryo_replay::rows::RowSelection for IntegralFloat {
 /// One `FunctionTerminal` request selecting the `terminal_branch` pass.
 struct TerminalBranch;
 
-impl ryo_replay::rows::RowSelection for TerminalBranch {
+impl RowSelection for TerminalBranch {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("terminal.branch");
     const ENTRY_POINT: Option<&'static str> =
@@ -990,7 +974,7 @@ impl ryo_replay::rows::RowSelection for TerminalBranch {
 /// One `StaticCall` request selecting the `callee_category` pass.
 struct CalleeCategory;
 
-impl ryo_replay::rows::RowSelection for CalleeCategory {
+impl RowSelection for CalleeCategory {
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("nodes.category");
     const ENTRY_POINT: Option<&'static str> =
@@ -1003,7 +987,7 @@ impl ryo_replay::rows::RowSelection for CalleeCategory {
         include_bytes!("../fixtures/callee_category/expected.rs");
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+impl<Owner: ?Sized> Counterexample<Owner> for Cell {
     fn change(&mut self) -> Result<(), ReplayError> {
         if let Self::Node(id) = self {
             *id ^= 1;

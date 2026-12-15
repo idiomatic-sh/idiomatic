@@ -1,8 +1,10 @@
 //! The `file_package` item's cases, every row in full.
-
 use super::item::FilePackageItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -60,11 +62,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<FilePackageItem>(files)
+    projects::reading::<FilePackageItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&FilePackageItem, ryo_language::Relation::FilePackage, CASES);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&FilePackageItem, Relation::FilePackage, CASES);
 }

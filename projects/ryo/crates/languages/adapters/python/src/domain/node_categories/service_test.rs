@@ -1,7 +1,20 @@
 //! Check which kinds can be selected as expression children.
 use super::interface::NodeCategoriesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::{Category, Node};
+use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    Annotates, Assigns, CatalogMembership, FileTrees, Instruments, MeasurementCount, OutcomeName,
+    PointName, Position, RelationsItem, StaticCall,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Input syntax kind.
 type Input = Node;
@@ -34,24 +47,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classify one node using the same service as the lazy child reader.
 fn subject(node: Input) -> Value {
-    super::factory::new(crate::fixtures::contract::QuietKit).category(node)
+    super::factory::new(QuietKit).category(node)
 }
 
 /// Assignment children retain source order and omit punctuation.
 fn check(service: &impl NodeCategoriesServicePort) {
-    use crate::fixtures::syntax_files::SyntaxFixture;
-    use ryo_language::Position;
     let source = "x = y\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
     let expected = vec![Position::from(2), Position::from(3)];
@@ -72,33 +79,33 @@ fn check(service: &impl NodeCategoriesServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    check(&super::factory::new(QuietKit));
     measures_child_selection_on_each_worker();
-    run(CASES, Word::Succeeds, |node| Ok(subject(node)));
+    cases::run(CASES, Word::Succeeds, |node| Ok(subject(node)));
 }
 
 /// Leaf calls can repeat within one fill. Count the selected leaf on each recorder independently.
 #[derive(Clone, Debug, Default)]
-struct Categories(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct Categories(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for Categories {
+impl Instruments for Categories {
     type Start = ();
 
-    fn enter(&self, _point: ryo_language::PointName) {}
+    fn enter(&self, _point: PointName) {}
 
-    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 
-    fn measure_leaf<T>(&self, point: ryo_language::PointName, operation: impl FnOnce() -> T) -> T {
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         let output = operation();
         if point
-            == ryo_language::PointName::from(concat!(
+            == PointName::from(concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::node_categories::service::NodeCategoriesService.category"
             ))
         {
-            let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _previous = self.0.fetch_add(1, Ordering::SeqCst);
         }
         output
     }
@@ -107,11 +114,9 @@ impl ryo_language::Instruments for Categories {
 /// Exercise the linked worker and compare its complete output with the pinned rows.
 fn verify_selection<Item>(relation: &'static str, files: &'static [(&'static str, &'static str)])
 where
-    Item: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[Item; 0]>,
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
 {
-    use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
-    use std::sync::atomic::Ordering;
     let worker = Categories::default();
     let storage = Categories::default();
     let reader = crate::fixtures::contracts::probe(worker.clone(), storage.clone());
@@ -127,21 +132,21 @@ where
 
 /// Each linked item must use its worker recorder for child selection.
 fn measures_child_selection_on_each_worker() {
-    verify_selection::<ryo_language::Assigns>(
+    verify_selection::<Assigns>(
         "assigns",
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/assigns/input.py"),
         )],
     );
-    verify_selection::<ryo_language::Annotates>(
+    verify_selection::<Annotates>(
         "annotates",
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/annotates/input.py"),
         )],
     );
-    verify_selection::<ryo_language::StaticCall>(
+    verify_selection::<StaticCall>(
         "static_call",
         &[(
             "input.py",

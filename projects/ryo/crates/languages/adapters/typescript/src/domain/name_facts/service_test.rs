@@ -1,9 +1,19 @@
 //! Unit cases for `NameFactsService`.
-
 use super::interface::NameFactsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
-use ryo_language::NameText;
+use super::types::{NameReference, TokenSpelling};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model::types::WordBuffer;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use crate::fixtures::contracts::SyntaxSample;
+use fixture::Element::{Branch, Leaf};
+use ryo_language::{
+    AnnotatesRow, DeclarationKind, FileTrees, InheritsRow, NameText, ParameterKind, ParameterRow,
+    Position, TreeRead,
+};
 
 type Input = &'static str;
 type Value = &'static str;
@@ -39,8 +49,7 @@ fn succeeds() {
     let (views, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
     );
     let assembly = crate::domain::word_assembly::factory::new(
         QuietKit,
@@ -53,20 +62,14 @@ fn succeeds() {
         assembly.clone(),
     ));
     let service = super::factory::new(QuietKit, views, syntax, assembly);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Check function parameters, type annotations, and a class base.
 fn check(service: &impl NameFactsServicePort) {
-    use crate::domain::model::types::WordBuffer;
-
-    use crate::fixtures::contracts::{dictionary, rows, span};
-
-    use super::types::{NameReference, TokenSpelling};
-    use ryo_language::{DeclarationKind, Position};
     let mut sample = declarations();
     let input = sample.file();
-    let mut words = dictionary(QuietKit, &["f", "x", "identifier", "T", "B"]);
+    let mut words = fixture::dictionary(QuietKit, &["f", "x", "identifier", "T", "B"]);
     let mut buf = WordBuffer::default();
     let mut sink = fixture::sink(&mut words, &mut buf);
 
@@ -123,38 +126,38 @@ fn check(service: &impl NameFactsServicePort) {
     assert_eq!(service.referenced(&input, name), NameReference::Binding);
     assert_eq!(service.assignment(&input, function), None);
     assert_eq!(service.bases(&input, class).collect::<Vec<_>>(), [base]);
-    let mut parameter_out = rows([]);
-    let parameter_expected = rows([ryo_language::ParameterRow {
+    let mut parameter_out = fixture::rows([]);
+    let parameter_expected = fixture::rows([ParameterRow {
         file: 0_u32.into(),
         id: 3_u64.into(),
-        kind: ryo_language::ParameterKind::Positional,
+        kind: ParameterKind::Positional,
         refinement: 2_u32.into(),
         name: 1_u32.into(),
         ordinal: 0_i64.into(),
         owner: 1_u64.into(),
-        span: span(11, 14),
+        span: fixture::span(11, 14),
     }]);
     assert_ne!(parameter_out, parameter_expected);
     service.parameter_rows(&input, &mut words, &mut parameter_out);
     assert_eq!(parameter_out, parameter_expected);
-    let mut annotates_out = rows([]);
-    let annotates_expected = rows([ryo_language::AnnotatesRow {
+    let mut annotates_out = fixture::rows([]);
+    let annotates_expected = fixture::rows([AnnotatesRow {
         file: 0_u32.into(),
         occurrence: 4_u64.into(),
         owner: 3_u64.into(),
         annotation: 3_u32.into(),
-        span: span(13, 14),
+        span: fixture::span(13, 14),
     }]);
     assert_ne!(annotates_out, annotates_expected);
     service.annotates_rows(&input, &mut words, &mut annotates_out);
     assert_eq!(annotates_out, annotates_expected);
-    let mut inherits_out = rows([]);
-    let inherits_expected = rows([ryo_language::InheritsRow {
+    let mut inherits_out = fixture::rows([]);
+    let inherits_expected = fixture::rows([InheritsRow {
         file: 0_u32.into(),
         occurrence: 8_u64.into(),
         declaration: 6_u64.into(),
         target: 4_u32.into(),
-        span: span(34, 35),
+        span: fixture::span(34, 35),
     }]);
     assert_ne!(inherits_out, inherits_expected);
     service.inherits_rows(&input, &mut words, &mut inherits_out);
@@ -162,10 +165,7 @@ fn check(service: &impl NameFactsServicePort) {
 }
 
 /// A typed parameter followed by a derived class.
-fn declarations() -> fixture::SyntaxSample<impl ryo_language::TreeRead> {
-    use crate::domain::nodes::types::Node;
-    use crate::domain::tokens::types::Token;
-    use fixture::Element::{Branch, Leaf};
+fn declarations() -> SyntaxSample<impl TreeRead> {
     fixture::sample(
         b"function f(x:T){} class C extends B{}",
         &[

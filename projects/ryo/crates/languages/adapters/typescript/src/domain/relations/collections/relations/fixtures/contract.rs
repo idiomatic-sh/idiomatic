@@ -1,8 +1,9 @@
 //! Compare each relation's complete answer to its independent fixture rows.
-
+use crate::cases::Case;
 use crate::fixtures::contract::{Reading, SampleText};
 use crate::fixtures::reading::Expected;
-use ryo_language::{FactAnswer, SourcePath, WalkError};
+use ryo_language::{CatalogMembership, FactAnswer, RelationsItem, SourcePath, WalkError};
+use ryo_replay::PointProbe;
 
 /// Fixture files with paths relative to their relation folder.
 pub(crate) struct Source {
@@ -35,14 +36,12 @@ pub(crate) fn check(
 }
 
 /// Replay the first pinned input with independent worker and storage recorders.
-pub(crate) fn check_projection<R>(
-    cases: &[crate::cases::Case<Source, usize, ()>],
-    name: &'static str,
-) where
-    R: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[R; 0]>,
+pub(crate) fn check_projection<R>(cases: &[Case<Source, usize, ()>], name: &'static str)
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = crate::fixtures::contracts::probe(point.worker(), point.storage());
     let sample = (cases.first().expect("relation fixture").input)();
     let count = check(&sample, |path, text| {

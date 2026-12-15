@@ -1,14 +1,14 @@
 //! Fills Python's named `indent-region` relation into a column sink.
-
 use super::interface::IndentRegionServicePort;
 use crate::domain::indent_region::constants::INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
 use crate::domain::layout_facts::types::IndentationRegion;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-
 use ryo_language::{
-    Cells, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill, ToolMessage, Value,
+    Cells, Dictionary, FileRows, Instruments, Integer, PointName, SyntaxCompleteness, TableFill,
+    ToolMessage, Value,
 };
 
 /// The named relation reader selected by a linked walk.
@@ -27,8 +27,8 @@ pub(super) struct IndentRegionService<I, G, L, C, Voc> {
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     G: NodeServicePort,
     L: LayoutFactsServicePort,
     C: Cells,
@@ -111,8 +111,8 @@ impl<
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     G: NodeServicePort,
     L: LayoutFactsServicePort,
     C: Cells,
@@ -126,13 +126,11 @@ impl<
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(IndentRegionService.fill)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(IndentRegionService.fill)
+        )));
         let completeness = self.layout.indent_regions(file, regions, open);
         let answer = self.write_regions(file, regions, words, sink, completeness);
         self.instruments.leave(mark, &[]);

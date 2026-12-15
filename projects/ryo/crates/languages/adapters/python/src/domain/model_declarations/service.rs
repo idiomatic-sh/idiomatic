@@ -1,15 +1,14 @@
 //! The `declarations` service of the model: bound whole-file pass and read operations. A `global` or a `nonlocal`
 //! routes the bindings of a name to another namespace; a deletion leaves the origin of its name unproven after it.
-
-use super::interface::{BindingScopes, ModelDeclarationsServicePort};
+use super::interface::{BindingScopes, BuildDeclarations, ModelDeclarationsServicePort};
+use super::types::DeclarationsBuilder;
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
-
 use crate::domain::model_lexical::types::{
     LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::types::NameCode;
-use ryo_language::Position;
+use ryo_language::{Instruments, PointName, Position};
 
 /// Worker-bound declarations operations.
 #[derive(Clone, Debug)]
@@ -20,7 +19,7 @@ pub(crate) struct ModelDeclarationsService<I, L> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsService<I, L> {
+impl<I: Instruments, L: ModelLexical> ModelDeclarationsService<I, L> {
     /// Bind the worker's model readers once.
     pub(super) const fn new(lexical: L, instruments: I) -> Self {
         Self {
@@ -30,11 +29,10 @@ impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsService<I, 
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsServicePort
+impl<I: Instruments, L: ModelLexical> ModelDeclarationsServicePort
     for ModelDeclarationsService<I, L>
 {
-    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes> =
-        super::types::DeclarationsBuilder<K, X, B>;
+    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes> = DeclarationsBuilder<K, X, B>;
 
     fn lexical_scope(
         &self,
@@ -92,17 +90,15 @@ impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsServicePort
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
-    super::interface::BuildDeclarations for super::types::DeclarationsBuilder<I, L, C>
+impl<I: Instruments, L: ModelLexical, C: BindingScopes> BuildDeclarations
+    for DeclarationsBuilder<I, L, C>
 {
     fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DeclarationsBuilder.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DeclarationsBuilder.build)
+        )));
         for number in 1..u32::try_from(usize::from(model.nodes)).unwrap_or(u32::MAX) {
             let at = Position::from(number);
             let class = self.lexical.entry(&model.class, at);
@@ -141,9 +137,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical> BindingScopes
-    for ModelDeclarationsService<I, L>
-{
+impl<I: Instruments, L: ModelLexical> BindingScopes for ModelDeclarationsService<I, L> {
     fn binding_scope(
         &self,
         model: &LexicalModel,
@@ -152,7 +146,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical> BindingScopes
         name: NameCode,
     ) -> Position {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ModelDeclarationsService.binding_scope)

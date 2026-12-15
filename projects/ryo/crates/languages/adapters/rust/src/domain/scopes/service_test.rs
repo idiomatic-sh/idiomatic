@@ -1,16 +1,16 @@
 //! The `scopes` service's cases, on trees written by hand: each answers what the service said, in full.
-
+use super::types::Namelessness;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
-
-use ryo_language::{Position, Tree};
-
-use super::types::Namelessness;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind;
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::{
+    ByteSlice, CellsService, ElementReads, ElementReadsService, FileId, Position, Tree,
+};
 
 /// What a row asks of the first element of a kind.
 #[derive(Clone, Copy)]
@@ -39,21 +39,18 @@ type Failure = ();
 
 fn subject((source, question): Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
     };
     let first = |wanted: Kind| -> Result<Position, Failure> {
-        ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| kind(&tree, *at) == wanted)
+        ElementReads::positions(&ElementReadsService, tree.elements)
+            .find(|at| syntax::kind(&tree, *at) == wanted)
             .ok_or(())
     };
-    let scopes = super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::CellsService,
-    );
+    let scopes = super::factory::new(QuietKit, CellsService);
     Ok(match question {
         Question::Enclosing(of) => scopes
             .enclosing_function(&tree, first(of)?)
@@ -96,11 +93,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// A named top-level function belongs to the file and does not enclose itself.
 fn check(service: &impl ScopesServicePort) {
     let source = "fn f() {}";
-    let (elements, _, _) = table_of(&tree_of(source).expect("parse named function"));
+    let (elements, _, _) = script::table_of(&trees::tree_of(source).expect("parse named function"));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(2_u32),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(2_u32),
     };
     let function = Position::from(1_u32);
     assert_eq!(service.enclosing_function(&tree, function), None);
@@ -119,10 +116,7 @@ fn check(service: &impl ScopesServicePort) {
 }
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::CellsService,
-    ));
+    check(&super::factory::new(QuietKit, CellsService));
 
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

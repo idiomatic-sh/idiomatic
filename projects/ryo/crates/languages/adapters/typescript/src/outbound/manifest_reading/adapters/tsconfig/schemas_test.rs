@@ -1,9 +1,10 @@
 //! Project configuration shape validation: JSONC comments, references and unrelated options.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::manifest_reading::{
-    interface::ManifestReadingOutboundPort as _, types::ManifestRequest,
-};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 
 type Input = &'static str;
@@ -40,52 +41,49 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        crate::fixtures::contracts::packages(),
-    )
-    .declared(ManifestRequest {
-        manifest: &ManifestFile {
-            path: FilePath::from("tsconfig.json".to_owned()),
-            text: ManifestText::from(text.to_owned()),
-        },
-        candidates: &[],
-    })
-    .map(|declared| {
-        let aliases: Vec<String> = declared
-            .aliases
-            .iter()
-            .map(|alias| {
-                let targets: Vec<&str> = alias.targets.iter().map(|each| &*each.0).collect();
-                format!("{} > {}", alias.pattern.0, targets.join(" "))
-            })
-            .collect();
-        let extends: Vec<&str> = declared.extends.iter().map(|each| &*each.0).collect();
-        let shown = if aliases.is_empty() && extends.is_empty() && declared.base_url.is_none() {
-            String::new()
-        } else {
-            format!(
-                "base {:?}; {}; extends {}",
-                declared.base_url.as_ref().map(|each| &*each.0),
-                aliases.join(", "),
-                extends.join(" ")
+    super::factory::new(QuietKit, crate::fixtures::contracts::packages())
+        .declared(ManifestRequest {
+            manifest: &ManifestFile {
+                path: FilePath::from("tsconfig.json".to_owned()),
+                text: ManifestText::from(text.to_owned()),
+            },
+            candidates: &[],
+        })
+        .map(|declared| {
+            let aliases: Vec<String> = declared
+                .aliases
+                .iter()
+                .map(|alias| {
+                    let targets: Vec<&str> = alias.targets.iter().map(|each| &*each.0).collect();
+                    format!("{} > {}", alias.pattern.0, targets.join(" "))
+                })
+                .collect();
+            let extends: Vec<&str> = declared.extends.iter().map(|each| &*each.0).collect();
+            let shown = if aliases.is_empty() && extends.is_empty() && declared.base_url.is_none() {
+                String::new()
+            } else {
+                format!(
+                    "base {:?}; {}; extends {}",
+                    declared.base_url.as_ref().map(|each| &*each.0),
+                    aliases.join(", "),
+                    extends.join(" ")
+                )
+            };
+            // The answer is leaked: a case compares it with text that lives for the whole run.
+            (
+                declared.references.len(),
+                &*Box::leak(shown.into_boxed_str()),
             )
-        };
-        // The answer is leaked: a case compares it with text that lives for the whole run.
-        (
-            declared.references.len(),
-            &*Box::leak(shown.into_boxed_str()),
-        )
-    })
-    .map_err(|error| match error {
-        crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
-    })
+        })
+        .map_err(|error| match error {
+            ManifestReadingError::Unreadable(_message) => (),
+        })
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

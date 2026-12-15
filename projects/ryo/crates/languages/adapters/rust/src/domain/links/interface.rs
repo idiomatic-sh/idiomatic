@@ -1,26 +1,23 @@
 //! Contract for the `links` domain concept.
-
+use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Placed, SourceDependencyLink};
 use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
-use crate::domain::package_index::interface::PackageIndex;
-use crate::domain::paths::interface::Paths;
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Placed, SourceDependencyLink};
 use crate::domain::fact_notes::types::Note;
+use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleTree, Unfollowed};
-use crate::domain::package_index::types::{Index, ListIndex, Package};
+use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, Package};
 use crate::domain::packages::types::Packages;
+use crate::domain::paths::interface::Paths;
 use crate::domain::paths::types::RepoPath;
-use ryo_language::FilePath;
+use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
     /// The merger bound to the collaborators chosen for this provider.
     type Merger<
-        I: ryo_language::Instruments,
+        I: Instruments,
         N: FactNotes,
         P: Paths,
         D: Batch,
@@ -29,10 +26,10 @@ pub(crate) trait Links {
     >: MergeLinks;
 
     /// The place of a file among the repository's, as the number the rows hold it by.
-    fn file_id(&self, place: ListIndex) -> ryo_language::FileId;
+    fn file_id(&self, place: ListIndex) -> FileId;
 
     /// Where the path of a link is written.
-    fn link_span(&self, link: &SourceDependencyLink) -> ryo_language::ByteSpan;
+    fn link_span(&self, link: &SourceDependencyLink) -> ByteSpan;
 
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;
@@ -41,7 +38,7 @@ pub(crate) trait Links {
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
 
     /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked;
+    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked;
 }
 
 /// Combines completed per-file work into one project result.
@@ -68,11 +65,7 @@ pub(crate) trait MergeLinks {
         instruments: Self::Instruments,
     ) -> Self;
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-    fn packaged_in(
-        &self,
-        files: &[FilePath],
-        indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Vec<Placed>;
+    fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> Vec<Placed>;
 
     /// The dependencies of one file and whether it was analyzed.
     fn examine(

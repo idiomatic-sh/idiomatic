@@ -1,19 +1,20 @@
 //! Construct the worker's `bytes_literal` reader.
+use super::item::BytesLiteralItem;
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::types::IndexedFile;
+use ryo_language::{BytesLiteral, FillItem, Instruments};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::BytesLiteral,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = BytesLiteral, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::literal_facts::interface::WriteLiteralFacts + Send + Sync + 'static,
+    I: Instruments,
+    W: WriteLiteralFacts + Send + Sync + 'static,
 {
-    super::item::BytesLiteralItem::new(instruments, writer)
+    BytesLiteralItem::new(instruments, writer)
 }

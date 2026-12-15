@@ -1,17 +1,23 @@
 //! The `flow` service's cases: the state of each read of a parsed source, in evaluation order.
-
 use super::interface::BuildFlow as _;
+use super::service::ModelFlowService;
 use super::types::FlowModel;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_frames::interface::FrameLookup;
+use crate::domain::model_frames::service::ModelFramesService;
 use crate::domain::model_frames::types::{FrameCode, FrameModel, Reaching};
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::NamespaceKey;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_reaching::service::ModelReachingService;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::FileId;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
+use ryo_language::{FileId, Position};
 
 /// The source.
 type Input = (&'static str, Visibility);
@@ -114,7 +120,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// A lookup double without any visible bindings.
 struct EmptyFrames;
 
-impl crate::domain::model_frames::interface::FrameLookup for EmptyFrames {
+impl FrameLookup for EmptyFrames {
     fn lookup(
         &self,
         _model: &FrameModel,
@@ -127,7 +133,7 @@ impl crate::domain::model_frames::interface::FrameLookup for EmptyFrames {
         &self,
         _model: &FrameModel,
         _frame: FrameCode,
-        _scope: ryo_language::Position,
+        _scope: Position,
     ) -> Option<FrameCode> {
         None
     }
@@ -136,7 +142,7 @@ impl crate::domain::model_frames::interface::FrameLookup for EmptyFrames {
 fn subject((source, visibility): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut flow = FlowModel::default();
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
@@ -158,18 +164,16 @@ fn subject((source, visibility): Input) -> Value {
                     let lexical = ModelLexicalService;
                     let definitions = lookups.definitions.clone();
                     let declarations = lookups.declarations.clone();
-                    let frames =
-                        crate::domain::model_frames::service::ModelFramesService::new(QuietKit);
-                    let reaching =
-                        crate::domain::model_reaching::service::ModelReachingService::new(
-                            lexical,
-                            definitions.clone(),
-                            declarations.clone(),
-                            EmptyFrames,
-                            crate::domain::model_names::service::ModelNamesService,
-                            QuietKit,
-                        );
-                    super::service::ModelFlowService::new(
+                    let frames = ModelFramesService::new(QuietKit);
+                    let reaching = ModelReachingService::new(
+                        lexical,
+                        definitions.clone(),
+                        declarations.clone(),
+                        EmptyFrames,
+                        ModelNamesService,
+                        QuietKit,
+                    );
+                    ModelFlowService::new(
                         lexical,
                         definitions,
                         declarations,
@@ -187,5 +191,5 @@ fn subject((source, visibility): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

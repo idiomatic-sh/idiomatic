@@ -1,39 +1,20 @@
 // one manifest wire format: the sections of Cargo.toml mirror one schema family (package, targets, dependencies, workspace, lints, config), converted together into one Manifest; the spec places one schemas.rs for an adapter.
 //! The shape of a `Cargo.toml` and of a `.cargo/config.toml`, which the language does not control, and their conversion into the
 //! port's own types.
-
-use crate::domain::workspaces::types::Reason;
-use std::collections::BTreeMap;
-
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
-use serde::Deserialize;
-
 use super::constants::{CRATES_IO, REPLACED_VERSION};
 use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::Build;
-use crate::domain::rust_targets::types::Checkout;
-use crate::domain::rust_targets::types::Config;
-use crate::domain::rust_targets::types::DependencySection;
-use crate::domain::rust_targets::types::Discovery;
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::LibrarySection;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::PackageSection;
-use crate::domain::rust_targets::types::Patch;
-use crate::domain::rust_targets::types::Pattern;
-use crate::domain::rust_targets::types::Platform;
-use crate::domain::rust_targets::types::Replacement;
-use crate::domain::rust_targets::types::Revision;
-use crate::domain::rust_targets::types::Source;
-use crate::domain::rust_targets::types::TargetName;
-use crate::domain::rust_targets::types::TargetSection;
-use crate::domain::rust_targets::types::Version;
-use crate::domain::rust_targets::types::WorkspaceDependency;
-use crate::domain::rust_targets::types::WorkspaceSection;
-use crate::domain::rust_targets::types::WrittenPath;
+use crate::domain::rust_targets::types::{
+    BindingName, Build, Checkout, Config, DependencySection, Discovery, Inheritance,
+    LibrarySection, Manifest, PackageName, PackageSection, Patch, Pattern, Platform, Replacement,
+    Revision, Source, TargetName, TargetSection, Version, WorkspaceDependency, WorkspaceSection,
+    WrittenPath,
+};
+use crate::domain::workspaces::types::Reason;
 use crate::outbound::manifest::errors::ManifestError;
+use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use toml::Value;
 
 /// A `Cargo.toml`.
 #[derive(Debug, Default, Deserialize)]
@@ -100,7 +81,7 @@ struct PackageSchema {
     autobenches: Option<TomlFlagSchema>,
     /// Every other key of the package, kept to tell which values are inherited from the workspace.
     #[serde(flatten)]
-    rest: BTreeMap<TomlTextSchema, toml::Value>,
+    rest: BTreeMap<TomlTextSchema, Value>,
 }
 
 /// How a package says its build script is.
@@ -212,7 +193,7 @@ fn chosen<T>(flag: Option<TomlFlagSchema>, wanted: TomlFlagSchema, yes: T, no: T
 }
 
 /// Whether a value of the package is taken from the workspace.
-fn inherited(value: &toml::Value) -> Inheritance {
+fn inherited(value: &Value) -> Inheritance {
     if value
         .clone()
         .try_into::<InheritedSchema>()

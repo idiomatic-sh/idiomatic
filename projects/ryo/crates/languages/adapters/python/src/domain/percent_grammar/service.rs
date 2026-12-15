@@ -4,16 +4,15 @@
 //! Ruff 0.16.5 source tree (MIT license, Astral Software Inc. and contributors). This parser
 //! keeps only decoded string parsing and the fields needed to describe argument consumption;
 //! parser-library types and lint policy do not cross this boundary.
-
 use super::constants::PARSE_POINT;
 use super::interface::PercentGrammarServicePort;
 use super::types::{Character, Cursor, Failure, FlagRun, ParsedField};
-
 use crate::domain::format_syntax::types::{
     FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal, FormatFieldValue,
     FormatFlag, FormatFlags, FormatInput, FormatMappingKey, FormatParseError, FormatProperty,
     FormatQuantityMode, FormatScalarIndex, FormatSummary, ParsedFormat,
 };
+use ryo_language::{Instruments, PointName};
 
 /// Begin reading one decoded input.
 fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
@@ -221,17 +220,17 @@ pub(super) struct PercentGrammarService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> PercentGrammarService<I> {
+impl<I: Instruments> PercentGrammarService<I> {
     /// Bind the recorder for the lifetime of this worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> PercentGrammarServicePort for PercentGrammarService<I> {
+impl<I: Instruments> PercentGrammarServicePort for PercentGrammarService<I> {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
         self.instruments
-            .measure_leaf(ryo_language::PointName::from(PARSE_POINT), || {
+            .measure_leaf(PointName::from(PARSE_POINT), || {
                 let mut cursor = cursor(input);
                 let mut fields = Vec::new();
                 let mut summary = FormatSummary::default();

@@ -1,6 +1,6 @@
 //! Bind path spelling, traversal and row encoding once for the Rust worker.
-
 use super::interface::ReferencesServicePort;
+use super::service::ReferencesService;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::{Cells, ElementReads, Instruments, Names};
@@ -14,5 +14,5 @@ pub(crate) fn new(
     names: impl Names + Clone + Send + Sync,
     scopes: impl ScopesServicePort + Clone + Send + Sync,
 ) -> impl ReferencesServicePort + Clone + Send + Sync {
-    super::service::ReferencesService::new(instruments, view, elements, cells, names, scopes)
+    ReferencesService::new(instruments, view, elements, cells, names, scopes)
 }

@@ -1,9 +1,8 @@
 //! The `numeric_literal` relation of the language: the kind and value of each numeric literal, never its spelling; one in the
 //! arguments of a standard macro whose arguments are expressions is read there too. A sign is not part of the literal.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
-use ryo_language::{Dictionary, FillItem, NumericLiteral, NumericLiteralRow, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, NumericLiteral, NumericLiteralRow, Rows};
 
 /// The reader implementing the `numeric_literal` relation's rows.
 pub(super) struct NumericLiteralItem<I, W> {
@@ -23,9 +22,7 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: NumericLiteralsServicePort> FillItem
-    for NumericLiteralItem<I, W>
-{
+impl<I: Instruments, W: NumericLiteralsServicePort> FillItem for NumericLiteralItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = NumericLiteral;

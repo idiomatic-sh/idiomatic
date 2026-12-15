@@ -1,6 +1,7 @@
 //! Brace grammar cases on decoded strings.
 use super::interface::BraceGrammarServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::format_syntax::types::{FormatFieldOrdinal, FormatInput};
 use crate::domain::raw_format::types::{
     BraceFieldContext, BraceFieldCount, BraceFormatError, BraceFormatField, BraceSelector,
@@ -60,10 +61,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

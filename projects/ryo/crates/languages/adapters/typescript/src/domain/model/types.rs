@@ -1,7 +1,6 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl. What the
 //! language's readers work out of a file once, on the first read that asks.
-
-use ryo_language::{Offset, Position, RetainedKeyIndex, ShapeWord};
+use ryo_language::{Offset, Position, RetainedKeyIndex, ShapeWord, StructuralKeySlot};
 use std::cell::RefCell;
 
 /// One name a declaration of the file binds, by where its binding identifier starts.
@@ -45,7 +44,7 @@ pub(crate) struct ShapeTable {
     /// Engine-owned structural key arena and hash buckets.
     pub index: RetainedKeyIndex<Position, ShapeWord>,
     /// Assigned equivalence class for each position in the current file.
-    pub classes: Vec<ryo_language::StructuralKeySlot>,
+    pub classes: Vec<StructuralKeySlot>,
 }
 
 /// The indexes the readers of a file build on demand; each is emptied for the next file and keeps its capacity.

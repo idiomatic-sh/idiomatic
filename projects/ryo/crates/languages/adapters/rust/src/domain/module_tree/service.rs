@@ -1,18 +1,15 @@
 //! Draw each crate’s module tree and resolve written paths against it.
-
 use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
-use super::types::ModuleLocation;
+use super::interface::ModuleTree as ModuleTreePort;
 use super::types::{
-    Body, Exposure, ModDeclaration, ModuleFacts, ModulePath, ModuleSegment, ModuleText, ModuleTree,
-    Placing, SourceCount, TestGate, Unfollowed,
+    Body, Exposure, ModDeclaration, ModuleFacts, ModuleLocation, ModulePath, ModuleSegment,
+    ModuleText, ModuleTree, Placing, SourceCount, TestGate, Unfollowed,
 };
 use crate::domain::paths::interface::Paths;
-
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Ownership, Relative};
+use crate::domain::paths::types::{Ownership, Relative, RepoPath, Section};
+use ryo_language::{Instruments, PointName};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The files declaring `module` in the tree.
@@ -108,9 +105,7 @@ pub(crate) struct ModuleTreeService<I, P> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, P: Paths> super::interface::ModuleTree
-    for ModuleTreeService<I, P>
-{
+impl<I: Instruments, P: Paths> ModuleTreePort for ModuleTreeService<I, P> {
     fn resolve<'a>(
         &self,
         tree: &'a ModuleTree,
@@ -130,14 +125,12 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::ModuleTree
         root: &RepoPath,
         facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     ) -> ModuleTree {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Stable measurement name retained across the provider migration.
-                stringify!(TreeBuilder.tree)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Stable measurement name retained across the provider migration.
+            stringify!(TreeBuilder.tree)
+        )));
         let mut drawn = ModuleTree {
             package: package.clone(),
             modules: BTreeMap::new(),
@@ -164,7 +157,7 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::ModuleTree
     }
 }
 
-impl<I: ryo_language::Instruments, P: Paths> ModuleTreeService<I, P> {
+impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
     /// Bind the project worker's path conventions and instrumentation.
     pub(crate) const fn new(paths: P, instruments: I) -> Self {
         Self { paths, instruments }

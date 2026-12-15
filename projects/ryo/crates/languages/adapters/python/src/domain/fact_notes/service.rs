@@ -1,15 +1,13 @@
 //! Extract static imports from walked syntax for the project reader. The notes codec handles serialization.
-
 use super::interface::FactNotesServicePort;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
 use crate::domain::node::interface::NodeServicePort;
-
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::{AnyNodeRef, Identifier};
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSlice, FileColumns, Offset};
+use ryo_language::{ByteSlice, Element, FileColumns, Instruments, NameText, Offset, PointName};
 
 /// Extracts whitespace-stripped source spelling for one byte range.
 fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> ImportSpelling {
@@ -24,13 +22,10 @@ fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> ImportS
 }
 
 /// Extracts the source slice for a Ruff identifier.
-fn ident_spelling<'a>(
-    text: ryo_language::NameText<'a>,
-    ident: &ruff_python_ast::Identifier,
-) -> ryo_language::NameText<'a> {
+fn ident_spelling<'a>(text: NameText<'a>, ident: &Identifier) -> NameText<'a> {
     let start = usize::from(ident.start());
     let end = usize::from(ident.end());
-    ryo_language::NameText::from(<&str>::from(text).get(start..end).unwrap_or_default())
+    NameText::from(<&str>::from(text).get(start..end).unwrap_or_default())
 }
 
 /// Extracts file import facts with the provider's measuring kit.
@@ -42,14 +37,14 @@ pub(super) struct FactNotesService<I, G> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> FactNotesService<I, G> {
+impl<I: Instruments, G: NodeServicePort> FactNotesService<I, G> {
     /// Bind extraction to the provider's instruments.
     pub(super) const fn new(nodes: G, instruments: I) -> Self {
         Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> FactNotesServicePort
+impl<I: Instruments, G: NodeServicePort + Send + Sync + 'static> FactNotesServicePort
     for FactNotesService<I, G>
 {
     fn noted_walk(
@@ -58,13 +53,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> F
         table: &FileColumns,
         source: ByteSlice<'_>,
     ) -> Note {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FactNotesService.noted_walk)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FactNotesService.noted_walk)
+        )));
         let text = syntax.text;
         let mut imports = Vec::new();
         let mut written_module = String::new();
@@ -87,7 +80,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> F
                     let Some(id) = self.nodes.id_of(alias) else {
                         continue;
                     };
-                    let span = ryo_language::Element::from((table, id)).span;
+                    let span = Element::from((table, id)).span;
                     let written_name = <&str>::from(ident_spelling(text, &alias.name));
                     let (form, path) = if is_import {
                         (ImportForm::Module, written_name.to_owned())

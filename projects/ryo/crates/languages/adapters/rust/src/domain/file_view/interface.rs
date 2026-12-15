@@ -1,7 +1,8 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
-
 use super::types::{FileParts, RustFile, VisitScope};
-use ryo_language::{ByteSlice, Dictionary, Elements, Position, Symbol, Symbols};
+use ryo_language::{
+    ByteSlice, Dictionary, Elements, NameText, Position, Symbol, SymbolText, Symbols,
+};
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
@@ -19,7 +20,7 @@ pub(crate) trait FileViewServicePort {
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        text: ryo_language::NameText<'_>,
+        text: NameText<'_>,
     ) -> Symbol;
 
     /// Read source or derived spelling from this worker's symbol table.
@@ -28,7 +29,7 @@ pub(crate) trait FileViewServicePort {
         symbols: &'a Symbols,
         source: ByteSlice<'a>,
         value: Symbol,
-    ) -> ryo_language::SymbolText<'a>;
+    ) -> SymbolText<'a>;
 
     /// Intern the source text of a symbol in the per-file dictionary.
     fn cell(

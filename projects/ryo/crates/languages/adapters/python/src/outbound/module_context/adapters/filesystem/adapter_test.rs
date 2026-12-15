@@ -1,13 +1,20 @@
 //! The filesystem adapter runs the `module_context` port's contract: the shared cases, then the cases specific to it.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::module_context;
-use crate::outbound::module_context::fixtures::contract::{check, request};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_context::interface::{
+    InventoryContextServicePort, ModuleContextServicePort as _,
+};
+use crate::domain::module_context::types::{ModuleDecision, ModuleIdentity};
+use crate::fixtures::contract as fixtures_contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort as _;
 use ryo_language::{
     DependencyFingerprint, GivenProjectInventory, ProjectDependencyState, ProjectError,
-    ProjectInventoryCompleteness, Repository, RootPath,
+    ProjectInventoryCompleteness, Repository, RootPath, ToolMessage,
 };
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Which Given repository a row looks up.
 #[derive(Clone, Copy, Debug)]
@@ -55,24 +62,23 @@ const CASES: &[Case<Given, Value, Failure>] = &[
 ];
 
 /// The rows the adapter answers for a Given repository of these files.
-fn rows(
-    files: &[&str],
-) -> Result<Vec<crate::domain::module_context::types::ModuleIdentity>, ProjectError> {
-    let owned = request(Repository::Given, files);
-    let contexts = module_context().resolve(&owned.as_request())?;
+fn rows(files: &[&str]) -> Result<Vec<ModuleIdentity>, ProjectError> {
+    let owned =
+        crate::outbound::module_context::fixtures::contract::request(Repository::Given, files);
+    let contexts = fixtures_contract::module_context().resolve(&owned.as_request())?;
     assert!(!contexts.partial.0);
     Ok(contexts.rows)
 }
 
 fn disk_root_init_py() -> Result<Value, Failure> {
     let temp = tempfile::tempdir().map_err(|err| ProjectError::Context {
-        reason: ryo_language::ToolMessage::from(err.to_string()),
+        reason: ToolMessage::from(err.to_string()),
     })?;
     let outer = temp.path();
     let repo = outer.join("repo");
     let pkg = repo.join("pkg");
     std::fs::create_dir_all(&pkg).map_err(|err| ProjectError::Context {
-        reason: ryo_language::ToolMessage::from(err.to_string()),
+        reason: ToolMessage::from(err.to_string()),
     })?;
     for (file, body) in [
         (outer.join("__init__.py"), "# outside repo\n"),
@@ -81,13 +87,16 @@ fn disk_root_init_py() -> Result<Value, Failure> {
         (pkg.join("mod.py"), "x = 1\n"),
     ] {
         std::fs::write(file, body).map_err(|err| ProjectError::Context {
-            reason: ryo_language::ToolMessage::from(err.to_string()),
+            reason: ToolMessage::from(err.to_string()),
         })?;
     }
-    let mut owned = request(Repository::Disk, &["pkg/mod.py"]);
+    let mut owned = crate::outbound::module_context::fixtures::contract::request(
+        Repository::Disk,
+        &["pkg/mod.py"],
+    );
     owned.root = RootPath::from(repo.to_string_lossy().into_owned());
     let req = owned.as_request();
-    let contexts = module_context().resolve(&req)?;
+    let contexts = fixtures_contract::module_context().resolve(&req)?;
     assert!(
         contexts.partial.0,
         "root __init__.py yields partial/Unknown"
@@ -108,12 +117,13 @@ fn disk_root_init_py() -> Result<Value, Failure> {
         "consulted present markers must carry non-zero content fingerprints"
     );
     assert_eq!(
-        module_context().directory_presence(&req, &ryo_language::FilePath::from("pkg".to_owned())),
+        fixtures_contract::module_context()
+            .directory_presence(&req, &ryo_language::FilePath::from("pkg".to_owned())),
         Some(crate::domain::project_namespace::types::EntryPresence::Present),
         "existing directory on disk must report Present"
     );
     assert_eq!(
-        module_context()
+        fixtures_contract::module_context()
             .directory_presence(&req, &ryo_language::FilePath::from("absent_dir".to_owned())),
         Some(crate::domain::project_namespace::types::EntryPresence::Absent),
         "missing directory on disk must report Absent for REQ-LANGUAGES-8 child probe pruning"
@@ -176,12 +186,15 @@ fn subject(given: Given) -> Result<Value, Failure> {
         }
         Given::DiskRootInitPy => disk_root_init_py(),
         Given::PartialInventory => {
-            let mut owned = request(Repository::Given, &["pkg/mod.py"]);
+            let mut owned = crate::outbound::module_context::fixtures::contract::request(
+                Repository::Given,
+                &["pkg/mod.py"],
+            );
             owned.given_inventory = GivenProjectInventory {
                 entries: Vec::new(),
                 completeness: ProjectInventoryCompleteness::Partial,
             };
-            let contexts = module_context().resolve(&owned.as_request())?;
+            let contexts = fixtures_contract::module_context().resolve(&owned.as_request())?;
             assert!(
                 contexts.partial.0,
                 "Partial Given inventory must treat unlisted __init__.py as Unknown"
@@ -193,15 +206,15 @@ fn subject(given: Given) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&module_context());
-    run(CASES, Word::Succeeds, subject);
+    crate::outbound::module_context::fixtures::contract::check(&fixtures_contract::module_context());
+    cases::run(CASES, Word::Succeeds, subject);
     let wiring = [Case {
         name: CaseName("selected_inventory_receives_each_python_source"),
         word: Word::Succeeds,
-        input: || std::sync::atomic::AtomicUsize::new(0),
+        input: || AtomicUsize::new(0),
         expect: Expect::Value(2),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(selected_inventory_receives_each_python_source(&input))
     });
 }
@@ -211,38 +224,31 @@ struct RecordingInventory<'a, V> {
     /// The inventory selected for this worker.
     inner: V,
     /// Number of source files examined.
-    calls: &'a std::sync::atomic::AtomicUsize,
+    calls: &'a AtomicUsize,
 }
 
-impl<V: crate::domain::module_context::interface::InventoryContextServicePort>
-    crate::domain::module_context::interface::InventoryContextServicePort
-    for RecordingInventory<'_, V>
-{
+impl<V: InventoryContextServicePort> InventoryContextServicePort for RecordingInventory<'_, V> {
     fn given(
         &self,
-        file: &std::path::Path,
-        files: &std::collections::BTreeSet<std::path::PathBuf>,
+        file: &Path,
+        files: &BTreeSet<PathBuf>,
         completeness: ProjectInventoryCompleteness,
-    ) -> crate::domain::module_context::types::ModuleDecision {
-        let _previous = self
-            .calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ) -> ModuleDecision {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.inner.given(file, files, completeness)
     }
 }
 
-fn selected_inventory_receives_each_python_source(calls: &std::sync::atomic::AtomicUsize) -> usize {
-    use crate::domain::module_context::interface::ModuleContextServicePort as _;
-    use crate::fixtures::contract::QuietKit;
-    use std::sync::atomic::Ordering;
-
-    let owned = request(
+fn selected_inventory_receives_each_python_source(calls: &AtomicUsize) -> usize {
+    let owned = crate::outbound::module_context::fixtures::contract::request(
         Repository::Given,
         &["pkg/__init__.py", "pkg/mod.py", "pkg/doc.txt"],
     );
     let req = owned.as_request();
     let expected = ["pkg.__init__", "pkg.mod"];
-    let baseline = module_context().resolve(&req).expect("complete package");
+    let baseline = fixtures_contract::module_context()
+        .resolve(&req)
+        .expect("complete package");
     assert_eq!(
         baseline
             .rows

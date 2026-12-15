@@ -1,10 +1,11 @@
 //! Build a name in the shared word buffer and intern its completed suffix.
-
 use super::constants::SELECTION;
 use super::interface::WordAssemblyServicePort;
 use super::types::NameMark;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{ByteSlice, NameText, Offset, Symbol, TextBytes, TextId};
+use ryo_language::{
+    ByteSlice, Dictionaries, Instruments, NameText, Offset, PointName, Symbol, TextBytes, TextId,
+};
 
 /// Assembles composite words on one worker.
 #[derive(Clone, Debug)]
@@ -15,9 +16,9 @@ pub(super) struct WordAssemblyService<I, D> {
     instruments: I,
 }
 
-impl<D: ryo_language::Dictionaries, I> WordAssemblyService<I, D>
+impl<D: Dictionaries, I> WordAssemblyService<I, D>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder once for this worker.
     pub(super) const fn new(instruments: I, dictionaries: D) -> Self {
@@ -28,9 +29,9 @@ where
     }
 }
 
-impl<D: ryo_language::Dictionaries, I> WordAssemblyServicePort for WordAssemblyService<I, D>
+impl<D: Dictionaries, I> WordAssemblyServicePort for WordAssemblyService<I, D>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     type Instruments = I;
 
@@ -69,13 +70,11 @@ where
     }
 
     fn selection(&self, words: &mut WordSink<'_>, left: Symbol, right: Symbol) -> Symbol {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WordAssemblyService.selection)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WordAssemblyService.selection)
+        )));
         let mark = self.begin_name(words);
         self.push_name(words, left);
         self.push_text(words, NameText::from(SELECTION));

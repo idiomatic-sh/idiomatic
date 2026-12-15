@@ -1,6 +1,5 @@
 //! Oxc's typed AST mapped to the pinned TypeScript-`ESTree` vocabulary.
 //! Parser-only wrappers are transparent; their children retain their standard parent.
-
 use super::constants::{
     COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
@@ -8,10 +7,9 @@ use super::constants::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Dialect;
 use crate::domain::tokens::types::Token;
-use oxc_ast::{
-    AstKind,
-    ast::{ClassType, FunctionType},
-};
+use oxc_ast::AstKind;
+use oxc_ast::ast::{ClassType, FunctionType};
+use oxc_parser::{Kind as Lexeme, ParseOptions};
 use oxc_span::SourceType;
 
 /// Exhaustive `AstKind -> Option<Node>` conversion table keeping `From::from` compact.
@@ -241,8 +239,7 @@ pub(super) fn node_kind(kind: AstKind<'_>) -> Option<Node> {
 }
 
 /// Returns `Some(Token::Punctuator)` when `kind` is one of the standard ECMAScript/TypeScript punctuator lexemes.
-const fn punctuator_token(kind: oxc_parser::Kind) -> Option<Token> {
-    use oxc_parser::Kind as Lexeme;
+const fn punctuator_token(kind: Lexeme) -> Option<Token> {
     if matches!(
         kind,
         Lexeme::Amp
@@ -311,8 +308,7 @@ const fn punctuator_token(kind: oxc_parser::Kind) -> Option<Token> {
 }
 
 /// Classify a lexeme by the standard token categories, refusing unknown future parser tokens.
-pub(super) fn token_kind(kind: oxc_parser::Kind) -> Result<Token, oxc_parser::Kind> {
-    use oxc_parser::Kind as Lexeme;
+pub(super) fn token_kind(kind: Lexeme) -> Result<Token, Lexeme> {
     if matches!(kind, Lexeme::True | Lexeme::False) {
         return Ok(Token::Boolean);
     }
@@ -364,10 +360,10 @@ mod tests;
 
 /// Shared `oxc_parser::ParseOptions` used across the syntax walk and lazy semantic/CFG passes so
 /// AST node structure and preorder positions stay 1-to-1 identical.
-pub(super) fn parse_options() -> oxc_parser::ParseOptions {
-    oxc_parser::ParseOptions {
+pub(super) fn parse_options() -> ParseOptions {
+    ParseOptions {
         preserve_parens: false,
-        ..oxc_parser::ParseOptions::default()
+        ..ParseOptions::default()
     }
 }
 

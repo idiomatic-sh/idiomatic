@@ -1,10 +1,13 @@
 //! The `refinements` service's cases, on values alone: the word each declaration and each kind of parameter is carried as.
-
 use super::constants::{POSITIONAL, RECEIVER, VARIADIC};
 use super::interface::RefinementsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::refinements::types::Declared;
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::borrow::Cow;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use strum::IntoEnumIterator as _;
 
 /// What a row of the cases asks of the refinements.
@@ -87,7 +90,7 @@ fn subject(scenario: Input) -> Value {
         Scenario::Parameters => 0,
     };
     assert_eq!(
-        log.0.load(std::sync::atomic::Ordering::Relaxed),
+        log.0.load(Ordering::Relaxed),
         expected_calls,
         "one selected leaf per declaration"
     );
@@ -141,31 +144,31 @@ fn check(service: &impl RefinementsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(LeafLog::default()));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// The reader must offer each lookup to the selecting worker, without an unconditional span.
 #[derive(Clone, Debug, Default)]
-struct LeafLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct LeafLog(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for LeafLog {
+impl Instruments for LeafLog {
     type Start = ();
-    fn enter(&self, _point: ryo_language::PointName) {
+    fn enter(&self, _point: PointName) {
         panic!("unexpected unconditional refinement clock")
     }
-    fn leave(&self, (): Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {
         panic!("unexpected unconditional refinement completion")
     }
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
-    fn measure_leaf<T>(&self, point: ryo_language::PointName, operation: impl FnOnce() -> T) -> T {
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         assert_eq!(
             point,
-            ryo_language::PointName::from(
+            PointName::from(
                 "ryo_rust::domain::refinements::service::RefinementsService.refinement_name"
             ),
             "refinement lookup point"
         );
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         operation()
     }
 }

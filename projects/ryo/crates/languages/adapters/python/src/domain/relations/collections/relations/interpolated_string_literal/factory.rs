@@ -1,19 +1,23 @@
 //! Construct the worker's `interpolated_string_literal` reader.
+use super::item::InterpolatedStringLiteralItem;
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, InterpolatedStringLiteral};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::FillItem<
+) -> impl for<'a> FillItem<
     Instruments = I,
-    Relation = ryo_language::InterpolatedStringLiteral,
-    File<'a> = crate::types::IndexedFile<'a, I>,
+    Relation = InterpolatedStringLiteral,
+    File<'a> = IndexedFile<'a, I>,
 > + Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::literal_facts::interface::WriteLiteralFacts + Send + Sync + 'static,
+    I: Instruments,
+    W: WriteLiteralFacts + Send + Sync + 'static,
 {
-    super::item::InterpolatedStringLiteralItem::new(instruments, writer)
+    InterpolatedStringLiteralItem::new(instruments, writer)
 }

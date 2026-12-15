@@ -1,12 +1,7 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
-
 use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::fact_notes::types::Note;
-use crate::domain::manifests::interface::LinksDemand;
-use crate::domain::packages::interface::PackagesServicePort;
-use crate::types::PythonManifests;
-
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -17,22 +12,26 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::ManifestsServicePort;
+use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::merging::interface::MergingServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::project_namespace::interface::ProjectNamespaceServicePort;
 use crate::domain::project_namespace::types::{
-    EntryKind, EntryPresence, EntryShape, MembershipState,
+    EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMemberships,
 };
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use crate::types::PythonPoint;
+use crate::types::{PythonManifests, PythonPoint};
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
-    ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
-    MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectInventoryCompleteness,
-    ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, Refused, Relation,
-    ReportText, Repository, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
+    AnalyzedSource, ByteSlice, Bytes, CountName, EntryObservation, FileId, FilePackage, FilePath,
+    FilesServicePort, Instruments, ManifestDiagnostic, ManifestName, ManifestPlan, ManifestReader,
+    MeasurementCount, Missing, ModuleIdentity, NameText, ObservedEntries, ObservedEntryState,
+    PackageDependency, PerFileHandle, PerFileSupport, PointName, PrimaryFileRole,
+    ProjectContextServicePort, ProjectEntries, ProjectEntrySource, ProjectError,
+    ProjectInventoryCompleteness, ProjectNamespaceMembership, ProjectNamespaceMembershipRow,
+    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
+    RowWriter, Rows, SourceDependency, SourcePath, Support, Symbols, ToolMessage, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -43,8 +42,8 @@ pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D> {
 
 impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
-    F: ryo_language::FilesServicePort + Send + Sync,
-    P: ryo_language::ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
     L: LinksServicePort + Send + Sync,
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
@@ -138,10 +137,7 @@ where
     }
 
     /// Decodes per-file notes and computes project namespace memberships across search roots.
-    fn resolve_namespace_memberships(
-        &self,
-        request: &ProjectRequest<'_>,
-    ) -> crate::domain::project_namespace::types::NamespaceMemberships {
+    fn resolve_namespace_memberships(&self, request: &ProjectRequest<'_>) -> NamespaceMemberships {
         let mut incomplete_notes = Vec::new();
         let notes: Vec<Option<Note>> = request
             .notes
@@ -180,8 +176,8 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
 impl<R, C, N, I, F, P, M, L, S, G, A, D> PerFileProject
     for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
-    F: ryo_language::FilesServicePort + Send + Sync,
-    P: ryo_language::ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
     L: LinksServicePort + Send + Sync,
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
@@ -193,7 +189,7 @@ where
     N: NotesOutboundPort,
     I: Instruments,
 {
-    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
     const RELATIONS: &'static [Relation] = &[Relation::ProjectNamespaceMembership];
 
     fn file_entries(
@@ -306,8 +302,8 @@ where
 impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectUseCase
     for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
-    F: ryo_language::FilesServicePort + Send + Sync,
-    P: ryo_language::ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
     L: LinksServicePort + Send + Sync,
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
@@ -322,8 +318,8 @@ where
     type Derived = Linked;
     type PerFile = Self;
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Supported(self)
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -346,8 +342,8 @@ where
         )
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Provider(self, |project, request, out| {
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Provider(self, |project, request, out| {
             if !request
                 .wanted
                 .contains(&Relation::ProjectNamespaceMembership)
@@ -365,10 +361,7 @@ where
         })
     }
 
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a ObservedEntries,
-    ) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         self.ports.project_context.receipt(observed)
     }
 
@@ -458,102 +451,79 @@ where
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked, Worker>>
+    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::PackageDependency, _>(
+        )
     }
 
-    fn workspace_member<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked, Worker>>
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::WorkspaceMember, _>(
+        )
     }
 
-    fn source_dependency<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Linked, Worker>>
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::SourceDependency,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::SourceDependency, _>(
+        )
     }
 
-    fn file_package<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::FilePackage, Linked, Worker>>
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::FilePackage,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::FilePackage, _>()
     }
 
-    fn analyzed_source<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked, Worker>>
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::AnalyzedSource, _>(
+        )
     }
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked, Worker>>
+    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
     where
         Worker: Instruments,
     {
         ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
+            <PythonManifests as ManifestPlan<Self>>::ManifestDiagnostic,
             _,
         >()
     }
 
-    fn module_identity<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked, Worker>>
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::ModuleIdentity,
-            _,
-        >()
+        ryo_language::reads_manifests::<<PythonManifests as ManifestPlan<Self>>::ModuleIdentity, _>(
+        )
     }
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked, Worker>>
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
     where
         Worker: Instruments,
     {
         ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::ProjectNamespaceMembership,
+            <PythonManifests as ManifestPlan<Self>>::ProjectNamespaceMembership,
             _,
         >()
     }
 }
 
-impl<P> ryo_language::ManifestPlan<P> for PythonManifests
+impl<P> ManifestPlan<P> for PythonManifests
 where
     P: ProjectUseCase<Derived = Linked> + PerFileProject,
 {

@@ -1,8 +1,7 @@
 //! The `function` relation of the language: every `fn` item with a name, free or associated, nested or not, is a row.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::scopes::interface::WriteScopes;
-use ryo_language::{Dictionary, FillItem, Function, FunctionRow, Rows};
+use ryo_language::{Dictionary, FillItem, Function, FunctionRow, Instruments, Rows};
 
 /// The reader implementing the `function` relation's rows.
 pub(super) struct FunctionItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> FunctionItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteScopes> FillItem for FunctionItem<I, W> {
+impl<I: Instruments, W: WriteScopes> FillItem for FunctionItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Function;

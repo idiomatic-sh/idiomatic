@@ -1,6 +1,5 @@
 //! Plain data types for `expression_shapes`: key-building buffer over a retained shape table.
-
-use ryo_language::{Position, RetainedKeyIndex, ShapeWord};
+use ryo_language::{Position, RetainedKeyIndex, ShapeWord, StructuralKeySlot};
 
 /// Whether every shape word pushed into the retained index fit within index limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,7 +17,7 @@ pub(crate) struct ShapeKeyBuffer<'i> {
     /// Arena for the current node's words.
     pub index: &'i mut RetainedKeyIndex<Position, ShapeWord>,
     /// Read-only classes already assigned to this node's children.
-    pub classes: &'i [ryo_language::StructuralKeySlot],
+    pub classes: &'i [StructuralKeySlot],
     /// Whether every word fit without exceeding index limits.
     pub completeness: KeyCompleteness,
 }

@@ -1,6 +1,5 @@
 //! Implementation of `FactExtractionServicePort`: reads module declarations and written paths from a file's
 //! element table without reparsing.
-
 use super::constants::{EXPORTED_VISIBILITY, PATH_ATTRIBUTE, RAW_PREFIX, TEST_ATTRIBUTE};
 use super::interface::FactExtractionServicePort;
 use crate::domain::fact_notes::types::{
@@ -8,9 +7,12 @@ use crate::domain::fact_notes::types::{
 };
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Leaf, LexemeText, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
+use ryo_language::{
+    ByteSpan, Decoded, DecodedText, ElementReads, Instruments, PointName, Position, Tree,
+};
 use std::borrow::Cow;
 
 impl<'a> From<LexemeText<'a>> for NoteName<'a> {
@@ -30,7 +32,7 @@ pub(super) struct FactExtractionService<I, E, D> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D> {
+impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D> {
     /// Bind element navigation and decoding for all notes produced on this worker.
     pub(super) const fn new(elements: E, decoded: D, instruments: I) -> Self {
         Self {
@@ -42,7 +44,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
 
     /// Interpret the kind returned by the same reader used for navigation.
     fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
-        kind_of(self.elements.kind_at(tree.elements, at))
+        syntax_types::kind_of(self.elements.kind_at(tree.elements, at))
     }
     /// Interpret the leaf flag of a discovered child.
     fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
@@ -161,8 +163,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     /// Every `use` target and every outermost path of two segments or more in the file.
     fn written_paths<'a>(&self, tree: &Tree<'a>, out: &mut Vec<WrittenNote<'a>>) {
         let (use_bits, path_bits) = (
-            kind_bits(Kind::Node(Node::Use)),
-            kind_bits(Kind::Node(Node::Path)),
+            syntax_types::kind_bits(Kind::Node(Node::Use)),
+            syntax_types::kind_bits(Kind::Node(Node::Path)),
         );
         let mut prefix: Vec<LexemeText<'a>> = Vec::new();
         for node in self.elements.positions(tree.elements) {
@@ -350,18 +352,16 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     }
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionServicePort
+impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionServicePort
     for FactExtractionService<I, E, D>
 {
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Stable measurement name retained across the provider migration.
-                stringify!(NoteExtractor.note_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Stable measurement name retained across the provider migration.
+            stringify!(NoteExtractor.note_of)
+        )));
         let mut note = Note {
             clean: NoteFlag(usize::from(self.elements.diagnostic_count(tree.elements)) == 0),
             declared: Vec::new(),

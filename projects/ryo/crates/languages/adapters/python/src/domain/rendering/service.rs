@@ -1,14 +1,17 @@
 //! The services of the `rendering` concept: the text of an expression in a syntax role. Only the forms whose embedding the
 //! syntax tree proves are rendered; every other valid form is no text, which the caller answers as unsupported rather than
 //! silently losing a row.
-
 use super::constants::{LIST_SEPARATOR, UNRENDERED};
 use super::interface::RenderingServicePort;
 use super::types::{RenderRead, RenderRole, RenderedText};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::types::SyntaxFile;
-use ruff_python_ast::{ExprContext, ExprRef};
+use ruff_python_ast::{ExprContext, ExprList, ExprRef, ExprTuple};
 use ruff_text_size::Ranged as _;
-use ryo_language::{Dictionary, Flag, NameText, RenderOutcome, RenderReason, RenderRequest};
+use ryo_language::{
+    Dictionary, Flag, Instruments, NameText, PointName, RenderOutcome, RenderReason, RenderRequest,
+    TextId,
+};
 
 /// The source text an expression spans.
 fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<'a>> {
@@ -23,11 +26,7 @@ fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<
 }
 
 /// Renders a tuple expression in `role`.
-fn render_tuple(
-    tuple: &ruff_python_ast::ExprTuple,
-    role: RenderRole,
-    source: NameText<'_>,
-) -> Option<RenderedText> {
+fn render_tuple(tuple: &ExprTuple, role: RenderRole, source: NameText<'_>) -> Option<RenderedText> {
     let mut items = Vec::with_capacity(tuple.elts.len());
     for item in &tuple.elts {
         items.push(
@@ -46,7 +45,7 @@ fn render_tuple(
 }
 
 /// Renders a list expression.
-fn render_list(list: &ruff_python_ast::ExprList, source: NameText<'_>) -> Option<RenderedText> {
+fn render_list(list: &ExprList, source: NameText<'_>) -> Option<RenderedText> {
     let mut items = Vec::with_capacity(list.elts.len());
     for item in &list.elts {
         items.push(
@@ -65,9 +64,7 @@ pub(super) struct RenderingService<I, Voc> {
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
-    RenderingService<I, Voc>
-{
+impl<Voc: NameBatchServicePort, I: Instruments> RenderingService<I, Voc> {
     /// Bind the provider kit before the walk.
     #[must_use = "returns the expression renderer"]
     pub(super) const fn new(spelling: Voc, instruments: I) -> Self {
@@ -78,9 +75,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_la
     }
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
-    RenderingServicePort for RenderingService<I, Voc>
-{
+impl<Voc: NameBatchServicePort, I: Instruments> RenderingServicePort for RenderingService<I, Voc> {
     type Instruments = I;
 
     fn render_file(
@@ -100,7 +95,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_la
             return RenderOutcome::NotApplicable;
         }
         match self.render(expr, role, syntax.text) {
-            Some(text) => RenderOutcome::Rendered(ryo_language::TextId::from(u32::from(
+            Some(text) => RenderOutcome::Rendered(TextId::from(u32::from(
                 self.spelling.word(words, NameText::from(text.0.as_str())),
             ))),
             None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
@@ -153,7 +148,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_la
         source: NameText<'_>,
     ) -> Option<RenderedText> {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(RenderingService.render)

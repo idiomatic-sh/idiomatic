@@ -1,11 +1,10 @@
 //! The conditions port, implemented with `cargo-platform`.
-
-use std::str::FromStr as _;
-
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::rust_targets::types::Platform;
 use crate::outbound::conditions::interface::ConditionsOutboundPort;
-use ryo_language::Instruments;
+use cargo_platform::Platform as CargoPlatformPlatform;
+use ryo_language::{Instruments, PointName};
+use std::str::FromStr as _;
 
 /// The `cargo-platform` conditions adapter.
 #[derive(Debug)]
@@ -24,7 +23,7 @@ impl<I: Instruments> ConditionsCargoPlatformAdapter<I> {
 impl<I: Instruments> ConditionsOutboundPort for ConditionsCargoPlatformAdapter<I> {
     fn show(&self, platform: &Platform) -> PlatformCondition {
         self.kit.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ConditionsCargoPlatformAdapter.show)
@@ -32,7 +31,7 @@ impl<I: Instruments> ConditionsOutboundPort for ConditionsCargoPlatformAdapter<I
             || {
                 let written = platform.0.trim();
                 PlatformCondition(
-                    cargo_platform::Platform::from_str(written)
+                    CargoPlatformPlatform::from_str(written)
                         .map_or_else(|_| written.into(), |parsed| parsed.to_string().into()),
                 )
             },

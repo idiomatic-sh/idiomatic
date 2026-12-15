@@ -1,8 +1,9 @@
 //! The types of the `ra_ap_syntax` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::{Count, Flag, Offset, Position};
+use std::borrow::Cow;
+use std::ops::Deref;
 
 /// Rust source text as the adapter reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,7 +11,7 @@ pub(crate) struct RustText<'a>(pub &'a str);
 
 /// The text of a file as the adapter reads it, borrowed when valid UTF-8 and repaired otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Repaired<'a>(pub std::borrow::Cow<'a, str>);
+pub(crate) struct Repaired<'a>(pub Cow<'a, str>);
 
 /// A string literal as it is written, quotes and escapes and all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +21,7 @@ pub(crate) struct StringLiteral<'a>(pub &'a str);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParserMessage(pub Box<str>);
 
-impl std::ops::Deref for ParserMessage {
+impl Deref for ParserMessage {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -32,7 +33,7 @@ impl std::ops::Deref for ParserMessage {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MacroName(pub Box<str>);
 
-impl std::ops::Deref for MacroName {
+impl Deref for MacroName {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {

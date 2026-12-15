@@ -1,5 +1,4 @@
 //! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and marker matching.
-
 use super::interface::FieldPlacingServicePort;
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::fields::types::{
@@ -9,7 +8,7 @@ use crate::domain::fields::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::NameText;
+use ryo_language::{Instruments, NameText, PointName};
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]
@@ -37,7 +36,7 @@ fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
 
 impl<I> FieldPlacingService<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
@@ -77,7 +76,7 @@ fn marker_tokens<'a>(
 
 impl<I> FieldPlacingServicePort for FieldPlacingService<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     type Instruments = I;
 
@@ -182,13 +181,11 @@ where
         } else {
             return None;
         };
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OperatorFinder.operator_of)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OperatorFinder.operator_of)
+        )));
         let operator = operator_token(family, operands);
         self.instruments.leave(mark, &[]);
         operator

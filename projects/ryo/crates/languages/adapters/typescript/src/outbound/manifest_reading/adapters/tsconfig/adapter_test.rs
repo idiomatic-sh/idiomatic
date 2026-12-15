@@ -1,11 +1,13 @@
 //! The tsconfig adapter runs the manifest reading port's shared cases.
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::ManifestPath;
-use crate::outbound::manifest_reading::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::Relocated;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
+
 type Input = ();
 type Value = ();
 type Failure = ();
@@ -17,9 +19,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |()| {
-        check(&super::factory::new(
-            crate::fixtures::contract::QuietKit,
+    cases::run(CASES, Word::Succeeds, |()| {
+        crate::outbound::manifest_reading::fixtures::contract::check(&super::factory::new(
+            QuietKit,
             crate::fixtures::contracts::packages(),
         ));
         selected_policies();
@@ -29,10 +31,7 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter = super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        Relocated(crate::fixtures::contracts::packages()),
-    );
+    let adapter = super::factory::new(QuietKit, Relocated(crate::fixtures::contracts::packages()));
     let declared = adapter
         .declared(ManifestRequest {
             manifest: &ManifestFile {

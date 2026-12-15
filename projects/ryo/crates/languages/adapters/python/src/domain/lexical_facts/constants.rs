@@ -1,8 +1,6 @@
 //! The implicit-name catalogs and names of the `lexical_facts` concept.
-
-use ryo_language::{Integer, NameText, integer_from_le_bytes};
-
 use super::types::CatalogName;
+use ryo_language::{Integer, NameText};
 
 /// The text `builtin`.
 pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
@@ -52,28 +50,28 @@ const fn catalog(name: NameText<'static>, major: Integer, minor: Integer) -> Cat
 pub(crate) const BUILTIN_ATTRIBUTES: &[CatalogName] = &[
     catalog(
         DOC,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         LOADER,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         NAME,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         PACKAGE,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         SPEC,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((4_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((4_i64).to_le_bytes()),
     ),
 ];
 
@@ -81,57 +79,57 @@ pub(crate) const BUILTIN_ATTRIBUTES: &[CatalogName] = &[
 pub(crate) const MODULE_GLOBALS: &[CatalogName] = &[
     catalog(
         ANNOTATIONS,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((6_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((6_i64).to_le_bytes()),
     ),
     catalog(
         BUILTINS,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         CACHED,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((2_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((2_i64).to_le_bytes()),
     ),
     catalog(
         DOC,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         FILE,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         LOADER,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         NAME,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         PACKAGE,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         SPEC,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((4_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((4_i64).to_le_bytes()),
     ),
     catalog(
         WARNINGREGISTRY,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((0_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
     ),
     catalog(
         ANNOTATE,
-        integer_from_le_bytes((3_i64).to_le_bytes()),
-        integer_from_le_bytes((14_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
+        ryo_language::integer_from_le_bytes((14_i64).to_le_bytes()),
     ),
 ];

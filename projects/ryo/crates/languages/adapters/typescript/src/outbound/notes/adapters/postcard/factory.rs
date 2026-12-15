@@ -1,10 +1,13 @@
 //! Bind the `postcard` adapter to the worker.
+use super::adapter::NotesPostcardAdapter;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use ryo_language::Instruments;
 
 /// The `postcard` notes adapter.
 #[must_use = "constructs the postcard notes adapter"]
-pub(crate) fn new<I>(instruments: I) -> impl crate::outbound::notes::interface::NotesOutboundPort
+pub(crate) fn new<I>(instruments: I) -> impl NotesOutboundPort
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::adapter::NotesPostcardAdapter::new(instruments)
+    NotesPostcardAdapter::new(instruments)
 }

@@ -3,6 +3,7 @@ use super::super::interface::LiteralExpressionOutboundPort;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
+use ruff_python_ast::Expr;
 use ryo_language::NameText;
 
 /// A valid string can still contain a malformed annotation.
@@ -16,7 +17,7 @@ pub(crate) fn check(adapter: &impl LiteralExpressionOutboundPort) {
             expected
         );
         let parsed = ruff_python_parser::parse_expression(source).expect("valid string literal");
-        let ruff_python_ast::Expr::StringLiteral(literal) = parsed.expr() else {
+        let Expr::StringLiteral(literal) = parsed.expr() else {
             panic!("fixture must be a string");
         };
         assert_eq!(

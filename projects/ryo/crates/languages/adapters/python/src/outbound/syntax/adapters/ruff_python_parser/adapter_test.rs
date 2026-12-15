@@ -1,21 +1,27 @@
 //! The `ruff_python_parser` adapter of the syntax port: runs the port contract and standard checks.
-
+use super::options::service as options_service;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
+use crate::domain::model_view::types::PythonScratch;
 use crate::domain::node::types::{ChildField, Placed};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
-
-use crate::domain::language::types::PythonSourceKind;
+use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::QuietKit;
-use ruff_python_ast::AnyNodeRef;
+use crate::settings::{PythonTargetVersion, Settings};
+use ruff_python_ast::{AnyNodeRef, ModModule, PythonVersion};
+use ryo_language::walk::interface::SyntaxReadServicePort as _;
+use ryo_language::{
+    Count, FileTrees as _, Instruments, MeasurementCount, OutcomeName, PointName, TreeRead,
+    WalkError,
+};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of, observations};
-use crate::settings::Settings;
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::path::Path;
 
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
@@ -139,9 +145,6 @@ fn subject(ask: Input) -> Value {
     match ask {
         Ask::SelectedProjection => check_selected_projection(),
         Ask::ConfiguredTargets => {
-            use super::options::service::options;
-            use crate::settings::PythonTargetVersion;
-            use ruff_python_ast::PythonVersion;
             for (target, expected, unsupported) in [
                 (PythonTargetVersion::Py37, PythonVersion::PY37, 1),
                 (PythonTargetVersion::Py313, PythonVersion::PY313, 0),
@@ -154,14 +157,19 @@ fn subject(ask: Input) -> Value {
                     annotations(QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
-                    let selected = options(kind, Settings::new(target));
+                    let selected = options_service::options(kind, Settings::new(target));
                     assert_eq!(selected.target_version(), expected);
                     let parsed =
                         ruff_python_parser::parse_unchecked("type Alias = int\n", selected);
                     assert_eq!(parsed.errors().len(), 0);
                     assert_eq!(parsed.unsupported_syntax_errors().len(), unsupported);
                     let (_, diagnostics) =
-                        observations(&configured, QuietKit, kind, "type Alias = int\n");
+                        crate::outbound::syntax::fixtures::contract::observations(
+                            &configured,
+                            QuietKit,
+                            kind,
+                            "type Alias = int\n",
+                        );
                     assert_eq!(diagnostics, unsupported);
                 }
             }
@@ -176,7 +184,7 @@ fn subject(ask: Input) -> Value {
                 crate::domain::node::factory::new(),
                 annotations(log.clone()),
             );
-            let (parsed, _) = observations(
+            let (parsed, _) = crate::outbound::syntax::fixtures::contract::observations(
                 &measured,
                 log.clone(),
                 PythonSourceKind::Python,
@@ -184,7 +192,7 @@ fn subject(ask: Input) -> Value {
             );
             assert!(parsed.iter().any(|(_, text)| text == "good"));
             assert_eq!(log.modules.load(Ordering::Relaxed), 1);
-            let (recovered, _) = observations(
+            let (recovered, _) = crate::outbound::syntax::fixtures::contract::observations(
                 &measured,
                 log.clone(),
                 PythonSourceKind::Python,
@@ -195,10 +203,10 @@ fn subject(ask: Input) -> Value {
             String::new()
         }
         Ask::EmptyRoot => {
-            let elements = elements_of(&adapter, "");
+            let elements = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, "");
             let first = elements
                 .first()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)));
+                .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)));
             if first != Some("module") || elements.len() != 1_usize {
                 return format!("unexpected empty elements: {elements:?}");
             }
@@ -216,10 +224,11 @@ fn subject(ask: Input) -> Value {
                 Ok(text) => text,
                 Err(error) => return format!("missing {}: {error}", source_path.display()),
             };
-            let elements = elements_of(&adapter, &source);
+            let elements =
+                crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &source);
             let root = elements
                 .first()
-                .map_or("", |(kind, _)| <&str>::from(kind_name(*kind)));
+                .map_or("", |(kind, _)| <&str>::from(syntax_types::kind_name(*kind)));
             diff_root(root, &dump).unwrap_or_default()
         }
         Ask::WrongTreeIsADifference => {
@@ -235,14 +244,14 @@ fn subject(ask: Input) -> Value {
 #[test]
 fn succeeds() {
     let adapter = default_parser();
-    check(&adapter);
+    crate::outbound::syntax::fixtures::contract::check(&adapter);
     check_reader_lifetime();
     assert_eq!(
-        ruff_python_ast::PythonVersion::latest(),
-        ruff_python_ast::PythonVersion::PY315,
+        PythonVersion::latest(),
+        PythonVersion::PY315,
         "PythonTargetVersion::Latest cache identity must match ruff's latest()"
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// A test projection that records the two kinds that distinguish these walks.
@@ -254,11 +263,7 @@ struct Projection {
 }
 
 impl NodeFieldsServicePort for Arc<Projection> {
-    fn module_body<'t>(
-        &self,
-        _module: &'t ruff_python_ast::ModModule,
-        _out: &mut Vec<ChildField<'t>>,
-    ) {
+    fn module_body<'t>(&self, _module: &'t ModModule, _out: &mut Vec<ChildField<'t>>) {
         let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -285,7 +290,7 @@ fn check_selected_projection() -> String {
         crate::domain::node::factory::new(),
         annotations(QuietKit),
     );
-    let (_, diagnostics) = observations(
+    let (_, diagnostics) = crate::outbound::syntax::fixtures::contract::observations(
         &parser,
         QuietKit,
         PythonSourceKind::Python,
@@ -302,12 +307,7 @@ fn check_selected_projection() -> String {
 }
 
 /// Compose annotation selection with the same model and recorder as the production parser.
-fn annotations(
-    kit: impl Instruments,
-) -> impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
-+ Send
-+ Sync
-+ 'static {
+fn annotations(kit: impl Instruments) -> impl StringAnnotationsServicePort + Send + Sync + 'static {
     let nodes = crate::domain::node::factory::new();
     let lookups = crate::factory::model_lookups(ModelLexicalService, kit.clone());
     crate::domain::string_annotations::factory::new(
@@ -316,7 +316,7 @@ fn annotations(
         crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
         crate::domain::semantic_syntax::factory::new(
             crate::domain::model_names::factory::new(
-                crate::domain::model_names::service::ModelNamesService,
+                ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(kit.clone()),
                 kit.clone(),
             ),
@@ -328,8 +328,7 @@ fn annotations(
 }
 
 /// Bind the standard parser for the module and projection cases.
-fn default_parser() -> impl crate::domain::model_view::interface::ParsedModuleServicePort<QuietKit>
-{
+fn default_parser() -> impl ParsedModuleServicePort<QuietKit> {
     super::factory::new(
         Settings::default(),
         QuietKit,
@@ -355,17 +354,14 @@ fn check_reader_lifetime() {
 /// Inspect storage after the native module is released on success and early return.
 fn observe_reader<S>(parser: &S, log: &ParseLog)
 where
-    S: crate::domain::model_view::interface::ParsedModuleServicePort<ParseLog>,
+    S: ParsedModuleServicePort<ParseLog>,
 {
-    use crate::domain::model_view::types::PythonScratch;
-    use crate::outbound::syntax::fixtures::contract::request;
-    use ryo_language::walk::interface::SyntaxReadServicePort as _;
-    use ryo_language::{Count, FileTrees as _, WalkError};
     let mut tree = ryo_language::testing::trees::factory::new(log.clone()).empty();
     let mut scratch = PythonScratch::default();
-    let input = request("types.py", b"value: 'pkg.Type'\n");
+    let input =
+        crate::outbound::syntax::fixtures::contract::request("types.py", b"value: 'pkg.Type'\n");
     let kinds = Count::from(crate::domain::syntax::types::kinds().count());
-    let sink = ryo_language::TreeRead::writer(&mut tree, kinds);
+    let sink = TreeRead::writer(&mut tree, kinds);
     let mut reader = S::Reader::from((parser, &mut *sink, &mut scratch));
     reader.read(&input).expect("annotation");
     let module = S::parsed(&mut reader).expect("published tree");
@@ -391,7 +387,7 @@ where
             && scratch.walk.ends.is_empty()
             && scratch.walk.segments.is_empty()
     );
-    let next_sink = ryo_language::TreeRead::writer(&mut tree, kinds);
+    let next_sink = TreeRead::writer(&mut tree, kinds);
     let mut next_reader = S::Reader::from((parser, &mut *next_sink, &mut scratch));
     next_reader.read(&input).expect("reused annotation");
     assert_eq!(next_reader.read(&input), Err(WalkError::Library));

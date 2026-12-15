@@ -1,47 +1,67 @@
 //! Link or register this provider with caller-supplied dependencies.
-
-use crate::domain::bindings::service::BindingsService;
+use crate::domain::bindings::service::{BindingWriter, BindingsService};
+use crate::domain::conditions::interface::{Batch as _, Conditions};
 use crate::domain::conditions::service::ConditionsService;
-use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::dependencies::interface::ReadDeclarations as _;
-use crate::domain::links::interface::MergeLinks as _;
-use crate::domain::links::{service::LinksService, types::LinkMerger};
-use crate::domain::numeric_literals;
+use crate::domain::declarations::service::{DeclarationWriter, DeclarationsService};
+use crate::domain::declarations::types::DeclarationReaders;
+use crate::domain::dependencies::interface::{Batch as _, Dependencies, ReadDeclarations as _};
+use crate::domain::dependencies::service::DependenciesService;
+use crate::domain::dependencies::types::DeclarationReader;
+use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::link_state::service::LinkStateService;
+use crate::domain::links::interface::{Links, MergeLinks as _};
+use crate::domain::links::service::LinksService;
+use crate::domain::links::types::{LinkMerger, Linked};
+use crate::domain::model::interface::ModelServicePort;
+use crate::domain::module_tree::service::ModuleTreeService;
 use crate::domain::package_index::service::PackageIndexService;
-use crate::domain::packages::interface::ReadPackages as _;
+use crate::domain::packages::interface::{Packages, ReadPackages as _};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
-use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
+use crate::domain::paths::interface::{Paths, SelectProject as _};
+use crate::domain::paths::service::PathsService;
+use crate::domain::refinements::interface::RefinementsServicePort;
 use crate::domain::relations::collections::relations;
-use crate::domain::rust_targets::interface::DiscoverTargets as _;
-use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
+use crate::domain::rust_targets::interface::{Batch as _, DiscoverTargets as _, RustTargets};
+use crate::domain::rust_targets::service::RustTargetsService;
+use crate::domain::rust_targets::types::TargetDiscovery;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::scopes::service::ScopeWriter;
+use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::{
-    bindings::service::BindingWriter, declarations::service::DeclarationWriter,
-    scopes::service::ScopeWriter,
+    attribute_paths, imports, numeric_literals, references, resolutions, rust_shapes,
+    string_literals, syntax_rows, visibilities,
 };
-use crate::domain::{references, rust_shapes, syntax_rows};
 use crate::inbound::use_cases::project;
-use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
-use crate::types::RustProjectInputs;
-use ryo_language::{BoundWalkServicePort as _, TextRoles, WalkDependenciesServicePort};
-use ryo_language::{Instruments, RootPath};
+use crate::inbound::use_cases::walk::readers::fills::interface::{
+    Readers, RelationReadersServicePort,
+};
+use crate::inbound::use_cases::walk::use_case::RustScratch;
+use crate::types::{RustProjectInputs, RustReaderInputs};
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{
+    BoundWalkServicePort as _, Builders as BuildersPort, ByteSlice, Cells as CellsPort,
+    Decoded as DecodedPort, Dictionaries, ElementReads, ExpansionMarks, ExpansionRoles,
+    FilesServicePort, FixedNamesError, Instruments, LanguageRegistration, NameText,
+    Names as NamesPort, NoPerFileProject, ProjectContextServicePort, ProjectDependencies, RootPath,
+    Shapes as ShapesPort, ShapesServicePort, Symbol, SymbolTable, Symbols, TextRoles, TreeLookup,
+    WalkDependenciesServicePort, WalkFactoryServicePort,
+};
 
 /// Lend shape construction only the worker's derived spelling operation.
 fn shape_words(
-    view: impl crate::domain::file_view::interface::FileViewServicePort,
-) -> impl Fn(
-    &mut ryo_language::Symbols,
-    ryo_language::ByteSlice<'_>,
-    ryo_language::NameText<'_>,
-) -> ryo_language::Symbol {
+    view: impl FileViewServicePort,
+) -> impl Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol {
     move |symbols, source, text| view.intern_derived(symbols, source, text)
 }
 
 /// Build all readers once, before a worker visits any files.
 pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M>(
     kit: I,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    crate::types::RustReaderInputs {
+    view: impl FileViewServicePort + Clone + Send + Sync + 'static,
+    RustReaderInputs {
         elements,
         cells,
         scopes,
@@ -50,22 +70,18 @@ pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M>(
         names,
         index,
         model,
-    }: crate::types::RustReaderInputs<E, C, S, D, R, N, H, M>,
+    }: RustReaderInputs<E, C, S, D, R, N, H, M>,
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
-    E: ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    C: ryo_language::Cells + Copy + Send + Sync + 'static,
-    S: crate::domain::scopes::interface::ScopesServicePort + Clone + Send + Sync + 'static,
-    D: ryo_language::Decoded + Clone + Send + Sync + 'static,
-    R: crate::domain::refinements::interface::RefinementsServicePort<Instruments = I>
-        + Clone
-        + Send
-        + Sync
-        + 'static,
-    N: ryo_language::Names + Clone + Send + Sync + 'static,
-    H: ryo_language::ShapesServicePort + Send + Sync + 'static,
-    M: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
+    E: ElementReads + Copy + Send + Sync + 'static,
+    C: CellsPort + Copy + Send + Sync + 'static,
+    S: ScopesServicePort + Clone + Send + Sync + 'static,
+    D: DecodedPort + Clone + Send + Sync + 'static,
+    R: RefinementsServicePort<Instruments = I> + Clone + Send + Sync + 'static,
+    N: NamesPort + Clone + Send + Sync + 'static,
+    H: ShapesServicePort + Send + Sync + 'static,
+    M: ModelServicePort + Send + Sync + 'static,
 {
     let recorder = || kit.clone();
     let file = || view.clone();
@@ -87,7 +103,7 @@ where
         file(),
         elements,
         cells,
-        crate::domain::declarations::types::DeclarationReaders {
+        DeclarationReaders {
             syntax: declaration_kinds,
             references: references.clone(),
         },
@@ -103,7 +119,7 @@ where
     let shapes = rust_shapes::factory::new(recorder(), elements, decoded.clone(), intern, index);
     let paths = attribute_paths::factory::new(recorder(), file(), elements, cells);
     let attrs = relations::attribute_path::factory::new(recorder(), paths);
-    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
+    Readers {
         annotates: relations::annotates::factory::new(recorder(), bindings.clone()),
         assigns: relations::assigns::factory::new(recorder(), bindings.clone()),
         attribute_path: attrs,
@@ -169,22 +185,21 @@ where
 
 /// Manifest dependency resolution selected by the Rust provider.
 type CargoDeclarations =
-    <crate::domain::dependencies::service::DependenciesService as crate::domain::dependencies::interface::Dependencies>::Reader<PathsService, ConditionsService>;
+    <DependenciesService as Dependencies>::Reader<PathsService, ConditionsService>;
 /// Workspace resolver bound to the project worker.
-type CargoWorkspaces<I> =
-    crate::domain::workspaces::service::WorkspacesService<PathsService, CargoDeclarations, I>;
+type CargoWorkspaces<I> = WorkspacesService<PathsService, CargoDeclarations, I>;
 /// A complete Cargo package reader selected at the provider root.
-pub(crate) type CargoReader<I> = <PackagesService as crate::domain::packages::interface::Packages>::Reader<
+pub(crate) type CargoReader<I> = <PackagesService as Packages>::Reader<
     I,
     PathsService,
     CargoWorkspaces<I>,
-    <crate::domain::rust_targets::service::RustTargetsService as crate::domain::rust_targets::interface::RustTargets>::Discovery<PathsService>,
+    <RustTargetsService as RustTargets>::Discovery<PathsService>,
     CargoDeclarations,
 >;
 
 /// Bind manifest dependency discovery.
 pub(crate) fn declarations() -> CargoDeclarations {
-    crate::domain::dependencies::types::DeclarationReader::new(PathsService, ConditionsService)
+    DeclarationReader::new(PathsService, ConditionsService)
 }
 
 /// Bind Cargo workspace membership and input selection.
@@ -192,7 +207,7 @@ pub(crate) fn workspaces<I>(kit: I) -> CargoWorkspaces<I>
 where
     I: Instruments,
 {
-    crate::domain::workspaces::service::WorkspacesService::new(PathsService, declarations(), kit)
+    WorkspacesService::new(PathsService, declarations(), kit)
 }
 
 /// Bind the worker and its package discovery collaborators.
@@ -204,50 +219,42 @@ where
         kit.clone(),
         PathsService,
         workspaces(kit),
-        crate::domain::rust_targets::types::TargetDiscovery::new(PathsService),
+        TargetDiscovery::new(PathsService),
         declarations(),
     )
 }
 
 /// Platform requests fulfilled on the project worker.
-pub(crate) type CargoPlatforms<I> =
-    <ConditionsService as crate::domain::conditions::interface::Conditions>::Batch<I, PathsService>;
+pub(crate) type CargoPlatforms<I> = <ConditionsService as Conditions>::Batch<I, PathsService>;
 /// Bind Cargo platform lookup to the project's path and measurement services.
 pub(crate) fn platform_batch<I>(kit: I) -> CargoPlatforms<I>
 where
     I: Instruments,
 {
-    use crate::domain::conditions::interface::Batch as _;
     CargoPlatforms::new(PathsService, kit)
 }
 
 /// External dependency bindings for the project worker.
-type CargoBatch<I> = <crate::domain::dependencies::service::DependenciesService as crate::domain::dependencies::interface::Dependencies>::Batch<I, crate::domain::rust_targets::service::RustTargetsService>;
+type CargoBatch<I> = <DependenciesService as Dependencies>::Batch<I, RustTargetsService>;
 
 /// Resolve Cargo renames with the same crate naming rules as target discovery.
 pub(crate) fn dependency_batch<I>(kit: I) -> CargoBatch<I>
 where
     I: Instruments,
 {
-    use crate::domain::dependencies::interface::Batch as _;
-    CargoBatch::new(
-        crate::domain::rust_targets::service::RustTargetsService,
-        kit,
-    )
+    CargoBatch::new(RustTargetsService, kit)
 }
 
 /// Project request selector for the provider's repository path conventions.
-pub(crate) type CargoSelection<I> =
-    <PathsService as crate::domain::paths::interface::Paths>::Selector<I>;
+pub(crate) type CargoSelection<I> = <PathsService as Paths>::Selector<I>;
 
 /// Provider-owned enumeration of retained Cargo targets.
-type CargoTargets<I> = <crate::domain::rust_targets::service::RustTargetsService as crate::domain::rust_targets::interface::RustTargets>::Batch<I, PathsService>;
+type CargoTargets<I> = <RustTargetsService as RustTargets>::Batch<I, PathsService>;
 /// Bind Cargo target enumeration to the repository path conventions.
 pub(crate) fn target_batch<I>(kit: I) -> CargoTargets<I>
 where
     I: Instruments,
 {
-    use crate::domain::rust_targets::interface::Batch as _;
     CargoTargets::new(PathsService, kit)
 }
 /// Package ownership for a resolved project.
@@ -261,13 +268,13 @@ where
 }
 
 /// Per-project module traversal and link resolution selected for Rust.
-pub(crate) type CargoLinker<I> = <LinksService as crate::domain::links::interface::Links>::Merger<
+pub(crate) type CargoLinker<I> = <LinksService as Links>::Merger<
     I,
-    crate::domain::fact_notes::service::FactNotesService<I>,
+    FactNotesService<I>,
     PathsService,
     CargoBatch<I>,
     CargoIndex<I>,
-    crate::domain::module_tree::service::ModuleTreeService<I, PathsService>,
+    ModuleTreeService<I, PathsService>,
 >;
 
 /// Share the project worker's measuring kit across module traversal and link resolution.
@@ -279,8 +286,8 @@ where
         PathsService,
         dependency_batch(kit.clone()),
         package_index(kit.clone()),
-        crate::domain::module_tree::service::ModuleTreeService::new(PathsService, kit.clone()),
-        crate::domain::fact_notes::service::FactNotesService::new(kit.clone()),
+        ModuleTreeService::new(PathsService, kit.clone()),
+        FactNotesService::new(kit.clone()),
         kit,
     )
 }
@@ -303,12 +310,7 @@ pub(crate) fn build_walk<
 >(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkProviderServicePort<
-        Instruments = I,
-        Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
-    >,
->
+) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Scratch = RustScratch>>
 where
     I: Instruments,
     D: WalkDependenciesServicePort<I>,
@@ -320,30 +322,21 @@ where
             Cells,
             (),
             (),
-            ryo_language::ExpansionRoles<
-                Elements,
-                Decoded,
-                Symbols,
-                Names,
-                Builders,
-                Marks,
-                Shapes,
-                Index,
-            >,
+            ExpansionRoles<Elements, Decoded, Symbols, Names, Builders, Marks, Shapes, Index>,
         > + Send
         + Sync
         + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Copy + Send + Sync + 'static,
-    Elements: ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    Decoded: ryo_language::Decoded + Clone + Send + Sync + 'static,
-    Symbols: ryo_language::SymbolTable + Clone + Send + Sync + 'static,
-    Names: ryo_language::Names + Clone + Send + Sync + 'static,
-    Builders: ryo_language::Builders + Send + Sync + 'static,
-    Marks: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    Shapes: ryo_language::Shapes + Clone + Send + Sync + 'static,
-    Index: ryo_language::ShapesServicePort + Send + Sync + 'static,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Copy + Send + Sync + 'static,
+    Elements: ElementReads + Copy + Send + Sync + 'static,
+    Decoded: DecodedPort + Clone + Send + Sync + 'static,
+    Symbols: SymbolTable + Clone + Send + Sync + 'static,
+    Names: NamesPort + Clone + Send + Sync + 'static,
+    Builders: BuildersPort + Send + Sync + 'static,
+    Marks: ExpansionMarks + Send + Sync + 'static,
+    Shapes: ShapesPort + Clone + Send + Sync + 'static,
+    Index: ShapesServicePort + Send + Sync + 'static,
 {
     let selected = D::Bound::from((
         dependencies,
@@ -370,17 +363,14 @@ where
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
->
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
 {
-    let listing = crate::domain::link_state::service::LinkStateService::new(instruments.clone());
+    let listing = LinkStateService::new(instruments.clone());
     let repository_kit = instruments.clone();
     project::factory::new(
         RustProjectInputs {
@@ -444,15 +434,15 @@ pub fn new<
 >(
     instruments: I,
     dependencies: D,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
     registrar: &mut R,
-) -> Result<R::Registered, ryo_language::FixedNamesError>
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
     D: WalkDependenciesServicePort<I>,
-    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker: Fn(
             I,
         ) -> TextRoles<
@@ -461,31 +451,22 @@ where
             Cells,
             (),
             (),
-            ryo_language::ExpansionRoles<
-                Elements,
-                Decoded,
-                Symbols,
-                Names,
-                Builders,
-                Marks,
-                Shapes,
-                Index,
-            >,
+            ExpansionRoles<Elements, Decoded, Symbols, Names, Builders, Marks, Shapes, Index>,
         > + Send
         + Sync
         + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Copy + Send + Sync + 'static,
-    Elements: ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    Decoded: ryo_language::Decoded + Clone + Send + Sync + 'static,
-    Symbols: ryo_language::SymbolTable + Clone + Send + Sync + 'static,
-    Names: ryo_language::Names + Clone + Send + Sync + 'static,
-    Builders: ryo_language::Builders + Send + Sync + 'static,
-    Marks: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    Shapes: ryo_language::Shapes + Clone + Send + Sync + 'static,
-    Index: ryo_language::ShapesServicePort + Send + Sync + 'static,
-    R: ryo_language::LanguageRegistration<I>,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Copy + Send + Sync + 'static,
+    Elements: ElementReads + Copy + Send + Sync + 'static,
+    Decoded: DecodedPort + Clone + Send + Sync + 'static,
+    Symbols: SymbolTable + Clone + Send + Sync + 'static,
+    Names: NamesPort + Clone + Send + Sync + 'static,
+    Builders: BuildersPort + Send + Sync + 'static,
+    Marks: ExpansionMarks + Send + Sync + 'static,
+    Shapes: ShapesPort + Clone + Send + Sync + 'static,
+    Index: ShapesServicePort + Send + Sync + 'static,
+    R: LanguageRegistration<I>,
 {
     let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);

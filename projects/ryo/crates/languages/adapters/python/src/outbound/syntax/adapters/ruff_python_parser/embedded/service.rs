@@ -2,19 +2,23 @@
 //! write its expression as an embedded segment of the table with the walker of the file's own tree, and ask again for the
 //! strings of those expressions.
 use super::super::constants::RETAINED_WALK_NODE_CAP;
-use super::super::lexical::service::offset;
+use super::super::lexical::service as lexical;
 use super::super::types::{
-    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
+    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, RuffPasses, TextAround,
+    TokenIndex, Walker,
 };
+use crate::domain::model::types::AnnotatedDeclarations;
 use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::NodeServicePort;
-
 use crate::domain::node::types::{WalkBuffers, WalkedTree};
+use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_ast::{AnyNodeRef, ModExpression};
-use ruff_python_parser::{parse_expression, parse_string_annotation};
 use ruff_text_size::{Ranged as _, TextRange, TextSize};
-use ryo_language::{EmbeddedMapping, EmbeddedText, FieldRequest, Flag, NameText, Offset, Position};
+use ryo_language::{
+    Count, EmbeddedMapping, EmbeddedText, FieldRequest, Flag, Instruments, NameText, Offset,
+    PointName, Position, TreeRead,
+};
 
 /// Drops a reusable buffer if its capacity exceeds `RETAINED_WALK_NODE_CAP`, otherwise clears it.
 fn bound_vec<T>(mut buf: Vec<T>) -> Vec<T> {
@@ -62,7 +66,7 @@ fn text_around<'p>(
     }
 }
 
-impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
+impl<I, N, G: NodeServicePort> RuffPasses<I, N, G> {
     /// Parses the string at `host` as a type expression, the way the language reads a string annotation: in place when the string
     /// is written plainly, from its decoded value when it has escapes or is written in parts. None when it is no expression.
     fn parsed_string<'p>(
@@ -91,7 +95,7 @@ impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
             )
             && content == single.as_str()
         {
-            let Ok(parsed) = parse_string_annotation(raw_text, single) else {
+            let Ok(parsed) = ruff_python_parser::parse_string_annotation(raw_text, single) else {
                 return None;
             };
             let (start, end) = (
@@ -112,7 +116,7 @@ impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
             });
         }
         let decoded = literal.value.to_str();
-        let Ok(parsed) = parse_expression(decoded) else {
+        let Ok(parsed) = ruff_python_parser::parse_expression(decoded) else {
             return None;
         };
         Some(ParsedString {
@@ -120,7 +124,7 @@ impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
             parsed,
             text: NameText::from(decoded),
             start: Offset::from(0),
-            end: offset(ByteIndex(decoded.len())),
+            end: lexical::offset(ByteIndex(decoded.len())),
             mapping: EmbeddedMapping::WholeHost,
         })
     }
@@ -134,7 +138,7 @@ pub(in super::super) fn finish_embedded(
     hosts: Vec<Position>,
     embedded_rounds: Vec<Vec<ModExpression>>,
 ) -> EmbeddedDone {
-    let node_count = ryo_language::Count::from(tree.parents.len());
+    let node_count = Count::from(tree.parents.len());
     let WalkedTree {
         nodes,
         parents,
@@ -170,11 +174,11 @@ pub(in super::super) fn finish_embedded(
 }
 
 /// Writes one batch of selected string annotations before the walk examines nested strings.
-pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
+pub(in super::super) trait EmbeddedWriter<I: Instruments> {
     /// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
     fn write_segment<'p>(
         &self,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -185,7 +189,7 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     /// Releases each token stream before parsing the next selected string.
     fn write_round<'p>(
         &self,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],
@@ -194,15 +198,12 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     ) -> Vec<ModExpression>;
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
-    G: NodeServicePort,
-> EmbeddedWriter<I> for super::super::types::RuffPasses<I, N, G>
+impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort> EmbeddedWriter<I>
+    for RuffPasses<I, N, G>
 {
     fn write_segment<'p>(
         &self,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -244,7 +245,7 @@ impl<
             refused: Vec::new(),
             future_annotations: FutureAnnotations(false),
             annotations_deferred: Flag::Lowered,
-            declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
+            declarations: AnnotatedDeclarations::Unbound,
             length: Offset::from(end_raw.saturating_sub(start_raw)),
             parents: std::mem::take(&mut tree.parents),
             subtree_ends: std::mem::take(&mut tree.ends),
@@ -279,20 +280,18 @@ impl<
 
     fn write_round<'p>(
         &self,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],
         texts: &mut Vec<NameText<'p>>,
         emit_fields: FieldRequest,
     ) -> Vec<ModExpression> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.write_round)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.write_round)
+        )));
         let mut round_exprs = Vec::with_capacity(hosts.len());
         for &host in hosts {
             let Some(parsed) = self.parsed_string(tree, texts, host) else {

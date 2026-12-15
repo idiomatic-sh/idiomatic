@@ -1,15 +1,11 @@
 //! The `paths` service: free functions named by verb that place and cut the paths of a repository, with no IO and no ports.
-
 use super::constants::{CUTS, DIRECTORY_OWNER, HERE, MANIFEST, SEPARATOR, UP};
-
+use super::interface::{Paths, SelectProject};
 use super::types::{
     Asked, Lying, ManifestSupply, Ownership, PathLinking, ProjectSelector, Relative, Settlement,
 };
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::Height;
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Entry, EntryKind};
+use crate::domain::paths::types::{Entry, EntryKind, EntryName, Height, RepoPath, Section};
+use ryo_language::{FilePath, Instruments, ManifestFile, PointName, Relation};
 
 /// What a section holds, none when it is absent.
 fn present<T>(section: Section<T>) -> Option<T> {
@@ -170,8 +166,8 @@ where
 /// directory when a path goes on below the name.
 #[must_use = "discarding the returned value drops computed data"]
 fn entries_among(
-    files: &[ryo_language::FilePath],
-    supplied: &[ryo_language::ManifestFile],
+    files: &[FilePath],
+    supplied: &[ManifestFile],
     directory: &RepoPath,
 ) -> Vec<Entry> {
     let mut found: Vec<Entry> = Vec::new();
@@ -216,7 +212,7 @@ where
 
 /// Whether the manifests a run supplies include a manifest of the language.
 #[must_use = "discarding the returned value drops computed data"]
-fn supply_of(manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
+fn supply_of(manifests: &[ManifestFile]) -> ManifestSupply {
     if manifests
         .iter()
         .any(|manifest| *name_of(&RepoPath(manifest.path.as_ref().into())).0 == *MANIFEST)
@@ -229,13 +225,11 @@ fn supply_of(manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
 
 /// Whether any of the relations asked for links the source files to one another.
 #[must_use = "discarding the returned value drops computed data"]
-fn linking_of(wanted: &[ryo_language::Relation]) -> PathLinking {
-    if wanted.iter().any(|each| {
-        matches!(
-            each,
-            ryo_language::Relation::SourceDependency | ryo_language::Relation::AnalyzedSource
-        )
-    }) {
+fn linking_of(wanted: &[Relation]) -> PathLinking {
+    if wanted
+        .iter()
+        .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource))
+    {
         PathLinking::Asked
     } else {
         PathLinking::NotAsked
@@ -246,8 +240,8 @@ fn linking_of(wanted: &[ryo_language::Relation]) -> PathLinking {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PathsService;
 
-impl super::interface::Paths for PathsService {
-    type Selector<I: ryo_language::Instruments> = ProjectSelector<I>;
+impl Paths for PathsService {
+    type Selector<I: Instruments> = ProjectSelector<I>;
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         present(section)
     }
@@ -309,8 +303,8 @@ impl super::interface::Paths for PathsService {
 
     fn entries_among(
         &self,
-        files: &[ryo_language::FilePath],
-        supplied: &[ryo_language::ManifestFile],
+        files: &[FilePath],
+        supplied: &[ManifestFile],
         directory: &RepoPath,
     ) -> Vec<Entry> {
         entries_among(files, supplied, directory)
@@ -324,32 +318,28 @@ impl super::interface::Paths for PathsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::SelectProject for ProjectSelector<I> {
+impl<I: Instruments> SelectProject for ProjectSelector<I> {
     type Instruments = I;
     fn new(instruments: I) -> Self {
         Self { instruments }
     }
-    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectSelector.supply_of)
-            )));
+    fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ProjectSelector.supply_of)
+        )));
         let answer = supply_of(manifests);
         self.instruments.leave(start, &[]);
         answer
     }
 
-    fn linking_of(&self, wanted: &[ryo_language::Relation]) -> PathLinking {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectSelector.linking_of)
-            )));
+    fn linking_of(&self, wanted: &[Relation]) -> PathLinking {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ProjectSelector.linking_of)
+        )));
         let answer = linking_of(wanted);
         self.instruments.leave(start, &[]);
         answer

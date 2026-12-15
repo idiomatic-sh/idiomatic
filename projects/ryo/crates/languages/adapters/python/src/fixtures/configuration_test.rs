@@ -1,6 +1,4 @@
 //! Declared target selection is fixture setup, never a production source directive.
-
-use super::select;
 use crate::fixtures::contract::{QuietKit, SelectedFixture};
 
 #[test]
@@ -15,7 +13,7 @@ fn malformed_and_unsupported_declarations_fail_without_a_default() {
         "# parse_options {\"target-version\": \"3.13\"}\n",
         "# parse_options: {}\n# parse_options: {}\n",
     ] {
-        let Err(err) = select(text, QuietKit) else {
+        let Err(err) = super::select(text, QuietKit) else {
             panic!("malformed parse_options must be rejected: {text}");
         };
         assert!(
@@ -25,7 +23,7 @@ fn malformed_and_unsupported_declarations_fail_without_a_default() {
     }
     for text in ["x = 1\n", "# parse_options: {}\nx = 1\n"] {
         assert!(
-            matches!(select(text, QuietKit), Ok(SelectedFixture::Inherit)),
+            matches!(super::select(text, QuietKit), Ok(SelectedFixture::Inherit)),
             "absent target must return Inherit for {text:?}"
         );
     }
@@ -35,7 +33,7 @@ fn malformed_and_unsupported_declarations_fail_without_a_default() {
 fn every_pinned_target_has_an_explicit_configuration() {
     for minor in 7_u8..=15_u8 {
         let source = format!("# parse_options: {{\"target-version\": \"3.{minor}\"}}\n");
-        match select(&source, QuietKit) {
+        match super::select(&source, QuietKit) {
             Ok(SelectedFixture::Configured(selected)) => {
                 assert_eq!(
                     <&str>::from(selected.language.walk().configuration_identity()),

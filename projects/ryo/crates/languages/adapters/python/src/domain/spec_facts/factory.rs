@@ -1,10 +1,13 @@
 //! Bind the worker's node reader and instrument kit to interpolation ownership.
 use super::interface::SpecFactsServicePort;
+use super::service::SpecFactsService;
 use crate::domain::node::interface::NodeIndexServicePort;
+use ryo_language::Instruments;
+
 /// Retain the selected node index for each file.
 pub(crate) fn new(
     nodes: impl NodeIndexServicePort,
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
 ) -> impl SpecFactsServicePort {
-    super::service::SpecFactsService::new(nodes, instruments)
+    SpecFactsService::new(nodes, instruments)
 }

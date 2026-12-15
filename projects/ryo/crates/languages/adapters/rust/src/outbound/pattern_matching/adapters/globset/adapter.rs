@@ -1,12 +1,10 @@
 //! The matching port, implemented with `globset`: a `*` stays within a segment.
-
 use super::types::Matcher;
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::Matching;
+use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
 use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
-use ryo_language::Instruments;
+use ryo_language::{Instruments, PointName};
 
 /// The `globset` matching adapter.
 #[derive(Debug)]
@@ -43,7 +41,7 @@ impl<I: Instruments> PatternMatchingOutboundPort for PatternMatchingGlobsetAdapt
         names: &[&EntryName],
     ) -> Result<Vec<Matching>, PatternMatchingError> {
         self.kit.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PatternMatchingGlobsetAdapter.match_batch)

@@ -1,17 +1,25 @@
 //! What the `project` contract promises: the manifests of a repository become the rows of
 //! `package_dependency` and `workspace_member`, from what the files hold; no manifest, no rows;
 //! a manifest that cannot be read is refused and gives no row.
-
-use super::fixtures::two_roots;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::fixtures::contract::{
-    Collect, Reading, read_project, want_file, want_name, want_span, written,
-};
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::link_state::interface::LinkState;
+use crate::domain::packages::types::{Located, Packages};
+use crate::domain::paths::types::RepoPath;
+use crate::fixtures::contract::{Collect, QuietKit, Reading};
 use crate::fixtures::project::{
-    A_ALONE, A_DEPENDS_ON_B, A_DEPENDS_ON_PATCHED_B, REFUSED, TWO_MEMBERS, Wrote, held_manifest,
-    linked, manifest, nothing, patched, use_case, with_request, workspace,
+    A_ALONE, A_DEPENDS_ON_B, A_DEPENDS_ON_PATCHED_B, REFUSED, TWO_MEMBERS, Wrote,
 };
 use crate::fixtures::reading::SHOWN;
+use crate::fixtures::{contract, project};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{
+    Bytes, FileId, FilePath, GivenProjectInventory, LinkedProject, ManifestFile, NameText,
+    ObservedEntries, ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository,
+    RootPath, SourcePath, Symbols, ToolMessage,
+};
+use std::collections::BTreeSet;
 
 /// What a row gives the contract: what its port would report, and the manifests of the repository.
 #[derive(Clone, Copy)]
@@ -51,7 +59,7 @@ type Input = Given;
 /// What the contract wrote, relation by relation, for the relations asked of it.
 type Value = &'static [Wrote];
 /// Project error type.
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -60,8 +68,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::Nothing,
         expect: Expect::Value(&[
-            nothing(ryo_language::Relation::PackageDependency),
-            nothing(ryo_language::Relation::WorkspaceMember),
+            project::nothing(Relation::PackageDependency),
+            project::nothing(Relation::WorkspaceMember),
         ]),
     },
     Case {
@@ -69,8 +77,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::OtherManifests,
         expect: Expect::Value(&[
-            nothing(ryo_language::Relation::PackageDependency),
-            nothing(ryo_language::Relation::WorkspaceMember),
+            project::nothing(Relation::PackageDependency),
+            project::nothing(Relation::WorkspaceMember),
         ]),
     },
     Case {
@@ -95,24 +103,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             A_DEPENDS_ON_B,
             TWO_MEMBERS,
             Wrote {
-                relation: ryo_language::Relation::SourceDependency,
+                relation: Relation::SourceDependency,
                 reading: Reading {
                     rows: &[&[
-                        want_file("a/src/b.rs"),
-                        want_file("a/src/c.rs"),
-                        want_span((1, 5), (1, 21)),
-                        want_name("crate::c::thing"),
+                        contract::want_file("a/src/b.rs"),
+                        contract::want_file("a/src/c.rs"),
+                        contract::want_span((1, 5), (1, 21)),
+                        contract::want_name("crate::c::thing"),
                     ]],
                     causes: &[],
                 },
             },
             Wrote {
-                relation: ryo_language::Relation::AnalyzedSource,
+                relation: Relation::AnalyzedSource,
                 reading: Reading {
                     rows: &[
-                        &[want_file("a/src/b.rs")],
-                        &[want_file("a/src/c.rs")],
-                        &[want_file("a/src/lib.rs")],
+                        &[contract::want_file("a/src/b.rs")],
+                        &[contract::want_file("a/src/c.rs")],
+                        &[contract::want_file("a/src/lib.rs")],
                     ],
                     causes: &[],
                 },
@@ -124,10 +132,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Given::LinkedFromAnUnreadableNote,
         expect: Expect::Refusal(|error| {
-            selects(Matched(matches!(
-                error,
-                ryo_language::ProjectError::Context { .. }
-            )))
+            cases::selects(Matched(matches!(error, ProjectError::Context { .. })))
         }),
     },
     Case {
@@ -140,13 +145,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_manifest_the_run_supplies_is_read_though_it_is_not_on_disk"),
         word: Word::Succeeds,
         input: || Given::SuppliedNotOnDisk,
-        expect: Expect::Value(&[nothing(ryo_language::Relation::PackageDependency), A_ALONE]),
+        expect: Expect::Value(&[project::nothing(Relation::PackageDependency), A_ALONE]),
     },
     Case {
         name: CaseName("the_text_the_run_supplies_is_read_in_place_of_the_text_on_disk"),
         word: Word::Succeeds,
         input: || Given::SuppliedDiffersFromDisk,
-        expect: Expect::Value(&[nothing(ryo_language::Relation::PackageDependency), A_ALONE]),
+        expect: Expect::Value(&[project::nothing(Relation::PackageDependency), A_ALONE]),
     },
     Case {
         name: CaseName("one_contract_serves_the_repositories_of_two_roots"),
@@ -154,16 +159,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::TwoRoots,
         expect: Expect::Value(&[
             Wrote {
-                relation: ryo_language::Relation::WorkspaceMember,
+                relation: Relation::WorkspaceMember,
                 reading: Reading {
-                    rows: &[&[want_file("Cargo.toml"), want_file("m/Cargo.toml")]],
+                    rows: &[&[
+                        contract::want_file("Cargo.toml"),
+                        contract::want_file("m/Cargo.toml"),
+                    ]],
                     causes: &[],
                 },
             },
             Wrote {
-                relation: ryo_language::Relation::WorkspaceMember,
+                relation: Relation::WorkspaceMember,
                 reading: Reading {
-                    rows: &[&[want_file("Cargo.toml"), want_file("n/Cargo.toml")]],
+                    rows: &[&[
+                        contract::want_file("Cargo.toml"),
+                        contract::want_file("n/Cargo.toml"),
+                    ]],
                     causes: &[],
                 },
             },
@@ -180,8 +191,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::InvalidWorkspaceGlob,
         expect: Expect::Value(&[
-            nothing(ryo_language::Relation::PackageDependency),
-            nothing(ryo_language::Relation::WorkspaceMember),
+            project::nothing(Relation::PackageDependency),
+            project::nothing(Relation::WorkspaceMember),
         ]),
     },
     Case {
@@ -189,11 +200,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::ParentTargetDirectory,
         expect: Expect::Value(&[Wrote {
-            relation: ryo_language::Relation::FilePackage,
+            relation: Relation::FilePackage,
             reading: Reading {
                 rows: &[
-                    &[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/lib.rs"), want_file("a/Cargo.toml")],
+                    &[
+                        contract::want_file("a/Cargo.toml"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/lib.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
                 ],
                 causes: &[],
             },
@@ -204,9 +221,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::UnparsableCargoConfig,
         expect: Expect::Value(&[Wrote {
-            relation: ryo_language::Relation::WorkspaceMember,
+            relation: Relation::WorkspaceMember,
             reading: Reading {
-                rows: &[&[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")]],
+                rows: &[&[
+                    contract::want_file("a/Cargo.toml"),
+                    contract::want_file("a/Cargo.toml"),
+                ]],
                 causes: &["`.cargo/config.toml` was refused: unclosed table, expected `]`"],
             },
         }]),
@@ -216,8 +236,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs the unparsable `.cargo/config.toml` refusal scenario on disk.
 fn unparsable_cargo_config() -> Result<Value, Failure> {
     let Ok(dir) = tempfile::tempdir() else {
-        return Err(ryo_language::ProjectError::Context {
-            reason: ryo_language::ToolMessage::from("tempdir failed".to_owned()),
+        return Err(ProjectError::Context {
+            reason: ToolMessage::from("tempdir failed".to_owned()),
         });
     };
     let root_path = dir.path();
@@ -232,25 +252,22 @@ fn unparsable_cargo_config() -> Result<Value, Failure> {
         root_path.join(".cargo/config.toml"),
         "[build\nbroken",
     ));
-    let contract = ryo_language::LinkedProject::new(
-        crate::fixtures::contracts::project(),
-        crate::fixtures::contract::QuietKit,
-    );
-    let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
-    let search_scope = ryo_language::ProjectSearchScope::default();
-    let given_inventory = ryo_language::GivenProjectInventory::default();
-    let observed_entries = ryo_language::ObservedEntries::default();
-    let root = ryo_language::RootPath::from(root_path.to_string_lossy().into_owned());
-    let manifests = [manifest("a/Cargo.toml", manifest_text)];
-    let files = [ryo_language::FilePath::from("a/Cargo.toml".to_owned())];
-    let wanted = [ryo_language::Relation::WorkspaceMember];
-    let resolved = read_project(
+    let contract = LinkedProject::new(crate::fixtures::contracts::project(), QuietKit);
+    let (mut out, mut symbols) = (Collect::default(), Symbols::default());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(root_path.to_string_lossy().into_owned());
+    let manifests = [project::manifest("a/Cargo.toml", manifest_text)];
+    let files = [FilePath::from("a/Cargo.toml".to_owned())];
+    let wanted = [Relation::WorkspaceMember];
+    let resolved = contract::read_project(
         &contract,
-        &ryo_language::ProjectRequest {
+        &ProjectRequest {
             search_scope: &search_scope,
             given_inventory: &given_inventory,
             observed_entries: &observed_entries,
-            repository: ryo_language::Repository::Disk,
+            repository: Repository::Disk,
             root: &root,
             manifests: &manifests,
             notes: &[],
@@ -273,15 +290,12 @@ fn unparsable_cargo_config() -> Result<Value, Failure> {
         .chain(resolved.unlisted.iter().map(AsRef::<str>::as_ref))
         .collect();
     let wrote = vec![Wrote {
-        relation: ryo_language::Relation::WorkspaceMember,
-        reading: written(
+        relation: Relation::WorkspaceMember,
+        reading: contract::written(
             &out,
             &symbols,
             (&numbered, b""),
-            (
-                ryo_language::SourcePath::from(SHOWN),
-                ryo_language::Relation::WorkspaceMember,
-            ),
+            (SourcePath::from(SHOWN), Relation::WorkspaceMember),
             &[],
         ),
     }];
@@ -293,55 +307,55 @@ struct PreparedCase {
     /// Held repository files for the in-memory fixture adapter.
     held: Vec<(&'static str, &'static str)>,
     /// Manifests explicitly passed in `ProjectRequest.manifests`.
-    manifests: Vec<ryo_language::ManifestFile>,
+    manifests: Vec<ManifestFile>,
     /// File notes aligned with `files`.
-    notes: Vec<ryo_language::Bytes>,
+    notes: Vec<Bytes>,
     /// File paths listed in `ProjectRequest.files`.
-    files: Vec<ryo_language::FilePath>,
+    files: Vec<FilePath>,
     /// Relations queried by the scenario.
-    wanted: Vec<ryo_language::Relation>,
+    wanted: Vec<Relation>,
 }
 
 /// Builds the repository, manifest, note, file, and relation inputs for `given`.
 fn prepare_case(given: Given) -> PreparedCase {
     let (mut notes, mut files) = (Vec::new(), Vec::new());
-    let mut wanted = vec![
-        ryo_language::Relation::PackageDependency,
-        ryo_language::Relation::WorkspaceMember,
-    ];
+    let mut wanted = vec![Relation::PackageDependency, Relation::WorkspaceMember];
     let (held, manifests) = match given {
         Given::Linked | Given::LinkedButNotAsked | Given::LinkedFromAnUnreadableNote => {
-            let (mut made, listed) = linked();
+            let (mut made, listed) = project::linked();
             if matches!(given, Given::LinkedFromAnUnreadableNote)
                 && let Some(slot) = made.get_mut(2)
             {
-                *slot = ryo_language::Bytes::from(vec![0xFF]);
+                *slot = Bytes::from(vec![0xFF]);
             }
             notes = made;
             files = listed;
             if matches!(given, Given::Linked | Given::LinkedFromAnUnreadableNote) {
-                wanted.extend([
-                    ryo_language::Relation::SourceDependency,
-                    ryo_language::Relation::AnalyzedSource,
-                ]);
+                wanted.extend([Relation::SourceDependency, Relation::AnalyzedSource]);
             }
             (
-                workspace(),
-                vec![held_manifest(&workspace(), "a/Cargo.toml")],
+                project::workspace(),
+                vec![project::held_manifest(
+                    &project::workspace(),
+                    "a/Cargo.toml",
+                )],
             )
         }
         Given::Nothing | Given::TwoRoots | Given::UnparsableCargoConfig => (Vec::new(), Vec::new()),
         Given::ParentTargetDirectory => {
-            wanted = vec![ryo_language::Relation::FilePackage];
+            wanted = vec![Relation::FilePackage];
             files = ["a/Cargo.toml", "a/out/generated.rs", "a/src/lib.rs"]
-                .map(|path| ryo_language::FilePath::from(path.to_owned()))
+                .map(|path| FilePath::from(path.to_owned()))
                 .to_vec();
             (
                 vec![
                     (".cargo/config", "[build]\ntarget-dir = \"a/out\"\n"),
                     (".cargo/config.toml", "[build\nbroken"),
                 ],
-                vec![manifest("a/Cargo.toml", "[package]\nname = \"a\"\n")],
+                vec![project::manifest(
+                    "a/Cargo.toml",
+                    "[package]\nname = \"a\"\n",
+                )],
             )
         }
         Given::InvalidWorkspaceGlob => {
@@ -349,40 +363,46 @@ fn prepare_case(given: Given) -> PreparedCase {
                 ("Cargo.toml", "[workspace]\nmembers = [\"crates/[x\"]\n"),
                 ("crates/alpha/Cargo.toml", "[package]\nname = \"alpha\"\n"),
             ];
-            let supplied = vec![held_manifest(&bad_glob, "Cargo.toml")];
+            let supplied = vec![project::held_manifest(&bad_glob, "Cargo.toml")];
             (bad_glob, supplied)
         }
         Given::OtherManifests => (
-            workspace(),
+            project::workspace(),
             vec![
-                manifest("package.json", "{}"),
-                manifest("pyproject.toml", ""),
+                project::manifest("package.json", "{}"),
+                project::manifest("pyproject.toml", ""),
             ],
         ),
         Given::Workspace => (
-            workspace(),
+            project::workspace(),
             ["Cargo.toml", "a/Cargo.toml", "b/Cargo.toml"]
-                .map(|path| held_manifest(&workspace(), path))
+                .map(|path| project::held_manifest(&project::workspace(), path))
                 .to_vec(),
         ),
         Given::Patched => (
-            patched(),
+            project::patched(),
             ["Cargo.toml", "a/Cargo.toml", "b/Cargo.toml"]
-                .map(|path| held_manifest(&patched(), path))
+                .map(|path| project::held_manifest(&project::patched(), path))
                 .to_vec(),
         ),
         Given::Refused => {
             let broken = vec![("Cargo.toml", "[package\nbroken")];
-            let supplied = vec![held_manifest(&broken, "Cargo.toml")];
+            let supplied = vec![project::held_manifest(&broken, "Cargo.toml")];
             (broken, supplied)
         }
         Given::SuppliedNotOnDisk => (
             Vec::new(),
-            vec![manifest("a/Cargo.toml", "[package]\nname = \"a\"\n")],
+            vec![project::manifest(
+                "a/Cargo.toml",
+                "[package]\nname = \"a\"\n",
+            )],
         ),
         Given::SuppliedDiffersFromDisk => (
             vec![("a/Cargo.toml", "[package\nbroken")],
-            vec![manifest("a/Cargo.toml", "[package]\nname = \"a\"\n")],
+            vec![project::manifest(
+                "a/Cargo.toml",
+                "[package]\nname = \"a\"\n",
+            )],
         ),
     };
     if files.is_empty() {
@@ -401,9 +421,9 @@ fn prepare_case(given: Given) -> PreparedCase {
 /// Runs one `project` contract scenario.
 fn subject(given: Input) -> Result<Value, Failure> {
     if matches!(given, Given::TwoRoots) {
-        return Ok(two_roots(
-            ryo_language::NameText::from("m"),
-            ryo_language::NameText::from("n"),
+        return Ok(fixtures::two_roots(
+            NameText::from("m"),
+            NameText::from("n"),
         ));
     }
     if matches!(given, Given::UnparsableCargoConfig) {
@@ -413,10 +433,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     if matches!(given, Given::Linked) {
         verify_project_demands(&prepared)?;
     }
-    let contract = ryo_language::LinkedProject::new(
-        use_case(prepared.held),
-        crate::fixtures::contract::QuietKit,
-    );
+    let contract = LinkedProject::new(project::use_case(prepared.held), QuietKit);
     let listed: Vec<String> = prepared
         .files
         .iter()
@@ -424,13 +441,13 @@ fn subject(given: Input) -> Result<Value, Failure> {
         .collect();
     let mut wrote = Vec::new();
     for relation in prepared.wanted {
-        let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
-        let resolved = with_request(
+        let (mut out, mut symbols) = (Collect::default(), Symbols::default());
+        let resolved = project::with_request(
             &prepared.manifests,
             &prepared.notes,
             &prepared.files,
             relation,
-            |req| read_project(&contract, req, &mut symbols, &mut out),
+            |req| contract::read_project(&contract, req, &mut symbols, &mut out),
         )?;
         if matches!(given, Given::InvalidWorkspaceGlob) {
             assert!(
@@ -441,7 +458,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 "invalid workspace glob must be refused, got {:?}",
                 resolved.refused
             );
-            wrote.push(nothing(relation));
+            wrote.push(project::nothing(relation));
             continue;
         }
         let numbered: Vec<&str> = listed
@@ -451,11 +468,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
             .collect();
         wrote.push(Wrote {
             relation,
-            reading: written(
+            reading: contract::written(
                 &out,
                 &symbols,
                 (&numbered, &[b'x'; 32]),
-                (ryo_language::SourcePath::from(SHOWN), relation),
+                (SourcePath::from(SHOWN), relation),
                 &[],
             ),
         });
@@ -465,20 +482,18 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// Request listing alone and then both linking and placement on the same worker.
 fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
-    use ryo_language::Relation;
-    use ryo_language::project::interface::ProjectUseCase as _;
-    let project = use_case(input.held.clone());
-    with_request(
+    let project = project::use_case(input.held.clone());
+    project::with_request(
         &input.manifests,
         &input.notes,
         &input.files,
@@ -493,8 +508,7 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                 .listed
                 .expect("manifest numbering");
             assert!(!listed.is_empty());
-            let alternate =
-                crate::fixtures::project::use_case_with_listing(input.held.clone(), OffsetListing);
+            let alternate = project::use_case_with_listing(input.held.clone(), OffsetListing);
             let numbered = alternate
                 .resolve(request)?
                 .derived
@@ -506,10 +520,10 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
             assert_ne!(listed, numbered);
             assert_eq!(
                 numbered.values().next().copied(),
-                Some(ryo_language::FileId::from(9_000_u32))
+                Some(FileId::from(9_000_u32))
             );
             let links = project
-                .resolve(&ryo_language::ProjectRequest {
+                .resolve(&ProjectRequest {
                     wanted: &[Relation::SourceDependency],
                     ..*request
                 })?
@@ -529,7 +543,7 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                 Relation::PackageDependency,
             ];
             let mixed = project
-                .resolve(&ryo_language::ProjectRequest {
+                .resolve(&ProjectRequest {
                     wanted: &wanted,
                     ..*request
                 })?
@@ -551,18 +565,13 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
 
 /// Start manifest numbers outside the small fixture's inventory so the selected worker is observable.
 struct OffsetListing;
-impl crate::domain::link_state::interface::LinkState for OffsetListing {
-    fn located_of(
-        &self,
-        _: &[ryo_language::FilePath],
-        names: std::collections::BTreeSet<crate::domain::paths::types::RepoPath>,
-        packages: crate::domain::packages::types::Packages,
-    ) -> crate::domain::packages::types::Located {
+impl LinkState for OffsetListing {
+    fn located_of(&self, _: &[FilePath], names: BTreeSet<RepoPath>, packages: Packages) -> Located {
         let listed = names
             .into_iter()
-            .zip((9_000_u32..).map(ryo_language::FileId::from))
+            .zip((9_000_u32..).map(FileId::from))
             .collect();
-        crate::domain::packages::types::Located {
+        Located {
             packages,
             listed: Some(listed),
         }

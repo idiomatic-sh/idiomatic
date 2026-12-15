@@ -1,19 +1,21 @@
 //! Construct the worker's `defines` reader.
+use super::item::DefinesItem;
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
+use crate::types::IndexedFile;
+use ryo_language::{Defines, FillItem, Instruments};
+use std::sync::Arc;
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
-    lexical: std::sync::Arc<W>,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Defines,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+    lexical: Arc<W>,
+) -> impl for<'a> FillItem<Instruments = I, Relation = Defines, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::lexical_facts::interface::LexicalFactsServicePort + Send + Sync + 'static,
+    I: Instruments,
+    W: LexicalFactsServicePort + Send + Sync + 'static,
 {
-    super::item::DefinesItem::new(instruments, lexical)
+    DefinesItem::new(instruments, lexical)
 }

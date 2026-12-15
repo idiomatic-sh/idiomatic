@@ -1,7 +1,7 @@
 //! The types of the `lexical_facts` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
+use crate::domain::model_names::types::FixedWords;
 use crate::domain::qualification::types::Version;
-use ryo_language::Symbol;
+use ryo_language::{Dictionary, FileId, Integer, NameText, NodeId, Symbol};
 
 /// Where a name or attribute expression that is read comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,11 +37,11 @@ pub(crate) struct ProvenanceWords {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CatalogName {
     /// The spelling made available by Python.
-    pub name: ryo_language::NameText<'static>,
+    pub name: NameText<'static>,
     /// First Python major version providing the name.
-    pub major: ryo_language::Integer,
+    pub major: Integer,
     /// First Python minor version providing the name.
-    pub minor: ryo_language::Integer,
+    pub minor: Integer,
 }
 
 /// Project the versioned catalog into implicit symbols for one module.
@@ -49,15 +49,15 @@ pub(crate) struct ImplicitBuiltins<'a, R, N> {
     /// Vocabulary for interned catalog names.
     pub(crate) names: &'a N,
     /// The file's top-level scope.
-    pub(crate) scope: ryo_language::NodeId,
+    pub(crate) scope: NodeId,
     /// File requesting the inventory.
-    pub(crate) file: ryo_language::FileId,
+    pub(crate) file: FileId,
     /// Interned builtin label.
     pub(crate) kind: Symbol,
     /// Dictionary shared with the remaining implicit entries.
-    pub(crate) words: &'a mut ryo_language::Dictionary,
+    pub(crate) words: &'a mut Dictionary,
     /// Symbols retained by this worker.
-    pub(crate) held: &'a mut crate::domain::model_names::types::FixedWords,
+    pub(crate) held: &'a mut FixedWords,
     /// The actual implicit symbol output.
     pub(crate) rows: &'a mut R,
 }

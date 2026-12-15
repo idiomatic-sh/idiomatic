@@ -1,8 +1,7 @@
 //! TypeScript `directive` rows: the directives of a prologue, by the word between their quotes.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::prologues::interface::ProloguesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, Directive, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `directive` rows of one TypeScript file from its syntax tree.
 pub(super) struct DirectiveItem<I, P> {
@@ -29,7 +28,7 @@ where
     P: ProloguesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Directive;
+    type Relation = Directive;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

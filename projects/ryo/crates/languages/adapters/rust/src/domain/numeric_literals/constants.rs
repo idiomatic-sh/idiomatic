@@ -1,4 +1,5 @@
 //! Numeric kinds and decoding rules for Rust literals.
+use super::types::Radix;
 
 /// The numeric kind of an integer literal.
 pub(crate) const INTEGER_NUMBER: &str = "integer";
@@ -20,7 +21,7 @@ pub(crate) const F64_SUFFIX: &str = "f64";
 pub(crate) const BASES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
 
 /// The base of an integer literal written without a prefix.
-pub(crate) const DECIMAL: super::types::Radix = super::types::Radix(10);
+pub(crate) const DECIMAL: Radix = Radix(10);
 
 /// Stack buffer capacity matching `WRITTEN_DIGITS_BYTES` for formatting written float digits.
 pub(super) const WRITTEN_DIGITS_CAPACITY: usize = 1026;

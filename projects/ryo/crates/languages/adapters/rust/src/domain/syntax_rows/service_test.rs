@@ -1,11 +1,19 @@
 //! Verify actual row spellings, flags and spans against independent source text.
 use super::interface::SyntaxRowsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::syntax::fixtures::script::table_of;
-use ryo_language::{Rows as _, Tree};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::FileParts;
+use crate::domain::model::types::ReadIndexes;
+use crate::fixtures::contract::{Collect, QuietKit};
+use crate::outbound::syntax::fixtures::script;
+use ryo_language::{
+    ByteSlice, CellsService, Dictionaries as _, ElementReadsService, FileId, FrozenDictionary,
+    Relation, Rows as _, TextBytes, TextId, Tree,
+};
+use std::borrow::Cow;
 
 type Input = &'static str;
-type Value = std::borrow::Cow<'static, [u8]>;
+type Value = Cow<'static, [u8]>;
 type Failure = ();
 
 /// A comment with one delimiter pair and a zero-byte body is valid.
@@ -26,14 +34,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Resolve the written symbols through the dictionary each operation populated.
 fn check(service: &impl SyntaxRowsServicePort) {
-    use crate::domain::file_view::types::FileParts;
-    use crate::domain::model::types::ReadIndexes;
-    use crate::fixtures::contract::{Collect, QuietKit};
-    use crate::outbound::syntax::fixtures::script::with_error;
-    use ryo_language::{ByteSlice, Dictionaries as _, FileId, FrozenDictionary, Relation, TextId};
-
     let empty = crate::scripted_tree!(SourceFile {});
-    let (empty_elements, mut empty_symbols, empty_text) = table_of(&empty);
+    let (empty_elements, mut empty_symbols, empty_text) = script::table_of(&empty);
     let mut empty_file = FileParts {
         tree: Tree {
             elements: &empty_elements,
@@ -68,11 +70,11 @@ fn check(service: &impl SyntaxRowsServicePort) {
         ("/*open", "open", false),
     ] {
         // A nested source file must not duplicate the diagnostic on the outer root.
-        let piece = with_error(
+        let piece = script::with_error(
             crate::scripted_tree!(SourceFile { Comment(raw), SourceFile {} }),
             "invalid item",
         );
-        let (elements, mut symbols, text) = table_of(&piece);
+        let (elements, mut symbols, text) = script::table_of(&piece);
         let mut file = FileParts {
             tree: Tree {
                 elements: &elements,
@@ -136,12 +138,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
 
 /// Read a comment through the same production port that fills the relation.
 fn subject(raw: Input) -> Value {
-    use crate::domain::file_view::types::FileParts;
-    use crate::domain::model::types::ReadIndexes;
-    use crate::fixtures::contract::{Collect, QuietKit};
-    use ryo_language::{ByteSlice, Dictionaries as _, FileId, FrozenDictionary, Relation, TextId};
     let piece = crate::scripted_tree!(SourceFile { Comment(raw) });
-    let (elements, mut symbols, text) = table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
         tree: Tree {
             elements: &elements,
@@ -159,10 +157,10 @@ fn subject(raw: Input) -> Value {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
+        ElementReadsService,
+        CellsService,
     );
     for row in service.comment_rows(file, &mut words) {
         rows.write(row);
@@ -171,21 +169,20 @@ fn subject(raw: Input) -> Value {
         panic!("expected one comment")
     };
     let id = TextId::from(u32::try_from(comment[1]).expect("comment symbol"));
-    Value::Owned(<&[u8]>::from(ryo_language::TextBytes::from(&words[id])).to_vec())
+    Value::Owned(<&[u8]>::from(TextBytes::from(&words[id])).to_vec())
 }
 
 #[test]
 fn succeeds() {
-    use crate::fixtures::contract::QuietKit;
     check(&super::factory::new(
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
+        ElementReadsService,
+        CellsService,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

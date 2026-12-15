@@ -1,8 +1,11 @@
 //! The `token_links` service's cases: the name each kind of link is stated by.
-
 use super::interface::TokenLinksServicePort;
-use super::types::LinkKind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{LinkKind, Pairing, TokenAt, TokenLink};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{NameText, Position};
 
 /// Every kind, in order.
 type Input = ();
@@ -20,7 +23,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> &'static str {
-    let links = super::factory::new(crate::fixtures::contract::QuietKit);
+    let links = super::factory::new(QuietKit);
     let names: Vec<&str> = [LinkKind::Next, LinkKind::Matching, LinkKind::Enclosing]
         .into_iter()
         .map(|kind| <&str>::from(links.link_kind(kind)))
@@ -30,16 +33,12 @@ fn subject((): Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Delimiters pair in source order, and a later bad stream discards the stack.
 fn check(service: &impl TokenLinksServicePort) {
-    use super::types::{Pairing, TokenAt, TokenLink};
-    use crate::domain::tokens::types::Token;
-    use ryo_language::{NameText, Position};
-
     assert_eq!(
         service.link_kind(LinkKind::Next),
         NameText::from("next-token")

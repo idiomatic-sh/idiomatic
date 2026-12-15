@@ -1,11 +1,12 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
-
 use super::interface::{FrameLookup as _, ModelFrames as _};
 use super::service::ModelFramesService;
 use super::types::{FrameModel, NameAbsence};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::NameCode;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
 /// What the two arms of an alternative do with the one name, after the frame around them bound it.
@@ -56,7 +57,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((first, second): Input) -> Value {
-    let frames = ModelFramesService::new(crate::fixtures::contract::QuietKit);
+    let frames = ModelFramesService::new(QuietKit);
     let key = NamespaceKey {
         scope: Position::from(0),
         name: NameCode(0),
@@ -93,5 +94,5 @@ fn subject((first, second): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

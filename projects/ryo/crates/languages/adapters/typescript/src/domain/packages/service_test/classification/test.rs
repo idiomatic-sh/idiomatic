@@ -1,8 +1,9 @@
 //! Classify only exact package basenames.
-
 use super::super::super::interface::ManifestPathsServicePort;
 use super::super::super::types::{ManifestKind, RepositoryPath};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::KeepPrimary;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 
 type Input = RepositoryPath<'static>;
@@ -22,11 +23,8 @@ fn subject(path: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::super::super::factory::new(
-        QuietKit,
-        super::super::KeepPrimary,
-    ));
-    run(CASES, Word::Succeeds, |path| Ok(subject(path)));
+    check(&super::super::super::factory::new(QuietKit, KeepPrimary));
+    cases::run(CASES, Word::Succeeds, |path| Ok(subject(path)));
 }
 
 fn check(service: &impl ManifestPathsServicePort) {

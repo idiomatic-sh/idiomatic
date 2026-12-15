@@ -1,21 +1,22 @@
 //! The `terminal_facts` service: a fold over the parser's own statements. How a function's body ends is a fold of how
 //! each of its statements ends; a statement's ending is read from its own clauses, and a function or a class defined inside
 //! ends nothing of the body around it, so each statement of a file is read once.
-
 use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::Numbered;
+use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
 };
 use crate::domain::terminal_flow::interface::TerminalFlow as _;
 use crate::domain::terminal_flow::service::TerminalFlowService;
-use crate::domain::{nodes::types::Node, syntax::types::Kind};
-
 use crate::domain::terminal_flow::types::{Breaks, TerminalOutcome, WildcardPattern};
-use ruff_python_ast::{ExceptHandler, Pattern, Stmt, StmtFunctionDef, StmtTry};
-use ryo_language::NameText;
+use ruff_python_ast::{AnyNodeRef, ExceptHandler, Pattern, Stmt, StmtFunctionDef, StmtTry};
+use ryo_language::{Dictionary, FunctionTerminalRow, Instruments, NameText, PointName, Rows};
 
 /// Whether a pattern takes every subject: a capture, a wildcard, or alternatives that each do.
 fn takes_all(pattern: &Pattern) -> WildcardPattern {
@@ -53,11 +54,8 @@ pub(crate) struct TerminalFactsService<I, G, Voc> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> TerminalFactsService<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort>
+    TerminalFactsService<I, G, Voc>
 {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
@@ -70,11 +68,8 @@ impl<
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> TerminalFacts for TerminalFactsService<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> TerminalFacts
+    for TerminalFactsService<I, G, Voc>
 {
     type Flow<'i>
         = TerminalFlowService<'i, I>
@@ -96,24 +91,22 @@ impl<
 
     fn rows(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        memo: &mut crate::domain::model_names::types::FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,
+        file: &SyntaxFile<'_>,
+        words: &mut Dictionary,
+        memo: &mut FixedWords,
+        rows: &mut impl Rows<FunctionTerminalRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TerminalFactsService.rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TerminalFactsService.rows)
+        )));
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
             for Numbered { id, node } in self.nodes.nodes_of_kind(file, Kind::Node(kind)) {
-                let ruff_python_ast::AnyNodeRef::StmtFunctionDef(function) = node else {
+                let AnyNodeRef::StmtFunctionDef(function) = node else {
                     continue;
                 };
-                rows.write(ryo_language::FunctionTerminalRow {
+                rows.write(FunctionTerminalRow {
                     id: self.nodes.node_cell(file, id),
                     outcome: self
                         .spelling
@@ -127,7 +120,7 @@ impl<
     }
 }
 
-impl<I: ryo_language::Instruments> StatementFlow for TerminalFlowService<'_, I> {
+impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
     /// How a run of statements ends: the sequence of its statements' outcomes, implicit when none ends it, and whether a `break`
     /// leaves the loop around it before a `return` or a `raise` stands in its way.
     fn run_ending(&self, statements: &[Stmt]) -> Ending {

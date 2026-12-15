@@ -1,10 +1,15 @@
 //! Unit cases for `VisibilitiesService`.
-
 use super::interface::VisibilitiesServicePort;
 use super::types::Visible;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
-use ryo_language::{ByteSpan, Offset, Position};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model::types::WordBuffer;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use fixture::Element::{Branch, Leaf};
+use ryo_language::{ByteSpan, Offset, Position, VisibilityRow};
 
 type Input = ();
 type Value = (u32, u32);
@@ -44,16 +49,11 @@ fn succeeds() {
         assembly.clone(),
     ));
     let service = super::factory::new(QuietKit, views, syntax, names, assembly);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Associate the export keyword with the class it introduces.
 fn check(service: &impl VisibilitiesServicePort) {
-    use crate::domain::model::types::WordBuffer;
-    use crate::domain::nodes::types::Node;
-    use crate::domain::tokens::types::Token;
-    use crate::fixtures::contracts::{dictionary, rows, span};
-    use fixture::Element::{Branch, Leaf};
     let mut sample = fixture::sample(
         b"export class C{}",
         &[Branch(
@@ -73,7 +73,7 @@ fn check(service: &impl VisibilitiesServicePort) {
     );
 
     let input = sample.file();
-    let mut words = dictionary(QuietKit, &["export"]);
+    let mut words = fixture::dictionary(QuietKit, &["export"]);
     let mut buf = WordBuffer::default();
     let mut sink = fixture::sink(&mut words, &mut buf);
 
@@ -96,13 +96,13 @@ fn check(service: &impl VisibilitiesServicePort) {
         }
     );
     assert_eq!(service.written(&input, &mut sink, &mark), 0_u32.into());
-    let mut visibility_out = rows([]);
-    let visibility_expected = rows([ryo_language::VisibilityRow {
+    let mut visibility_out = fixture::rows([]);
+    let visibility_expected = fixture::rows([VisibilityRow {
         file: 0_u32.into(),
         occurrence: 4_u64.into(),
         declaration: 2_u64.into(),
         text: 0_u32.into(),
-        span: span(0, 6),
+        span: fixture::span(0, 6),
     }]);
     assert_ne!(visibility_out, visibility_expected);
     service.visibility_rows(&input, &mut words, &mut visibility_out);

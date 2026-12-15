@@ -1,7 +1,6 @@
 //! The `model` concept's interface: shared model table operations.
-
 use super::types::{KeyTable, KeyTableState};
-use ryo_language::Count;
+use ryo_language::{Count, Instruments};
 
 /// Interface for managing shared semantic model tables.
 pub(crate) trait Model {
@@ -15,10 +14,10 @@ pub(crate) trait Model {
     /// Bind the worker kit once at the start of a table build.
     fn preparer<'i, I>(&self, instruments: &'i I) -> Self::Preparer<'i, I>
     where
-        I: ryo_language::Instruments;
+        I: Instruments;
 
     /// Worker responsible for preflighting a whole class table.
-    type Preparer<'i, I: ryo_language::Instruments + 'i>: PrepareKeyTable;
+    type Preparer<'i, I: Instruments + 'i>: PrepareKeyTable;
 
     /// Discard every class after a failed key reservation.
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>);

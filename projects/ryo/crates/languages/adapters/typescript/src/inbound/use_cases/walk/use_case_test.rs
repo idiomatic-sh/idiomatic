@@ -1,31 +1,41 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
-
-use super::fixtures::{WalkQuietInstruments, fake_walk, host_walk};
-use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use super::fixtures::WalkQuietInstruments;
+use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS, TypeScriptScratch};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
-use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
-use crate::domain::file_view::types::{FlowInput, FlowScope, ScriptInput};
+use crate::domain::file_view::types::{
+    FlowFacts, FlowInput, FlowScope, PatternFacts, ScriptInput, SemanticFacts, TokenSpellings,
+};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::{Dialect, Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-
+use crate::outbound::embedded::adapters::{svelte, vue};
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
-
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use crate::outbound::embedded::types::Markup;
 use crate::outbound::syntax::adapters::oxc_parser;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use ryo_language::walk::interface::{
-    WalkProviderServicePort as _, WalkScratch as _, WalkUseCase as _,
+    SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort, WalkScratch as _,
+    WalkUseCase as _,
 };
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer,
-    FactSource as _, FieldRequest, FileColumns, FileId, FrozenDictionary, LanguageNaming,
-    NoteRequest, ProjectUse, Recognition, Relation, SourcePath, SourceWords, WalkError,
-    WalkRequest,
+    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, DeclaredColumn,
+    Demand, Dictionaries, FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId,
+    FileTrees, Fillers, FrozenDictionary, IdentifierClassifier, Instruments, KeysService,
+    LanguageNaming, Lookup, LosslessTreesService, NameText, NoteRequest, NumberedFile, Offset,
+    ParsedFile, ParsedVisitServicePort, ProjectUse, Recognition, Relation, SourcePath,
+    SourceTextService, SourceWords, Spelling, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, TextBytes, TextId, TextLookup, TreeRead, VisitRequest, WalkError,
+    WalkRequest, WordForm, WordRequest,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use strum::EnumCount as _;
 
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
@@ -425,7 +435,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walk` use-case row.
 fn subject(given: Input) -> Result<Value, Failure> {
-    let walk = fake_walk();
+    let walk = fixtures::fake_walk();
     match given {
         Given::WarmHost => warm_host(),
         Given::MixedHosts => mixed_hosts(),
@@ -444,13 +454,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
         Given::SelectedVocabulary => {
-            use ryo_language::Fillers as _;
-            use strum::EnumCount as _;
             let vocabulary = walk.vocabulary();
-            assert_eq!(
-                vocabulary.fields.0,
-                [ryo_language::NameText::from("selected-field")]
-            );
+            assert_eq!(vocabulary.fields.0, [NameText::from("selected-field")]);
             assert_eq!(
                 vocabulary.kinds.0.len(),
                 crate::domain::nodes::types::Node::COUNT
@@ -467,9 +472,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
         Given::WalkDeclined(path) => {
             let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let mut symbols = ryo_language::Symbols::default();
+            let mut symbols = Symbols::default();
             reader.visit(
-                ryo_language::VisitRequest {
+                VisitRequest {
                     request: WalkRequest {
                         path: SourcePath::from(path),
                         file: FileId::from(0_u32),
@@ -478,7 +483,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
-                    words: ryo_language::WordRequest::Unwanted,
+                    words: WordRequest::Unwanted,
                 },
                 &mut symbols,
                 &mut |_, _| {},
@@ -501,8 +506,8 @@ struct HostVisits {
     count: usize,
 }
 
-impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for HostVisits {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers> ParsedVisitServicePort<W> for HostVisits {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -517,19 +522,17 @@ impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for HostV
 
 /// The TS declaration and JSX expression require the TSX dialect together.
 fn mixed_hosts() -> Result<Outcome, WalkError> {
-    use crate::outbound::embedded::adapters::{svelte, vue};
-    use ryo_language::Fillers as _;
-    let walk = host_walk(
+    let walk = fixtures::host_walk(
         oxc_parser::factory::new(
             WalkQuietInstruments,
             crate::fixtures::contracts::numbered_fields(WalkQuietInstruments),
-            ryo_language::SourceTextService::owned(WalkQuietInstruments),
-            ryo_language::LosslessTreesService,
+            SourceTextService::owned(WalkQuietInstruments),
+            LosslessTreesService,
         ),
         vue::factory::new(WalkQuietInstruments),
         svelte::factory::new(WalkQuietInstruments),
     );
-    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
+    let kinds = Count::from(walk.vocabulary().kinds.0.len());
     let host = concat!(
         "é\r\n<script lang=\"ts\">const n: number = 2;</script>",
         "\r\n界\n<script lang=\"tsx\">const x = <p>é{n}</p>;</script>\r\n🌊"
@@ -538,16 +541,16 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
         "  \r\n                  const n: number = 2;         ",
         "\r\n   \n                   const x = <p>é{n}</p>;         \r\n    "
     );
-    let mut scratch = super::use_case::TypeScriptScratch::default();
+    let mut scratch = TypeScriptScratch::default();
     let mut count = 0;
     for path in ["view.vue", "view.svelte"] {
         let mut visits = HostVisits { path, count: 0 };
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
             WalkQuietInstruments,
         ));
         ryo_language::walk::factory::new(
             &walk,
-            ryo_language::TreeRead::writer(&mut tree, kinds),
+            TreeRead::writer(&mut tree, kinds),
             &mut scratch,
             &mut visits,
         )
@@ -576,12 +579,12 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
 /// Simulates an adapter bug after a valid first block.
 struct InvalidHost(Stretch);
 
-impl crate::outbound::embedded::interface::EmbeddedOutboundPort for InvalidHost {
+impl EmbeddedOutboundPort for InvalidHost {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         EmbeddedFake.claims(path)
     }
 
-    fn blocks(&self, text: crate::outbound::embedded::types::Markup<'_>, out: &mut Vec<Stretch>) {
+    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
         assert_eq!(text.0, "x;y;");
         out.clear();
         out.push(Stretch {
@@ -595,9 +598,8 @@ impl crate::outbound::embedded::interface::EmbeddedOutboundPort for InvalidHost 
 
 /// A corrupt range must never result in a partial visit.
 fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
-    use ryo_language::Fillers as _;
-    let walk = host_walk(
-        crate::outbound::syntax::fixtures::fake::SyntaxFake,
+    let walk = fixtures::host_walk(
+        SyntaxFake,
         InvalidHost(Stretch {
             start: start.into(),
             end: end.into(),
@@ -605,18 +607,18 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
         }),
         EmbeddedFake,
     );
-    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
+    let kinds = Count::from(walk.vocabulary().kinds.0.len());
     let mut visits = HostVisits {
         path: "view.component",
         count: 0,
     };
-    let mut scratch = super::use_case::TypeScriptScratch::default();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+    let mut scratch = TypeScriptScratch::default();
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
         WalkQuietInstruments,
     ));
     let result = ryo_language::walk::factory::new(
         &walk,
-        ryo_language::TreeRead::writer(&mut tree, kinds),
+        TreeRead::writer(&mut tree, kinds),
         &mut scratch,
         &mut visits,
     )
@@ -635,21 +637,20 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
 
 /// Exercise the worker scratch used by the real walk, including the unsupported-host path.
 fn warm_host() -> Result<Outcome, WalkError> {
-    use ryo_language::Fillers as _;
-    let walk = fake_walk();
-    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
-    let mut scratch = super::use_case::TypeScriptScratch::<()>::default();
+    let walk = fixtures::fake_walk();
+    let kinds = Count::from(walk.vocabulary().kinds.0.len());
+    let mut scratch = TypeScriptScratch::<()>::default();
     let mut visits = HostVisits {
         path: "view.component",
         count: 0,
     };
-    let mut read = |source: &[u8], buffers: &mut super::use_case::TypeScriptScratch<()>| {
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+    let mut read = |source: &[u8], buffers: &mut TypeScriptScratch<()>| {
+        let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
             WalkQuietInstruments,
         ));
         ryo_language::walk::factory::new(
             &walk,
-            ryo_language::TreeRead::writer(&mut tree, kinds),
+            TreeRead::writer(&mut tree, kinds),
             buffers,
             &mut visits,
         )
@@ -719,11 +720,9 @@ struct PassCounts {
     patterns: AtomicUsize,
 }
 
-impl<S: SyntaxOutboundPort<I>, I: ryo_language::Instruments> SyntaxOutboundPort<I>
-    for CountingSyntax<S>
-{
+impl<S: SyntaxOutboundPort<I>, I: Instruments> SyntaxOutboundPort<I> for CountingSyntax<S> {
     type Scratch = S::Scratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = CountingReader<'a, S::Reader<'a, Tree>>;
+    type Reader<'a, Tree: TreeRead> = CountingReader<'a, S::Reader<'a, Tree>>;
 }
 
 /// Counts actual reads through the bound reader.
@@ -747,7 +746,7 @@ where
     }
 }
 
-impl<S, I: ryo_language::Instruments> ScriptParserServicePort<I> for CountingSyntax<S>
+impl<S, I: Instruments> ScriptParserServicePort<I> for CountingSyntax<S>
 where
     S: ScriptParserServicePort<I>,
 {
@@ -756,7 +755,7 @@ where
         dialect: Dialect,
     ) -> Self::Reader<'_, Tree>
     where
-        Tree: ryo_language::TreeRead,
+        Tree: TreeRead,
     {
         CountingReader {
             inner: S::with_dialect(reader.inner, dialect),
@@ -849,16 +848,14 @@ struct FillListVisit<'a, W> {
     counts: Vec<usize>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for FillListVisit<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for FillListVisit<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let frozen = FrozenDictionary::default();
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &frozen,
         );
@@ -884,12 +881,11 @@ fn visit_counts<W>(
     relations: &[Relation],
 ) -> Result<Vec<usize>, WalkError>
 where
-    W: ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let mut scratch = W::Scratch::default();
     scratch.reset_after_file();
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut visitor = FillListVisit {
         worker: walk,
         relations,
@@ -897,7 +893,7 @@ where
     };
     ryo_language::walk::factory::new(
         walk,
-        ryo_language::TreeRead::writer(&mut tree, W::KIND_COUNT),
+        TreeRead::writer(&mut tree, W::KIND_COUNT),
         &mut scratch,
         &mut visitor,
     )
@@ -918,17 +914,17 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         inner: oxc_parser::factory::new(
             QuietKit,
             crate::fixtures::contracts::numbered_fields(QuietKit),
-            ryo_language::SourceTextService::owned(QuietKit),
-            ryo_language::LosslessTreesService,
+            SourceTextService::owned(QuietKit),
+            LosslessTreesService,
         ),
         counts: Arc::clone(&counts),
     };
-    let keys = ryo_language::KeysService;
+    let keys = KeysService;
     let indexes = CountingModel {
         inner: crate::domain::model::factory::new(QuietKit, keys),
         counts: Arc::clone(&counts),
     };
-    let walk = super::fixtures::selected_worker(
+    let walk = fixtures::selected_worker(
         QuietKit,
         syntax,
         EmbeddedFake,
@@ -958,27 +954,21 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 fn verify_ts_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_>,
-    syms: &ryo_language::Symbols,
+    file: &mut NumberedFile<'_>,
+    syms: &Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: ryo_language::IdentifierClassifier,
-    columns: &[ryo_language::DeclaredColumn],
+    identifier: IdentifierClassifier,
+    columns: &[DeclaredColumn],
 ) -> usize {
-    use ryo_language::{
-        NameText, Spelling, Symbol, SymbolTable as _, SymbolTableService, SymbolText, TextId,
-        TextLookup, WordForm,
-    };
-    use std::collections::HashSet;
-
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
@@ -1013,11 +1003,11 @@ fn verify_ts_declared_columns(
                 continue;
             };
             let id = TextId::from(id_u32);
-            let bytes: &[u8] = ryo_language::TextBytes::from(&file.fact_words[id]).into();
-            if ryo_language::Lookup::find(
+            let bytes: &[u8] = TextBytes::from(&file.fact_words[id]).into();
+            if Lookup::find(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &*file.fact_words,
-                ryo_language::TextBytes::from(&file.fact_words[id]),
+                TextBytes::from(&file.fact_words[id]),
             ) != TextLookup::Found(id)
             {
                 continue;
@@ -1045,8 +1035,6 @@ fn verify_ts_declared_columns(
 }
 
 fn check_source_words_declared_columns() {
-    use ryo_language::WordRequest;
-
     let linked = crate::fixtures::contracts::linked().expect("link typescript");
     let SourceWords::Declared {
         identifier,
@@ -1078,12 +1066,12 @@ fn check_source_words_declared_columns() {
         "}\n",
     );
     let mut reader = linked.walk().open();
-    let mut symbols = ryo_language::Symbols::default();
+    let mut symbols = Symbols::default();
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader
         .visit(
-            ryo_language::VisitRequest {
+            VisitRequest {
                 request: WalkRequest {
                     path: SourcePath::from("contract.ts"),
                     file: FileId::from(0_u32),
@@ -1128,10 +1116,10 @@ where
     fn release_shapes(&self, shapes: &mut ShapeTable) {
         self.inner.release_shapes(shapes);
     }
-    fn release_lines(&self, lines: &mut Vec<ryo_language::Offset>) {
+    fn release_lines(&self, lines: &mut Vec<Offset>) {
         self.inner.release_lines(lines);
     }
-    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<ryo_language::Offset>) {
+    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let _previous = self.counts.lines.fetch_add(1, Ordering::Relaxed);
         self.inner.line_starts(source, starts);
     }

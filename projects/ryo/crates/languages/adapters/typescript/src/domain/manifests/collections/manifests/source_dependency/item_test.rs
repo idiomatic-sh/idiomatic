@@ -1,9 +1,11 @@
 //! The `source_dependency` item's cases, every row in full: each import that names another file of the repository, and how many
 //! imports make the relation read in part.
-
 use super::item::SourceDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, WORKSPACE, read, shown};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{IMPORTS, WORKSPACE};
+use ryo_language::Relation;
 use std::borrow::Cow;
 
 /// The manifests and files of a repository: each file with its path and its text.
@@ -41,7 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) = read::<SourceDependencyItem>(files);
+    let (written, symbols) = projects::read::<SourceDependencyItem>(files);
     let rows: Vec<Link> = written
         .rows
         .iter()
@@ -51,7 +53,7 @@ fn subject(files: Input) -> Value {
                 u32::from(row.target),
                 u32::from(row.span.start),
                 u32::from(row.span.end),
-                Cow::Owned(shown(&symbols, row.written)),
+                Cow::Owned(projects::shown(&symbols, row.written)),
             )
         })
         .collect();
@@ -60,10 +62,10 @@ fn subject(files: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
         &SourceDependencyItem,
-        ryo_language::Relation::SourceDependency,
+        Relation::SourceDependency,
         &["0 > 1 at 0..21 as import'./lib/index';"],
         &[],
         &[(

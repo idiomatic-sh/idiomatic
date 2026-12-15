@@ -1,25 +1,21 @@
 //! The `model_lexical` pass records each node's class, evaluation scope, names and import hazards.
 //! It visits in tree order, so parents and preceding siblings are available when a node opens.
-
 use super::constants::{MODULE, WILDCARD};
-use super::interface::ModelLexical;
+use super::interface::{BuildLexical, ModelLexical};
 use super::types::{
-    AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard, NameUse,
-    NodeClass, ScopeForm, SyntaxForm, TypedTree,
+    AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalBuilder, LexicalModel,
+    NameHazard, NameUse, NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::InternNames;
-use crate::domain::model_names::types::NameSlot;
-
-use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::model_names::types::{NameCode, NameSlot, NameTable};
 use crate::domain::syntax::constants::DOT;
-use ruff_python_ast::{AnyNodeRef, ExprContext, HasNodeIndex as _};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, HasNodeIndex as _, NodeKind};
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSpan, Count, NameText, Offset, Position};
+use ryo_language::{ByteSpan, Count, Instruments, NameText, Offset, PointName, Position};
 
 /// What the parser's node is to the name rules.
 fn class_of(node: AnyNodeRef<'_>) -> NodeClass {
-    use ruff_python_ast::NodeKind;
     const CLASSES: &[(NodeKind, NodeClass)] = &[
         (NodeKind::ModModule, NodeClass::Module),
         (NodeKind::ModExpression, NodeClass::Module),
@@ -98,8 +94,7 @@ fn reset_lexical(model: &mut LexicalModel, names: &mut NameTable) {
 /// Whether the node `child` is the annotation its parent `parent` holds: a function's return annotation, a parameter's or
 /// an annotated assignment's annotation.
 fn annotation_of(parent: AnyNodeRef<'_>, child: AnyNodeRef<'_>) -> AnnotationMark {
-    use ruff_text_size::Ranged as _;
-    let matches_child = |expr: &ruff_python_ast::Expr| {
+    let matches_child = |expr: &Expr| {
         let candidate = AnyNodeRef::from(expr);
         candidate.range() == child.range() && candidate.kind() == child.kind()
     };
@@ -254,8 +249,7 @@ impl ModelLexicalService {
     }
 }
 impl ModelLexical for ModelLexicalService {
-    type Builder<I: ryo_language::Instruments, N: InternNames> =
-        super::types::LexicalBuilder<I, Self, N>;
+    type Builder<I: Instruments, N: InternNames> = LexicalBuilder<I, Self, N>;
 
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
@@ -453,17 +447,13 @@ impl ModelLexical for ModelLexicalService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::interface::BuildLexical
-    for super::types::LexicalBuilder<I, L, N>
-{
+impl<I: Instruments, L: ModelLexical, N: InternNames> BuildLexical for LexicalBuilder<I, L, N> {
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalBuilder.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalBuilder.build)
+        )));
         reset_lexical(model, names);
         for (index, node) in tree.nodes.iter().copied().enumerate() {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));

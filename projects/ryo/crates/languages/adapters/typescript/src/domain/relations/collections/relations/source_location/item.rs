@@ -1,10 +1,10 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
 use ryo_language::{
     Dictionary, FillItem, Instruments, Integer, Offset, Position, RelationsItem, Rows,
+    SourceLocation,
 };
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
@@ -57,7 +57,7 @@ where
     V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::SourceLocation;
+    type Relation = SourceLocation;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -68,7 +68,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::SourceLocation as RelationsItem>::Row;
+            type Row = <SourceLocation as RelationsItem>::Row;
             let bytes = <&[u8]>::from(file.source);
             let mut starts = file.model.lines.borrow_mut();
             self.model.line_starts(file.source, &mut starts);

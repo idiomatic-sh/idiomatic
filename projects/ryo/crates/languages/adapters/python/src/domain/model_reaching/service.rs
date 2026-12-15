@@ -1,26 +1,22 @@
 //! The `reaching` service of the model: determines which definitions of a name can reach a point of
 //! the schedule using the provider’s scope, name and frame operations. Every definition that can reach is stated; none is preferred.
-
-use super::interface::ModelReaching;
+use super::interface::{ListMutations, ModelReaching};
 use super::types::{
     Binds, FlowCandidate, FlowReadState, FlowSource, MutationList, ReachModel, RegionRepeat,
 };
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_frames::interface::FrameLookup;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::ModelNames;
-
 use crate::domain::model_frames::types::{Doubt, FrameCode, FrameModel, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{NameUse, NamespaceKey, NodeClass, ScopeForm};
 use crate::domain::model_names::constants::NO_NAME;
-
-use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::NameCode;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, Position};
+use ryo_language::{Count, Instruments, PointName, Position};
 
 /// Bound reaching pass for a whole file.
 #[derive(Clone, Debug)]
@@ -39,7 +35,7 @@ pub(crate) struct ModelReachingService<I, L, D, C, F, N> {
     instruments: I,
 }
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
@@ -143,7 +139,7 @@ impl<
     }
 }
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
@@ -357,23 +353,21 @@ impl<
     }
 }
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
     F: FrameLookup,
     N: ModelNames,
-> super::interface::ListMutations for ModelReachingService<I, L, D, C, F, N>
+> ListMutations for ModelReachingService<I, L, D, C, F, N>
 {
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Preserve the published replay identity of the previously separate pass.
-                stringify!(MutationBuilder.list_mutations)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the published replay identity of the previously separate pass.
+            stringify!(MutationBuilder.list_mutations)
+        )));
         for step in &source.schedule.steps {
             if !matches!(
                 step.action,

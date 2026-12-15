@@ -1,25 +1,26 @@
 //! The `name_facts` service: free functions over the names the parser's nodes write. The dotted name of an expression, what an import binds and names, what a decorator and a class base name, the name an argument hands on, and
 //! how a parameter takes its argument.
-
-use super::interface::NameFacts;
+use super::interface::{NameFacts, WriteNameFacts};
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
 use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::syntax::constants::EVERYTHING;
-use crate::domain::unresolved_names::constants::DOT;
-use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
-
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::syntax::types::Kind;
+use crate::domain::unresolved_names::constants::DOT;
+use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
 use ruff_text_size::Ranged as _;
-use ryo_language::{Integer, NameText, Offset, ParameterKind, Position};
+use ryo_language::{
+    CallArgument, CallArgumentRow, Dictionary, Element, Instruments, Integer, NameText, Offset,
+    ParameterKind, PointName, Position, RelationsItem, Rows, Symbol,
+};
 
 /// The place of a parameter that takes its argument one way.
 const fn place(
@@ -103,9 +104,7 @@ pub(crate) struct CallArgumentWriter<I, G, Voc> {
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
-    CallArgumentWriter<I, G, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G> CallArgumentWriter<I, G, Voc> {
     /// Bind the projection at worker construction.
     pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
         Self {
@@ -116,11 +115,8 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> super::interface::WriteNameFacts for CallArgumentWriter<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFacts
+    for CallArgumentWriter<I, G, Voc>
 {
     fn imported<'b>(
         &self,
@@ -133,7 +129,7 @@ impl<
         };
         let from = match self
             .nodes
-            .node_at(file, ryo_language::Element::from((file.table, id)).parent)
+            .node_at(file, Element::from((file.table, id)).parent)
         {
             Some(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
             Some(_) | None => None,
@@ -212,17 +208,17 @@ impl<
     }
 
     fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
-        let mut holder = ryo_language::Element::from((file.table, id)).parent;
+        let mut holder = Element::from((file.table, id)).parent;
         if matches!(
             self.nodes.node_at(file, holder),
             Some(AnyNodeRef::ParameterWithDefault(_))
         ) {
-            holder = ryo_language::Element::from((file.table, holder)).parent;
+            holder = Element::from((file.table, holder)).parent;
         }
         let AnyNodeRef::Parameters(parameters) = self.nodes.node_at(file, holder)? else {
             return None;
         };
-        let callable = ryo_language::Element::from((file.table, holder)).parent;
+        let callable = Element::from((file.table, holder)).parent;
         let is = |parameter: &Parameter| self.nodes.id_of(parameter) == Some(id);
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
@@ -288,7 +284,7 @@ impl<
     fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
         let decorators = match self
             .nodes
-            .node_at(file, ryo_language::Element::from((file.table, id)).parent)
+            .node_at(file, Element::from((file.table, id)).parent)
         {
             Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
             Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
@@ -304,18 +300,16 @@ impl<
     fn call_argument_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
     ) {
         /// One row of the relation.
-        type Row = <ryo_language::CallArgument as ryo_language::RelationsItem>::Row;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(CallArgumentWriter.call_argument_rows)
-            )));
+        type Row = <CallArgument as RelationsItem>::Row;
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CallArgumentWriter.call_argument_rows)
+        )));
         for Numbered { id, node } in self
             .nodes
             .semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
@@ -338,9 +332,7 @@ impl<
                     expression: self.nodes.node_cell(syntax, at),
                     passes: NameFactsService
                         .passed(expression)
-                        .map_or(ryo_language::Symbol::NO_SYMBOL, |name| {
-                            self.spelling.word(words, name)
-                        }),
+                        .map_or(Symbol::NO_SYMBOL, |name| self.spelling.word(words, name)),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, at),
                 });

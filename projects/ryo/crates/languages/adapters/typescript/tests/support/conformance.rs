@@ -3,22 +3,19 @@
 //! - verifies coverage of every catalog relation (`Answers` / `Absent` / `Elsewhere`),
 //! - verifies manifest project fixtures (`workspace`, `invalid-manifest`),
 //! - walks every pinned file in `tests/fixtures/spelled/`, `tests/fixtures/suite/`, and `tests/fixtures/corpus/`.
-
-use super::contract::{
-    self, Cell, FixtureLanguage, Point, QuietKit, all_columns, dfs_order_map,
-    load_unreachable_kinds, offset_to_point, reading, record_spelled_kinds, remap_nodes,
-    verify_spelled_kind_coverage,
-};
-use super::relations::catalog_fixtures;
+use super::contract::{Cell, FixtureLanguage, Point, QuietKit, offset_to_point};
 use super::tables_fake::{Collect, ColumnSink};
+use super::{contract, relations};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest,
-    FileColumns, FileId, FilePath, GivenProjectInventory, Integer, LanguageNaming, ManifestFile,
-    ManifestText, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
-    ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest,
+    AbsenceCause, BrokenManifestProbe, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage,
+    Element, FactAnswer, FieldRequest, FileColumns, FileId, FilePath, FileSummary, FillExtent,
+    GivenProjectInventory, Integer, LanguageNaming, ManifestFile, ManifestText, NameText,
+    NoteRequest, ObservedEntries, PerFileSupport, Position, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, Recognition, Relation, RenderSupport, Repository, RootPath, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest,
     WordRequest,
 };
+use ryo_replay::Capture;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -56,12 +53,10 @@ enum NativeTreeRelation {
 
 /// Projects one of the four native tree relations from `view` into `Vec<Vec<Cell>>`.
 fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<Vec<Cell>> {
-    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
-    let own = usize::try_from(u32::from(
-        ryo_language::FileSummary::from(view.tree).own_end,
-    ))
-    .unwrap_or(total)
-    .min(total);
+    let total = usize::from(FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
+        .unwrap_or(total)
+        .min(total);
     let (limit, is_tree) = match which {
         NativeTreeRelation::SyntaxTree => (own, true),
         NativeTreeRelation::SyntaxChild => (own, false),
@@ -72,9 +67,7 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).kind,
-            ));
+            let kind_idx = usize::from(u16::from(Element::from((view.tree, pos)).kind));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
@@ -89,7 +82,7 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = ryo_language::Element::from((view.tree, pos)).span;
+            let span = Element::from((view.tree, pos)).span;
             rows.push(vec![
                 Cell::Node(u32::from(pos)),
                 Cell::Name(kind_text),
@@ -104,7 +97,7 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = ryo_language::Element::from((view.tree, pos)).parent;
+            let parent = Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -113,11 +106,9 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
                 continue;
             }
             let ordinal = Integer::from(i64::from(u32::from(
-                ryo_language::Element::from((view.tree, pos)).ordinal,
+                Element::from((view.tree, pos)).ordinal,
             )));
-            let field_idx = usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).field,
-            ));
+            let field_idx = usize::from(u16::from(Element::from((view.tree, pos)).field));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -164,8 +155,13 @@ pub(super) fn read_relation_file(
     reader
         .visit(visit, &mut symbols, &mut |file, syms| {
             called = true;
-            record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
-            let dfs = dfs_order_map(file.tree);
+            contract::record_spelled_kinds(
+                file.tree,
+                file.words,
+                &vocabulary.kinds.0,
+                seen_spelled,
+            );
+            let dfs = contract::dfs_order_map(file.tree);
             let native = if relation == Relation::SyntaxTree {
                 Some(NativeTreeRelation::SyntaxTree)
             } else if relation == Relation::SyntaxChild {
@@ -187,11 +183,11 @@ pub(super) fn read_relation_file(
                     source,
                     shown,
                 };
-                actual = remap_nodes(project_tree_relation(&view, which), &dfs);
+                actual = contract::remap_nodes(project_tree_relation(&view, which), &dfs);
                 return;
             }
             let kinds = CatalogService.kinds(relation);
-            let demand = all_columns(kinds.len());
+            let demand = contract::all_columns(kinds.len());
             let mut sink = ColumnSink::default();
             let answer = file
                 .facts
@@ -199,14 +195,14 @@ pub(super) fn read_relation_file(
             let shape = ryo_replay::rows::validate_fill(
                 relation,
                 &answer,
-                &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                &FactAnswer::Answered(FillExtent::Asked),
                 &sink.columns,
                 kinds.len(),
             );
             assert!(shape.is_ok(), "{shown}: {shape:?}");
             let lookup = &*file.fact_words;
-            let decoded = reading(&sink.columns, kinds, lookup, source, shown, unknowns);
-            actual = remap_nodes(decoded, &dfs);
+            let decoded = contract::reading(&sink.columns, kinds, lookup, source, shown, unknowns);
+            actual = contract::remap_nodes(decoded, &dfs);
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
     assert!(called, "walk callback did not run for {shown}");
@@ -409,7 +405,7 @@ fn walk_dir_sorted(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
 fn collect_project_fixture(
     linked: &FixtureLanguage,
     root: &Path,
-    replay: Option<(&ryo_replay::Capture, &str)>,
+    replay: Option<(&Capture, &str)>,
 ) -> Result<CollectedProject, String> {
     let mut rel_paths = Vec::new();
     walk_dir_sorted(root, root, &mut rel_paths)?;
@@ -513,7 +509,7 @@ fn run_project_fixture(
         wanted: &wanted,
     };
     let mut symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let mut out = Collect::default();
     let _resolved = linked
         .project()
@@ -917,10 +913,15 @@ fn walk_pinned_directories(
                 .visit(visit, &mut symbols, &mut |file, _syms| {
                     visited = true;
                     assert!(
-                        usize::from(ryo_language::FileSummary::from(file.tree).elements) > 0,
+                        usize::from(FileSummary::from(file.tree).elements) > 0,
                         "{subdir}/{rel_str} must produce non-empty tree"
                     );
-                    record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+                    contract::record_spelled_kinds(
+                        file.tree,
+                        file.words,
+                        &vocabulary.kinds.0,
+                        seen_spelled,
+                    );
                 })
                 .map_err(|err| format!("walk of {subdir}/{rel_str} failed: {err:?}"))?;
             assert!(visited, "callback did not run for {subdir}/{rel_str}");
@@ -937,7 +938,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let mut seen_spelled = BTreeSet::new();
-    for (relation, folder, expected) in catalog_fixtures() {
+    for (relation, folder, expected) in relations::catalog_fixtures() {
         let folder_dir = fixtures_root.join("relations").join(folder);
         let inputs = fixture_inputs(&folder_dir)?;
         let mut combined = Vec::new();
@@ -965,22 +966,22 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     check_invalid_manifest_fixture(&linked, &fixtures_root)?;
     walk_pinned_directories(&linked, &fixtures_root, &mut seen_spelled)?;
 
-    let unreachable = load_unreachable_kinds(&fixtures_root)?;
-    verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
+    let unreachable = contract::load_unreachable_kinds(&fixtures_root)?;
+    contract::verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
     ryo_language::check_project_wanted_gate(
         &linked,
-        ryo_language::BrokenManifestProbe::Broken {
+        BrokenManifestProbe::Broken {
             path: SourcePath::from("package.json"),
             text: ByteSlice::from(b"{broken".as_slice()),
         },
-        ryo_language::PerFileSupport::Unsupported,
+        PerFileSupport::Unsupported,
     )
     .map_err(|err| format!("typescript project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
         SourcePath::from("probe.ts"),
         ByteSlice::from(b"const x = 1;\n".as_slice()),
-        ryo_language::RenderSupport::Unsupported,
+        RenderSupport::Unsupported,
     )
     .map_err(|err| format!("typescript render capability contract failed: {err}"))?;
     Ok(())
@@ -989,7 +990,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
     linked: &FixtureLanguage,
-    capture: &ryo_replay::Capture,
+    capture: &Capture,
     folder: &str,
 ) -> Result<CollectedProject, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

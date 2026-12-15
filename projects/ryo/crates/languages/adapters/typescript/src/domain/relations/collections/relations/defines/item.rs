@@ -1,5 +1,4 @@
 //! TypeScript defines rows.
-
 use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
@@ -7,7 +6,7 @@ use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Defines, Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `defines` rows of one TypeScript file from its syntax tree.
 pub(super) struct DefinesItem<I, V, S, N, B> {
@@ -46,7 +45,7 @@ where
     B: BindingsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Defines;
+    type Relation = Defines;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -57,7 +56,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Defines as RelationsItem>::Row;
+            type Row = <Defines as RelationsItem>::Row;
             let file = &*file;
             let bindings = &self.bindings;
             let mut word_buf = file.model.word_buf.borrow_mut();

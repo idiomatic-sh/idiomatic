@@ -1,19 +1,20 @@
 //! Construct the worker's `numeric_literal` reader.
+use super::item::NumericLiteralItem;
+use crate::domain::numeric_literals::interface::WriteNumericLiterals;
+use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, NumericLiteral};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::NumericLiteral,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = NumericLiteral, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::numeric_literals::interface::WriteNumericLiterals + Send + Sync + 'static,
+    I: Instruments,
+    W: WriteNumericLiterals + Send + Sync + 'static,
 {
-    super::item::NumericLiteralItem::new(instruments, writer)
+    NumericLiteralItem::new(instruments, writer)
 }

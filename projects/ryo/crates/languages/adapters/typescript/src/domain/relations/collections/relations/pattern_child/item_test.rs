@@ -1,11 +1,12 @@
 //! Check `pattern_child` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::probe;
-use crate::fixtures::reading::{PatternChildExpectedRow, expected_rows};
-use crate::fixtures::relations;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::reading::PatternChildExpectedRow;
+use crate::fixtures::{contracts, reading, relations};
 use ryo_language::{FactAnswer, FillExtent, PatternChild};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -31,7 +32,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Source {
             answer: FactAnswer::Answered(FillExtent::Asked),
             files: &[("boundary.ts", "left / right;")],
-            expected: expected_rows::<PatternChildExpectedRow>(&[]),
+            expected: reading::expected_rows::<PatternChildExpectedRow>(&[]),
         },
         expect: Expect::Value(0),
     },
@@ -39,14 +40,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read this relation through the worker and verify its expected rows and coverage.
 fn subject(source: &Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::pattern_child::item::",
         stringify!(PatternChildItem),
         ".fill"
     ));
-    let reader = probe(point.worker(), point.storage());
-    check(source, |path, text| {
+    let reader = contracts::probe(point.worker(), point.storage());
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<PatternChild>(path, text))
             .expect("one worker fill")
@@ -55,12 +56,12 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
-    super::super::fixtures::contract::check_projection::<PatternChild>(
+    contract::check_projection::<PatternChild>(
         CASES,
         concat!(
             env!("CARGO_CRATE_NAME"),
             "::domain::patterns::service::PatternsService.pattern_child_rows"
         ),
     );
-    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

@@ -1,18 +1,18 @@
 //! Verify both the returned classifier and how the tree owner applies it.
-
 use super::interface::FieldsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::labels::{
-    factory as labels,
-    interface::LabelsServicePort,
-    types::{Category, Field},
-};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::labels::factory as labels;
+use crate::domain::labels::interface::LabelsServicePort;
+use crate::domain::labels::types::{Category, Field};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord, kind_bits, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    FieldNames, FileTrees as _, Fillers as _, NameText, Position, TreeRead as _, TreeWrite as _,
+    Count, FieldNames, FileTrees as _, Fillers as _, NameText, Position, TreeRead, TreeWrite as _,
 };
+use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
 
 /// Scenarios exercising `FieldsService`.
@@ -26,7 +26,7 @@ enum Scenario {
 /// Case input type.
 type Input = Scenario;
 /// Case value type.
-type Value = std::borrow::Cow<'static, str>;
+type Value = Cow<'static, str>;
 /// Case failure type.
 type Failure = ();
 
@@ -38,13 +38,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Write the function and its name through the same field pass used by the walk.
-fn classified_function(
-    service: &impl FieldsServicePort<Instruments = QuietKit>,
-) -> impl ryo_language::TreeRead {
+fn classified_function(service: &impl FieldsServicePort<Instruments = QuietKit>) -> impl TreeRead {
     let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let writer = ryo_language::TreeRead::writer(&mut table, ryo_language::Count(kinds().count()));
-    writer.enter_node(kind_bits(Kind::Node(Node::Fn)), 0.into(), 0_u32.into());
-    writer.enter_node(kind_bits(Kind::Node(Node::Name)), 0.into(), 3_u32.into());
+    let writer = TreeRead::writer(&mut table, Count(syntax_types::kinds().count()));
+    writer.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::Fn)),
+        0.into(),
+        0_u32.into(),
+    );
+    writer.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::Name)),
+        0.into(),
+        3_u32.into(),
+    );
     writer.leave_node(4_u32.into());
     writer.leave_node(9_u32.into());
     let mut fields = writer.take_fields();
@@ -52,7 +58,7 @@ fn classified_function(
         *field = service.classify(&[])(writer.as_ref(), Position::from(index));
     }
     writer.publish_fields(fields);
-    let _published = ryo_language::TreeRead::finished(writer).as_ref();
+    let _published = TreeRead::finished(writer).as_ref();
     table
 }
 
@@ -149,5 +155,5 @@ fn succeeds() {
         classified_function(&selected).field_of(Position::from(1_u32)),
         selected.field_bits(Field::Rename)
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

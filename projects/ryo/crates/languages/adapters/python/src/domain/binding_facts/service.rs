@@ -3,22 +3,18 @@
 //! The rows are facts of the language: every event, every read with every definition that can reach it, every namespace
 //! its name is looked up in and, for `binding-resolution`, the event in effect in each of those namespaces when the file's
 //! schedule runs in order.
-
 use super::interface::BindingFactsServicePort;
 use crate::domain::binding_facts::constants as vocabulary;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lookup_path::interface::LookupPathServicePort;
-use crate::domain::model_lexical::interface::ModelLexical;
-use std::sync::Arc;
-
 use crate::domain::model_flow::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
     LazyRead, OrderedResolutionRow, ScheduleOrder, ShadowForm, UseForm,
 };
 use crate::domain::model_lexical::constants::MODULE;
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
-
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
 use crate::domain::model_view::interface::SemanticsAccess;
@@ -26,8 +22,10 @@ use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow, Count,
-    Dictionary, Integer, LookupScopeRow, Missing, NameText, Position, ReportText, Rows,
+    Dictionary, Flag, Instruments, Integer, LookupScopeRow, Missing, NameText, PointName, Position,
+    ReportText, Rows, SyntaxCompleteness,
 };
+use std::sync::Arc;
 
 /// Worker-bound binding facts.
 pub(super) struct BindingFactsService<I, L, P, T, Voc> {
@@ -44,8 +42,8 @@ pub(super) struct BindingFactsService<I, L, P, T, Voc> {
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     L: ModelLexical,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
@@ -124,31 +122,31 @@ impl<
     }
 
     /// Whether a node is a type parameter.
-    fn type_parameter(&self, read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
+    fn type_parameter(&self, read: ModelRead<'_>, at: Position) -> Flag {
         if matches!(
             self.lexical.entry(&read.model.lexical.class, at),
             NodeClass::TypeVar | NodeClass::TypeVarTuple | NodeClass::ParamSpec
         ) {
-            ryo_language::Flag::Raised
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         }
     }
 
     /// Whether the read at `at` is in a type parameter's bound or default: evaluated after the whole schedule (PEP 695).
-    fn lazy_read(&self, read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
+    fn lazy_read(&self, read: ModelRead<'_>, at: Position) -> Flag {
         let mut child = at;
         while child != MODULE {
             let above = self.lexical.parent_of(read.tree, child);
             if above == child {
-                return ryo_language::Flag::Lowered;
+                return Flag::Lowered;
             }
-            if self.type_parameter(read, above) == ryo_language::Flag::Raised {
-                return ryo_language::Flag::Raised;
+            if self.type_parameter(read, above) == Flag::Raised {
+                return Flag::Raised;
             }
             child = above;
         }
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
 
     /// Pushes the rows of one read or deletion: for each namespace on its lookup path that holds an event of its name, the latest
@@ -172,7 +170,7 @@ impl<
         let events = &read.model.flow.events;
         let ScheduleOrder { latest, rows, .. } = order;
         self.lookup.stepped(read, each, &mut |scope, depth| {
-            if self.type_parameter(read, scope) == ryo_language::Flag::Raised {
+            if self.type_parameter(read, scope) == Flag::Raised {
                 let id = self.facts.node(read, scope);
                 let kind = self.spelling.fixed_word(
                     words,
@@ -286,7 +284,7 @@ impl<
                         state: found.map_or(FlowReadState::Uncertain, |it| it.state),
                     };
                     if event.kind == FlowEventKind::Read
-                        && self.lazy_read(read, event.at) == ryo_language::Flag::Raised
+                        && self.lazy_read(read, event.at) == Flag::Raised
                     {
                         order.lazy.push(LazyRead {
                             ordinal: Count::from(at),
@@ -345,8 +343,8 @@ impl<
 }
 
 impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
+    Voc: NameBatchServicePort,
+    I: Instruments,
     L: ModelLexical,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
@@ -388,7 +386,7 @@ impl<
     {
         let read = file.semantics(part);
         if read.model.flow.state == FlowState::Incomplete
-            || read.syntax == ryo_language::SyntaxCompleteness::Incomplete
+            || read.syntax == SyntaxCompleteness::Incomplete
         {
             rows.partial(ReportText::from(vocabulary::INCOMPLETE), Missing::Any);
             return None;
@@ -466,13 +464,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.binding_event_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.binding_event_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             let mut known = read.model.words.borrow_mut();
             for event in &read.model.flow.events {
@@ -489,13 +485,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.binding_read_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.binding_read_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.reads {
@@ -512,13 +506,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.binding_use_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.binding_use_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.uses {
@@ -535,13 +527,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.binding_shadow_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.binding_shadow_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.shadows {
@@ -558,13 +548,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.lookup_scope_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.lookup_scope_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             self.lookup.paths(read, words, rows);
         }
@@ -578,13 +566,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingWriter.binding_resolution_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.binding_resolution_rows)
+        )));
         if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
             self.write_resolutions(read, words, rows);
         }

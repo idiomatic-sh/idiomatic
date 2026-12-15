@@ -1,12 +1,12 @@
 //! Package manifests as npm and Yarn write them: name, dependencies and workspaces.
-
 use super::constants::CLAIMS;
+use crate::domain::catalogs::interface::{CatalogEntries, ReadRequirements};
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{Declared, ManifestPath};
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
-};
-use ryo_language::{ManifestFile, ManifestName};
+use ryo_language::{Instruments, ManifestFile, ManifestName, PointName};
 
 /// Reads a package manifest as npm and Yarn write it.
 #[derive(Debug)]
@@ -23,7 +23,7 @@ pub(super) struct ManifestReadingNpmAdapter<I, P, C, R> {
 
 impl<I, P, C, R> ManifestReadingNpmAdapter<I, P, C, R>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the reader once for all project requests.
     #[must_use = "the reader must be bound into the project"]
@@ -38,10 +38,10 @@ where
 }
 
 impl<
-    I: ryo_language::Instruments,
-    R: crate::domain::catalogs::interface::ReadRequirements + Send + Sync,
-    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
-    C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
+    I: Instruments,
+    R: ReadRequirements + Send + Sync,
+    P: ManifestPathsServicePort + Send + Sync,
+    C: CatalogEntries + Send + Sync,
 > ManifestReadingOutboundPort for ManifestReadingNpmAdapter<I, P, C, R>
 {
     fn claims(&self) -> &'static [ManifestName] {
@@ -54,7 +54,7 @@ impl<
 
     fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ManifestReadingNpmAdapter.declared)

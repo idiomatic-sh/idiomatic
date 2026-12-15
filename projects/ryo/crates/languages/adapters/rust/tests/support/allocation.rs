@@ -5,18 +5,17 @@
 //!   `mention`, including a negative control with a non-reusing sink,
 //! - per-column crossing verification (`column()` called once per column, never per row),
 //! - retained heap freedom (`curr_bytes`, `curr_blocks`) and linear total allocation scaling.
-
-use super::contract::{QuietKit, all_columns};
-use super::growth::generated_module;
+use super::contract::QuietKit;
 use super::tables_fake::ColumnSink;
+use super::{contract, growth};
+use dhat::{HeapStats, Profiler};
 use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
-use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileRows, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
-    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, ParseMemoryService, Relation,
-    ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
-    check_naming_routing,
+    FileRelation, FileRows, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest,
+    NoteRequest, NumberedReader, ParseMemory as _, ParseMemoryMultiplier, ParseMemorySample,
+    ParseMemoryService, Relation, ScratchShrinkSample, SourcePath, Symbols, TableFill,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -134,7 +133,7 @@ where
             called = true;
             for &rel in answered {
                 sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
+                let demand = contract::all_columns(CatalogService.kinds(rel).len());
                 let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
                 assert!(
                     !matches!(answer, FactAnswer::Refused(_)),
@@ -233,17 +232,17 @@ fn paired_allocation_comparison(
             run_parser();
         }
 
-        let before_walk = dhat::HeapStats::get();
+        let before_walk = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_walk()?;
         }
-        let after_walk = dhat::HeapStats::get();
+        let after_walk = HeapStats::get();
 
-        let before_parser = dhat::HeapStats::get();
+        let before_parser = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_parser();
         }
-        let after_parser = dhat::HeapStats::get();
+        let after_parser = HeapStats::get();
 
         let walk_blocks = after_walk
             .total_blocks
@@ -300,7 +299,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let demand = all_columns(CatalogService.kinds(rel).len());
+    let demand = contract::all_columns(CatalogService.kinds(rel).len());
     let mut called = false;
     let mut rows = 0_usize;
     let mut fill_blocks = 0_u64;
@@ -309,9 +308,9 @@ where
         .visit(visit, symbols, &mut |file, _syms| {
             called = true;
             sink.recycle();
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),
                 "column reuse fill refused {rel:?}: {answer:?}"
@@ -333,7 +332,7 @@ fn fill_one_mention<R>(
 
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
-    named: &[&ryo_language::FileRelation],
+    named: &[&FileRelation],
     src: &str,
     measure: bool,
 ) -> Result<(usize, u64, usize), String>
@@ -372,11 +371,11 @@ where
                 relations: named,
                 words: file.named_words,
             };
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answers = file.facts.named(req, &mut [sink]);
             let complete = matches!(answers.as_slice(), [Ok(FileRows::Complete)]);
             drop(answers);
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 complete,
                 "mention fill must return a single Ok(FileRows::Complete)"
@@ -410,7 +409,7 @@ fn check_mention_reuse<R>(
 
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
-    named: &[&ryo_language::FileRelation],
+    named: &[&FileRelation],
     sources: (&str, &str, &str),
 ) -> Result<(), String>
 where
@@ -447,7 +446,7 @@ fn check_non_reusing_negative_control<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let demand = all_columns(CatalogService.kinds(Relation::Function).len());
+    let demand = contract::all_columns(CatalogService.kinds(Relation::Function).len());
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("negative_control.rs"),
@@ -466,14 +465,14 @@ where
         .visit(visit, symbols, &mut |file, _syms| {
             control_called = true;
             let mut non_reusing = NonReusingSink::default();
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answer = file.facts.fill(
                 Relation::Function,
                 &demand,
                 file.fact_words,
                 &mut non_reusing,
             );
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "negative control fill must answer: {answer:?}"
@@ -563,14 +562,14 @@ fn a_second_files_fill_allocates_no_column(linked: &LanguageConnection) -> Resul
 fn a_fill_crosses_once_per_column_and_never_per_row(
     linked: &LanguageConnection,
 ) -> Result<(), String> {
-    let source = generated_module(40);
+    let source = growth::generated_module(40);
     let walk = linked.walk();
     let mut reader = walk.open();
 
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let expected_cols = CatalogService.kinds(Relation::Function).len();
-    let demand = all_columns(expected_cols);
+    let demand = contract::all_columns(expected_cols);
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("columns.rs"),
@@ -611,10 +610,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 
 /// Asserts zero retained heap growth and linear total allocation scaling between small and large walks.
 fn assert_leak_free_and_linear(
-    before_small: &dhat::HeapStats,
-    after_small: &dhat::HeapStats,
-    before_large: &dhat::HeapStats,
-    after_large: &dhat::HeapStats,
+    before_small: &HeapStats,
+    after_small: &HeapStats,
+    before_large: &HeapStats,
+    after_large: &HeapStats,
 ) {
     let leaked_bytes_small = after_small
         .curr_bytes
@@ -674,12 +673,12 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 60;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~256 KB Rust module.
 fn check_parse_memory_budget() -> Result<(), String> {
-    let source = generated_module(480);
+    let source = growth::generated_module(480);
     let kit = QuietKit;
-    let linked = super::contract::provider(kit)
-        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
+    let linked =
+        contract::provider(kit).map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     let report = {
-        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        let _peak_profiler = Profiler::builder().testing().build();
         ParseMemoryService::new(&kit).check_multiplier(
             &linked,
             ParseMemorySample {
@@ -687,7 +686,7 @@ fn check_parse_memory_budget() -> Result<(), String> {
                 source: ByteSlice::from(source.as_bytes()),
                 max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
             },
-            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+            || HeapBytes::from(HeapStats::get().max_bytes),
         )
     }
     .map_err(|err| format!("rust parse-memory multiplier contract failed: {err}"))?;
@@ -703,11 +702,11 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 
 /// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
-    let large_source = generated_module(480);
+    let large_source = growth::generated_module(480);
     let tiny_source = b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
-    check_naming_routing(
+    ryo_language::check_naming_routing(
         &linked,
         SourcePath::from("routing.rs"),
         SourcePath::from("routing.unknown"),
@@ -715,7 +714,7 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     )
     .map_err(|err| format!("rust naming routing contract failed: {err}"))?;
     let report = {
-        let _shrink_profiler = dhat::Profiler::builder().testing().build();
+        let _shrink_profiler = Profiler::builder().testing().build();
         ParseMemoryService::new(&QuietKit).check_scratch_high_water_shrink(
             &linked,
             ScratchShrinkSample {
@@ -724,7 +723,7 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
                 tiny_source: ByteSlice::from(tiny_source.as_slice()),
                 max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
             },
-            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+            || HeapBytes::from(HeapStats::get().curr_bytes),
         )
     }
     .map_err(|err| format!("rust scratch high-water shrink contract failed: {err}"))?;
@@ -738,14 +737,14 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let profiler = dhat::Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     // Run all single-threaded DHAT checks before `paired_allocation_comparison`: calling
     // `ra_ap_syntax::SourceFile::parse` lazily spawns a global `ParseNodeDropper` background
     // thread on drop whose 100ms wakeups otherwise race with exact zero-allocation checks.
     {
-        let linked = super::contract::provider(QuietKit)
+        let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
@@ -753,14 +752,14 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 
     // End-of-process leak check: after one-time parser caches are initialized above, creating,
     // exercising, and dropping a full provider + reader + buffers must retain zero live blocks.
-    let before_lifecycle = dhat::HeapStats::get();
+    let before_lifecycle = HeapStats::get();
     {
-        let linked = super::contract::provider(QuietKit)
+        let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
-        let small_source = generated_module(32);
-        let large_source = generated_module(128);
+        let small_source = growth::generated_module(32);
+        let large_source = growth::generated_module(128);
         let mut reader = walk.open();
 
         let mut symbols = Symbols::default();
@@ -782,7 +781,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             )?;
         }
 
-        let before_small = dhat::HeapStats::get();
+        let before_small = HeapStats::get();
         let small_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -791,9 +790,9 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "small.rs",
             small_source.as_bytes(),
         )?;
-        let after_small = dhat::HeapStats::get();
+        let after_small = HeapStats::get();
 
-        let before_large = dhat::HeapStats::get();
+        let before_large = HeapStats::get();
         let large_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -802,7 +801,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "large.rs",
             large_source.as_bytes(),
         )?;
-        let after_large = dhat::HeapStats::get();
+        let after_large = HeapStats::get();
 
         assert!(
             small_rows > 0 && large_rows > small_rows,
@@ -810,7 +809,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         );
         assert_leak_free_and_linear(&before_small, &after_small, &before_large, &after_large);
     }
-    let after_lifecycle = dhat::HeapStats::get();
+    let after_lifecycle = HeapStats::get();
     assert!(
         after_lifecycle.total_blocks > before_lifecycle.total_blocks,
         "lifecycle walk must perform non-zero measured allocations"
@@ -831,8 +830,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     check_scratch_shrink_and_naming()?;
 
     {
-        let _paired_profiler = dhat::Profiler::builder().testing().build();
-        let linked = super::contract::provider(QuietKit)
+        let _paired_profiler = Profiler::builder().testing().build();
+        let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }

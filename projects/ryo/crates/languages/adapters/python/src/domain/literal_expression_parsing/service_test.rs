@@ -1,10 +1,19 @@
 //! The `literal_expression_parsing` service's cases: the name of each outcome.
-
 use super::interface::LiteralExpressionParsingServicePort;
-
-use super::types::LiteralParseOutcome;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::Projected;
+use super::types::{LiteralAnswer, LiteralParseOutcome};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Projected, symbol};
+use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::{contracts, syntax_files};
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, FileId, FileTrees, FillExtent, LiteralExpressionParse, LiteralExpressionParseRow,
+    Offset, TextBytes, TextId,
+};
 
 /// Nothing is given.
 type Input = ();
@@ -23,45 +32,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject((): Input) -> &'static str {
     let service = super::factory::new(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
-        crate::fixtures::contracts::spelling(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     );
-    let mut words = crate::fixtures::contracts::projection_words();
+    let mut words = contracts::projection_words();
     let mut rows = Projected::default();
-    crate::fixtures::syntax_files::with_file(
-        crate::fixtures::syntax_files::PERCENT_LITERAL,
-        &mut |file| {
-            let id = crate::fixtures::syntax_files::literal_id(file);
-            let answers = [
-                LiteralParseOutcome::Parsed,
-                LiteralParseOutcome::Malformed,
-                LiteralParseOutcome::Unavailable,
-            ]
-            .into_iter()
-            .map(|outcome| super::types::LiteralAnswer { id, outcome });
-            service.parse_rows(
-                file,
-                answers,
-                &mut words,
-                &mut crate::domain::model_names::types::FixedWords::default(),
-                &mut rows,
-            );
-        },
-    );
+    syntax_files::with_file(syntax_files::PERCENT_LITERAL, &mut |file| {
+        let id = syntax_files::literal_id(file);
+        let answers = [
+            LiteralParseOutcome::Parsed,
+            LiteralParseOutcome::Malformed,
+            LiteralParseOutcome::Unavailable,
+        ]
+        .into_iter()
+        .map(|outcome| LiteralAnswer { id, outcome });
+        service.parse_rows(
+            file,
+            answers,
+            &mut words,
+            &mut FixedWords::default(),
+            &mut rows,
+        );
+    });
     assert_eq!(rows.partial, 1);
     let names = rows
         .rows
         .iter()
         .map(|row| {
-            let bytes: &[u8] = ryo_language::TextBytes::from(
-                &words[ryo_language::TextId::from(u32::from(row.outcome))],
-            )
-            .into();
+            let bytes: &[u8] = TextBytes::from(&words[TextId::from(u32::from(row.outcome))]).into();
             std::str::from_utf8(bytes).expect("literal outcome label")
         })
         .collect::<Vec<_>>();
@@ -69,18 +69,16 @@ fn subject((): Input) -> &'static str {
 }
 
 /// A module and expression statement precede the string, then its token follows.
-fn expected_projection() -> Projected<ryo_language::LiteralExpressionParseRow> {
-    use crate::fixtures::contracts::{node, symbol};
-    use ryo_language::{ByteSpan, FileId, Offset};
-    let occurrence = node(2);
+fn expected_projection() -> Projected<LiteralExpressionParseRow> {
+    let occurrence = contracts::node(2);
     let span = ByteSpan {
         start: Offset::from(0),
         end: Offset::from(4),
     };
     let file_id = FileId::from(0);
-    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    let mut vocabulary = contracts::projection_words();
     Projected {
-        rows: vec![ryo_language::LiteralExpressionParseRow {
+        rows: vec![LiteralExpressionParseRow {
             id: occurrence,
             dialect: symbol(&mut vocabulary, "python-string-annotation"),
             outcome: symbol(&mut vocabulary, "malformed"),
@@ -93,36 +91,31 @@ fn expected_projection() -> Projected<ryo_language::LiteralExpressionParseRow> {
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl LiteralExpressionParsingServicePort) {
-    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let source = syntax_files::PERCENT_LITERAL;
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
-    let id = literal_id(&file);
+    let id = syntax_files::literal_id(&file);
     assert_eq!(
         service.decoded(file.table, id),
         ryo_language::TokenText::AsWritten
     );
-    let encoded_tree = crate::fixtures::syntax_files::decoded_literal();
+    let encoded_tree = syntax_files::decoded_literal();
     assert_eq!(
         service.decoded(encoded_tree.as_ref(), ryo_language::Position::from(1_u32)),
         ryo_language::TokenText::Decoded(ryo_language::NameText::from("A"))
     );
 
-    let mut words = crate::fixtures::contracts::projection_words();
-    let mut memo = crate::domain::model_names::types::FixedWords::default();
+    let mut words = contracts::projection_words();
+    let mut memo = FixedWords::default();
 
-    let answers = std::iter::once(super::types::LiteralAnswer {
+    let answers = std::iter::once(LiteralAnswer {
         id,
         outcome: LiteralParseOutcome::Malformed,
     });
@@ -135,45 +128,39 @@ fn check(service: &impl LiteralExpressionParsingServicePort) {
 
 /// Keep the original boundary checks alongside the complete row comparison.
 fn check_boundaries(service: &impl LiteralExpressionParsingServicePort) {
-    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
-        let mut words = crate::fixtures::contracts::projection_words();
-        let mut memo = crate::domain::model_names::types::FixedWords::default();
-        let id = crate::fixtures::syntax_files::literal_id(file);
+    syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = contracts::projection_words();
+        let mut memo = FixedWords::default();
+        let id = syntax_files::literal_id(file);
 
         let mut rows = Projected::default();
-        let answers = [super::types::LiteralAnswer {
+        let answers = [LiteralAnswer {
             id,
             outcome: LiteralParseOutcome::Parsed,
         }];
         service.parse_rows(file, answers.into_iter(), &mut words, &mut memo, &mut rows);
         assert_eq!(rows.rows.len(), 1);
-        assert_eq!(
-            rows.rows[0].id,
-            crate::fixtures::contracts::node(u32::from(id))
-        );
+        assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));
         assert_eq!(rows.partial, 0);
     });
 }
 
 #[test]
 fn succeeds() {
-    crate::fixtures::contracts::projection_point::<ryo_language::LiteralExpressionParse>(
+    contracts::projection_point::<LiteralExpressionParse>(
         "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
         "literal_expression_parse",
-        ryo_language::FillExtent::Whole,
+        FillExtent::Whole,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/literal_expression_parse/input.py"),
         )],
     );
     check(&super::factory::new(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
-        crate::fixtures::contracts::spelling(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

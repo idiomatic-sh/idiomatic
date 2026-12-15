@@ -1,12 +1,15 @@
 //! The `package_dependency` reader's decoded rows and partial reports.
-
 use super::item::PackageDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::project::{A_DEPENDS_ON_B, RepositoryCase, Wrote, read_item};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::project;
+use crate::fixtures::project::{A_DEPENDS_ON_B, RepositoryCase, Wrote};
+use ryo_language::{ProjectError, Relation};
 
 type Input = RepositoryCase;
 type Value = Wrote;
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -21,8 +24,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::Broken,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::PackageDependency,
-            reading: crate::fixtures::contract::Reading {
+            relation: Relation::PackageDependency,
+            reading: Reading {
                 rows: &[],
                 causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
             },
@@ -31,15 +34,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<PackageDependencyItem>(input)
+    project::read_item::<PackageDependencyItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    crate::fixtures::manifest::check(
-        &PackageDependencyItem,
-        ryo_language::Relation::PackageDependency,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, subject);
+    crate::fixtures::manifest::check(&PackageDependencyItem, Relation::PackageDependency, CASES);
 }

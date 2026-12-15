@@ -1,15 +1,18 @@
 //! Instrumentation points integration checks: verifies every TypeScript point is entered and left
 //! in LIFO pairs across TypeScript, embedded Vue/Svelte, project resolution, and declined walks.
-
-use super::contract::all_columns;
+use super::contract;
+use super::contract::Cell;
 use super::tables_fake::{Collect, ColumnSink};
+use crate::support::contract::FixtureLanguage;
+use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
 use ryo_language::{
     ByteSlice, Bytes, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FilePath,
-    FillExtent, GivenProjectInventory, Instruments, LanguageNaming, ManifestFile, ManifestText,
-    MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    FillExtent, GivenProjectInventory, Instruments, Integer, LanguageNaming, ManifestFile,
+    ManifestText, MeasurementCount, NoteRequest, NumberedReader, ObservedEntries, OutcomeName,
+    PointName, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// Expected TypeScript measurement point names.
@@ -98,7 +101,7 @@ fn check_declined_walk_balanced<R>(
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let before = source_reads(&log.snapshot()?);
     let bad_visit = VisitRequest {
@@ -159,10 +162,8 @@ fn assert_embedded_blocks(events: &[Event]) {
 
 /// Each file starts cold. The first consumer builds the shared index and later reads reuse it.
 fn check_binding_index_lifetime() -> Result<(), String> {
-    use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
     let log = PointLog::default();
-    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-        .map_err(|err| err.to_string())?;
+    let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
 
     let mut symbols = Symbols::default();
@@ -190,7 +191,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
         reader
             .visit(visit, &mut symbols, &mut |file, _| {
                 for (relation, expected) in order.into_iter().zip(counts) {
-                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
                     let mut first = ColumnSink::default();
                     let mut repeated = ColumnSink::default();
                     for sink in [&mut first, &mut repeated] {
@@ -232,7 +233,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_projections()?;
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+    let linked = FixtureLanguage::linked(log.clone())
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
@@ -309,7 +310,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_link_demand(&req)?;
     let mut proj_symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let mut out = Collect::default();
     let resolved = linked
         .project()
@@ -464,7 +465,7 @@ fn check_syntax_readers() -> Result<(), String> {
             ),
         ),
         (
-            Relation::Resolves,
+            Resolves,
             PointName::from(
                 "ryo_typescript::domain::resolutions::service::ResolutionsService.resolves_rows",
             ),
@@ -518,8 +519,8 @@ fn check_writer_batches<const N: usize>(
 ) -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
-        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-            .map_err(|err| format!("writer link: {err}"))?;
+        let linked =
+            FixtureLanguage::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.ts"),
@@ -536,7 +537,7 @@ fn check_writer_batches<const N: usize>(
             .open()
             .visit(request, &mut Symbols::default(), &mut |file, _| {
                 for ((relation, _), count) in writers.into_iter().zip(expected) {
-                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
                     let mut first = ColumnSink::default();
                     let mut again = ColumnSink::default();
                     for rows in [&mut first, &mut again] {
@@ -583,15 +584,14 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         "ryo_typescript::domain::manifests::service::ManifestsService.links_demand",
     );
     let link = PointName::from("ryo_typescript::domain::links::service::LinkResolver.linked");
-    let mut batch = ryo_language::ProjectFileRows::new();
+    let mut batch = ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[demand][..]),
         (Relation::SourceDependency, &[demand, link][..]),
         (Relation::AnalyzedSource, &[demand, link][..]),
     ] {
         let log = PointLog::default();
-        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-            .map_err(|err| err.to_string())?;
+        let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             ..*request
@@ -630,8 +630,7 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
 /// Each numbered field scan runs only for the corresponding child inside a tree write.
 fn check_field_projections() -> Result<(), String> {
     let log = PointLog::default();
-    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-        .map_err(|err| err.to_string())?;
+    let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
     let write = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
@@ -707,9 +706,6 @@ fn check_field_projections() -> Result<(), String> {
 /// A single expression contributes one statement and one implicit error edge.
 /// Each vocabulary call must belong to the matching worker's relation fill.
 fn check_flow_words() -> Result<(), String> {
-    use super::contract::Cell;
-    use ryo_language::Integer;
-    use std::collections::BTreeSet;
     let number = |value: i64| Cell::Number(Integer::from(value));
     let file = Cell::File("call.ts".to_owned());
     for (relation, item, word, row) in [
@@ -739,8 +735,7 @@ fn check_flow_words() -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-            .map_err(|err| err.to_string())?;
+        let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
         let rows = super::conformance::read_relation_file(
             &linked,
             relation,

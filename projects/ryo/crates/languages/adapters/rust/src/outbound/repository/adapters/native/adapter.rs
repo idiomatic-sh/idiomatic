@@ -1,22 +1,16 @@
 //! The repository port, implemented with the files of the machine: paths are relative to the root the adapter was built for. The
 //! file system's own paths stop here: what leaves is a path from the root, or that a place lies outside it.
-
-use crate::outbound::repository::types::{Entries, Looks};
-use std::path::{Component, Path, PathBuf};
-
 use super::constants::VERBATIM;
-use super::schemas::{entry_of, text_of_file};
+use super::schemas;
 use crate::domain::paths::constants::SEPARATOR;
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::FileText;
-use crate::domain::paths::types::Height;
-use crate::domain::paths::types::Look;
-use crate::domain::paths::types::Placement;
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::domain::paths::types::{
+    EntryName, FileText, Height, Look, Placement, RepoPath, Section,
+};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::interface::RepositoryOutboundPort;
-use ryo_language::{Instruments, RootPath};
+use crate::outbound::repository::types::{Entries, Looks};
+use ryo_language::{Bytes, Instruments, PointName, RootPath};
+use std::path::{Component, Path, PathBuf};
 
 /// The `native` repository adapter.
 #[derive(Debug)]
@@ -102,7 +96,7 @@ fn normalize_lexical(path: &Path) -> Option<PathBuf> {
 fn read(path: &Path) -> Section<FileText> {
     // The port answers a file it cannot read, and one that is not text, as absent, as its contract says.
     match std::fs::read(path) {
-        Ok(bytes) => text_of_file(ryo_language::Bytes::from(bytes)).unwrap_or(Section::Absent),
+        Ok(bytes) => schemas::text_of_file(Bytes::from(bytes)).unwrap_or(Section::Absent),
         Err(_) => Section::Absent,
     }
 }
@@ -110,7 +104,7 @@ fn read(path: &Path) -> Section<FileText> {
 impl<I: Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
         self.kit.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(RepositoryNativeAdapter.text)
@@ -130,7 +124,7 @@ impl<I: Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
                     let Ok(entry) = listed else {
                         return None;
                     };
-                    let Ok(each) = entry_of(entry) else {
+                    let Ok(each) = schemas::entry_of(entry) else {
                         return None;
                     };
                     Some(each)

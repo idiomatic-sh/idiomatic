@@ -1,5 +1,7 @@
 //! Positive, platform-independent standard-library membership for real imports.
+use crate::domain::standard_library::interface::WriteStandardLibrary;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, StandardLibraryImport};
 
 /// Reads only requested import aliases; membership is attached to the current
 /// file model's configured Python target, not the process running the worker.
@@ -20,14 +22,10 @@ impl<I, W> StandardLibraryImportItem<I, W> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    W: crate::domain::standard_library::interface::WriteStandardLibrary,
-> ryo_language::FillItem for StandardLibraryImportItem<I, W>
-{
+impl<I: Instruments, W: WriteStandardLibrary> FillItem for StandardLibraryImportItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::StandardLibraryImport;
+    type Relation = StandardLibraryImport;
     ryo_language::fills! {
         method StandardLibraryImportItem, self, kit = &self.instruments;
         fn fill(

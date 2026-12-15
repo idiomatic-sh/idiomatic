@@ -1,20 +1,23 @@
 //! The `packages` service's cases, over repositories held in memory and read by the real manifest and matching adapters.
-
+use super::errors::PackagesError;
+use super::types::{PackageReader, Packages};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::link_state::interface::LinkState as _;
+use crate::domain::link_state::service::LinkStateService;
 use crate::domain::packages::interface::{Packages as _, ReadPackages as _};
 use crate::domain::packages::service::PackagesService;
-use crate::domain::workspaces::interface::Workspaces as _;
-use ryo_language::Optionality;
-use std::collections::BTreeMap;
-
-use super::errors::PackagesError;
-
-use super::types::Packages;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::link_state::interface::LinkState as _;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::workspaces::errors::WorkspacesError;
-use crate::domain::workspaces::fixtures::PATH_MEMBER;
-use crate::domain::workspaces::fixtures::{Files, answering};
+use crate::domain::workspaces::fixtures;
+use crate::domain::workspaces::fixtures::{Files, PATH_MEMBER};
+use crate::domain::workspaces::interface::Workspaces as _;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::NoDeclarations;
+use ryo_language::{FilePath, Instruments, MeasurementCount, Optionality, OutcomeName, PointName};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
@@ -124,18 +127,17 @@ fn subject(asked: Input) -> Result<Value, Failure> {
     };
     if let Some(candidate) = candidate {
         let path = RepoPath(candidate.into());
-        let root = answering(input, |looking| {
-            let held = crate::factory::workspaces(crate::fixtures::contract::QuietKit)
+        let root = fixtures::answering(input, |looking| {
+            let held = crate::factory::workspaces(QuietKit)
                 .load(looking, &path)
                 .unwrap_or_default();
-            crate::factory::package_reader(crate::fixtures::contract::QuietKit)
-                .workspace_root(looking, &path, &held)
+            crate::factory::package_reader(QuietKit).workspace_root(looking, &path, &held)
         })?;
         return Ok(Box::leak(root.0));
     }
     let manifests = manifests_of(input);
-    let reader = crate::factory::package_reader(crate::fixtures::contract::QuietKit);
-    let packages = answering(input, |looking| reader.read(&manifests, looking));
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
     // The answer is leaked: a case compares it with text that lives for the whole run.
     Ok(Box::leak(shown(&packages).into_boxed_str()))
 }
@@ -152,22 +154,20 @@ fn manifests_of(input: Files) -> Vec<RepoPath> {
 /// The number each manifest the manifests name has when the run lists `listed`, in the order of the numbers, one line for each.
 fn numbers(input: Files, listed: &[&str]) -> Value {
     let manifests = manifests_of(input);
-    let reader = crate::factory::package_reader(crate::fixtures::contract::QuietKit);
-    let packages = answering(input, |looking| reader.read(&manifests, looking));
-    let files: Vec<ryo_language::FilePath> = listed
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
+    let files: Vec<FilePath> = listed
         .iter()
-        .map(|path| ryo_language::FilePath::from((*path).to_owned()))
+        .map(|path| FilePath::from((*path).to_owned()))
         .collect();
     let names = reader.named_manifests(&packages);
-    let mut placed: Vec<(u32, String)> = crate::domain::link_state::service::LinkStateService::new(
-        crate::fixtures::contract::QuietKit,
-    )
-    .located_of(&files, names, packages)
-    .listed
-    .expect("requested manifest numbering")
-    .into_iter()
-    .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
-    .collect();
+    let mut placed: Vec<(u32, String)> = LinkStateService::new(QuietKit)
+        .located_of(&files, names, packages)
+        .listed
+        .expect("requested manifest numbering")
+        .into_iter()
+        .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
+        .collect();
     placed.sort();
     let lines: Vec<String> = placed
         .into_iter()
@@ -180,11 +180,11 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
 /// Each manifest refused with its file among the manifests, the stage and what the reader said, one line for each.
 fn diagnoses(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let reader = crate::factory::package_reader(crate::fixtures::contract::QuietKit);
-    let packages = answering(input, |looking| reader.read(&manifests, looking));
-    let mut files: Vec<ryo_language::FilePath> = manifests
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
+    let mut files: Vec<FilePath> = manifests
         .iter()
-        .map(|manifest| ryo_language::FilePath::from(manifest.0.as_ref().to_owned()))
+        .map(|manifest| FilePath::from(manifest.0.as_ref().to_owned()))
         .collect();
     files.sort_by(|left, right| left.as_ref().cmp(right.as_ref()));
     let lines: Vec<String> = PackagesService
@@ -206,8 +206,8 @@ fn diagnoses(input: Files) -> Value {
 /// Each manifest refused and whether which workspace holds it was read, one line for each.
 fn memberships(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let reader = crate::factory::package_reader(crate::fixtures::contract::QuietKit);
-    let packages = answering(input, |looking| reader.read(&manifests, looking));
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
     let lines: Vec<String> = packages
         .refused
         .iter()
@@ -408,7 +408,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Fails,
         input: || Scenario::ListIndex(UNREADABLE, "a/Cargo.toml"),
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, PackagesError::Workspaces(WorkspacesError::Member { manifest, reason })
                 if &*manifest.0 == "gone/Cargo.toml" && &*reason.0 == "gone/Cargo.toml"),
             ))
@@ -418,7 +418,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
     let depender = RepoPath("app/Cargo.toml".into());
     let target = RepoPath("support/Cargo.toml".into());
     assert_eq!(
@@ -429,59 +429,57 @@ fn succeeds() {
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
 }
 
 /// Count completed package reads, including passes requesting more workspace data.
 #[derive(Clone, Debug, Default)]
-struct Completed(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct Completed(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for Completed {
-    type Start = ryo_language::PointName;
+impl Instruments for Completed {
+    type Start = PointName;
 
     fn enter(&self, point: Self::Start) -> Self::Start {
         point
     }
 
-    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         assert_eq!(
             start,
-            ryo_language::PointName::from(
-                "ryo_rust::domain::packages::service::PackageReader.read"
-            )
+            PointName::from("ryo_rust::domain::packages::service::PackageReader.read")
         );
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
     }
-    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
 fn discovery() -> Value {
     let log = Completed::default();
     let reader = crate::factory::package_reader(log.clone());
     let manifests = manifests_of(GLOB_MEMBERS);
-    let packages = answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
-    let count = log.0.load(std::sync::atomic::Ordering::Relaxed);
+    let packages = fixtures::answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
+    let count = log.0.load(Ordering::Relaxed);
     Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
 }
 
 /// Read identical manifests twice, swapping the dependency source in the second reader.
 fn without_declarations() -> Value {
-    let selected = crate::factory::package_reader(crate::fixtures::contract::QuietKit);
+    let selected = crate::factory::package_reader(QuietKit);
     let manifests = manifests_of(PATH_MEMBER);
-    let baseline = answering(PATH_MEMBER, |looking| selected.read(&manifests, looking));
-    let reader = super::types::PackageReader::new(
+    let baseline = fixtures::answering(PATH_MEMBER, |looking| selected.read(&manifests, looking));
+    let reader = PackageReader::new(
         selected.instruments,
         selected.paths,
         selected.workspaces,
         selected.targets,
-        crate::fixtures::project::NoDeclarations,
+        NoDeclarations,
     );
-    let swapped = answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
+    let swapped = fixtures::answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
     if !baseline.dependencies.is_empty()
         && swapped.dependencies.is_empty()
         && baseline.members == swapped.members

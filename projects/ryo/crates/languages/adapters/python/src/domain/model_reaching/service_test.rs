@@ -1,12 +1,17 @@
 //! The `reaching` service's cases: how many names of a parsed source some step binds or unbinds.
-
 use super::interface::ListMutations as _;
 use super::types::{FlowSource, ReachModel};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_frames::service::ModelFramesService;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_reaching::service::ModelReachingService;
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
 use ryo_language::Count;
 
 /// The source.
@@ -40,27 +45,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let lookups =
-        crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut reach = ReachModel::default();
-    viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+    model_view::viewed(
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
-            crate::domain::model_reaching::service::ModelReachingService::new(
+            ModelReachingService::new(
                 ModelLexicalService,
                 lookups.definitions.clone(),
                 lookups.declarations.clone(),
-                crate::domain::model_frames::service::ModelFramesService::new(
-                    crate::fixtures::contract::QuietKit,
-                ),
-                crate::domain::model_names::service::ModelNamesService,
-                crate::fixtures::contract::QuietKit,
+                ModelFramesService::new(QuietKit),
+                ModelNamesService,
+                QuietKit,
             )
             .list_mutations(
                 &mut reach,
@@ -79,5 +79,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,9 +1,8 @@
 //! TypeScript `resolves` rows: each type reference to a single identifier, with the declaration, import or type parameter the parser's
 //! semantic pass binds the name to where it is written.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Resolves, Rows};
 
 /// Reads the `resolves` rows of one TypeScript file from its syntax tree.
 pub(super) struct ResolvesItem<I, R> {
@@ -30,7 +29,7 @@ where
     R: ResolutionsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Resolves;
+    type Relation = Resolves;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

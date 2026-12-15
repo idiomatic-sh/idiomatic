@@ -1,17 +1,16 @@
 //! The `packages` service's cases: names and requirements.
-
 use super::interface::PackagesServicePort;
 use super::types::{
     Cause, Declared, FilePlacement, ManifestPath, Marker, Naming, Normalized, Package,
     PackageLocation, PackageName, PackageSet, Parsed, PythonManifestRefusal, Reason, Reference,
     Specifier, Wired, WorkspaceMembership, Written,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::dependencies::interface::DependenciesServicePort as _;
-use crate::domain::patterns::types::PackageMembership;
-use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
+use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{DependencyOrigin, FileId, FilePath};
+use ryo_language::{DependencyOrigin, FileId, FilePath, Flag};
 
 /// What a row asks: which of the service's questions, and its text.
 type Input = (Question, &'static str);
@@ -146,8 +145,8 @@ fn subject((question, first): Input) -> Value {
 }
 
 /// A version and whether it is exact, as a row states them.
-fn shown_version(specifier: &Specifier, exact: ryo_language::Flag) -> String {
-    let admits = if exact == ryo_language::Flag::Raised {
+fn shown_version(specifier: &Specifier, exact: Flag) -> String {
+    let admits = if exact == Flag::Raised {
         "exact"
     } else {
         "a range"
@@ -161,7 +160,7 @@ fn succeeds() {
         crate::domain::patterns::factory::new(QuietKit),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl PackagesServicePort) {

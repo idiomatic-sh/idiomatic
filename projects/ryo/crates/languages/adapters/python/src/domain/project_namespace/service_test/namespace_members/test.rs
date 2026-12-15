@@ -1,18 +1,18 @@
 //! Project namespace membership controls independent of successful dependency resolution.
-
-use super::fixtures::{
-    absent_in_one_root_preserves_present_in_another_root, absent_parent_skips_child_probes,
-    candidates_prunes_child_probes_under_absent_parent,
-    dotted_child_add_delete_type_change_and_partial_observation_change_its_kind,
-    imported_root_membership_requires_complete_scope_or_positive_observation,
-    missing_or_conflicting_entry_cannot_prove_absence,
-    module_file_and_directory_collision_preserves_both_observed_prefixes,
-    namespace_directory_and_missing_child_have_distinct_memberships,
-    namespace_root_stays_present_while_dotted_children_are_observed_separately,
-    observed_package_in_another_declared_root_remains_a_real_project_entry,
-    positive_entries_keep_uncertainty_from_an_unobserved_search_root,
+use super::super::super::interface::ProjectNamespaceServicePort;
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fact_notes::types::{
+    DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::project_namespace::types::{
+    EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMembership,
+    NamespaceMemberships,
+};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileId, Offset};
+use std::collections::BTreeSet;
 
 /// Which scenario a row runs.
 #[derive(Clone, Copy, Debug)]
@@ -135,35 +135,35 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> &'static str {
     let observed = match given {
         Given::ImportedRootMembershipRequiresCompleteScopeOrPositiveObservation => {
-            imported_root_membership_requires_complete_scope_or_positive_observation()
+            fixtures::imported_root_membership_requires_complete_scope_or_positive_observation()
         }
         Given::NamespaceDirectoryAndMissingChildHaveDistinctMemberships => {
-            namespace_directory_and_missing_child_have_distinct_memberships()
+            fixtures::namespace_directory_and_missing_child_have_distinct_memberships()
         }
         Given::NamespaceRootStaysPresentWhileDottedChildrenAreObservedSeparately => {
-            namespace_root_stays_present_while_dotted_children_are_observed_separately()
+            fixtures::namespace_root_stays_present_while_dotted_children_are_observed_separately()
         }
         Given::ModuleFileAndDirectoryCollisionPreservesBothObservedPrefixes => {
-            module_file_and_directory_collision_preserves_both_observed_prefixes()
+            fixtures::module_file_and_directory_collision_preserves_both_observed_prefixes()
         }
         Given::DottedChildAddDeleteTypeChangeAndPartialObservationChangeItsKind => {
-            dotted_child_add_delete_type_change_and_partial_observation_change_its_kind()
+            fixtures::dotted_child_add_delete_type_change_and_partial_observation_change_its_kind()
         }
         Given::ObservedPackageInAnotherDeclaredRootRemainsARealProjectEntry => {
-            observed_package_in_another_declared_root_remains_a_real_project_entry()
+            fixtures::observed_package_in_another_declared_root_remains_a_real_project_entry()
         }
         Given::MissingOrConflictingEntryCannotProveAbsence => {
-            missing_or_conflicting_entry_cannot_prove_absence()
+            fixtures::missing_or_conflicting_entry_cannot_prove_absence()
         }
         Given::PositiveEntriesKeepUncertaintyFromAnUnobservedSearchRoot => {
-            positive_entries_keep_uncertainty_from_an_unobserved_search_root()
+            fixtures::positive_entries_keep_uncertainty_from_an_unobserved_search_root()
         }
-        Given::AbsentParentSkipsChildProbes => absent_parent_skips_child_probes(),
+        Given::AbsentParentSkipsChildProbes => fixtures::absent_parent_skips_child_probes(),
         Given::AbsentInOneRootPreservesPresentInAnotherRoot => {
-            absent_in_one_root_preserves_present_in_another_root()
+            fixtures::absent_in_one_root_preserves_present_in_another_root()
         }
         Given::CandidatesPrunesChildProbesUnderAbsentParent => {
-            candidates_prunes_child_probes_under_absent_parent()
+            fixtures::candidates_prunes_child_probes_under_absent_parent()
         }
     };
     Box::leak(observed.into_boxed_str())
@@ -171,23 +171,12 @@ fn subject(given: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(&super::super::super::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::super::super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Grouped and per-file imports retain file identity through candidate pruning and observation.
-fn check(service: &impl super::super::super::interface::ProjectNamespaceServicePort) {
-    use crate::domain::fact_notes::types::{
-        DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
-    };
-    use crate::domain::project_namespace::types::{
-        EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMembership,
-        NamespaceMemberships,
-    };
-    use ryo_language::{FileId, Offset};
-    use std::collections::BTreeSet;
+fn check(service: &impl ProjectNamespaceServicePort) {
     let note = Note {
         imports: vec![ImportNote {
             form: ImportForm::Module,
@@ -199,16 +188,16 @@ fn check(service: &impl super::super::super::interface::ProjectNamespaceServiceP
         }],
     };
     let file = FileId::from(1);
-    let roots = [super::fixtures::root(1, "pkg")];
+    let roots = [fixtures::root(1, "pkg")];
     assert_eq!(
         service.imported_roots_of(file, &note),
         BTreeSet::from(roots.clone())
     );
     assert_eq!(service.imported_roots(&[None, Some(note)]), roots);
-    let search = [super::fixtures::path("src")];
+    let search = [fixtures::path("src")];
     assert_eq!(
         service.candidates(Some(&search), &roots, |_| Some(EntryPresence::Absent)),
-        ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(super::fixtures::path)
+        ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(fixtures::path)
     );
     let expected = NamespaceMemberships {
         rows: vec![NamespaceMembership {

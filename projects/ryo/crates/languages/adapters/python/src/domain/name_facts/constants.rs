@@ -1,4 +1,5 @@
 //! The names of the `name_facts` concept.
+use ryo_language::NameText;
 
 /// A function defined outside a class.
 pub(crate) const FUNCTION: &str = "function";
@@ -39,24 +40,24 @@ pub(crate) const VAR_POSITIONAL: &str = "var-positional";
 /// `**kwargs`.
 pub(crate) const VAR_KEYWORD: &str = "var-keyword";
 /// Every word of this concept: a filler writes each the same in every file, so they are fixed names of the run.
-pub(crate) const FIXED_NAMES: &[ryo_language::NameText<'static>] = &[
-    ryo_language::NameText(FUNCTION),
-    ryo_language::NameText(ASYNC_FUNCTION),
-    ryo_language::NameText(METHOD),
-    ryo_language::NameText(ASYNC_METHOD),
-    ryo_language::NameText(CLASS),
-    ryo_language::NameText(IMPORT),
-    ryo_language::NameText(FROM_IMPORT),
-    ryo_language::NameText(VARIABLE),
-    ryo_language::NameText(TYPE_ALIAS),
-    ryo_language::NameText(EXCEPTION),
-    ryo_language::NameText(PATTERN),
-    ryo_language::NameText(TYPE_VAR),
-    ryo_language::NameText(TYPE_VAR_TUPLE),
-    ryo_language::NameText(PARAM_SPEC),
-    ryo_language::NameText(POSITIONAL_ONLY),
-    ryo_language::NameText(POSITIONAL_OR_KEYWORD),
-    ryo_language::NameText(KEYWORD_ONLY),
-    ryo_language::NameText(VAR_POSITIONAL),
-    ryo_language::NameText(VAR_KEYWORD),
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(FUNCTION),
+    NameText(ASYNC_FUNCTION),
+    NameText(METHOD),
+    NameText(ASYNC_METHOD),
+    NameText(CLASS),
+    NameText(IMPORT),
+    NameText(FROM_IMPORT),
+    NameText(VARIABLE),
+    NameText(TYPE_ALIAS),
+    NameText(EXCEPTION),
+    NameText(PATTERN),
+    NameText(TYPE_VAR),
+    NameText(TYPE_VAR_TUPLE),
+    NameText(PARAM_SPEC),
+    NameText(POSITIONAL_ONLY),
+    NameText(POSITIONAL_OR_KEYWORD),
+    NameText(KEYWORD_ONLY),
+    NameText(VAR_POSITIONAL),
+    NameText(VAR_KEYWORD),
 ];

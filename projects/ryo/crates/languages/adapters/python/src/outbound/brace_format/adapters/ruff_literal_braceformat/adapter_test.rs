@@ -1,11 +1,12 @@
 //! Regression cases for ruff literal braceformat bindings.
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::brace_grammar::interface::BraceGrammarServicePort;
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::{
-    BraceFieldContext, BraceFormatError, BraceFormatResult, BraceSelector,
+    BraceFieldContext, BraceFormatError, BraceFormatResult, BraceSelector, ParsedBraceFormat,
 };
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::brace_format::fixtures::contract::check;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
 fn adapter() -> impl BraceFormatOutboundPort {
@@ -242,7 +243,7 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    crate::outbound::brace_format::fixtures::contract::check(&super::factory::new(
         crate::domain::brace_grammar::factory::new(QuietKit),
         QuietKit,
     ));
@@ -254,10 +255,10 @@ fn succeeds() {
             BraceFormatError::MissingStartBracket,
         )),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(super::factory::new(RefusingGrammar, QuietKit).parse(input))
     });
-    run(CASES, Word::Succeeds, |given| {
+    cases::run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())
     });
@@ -266,11 +267,8 @@ fn succeeds() {
 /// A substitute that reports an error for a normally valid field.
 struct RefusingGrammar;
 
-impl crate::domain::brace_grammar::interface::BraceGrammarServicePort for RefusingGrammar {
-    fn parse_braces(
-        &self,
-        input: FormatInput<'_>,
-    ) -> Result<crate::domain::raw_format::types::ParsedBraceFormat, BraceFormatError> {
+impl BraceGrammarServicePort for RefusingGrammar {
+    fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
         assert_eq!(input, FormatInput("{name}"));
         Err(BraceFormatError::MissingStartBracket)
     }

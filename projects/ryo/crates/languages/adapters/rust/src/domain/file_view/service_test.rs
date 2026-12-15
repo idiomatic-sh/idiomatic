@@ -1,13 +1,15 @@
 //! Unit tests for the `file_view` domain service.
-
 use super::interface::{FileViewServicePort, RelationScopeServicePort as _};
 use super::types::{FileParts, RustFile, VisitScope};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::{ByteSlice, FileId, Symbol, Symbols};
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::{
+    ByteSlice, Dictionaries, ElementReads, ElementReadsService, FileId, FrozenDictionary, NameText,
+    Position, Symbol, SymbolTableService, Symbols,
+};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -46,13 +48,13 @@ fn subject(scenario: Scenario) -> &'static str {
     let view = crate::fixtures::contracts::file_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::ElementReadsService,
+        ElementReadsService,
     );
     match scenario {
         Scenario::SplitAndVisit => {
-            let piece =
-                tree_of("fn f() {}").unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
-            let (mut elements, mut symbols, text) = table_of(&piece);
+            let piece = trees::tree_of("fn f() {}")
+                .unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
+            let (mut elements, mut symbols, text) = script::table_of(&piece);
             let mut model = ReadIndexes::default();
             let mut file = RustFile {
                 elements: &mut elements,
@@ -67,9 +69,9 @@ fn subject(scenario: Scenario) -> &'static str {
         }
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();
-            let mut words = ryo_language::Dictionaries::layer(
+            let mut words = Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
-                &ryo_language::FrozenDictionary::default(),
+                &FrozenDictionary::default(),
             );
             let out_of_range = view.cell(
                 Symbol::from(42_u32),
@@ -89,7 +91,7 @@ fn subject(scenario: Scenario) -> &'static str {
 /// The same file identity and traversal order must survive a measured relation borrow.
 fn check(service: &impl FileViewServicePort) {
     let piece = crate::scripted_tree!(SourceFile { Ident("hello") });
-    let (mut elements, mut symbols, text) = table_of(&piece);
+    let (mut elements, mut symbols, text) = script::table_of(&piece);
     let mut model = ReadIndexes::default();
     let mut file = RustFile {
         elements: &mut elements,
@@ -109,23 +111,19 @@ fn check(service: &impl FileViewServicePort) {
             .collect::<Vec<_>>(),
         [0, 1]
     );
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
-    let name = ryo_language::ElementReads::text_at(
-        &ryo_language::ElementReadsService,
+    let name = ElementReads::text_at(
+        &ElementReadsService,
         parts.tree.elements,
-        ryo_language::Position::from(1_u32),
+        Position::from(1_u32),
     );
-    let derived = service.intern_derived(
-        parts.symbols,
-        parts.tree.source,
-        ryo_language::NameText::from("hello"),
-    );
+    let derived = service.intern_derived(parts.symbols, parts.tree.source, NameText::from("hello"));
     assert_eq!(
         service.text_of(parts.symbols, parts.tree.source, derived),
-        ryo_language::SymbolText::Text(ryo_language::NameText::from("hello"))
+        ryo_language::SymbolText::Text(NameText::from("hello"))
     );
     let cell = service.cell(name, parts.symbols, parts.tree.source, &mut words);
     assert_ne!(cell, Symbol::NO_SYMBOL);
@@ -149,8 +147,8 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::ElementReadsService,
-        ryo_language::SymbolTableService,
+        ElementReadsService,
+        SymbolTableService,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

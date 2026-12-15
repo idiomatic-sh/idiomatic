@@ -1,26 +1,24 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
-
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
 use crate::domain::literal_facts::interface::WriteLiteralFacts;
-
-use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::relations::types::PythonFile;
-
 use crate::domain::model::types::TextBuffer;
-
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
-
 use crate::domain::raw_format::types::RawFormatToken;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
+use ryo_language::{
+    Dictionary, LiteralExpressionParseRow, Position, Rows, SyntaxCompleteness, TokenText,
+};
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionOutboundPort`.
 pub(crate) struct LiteralExpressionReader<'p, L, W, G, T> {
@@ -60,15 +58,15 @@ where
         &self,
         file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
-        tokens: &mut Vec<ryo_language::Position>,
+        tokens: &mut Vec<Position>,
         carrier: &mut TextBuffer,
     ) -> LiteralParseOutcome {
         self.literals.string_tokens(file, node, tokens);
         if tokens.is_empty()
             || tokens.iter().any(|token| {
                 let spelling = match self.writer.decoded(file.table, *token) {
-                    ryo_language::TokenText::Decoded(text) => text,
-                    ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
+                    TokenText::Decoded(text) => text,
+                    TokenText::AsWritten => self.nodes.written(file, *token),
                 };
                 self.literals
                     .raw_body(RawFormatToken(<&str>::from(spelling)))
@@ -77,7 +75,7 @@ where
         {
             return LiteralParseOutcome::Unavailable;
         }
-        if file.completeness.syntax != ryo_language::SyntaxCompleteness::Incomplete
+        if file.completeness.syntax != SyntaxCompleteness::Incomplete
             && let AnyNodeRef::ExprStringLiteral(literal) = node
             && <&str>::from(file.text)
                 .get(literal.range().start().to_usize()..literal.range().end().to_usize())
@@ -90,8 +88,8 @@ where
         for token in tokens.iter() {
             carrier.0.push_str(<&str>::from(
                 match self.writer.decoded(file.table, *token) {
-                    ryo_language::TokenText::Decoded(text) => text,
-                    ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
+                    TokenText::Decoded(text) => text,
+                    TokenText::AsWritten => self.nodes.written(file, *token),
                 },
             ));
             carrier.0.push('\n');
@@ -106,9 +104,9 @@ where
     /// Writes `literal-expression-parse` rows for `file` into `rows`.
     pub(crate) fn fill_parse(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::LiteralExpressionParseRow>,
+        file: &mut PythonFile<'_, impl BuildModel>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<LiteralExpressionParseRow>,
     ) {
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;

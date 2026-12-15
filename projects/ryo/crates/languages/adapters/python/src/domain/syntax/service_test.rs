@@ -1,15 +1,18 @@
 //! Unit tests for `domain::syntax`: kind bit round-tripping and unique kind names.
-
-use super::service::category_of;
-use super::types::{kind_bits, kind_name, kind_of, kinds};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::nodes::types::Category;
+use super::{service, types};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::nodes::types::{Category, Node};
 use crate::domain::syntax::types::Kind;
-use crate::domain::{nodes::types::Node, tokens::types::Token};
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::types::FixedCatalog;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, NameText, NodeId, Offset, Position, TreeWrite as _,
+    ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, NameText,
+    NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
 };
+use ryo_replay::PointProbe;
 use std::collections::BTreeSet;
 
 /// Test question for the `syntax` domain service.
@@ -31,12 +34,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(_input: Input) -> Value {
     let mut seen_names = BTreeSet::new();
     let mut seen_bits = BTreeSet::new();
-    for kind in kinds() {
-        let bits = kind_bits(kind);
-        if kind_of(bits) != kind {
+    for kind in types::kinds() {
+        let bits = types::kind_bits(kind);
+        if types::kind_of(bits) != kind {
             return format!("kind {kind:?} did not round-trip bits {bits:?}");
         }
-        let name = <&str>::from(kind_name(kind));
+        let name = <&str>::from(types::kind_name(kind));
         if name.is_empty() {
             return format!("kind {kind:?} had empty name");
         }
@@ -46,7 +49,9 @@ fn subject(_input: Input) -> Value {
         if !seen_bits.insert(u16::from(bits)) {
             return format!("duplicate kind bits for {kind:?}");
         }
-        if matches!(kind, Kind::Token(_) | Kind::Extra(_)) && category_of(kind) != Category::Other {
+        if matches!(kind, Kind::Token(_) | Kind::Extra(_))
+            && service::category_of(kind) != Category::Other
+        {
             return format!("non-node kind {kind:?} had non-Other category");
         }
     }
@@ -57,8 +62,8 @@ fn subject(_input: Input) -> Value {
 }
 
 /// Select a distinct vocabulary to prove forwarding.
-const fn fixed() -> crate::types::FixedCatalog {
-    crate::types::FixedCatalog {
+const fn fixed() -> FixedCatalog {
+    FixedCatalog {
         concepts: &[&[NameText("fixture"), NameText(""), NameText("fixture")]],
         builtins: &[],
         catalogs: &[],
@@ -67,17 +72,20 @@ const fn fixed() -> crate::types::FixedCatalog {
 
 /// Check the selected grammar against the independent provider corpus.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(19_usize));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(19_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
     let end = Offset::from(4_u32);
-    builder.enter_node(kind_bits(Kind::Node(Node::Module)), field, start);
-    builder.token(kind_bits(Kind::Token(Token::Name)), field, start, end);
+    builder.enter_node(types::kind_bits(Kind::Node(Node::Module)), field, start);
+    builder.token(
+        types::kind_bits(Kind::Token(Token::Name)),
+        field,
+        start,
+        end,
+    );
     builder.leave_node(end);
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
     let text = ByteSlice::from(b"name".as_slice());
@@ -88,11 +96,11 @@ fn check(service: &impl SyntaxServicePort) {
     );
     assert_eq!(service.kind(table, root), NameText::from("module"));
     let name = "ryo_python::domain::syntax::service::SyntaxService.token_text";
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
             point.worker().at_point(name),
         ))
         .clone(),
@@ -110,20 +118,20 @@ fn check(service: &impl SyntaxServicePort) {
         service.token_text(table, short, token),
         ByteSlice::default()
     );
-    let vocabulary = ryo_language::WalkVocabulary {
-        kinds: ryo_language::WalkKinds(
+    let vocabulary = WalkVocabulary {
+        kinds: WalkKinds(
             include_str!("../../../tests/fixtures/vocabulary/expected.txt")
                 .lines()
                 .map(NameText::from)
                 .collect(),
         ),
-        fields: ryo_language::FieldNames(
+        fields: FieldNames(
             include_str!("../../../tests/fixtures/field_names/expected.txt")
                 .lines()
                 .map(NameText::from)
                 .collect(),
         ),
-        fixed: ryo_language::FixedNames(vec![NameText::from("fixture")]),
+        fixed: FixedNames(vec![NameText::from("fixture")]),
     };
     assert_eq!(service.vocabulary(), vocabulary);
 }
@@ -131,15 +139,12 @@ fn check(service: &impl SyntaxServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
-        crate::domain::labels::factory::new(crate::fixtures::contract::QuietKit),
+        QuietKit,
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        crate::domain::labels::factory::new(QuietKit),
         fixed(),
     ));
 
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

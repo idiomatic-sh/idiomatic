@@ -1,17 +1,21 @@
 //! A group of the contract's cases.
 //!
 //! The case `metadata_rejection_and_dependency_refusal_have_independent_applicability`.
-
-use super::support::{ReaderOutcome, pep_contract};
+use super::support;
+use super::support::ReaderOutcome;
+use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
+use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    FilePath, GivenProjectInventory, ManifestFile, ManifestInput, ManifestItem as _, ManifestText,
-    ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, Symbols,
+    FilePath, GivenProjectInventory, ManifestFile, ManifestInput, ManifestItem as _, ManifestSink,
+    ManifestText, ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, Repository,
+    RootPath, Symbols,
 };
 
 pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applicability() -> String {
     let mut seen: Vec<String> = Vec::new();
-    let contract = pep_contract();
+    let contract = support::pep_contract();
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
@@ -80,11 +84,21 @@ pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applica
                 derived: &both.derived,
             };
             let mut dependencies = ReaderOutcome::default();
-            (crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, ryo_language::ManifestSink::from(&mut dependencies));
+            (PackageDependencyItem::READER.read)(
+                &QuietKit,
+                &input,
+                &mut symbols,
+                ManifestSink::from(&mut dependencies),
+            );
             seen.push(format!("{:?}", dependencies.rows));
             seen.push(format!("{:?}", !dependencies.partial.is_empty()));
             let mut diagnostics = ReaderOutcome::default();
-            (crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, ryo_language::ManifestSink::from(&mut diagnostics));
+            (ManifestDiagnosticItem::READER.read)(
+                &QuietKit,
+                &input,
+                &mut symbols,
+                ManifestSink::from(&mut diagnostics),
+            );
             seen.push(format!("{:?}", diagnostics.rows));
             seen.push(format!("{:?}", diagnostics.partial.is_empty()));
         }

@@ -1,19 +1,20 @@
 //! Construct the worker's vocabulary service.
-
+use super::service::SyntaxService;
 use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Cells, FieldNames, Instruments, TreeLookup};
 
 /// Bind vocabulary measurement and the node encoder at registration.
 pub(crate) fn new<I, C, K>(
     instruments: I,
     cells: C,
-    lookup: impl ryo_language::TreeLookup,
+    lookup: impl TreeLookup,
     fields: K,
-    names: fn(&K) -> ryo_language::FieldNames,
+    names: fn(&K) -> FieldNames,
 ) -> impl SyntaxServicePort + Send + Sync + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     K: Send + Sync + 'static,
-    C: ryo_language::Cells + Send + Sync + 'static,
+    C: Cells + Send + Sync + 'static,
 {
-    super::service::SyntaxService::new(instruments, cells, lookup, move || names(&fields))
+    SyntaxService::new(instruments, cells, lookup, move || names(&fields))
 }

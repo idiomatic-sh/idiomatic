@@ -9,11 +9,12 @@ use crate::domain::syntax::constants::{
     LINE_OPEN, OUTER_BLOCK_DOC, OUTER_LINE_DOC, PARSE_PHASE, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX,
     UNSPECIFIED_CODE,
 };
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells, ChildOrdinal, CommentRow, Dictionary, ElementReads, Flag, Instruments,
-    NameText, SyntaxErrorRow,
+    NameText, PointName, SyntaxErrorRow,
 };
 
 /// Strip delimiters and classify documentation with the same rustdoc exceptions.
@@ -78,13 +79,13 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = CommentRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxRowsService.comment_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let comment_kind = kind_bits(Kind::Token(Token::Comment));
+        let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
         self.ports
             .view
             .visited(tree.elements, VisitScope::OwnOnly)
@@ -115,13 +116,13 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = SyntaxErrorRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxRowsService.syntax_error_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+        let root_kind = syntax_types::kind_bits(Kind::Node(Node::SourceFile));
         let roots = self
             .ports
             .view

@@ -1,9 +1,11 @@
 //! The `source_dependency` item's cases, every row in full: each import that names a module a file of the repository is, and why the
 //! relation is read in part.
-
 use super::item::SourceDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{Reading, WORKSPACE, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{Reading, WORKSPACE};
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -43,15 +45,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<SourceDependencyItem>(files)
+    projects::reading::<SourceDependencyItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(
-        &SourceDependencyItem,
-        ryo_language::Relation::SourceDependency,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&SourceDependencyItem, Relation::SourceDependency, CASES);
 }

@@ -1,13 +1,14 @@
 //! The `parameter` relation of the language: each parameter of a function or a lambda, in its place, by how it takes its argument;
 //! the markers `/` and `*` are no parameters.
-
-use crate::types::IndexedFile;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::name_facts::interface::WriteNameFacts;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
-
 use crate::domain::syntax::types::Kind;
+use crate::types::IndexedFile;
 use ruff_python_ast::AnyNodeRef;
+use ryo_language::{FillItem, Instruments, Parameter};
 
 /// Reads the `parameter` rows of one Python file from its syntax tree.
 pub(super) struct ParameterItem<I, G, W, Voc> {
@@ -21,9 +22,7 @@ pub(super) struct ParameterItem<I, G, W, Voc> {
     writer: W,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
-    ParameterItem<I, G, W, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G, W> ParameterItem<I, G, W, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
         Self {
@@ -35,16 +34,12 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    W: crate::domain::name_facts::interface::WriteNameFacts,
-> ryo_language::FillItem for ParameterItem<I, G, W, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, W: WriteNameFacts> FillItem
+    for ParameterItem<I, G, W, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Parameter;
+    type Relation = Parameter;
     ryo_language::fills! {
         method ParameterItem, self, kit = &self.instruments;
         fn fill(
@@ -53,7 +48,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Parameter as ryo_language::RelationsItem>::Row;
+            type Row = <Parameter as ryo_language::RelationsItem>::Row;
             let memo = &mut file.model.words.get_mut().fixed;
             for Numbered { id, node } in self.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Arg)) {
                 let AnyNodeRef::Parameter(parameter) = node else {

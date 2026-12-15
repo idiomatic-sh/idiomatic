@@ -1,38 +1,41 @@
 //! The provider recognizes TypeScript files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! Embedded readers locate TypeScript regions before parsing.
-
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::ScriptParserServicePort;
-use crate::domain::file_view::types::{ParserScratch, ScriptInput, WalkBuffers};
-use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
+use crate::domain::fact_notes::interface::FactNotesServicePort;
+use crate::domain::file_view::interface::{FileViewServicePort, ScriptParserServicePort};
+use crate::domain::file_view::types::{
+    ParserScratch, PassState, ScriptInput, TypeScriptFile, TypeScriptWalkFile, WalkBuffers,
+};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use ryo_language::walk::interface::SyntaxServicePort;
-
-use crate::domain::syntax::types::{Dialect, MaskedScript, PatternNode, ScriptSource, Stretch};
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{
+    Dialect, Kind, MaskedScript, PatternNode, ScriptSource, Stretch,
+};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::TypescriptPoint;
-use ryo_language::walk::interface::SyntaxReadServicePort as _;
 use ryo_language::walk::interface::{
-    LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
+    LanguageServicePort, SyntaxReadServicePort as _, SyntaxServicePort, WalkProviderServicePort,
+    WalkScratch, WalkUseCase,
 };
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, CountName, Coverage, Demand, Dictionary, Expansions,
-    FileColumns, FileCompleteness, FileRelation, Fill, FillCompleteness, Fillers, Instruments,
-    KindBits, MeasurementCount, NoSyntaxRenderer, OptionalCapability, ParseConfigurationIdentity,
-    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
-    RelationsItem, Rows, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness,
-    TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    FileColumns, FileCompleteness, FileNotes, FileRelation, FileSummary, Fill, FillCompleteness,
+    Fillers, Instruments, KindBits, MeasurementCount, NamedFills, NoSyntaxRenderer,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
+    ProjectUse, Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath,
+    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, TreeRead, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary,
 };
+use std::str::Utf8Error;
 use strum::EnumCount as _;
 
 /// Static dispatch over the language's embedded-script host adapters (such as `.vue` and `.svelte`).
@@ -81,7 +84,7 @@ fn script_bytes<'a>(
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
+fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, Utf8Error> {
     std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
 }
 
@@ -228,11 +231,11 @@ where
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
-    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
@@ -277,15 +280,15 @@ where
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
-    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Projection>;
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
@@ -417,7 +420,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -428,7 +431,7 @@ pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProvi
     visit: &'a mut V,
 }
 
-impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
@@ -451,17 +454,17 @@ impl<S, E, H, N, I, L, F, R, K, T, M, V, Tree> WalkUseCase
         V,
     >
 where
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
     S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
-    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>>,
 {
@@ -665,7 +668,7 @@ macro_rules! each_absent {
 
 /// Shared completeness calculation from a finalized `FileColumns`.
 fn completeness_of(table: &FileColumns) -> FileCompleteness {
-    let whole = if usize::from(ryo_language::FileSummary::from(table).errors) == 0 {
+    let whole = if usize::from(FileSummary::from(table).errors) == 0 {
         SyntaxCompleteness::Complete
     } else {
         SyntaxCompleteness::Incomplete
@@ -678,7 +681,7 @@ fn completeness_of(table: &FileColumns) -> FileCompleteness {
 
 /// Shared fill-completeness calculation from a finalized `FileColumns`.
 fn fills_are_complete_of(table: &FileColumns) -> FillCompleteness {
-    if usize::from(ryo_language::FileSummary::from(table).errors) == 0 {
+    if usize::from(FileSummary::from(table).errors) == 0 {
         FillCompleteness::Complete
     } else {
         FillCompleteness::Incomplete
@@ -687,7 +690,7 @@ fn fills_are_complete_of(table: &FileColumns) -> FillCompleteness {
 
 /// Shared token spelling carriage rule.
 fn spells_of(kind: KindBits) -> TextCarriage {
-    match kind_of(kind) {
+    match syntax_types::kind_of(kind) {
         Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
         Kind::Node(_) | Kind::Pattern(_) => TextCarriage::Omitted,
     }
@@ -701,11 +704,11 @@ where
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
-    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     type Instruments = I;
@@ -735,15 +738,15 @@ where
         fills_are_complete_of(file.table)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|file, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|file, out| {
             let notes = file.notes;
             let note = notes.facts.noted(&TypeScriptFile::from(file));
             notes.codec.write(&note, out);

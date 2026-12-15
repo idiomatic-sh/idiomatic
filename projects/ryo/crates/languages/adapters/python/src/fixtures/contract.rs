@@ -1,14 +1,20 @@
 //! Local test-support contract types owned by the Python language provider.
-
-use super::reading::{Cell, Expected, dfs_order_map, reading, remap_nodes};
+use super::reading as super_reading;
+use super::reading::{Cell, Expected};
+use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::module_context::interface::ModuleContextServicePort as _;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
+use crate::outbound::manifest_reading::interface::RequirementPorts;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::{
-    ByteSlice, CatalogMembership, CellWord, Cells, Demand, FactAnswer, FileId, Instruments,
-    KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName, Position, Relation,
-    RelationsItem, SourcePath, TextBytes,
+    ByteSlice, Catalog, CatalogMembership, CatalogService, CellWord, Cells, ColumnNumber,
+    ColumnSet, Demand, Dictionaries, Dictionary, FactAnswer, FieldRequest, FileId, Instruments,
+    KindBits, LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName,
+    PointName, Position, Relation, RelationsItem, SourcePath, Symbol, Symbols, TableFill,
+    TextBytes, VisitRequest, WalkRequest, WordRequest,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -26,29 +32,27 @@ impl Instruments for QuietKit {
 }
 
 /// Assemble the production package policy for provider tests.
-pub(crate) fn packages()
--> impl crate::domain::packages::interface::PackagesServicePort + Clone + Send + Sync {
+pub(crate) fn packages() -> impl PackagesServicePort + Clone + Send + Sync {
     crate::domain::packages::factory::new(crate::domain::patterns::factory::new(QuietKit), QuietKit)
 }
 
 /// The vocabulary selected for a direct reference without a package name.
-pub(crate) fn unnamed_requirement() -> ryo_language::Symbol {
+pub(crate) fn unnamed_requirement() -> Symbol {
     UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement)
 }
 
 /// Assemble the production dependency policy for provider tests.
-pub(crate) fn dependencies()
--> impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync {
+pub(crate) fn dependencies() -> impl DependenciesServicePort + Clone + Send + Sync {
     requirement_ports().dependencies
 }
 
 /// Use one package policy for requirement decoding and dependency resolution.
-pub(crate) fn requirement_ports() -> crate::outbound::manifest_reading::interface::RequirementPorts<
-    impl crate::domain::packages::interface::PackagesServicePort + Clone + Send + Sync,
-    impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync,
+pub(crate) fn requirement_ports() -> RequirementPorts<
+    impl PackagesServicePort + Clone + Send + Sync,
+    impl DependenciesServicePort + Clone + Send + Sync,
 > {
     let packages = packages();
-    crate::outbound::manifest_reading::interface::RequirementPorts {
+    RequirementPorts {
         dependencies: crate::domain::dependencies::factory::new(
             packages.clone(),
             unnamed_requirement(),
@@ -158,7 +162,7 @@ impl ColumnSink {
     }
 }
 
-impl ryo_language::TableFill for ColumnSink {
+impl TableFill for ColumnSink {
     fn take(&mut self) -> Vec<CellWord> {
         self.takes = self.takes.saturating_add(1_usize);
         self.spare.pop().unwrap_or_default()
@@ -184,7 +188,7 @@ pub(crate) struct Reading {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Key<'a> {
     /// Column ordinal in the requested relation.
-    pub(crate) column: ryo_language::ColumnNumber,
+    pub(crate) column: ColumnNumber,
     /// DFS node number or symbol spelling from the expected table.
     pub(crate) value: &'a Cell,
 }
@@ -199,7 +203,7 @@ pub(crate) struct RelationProbe<C, D> {
     language: LanguageConnection,
 }
 
-impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
+impl<C: Cells, D: Dictionaries> RelationProbe<C, D> {
     /// Bind worker and storage before selecting any input.
     pub(crate) fn new(dictionaries: D, language: LanguageConnection, cells: C) -> Self {
         Self {
@@ -215,7 +219,7 @@ impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
         selector: Key<'_>,
         file: FileId,
         dfs: &[u32],
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
     ) -> Demand {
         let value = match selector.value {
             Cell::Node(node) => {
@@ -272,44 +276,40 @@ impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
         assert_eq!(walk.coverage(relation), ryo_language::Coverage::Answers);
         let mut reader = walk.open();
 
-        let mut symbols = ryo_language::Symbols::default();
-        let kinds = ryo_language::Catalog::kinds(&ryo_language::CatalogService, relation);
+        let mut symbols = Symbols::default();
+        let kinds = Catalog::kinds(&CatalogService, relation);
         assert_eq!(kinds, Item::kinds());
         let width = kinds.len();
         let file_id = FileId::from(0_u32);
-        let request = ryo_language::VisitRequest {
-            request: ryo_language::WalkRequest {
+        let request = VisitRequest {
+            request: WalkRequest {
                 path: SourcePath::from(shown),
                 file: file_id,
                 source: ByteSlice::from(source.as_bytes()),
-                fields: ryo_language::FieldRequest::Wanted,
+                fields: FieldRequest::Wanted,
             },
-            naming: ryo_language::LanguageNaming::Detected,
-            notes: ryo_language::NoteRequest::Unwanted,
-            words: ryo_language::WordRequest::Wanted,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
         };
         let mut result = None;
         reader
             .visit(request, &mut symbols, &mut |file, _symbols| {
-                let dfs = dfs_order_map(file.tree);
+                let dfs = super_reading::dfs_order_map(file.tree);
                 let demand = if let Some(selector) = key {
                     self.demand(selector, file_id, &dfs, file.fact_words)
                 } else {
                     let columns = (0..width)
-                        .map(|idx| {
-                            ryo_language::ColumnNumber::from(
-                                u32::try_from(idx).expect("column fits"),
-                            )
-                        })
+                        .map(|idx| ColumnNumber::from(u32::try_from(idx).expect("column fits")))
                         .collect();
-                    Demand::Columns(ryo_language::ColumnSet(columns))
+                    Demand::Columns(ColumnSet(columns))
                 };
                 let mut sink = ColumnSink::default();
                 let answer = file
                     .facts
                     .fill(relation, &demand, file.fact_words, &mut sink);
                 assert_eq!(sink.columns.len(), width);
-                let decoded = reading(
+                let decoded = super_reading::reading(
                     &sink.columns,
                     kinds,
                     &*file.fact_words,
@@ -321,7 +321,7 @@ impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
                 let rows = if relation == Relation::AnnotationEvaluation {
                     decoded
                 } else {
-                    remap_nodes(decoded, &dfs)
+                    super_reading::remap_nodes(decoded, &dfs)
                 };
                 assert!(
                     result
@@ -340,8 +340,7 @@ impl<C: Cells, D: ryo_language::Dictionaries> RelationProbe<C, D> {
 }
 
 /// Bind both package resolution paths to the test worker.
-pub(crate) fn module_context()
--> impl crate::outbound::module_context::interface::ModuleContextOutboundPort {
+pub(crate) fn module_context() -> impl ModuleContextOutboundPort {
     let context = crate::domain::module_context::factory::new(QuietKit);
     let inventory = context.inventory();
     crate::outbound::module_context::adapters::filesystem::factory::new(

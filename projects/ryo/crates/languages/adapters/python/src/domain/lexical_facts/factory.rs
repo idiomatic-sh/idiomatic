@@ -1,29 +1,29 @@
 //! Bind the worker's lexical facts operations.
-
 use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
+use super::service::LexicalFactsService;
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::ModelNames;
-use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_names::interface::{ModelNames, NameBatchServicePort};
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::qualification::interface::QualificationServicePort;
 use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
+use ryo_language::{Cells, Instruments};
 
 /// Construct the reader once for all files handled by the worker.
 pub(crate) fn new(
     lexical: impl ModelLexical + Send + Sync + 'static,
     names: impl ModelNames + Send + Sync + 'static,
     nodes: impl NodeServicePort + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Send + Sync + 'static,
+    cells: impl Cells + Send + Sync + 'static,
     resolution: impl ModelResolutionServicePort + Send + Sync + 'static,
     vocabulary: LexicalVocabulary<
         impl NameBatchServicePort + 'static,
         impl OriginSymbolsServicePort + Send + Sync + 'static,
         impl QualificationServicePort + Send + Sync + 'static,
     >,
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
 ) -> impl LexicalFactsServicePort + Send + Sync + 'static {
-    super::service::LexicalFactsService::new(
+    LexicalFactsService::new(
         lexical,
         names,
         nodes,

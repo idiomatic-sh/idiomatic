@@ -1,8 +1,14 @@
 //! Unit tests for the `conditions` domain service.
-
 use super::interface::{Batch as _, Conditions as _};
 use super::service::ConditionsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{PlatformBatch, PlatformCondition};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::paths::service::PathsService;
+use crate::domain::paths::types::Asked;
+use crate::domain::rust_targets::types::Platform;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
 
 /// Scenarios exercising `ConditionsService`.
 #[derive(Clone, Copy)]
@@ -40,8 +46,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> &'static str {
     match scenario {
         Scenario::Pending => {
-            use super::types::PlatformCondition;
-            use crate::domain::{paths::types::Asked, rust_targets::types::Platform};
             let mut pending = Asked::default();
             let first = Platform("cfg(unix)".into());
             let other = Platform("cfg(windows)".into());
@@ -51,18 +55,13 @@ fn subject(scenario: Scenario) -> &'static str {
             let _new = pending.wanted.insert(other.clone());
             let mut restricted = Asked::default();
             let _added = restricted.wanted.insert(other.clone());
-            super::types::PlatformBatch::new(
-                crate::fixtures::project::RestrictedPaths(
-                    crate::domain::paths::service::PathsService,
-                ),
-                crate::fixtures::contract::QuietKit,
-            )
-            .resolve(&mut restricted, |_| {
-                panic!("restricted paths discard platform requests")
-            });
+            PlatformBatch::new(RestrictedPaths(PathsService), QuietKit)
+                .resolve(&mut restricted, |_| {
+                    panic!("restricted paths discard platform requests")
+                });
             assert!(restricted.wanted.is_empty() && restricted.seen.is_empty());
             let mut calls = 0_usize;
-            let batch = crate::factory::platform_batch(crate::fixtures::contract::QuietKit);
+            let batch = crate::factory::platform_batch(QuietKit);
             for _ in 0..2 {
                 batch.resolve(&mut pending, |platform| {
                     calls += 1;
@@ -88,5 +87,5 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

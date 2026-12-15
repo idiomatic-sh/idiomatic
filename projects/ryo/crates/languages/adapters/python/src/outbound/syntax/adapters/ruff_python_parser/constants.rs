@@ -1,4 +1,5 @@
 //! The names of the `ruff_python_parser` adapter: what it says of a file beside what the library says.
+use ryo_language::DiagnosticCode;
 
 /// What the adapter reports of bytes that are not UTF-8, where they are.
 pub(super) const NOT_UTF8: &str =
@@ -43,63 +44,51 @@ pub(super) const NOT_DEFINED: &str = " is not defined";
 
 /// Stable provider-owned codes for parser and validation diagnostics.
 /// Parser syntax diagnostics normalized to the provider-owned `parser-error` code.
-pub(super) const PARSER_ERROR: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("parser-error");
+pub(super) const PARSER_ERROR: DiagnosticCode = DiagnosticCode("parser-error");
 /// Target-version syntax unsupported by the selected Python version.
-pub(super) const UNSUPPORTED_SYNTAX: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("unsupported-syntax");
+pub(super) const UNSUPPORTED_SYNTAX: DiagnosticCode = DiagnosticCode("unsupported-syntax");
 /// Invalid UTF-8 rejected before the parser receives source text.
-pub(super) const INVALID_UTF8: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("invalid-utf8");
+pub(super) const INVALID_UTF8: DiagnosticCode = DiagnosticCode("invalid-utf8");
 /// An `else` clause without a matching `except` clause.
-pub(super) const ELSE_WITHOUT_EXCEPT_CODE: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("else-without-except");
+pub(super) const ELSE_WITHOUT_EXCEPT_CODE: DiagnosticCode = DiagnosticCode("else-without-except");
 /// A future feature name not present in the parser's supported feature set.
-pub(super) const FUTURE_FEATURE_NOT_DEFINED: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("future-feature-not-defined");
+pub(super) const FUTURE_FEATURE_NOT_DEFINED: DiagnosticCode =
+    DiagnosticCode("future-feature-not-defined");
 /// A compiler directive with an invalid location or form, after successful grammar parsing.
-pub(super) const FUTURE_DIRECTIVE_INVALID: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("future-directive-invalid");
+pub(super) const FUTURE_DIRECTIVE_INVALID: DiagnosticCode =
+    DiagnosticCode("future-directive-invalid");
 /// A future statement cannot be a lazy import, independent of directive placement.
-pub(super) const FUTURE_LAZY_INVALID: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("future-lazy-invalid");
+pub(super) const FUTURE_LAZY_INVALID: DiagnosticCode = DiagnosticCode("future-lazy-invalid");
 /// Alternatives of one OR pattern must bind the same names.
-pub(super) const PATTERN_BINDINGS_MISMATCH: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("pattern-bindings-mismatch");
+pub(super) const PATTERN_BINDINGS_MISMATCH: DiagnosticCode =
+    DiagnosticCode("pattern-bindings-mismatch");
 /// A repeated parameter name in one function or lambda signature.
-pub(super) const DUPLICATE_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("duplicate-parameter");
+pub(super) const DUPLICATE_PARAMETER: DiagnosticCode = DiagnosticCode("duplicate-parameter");
 /// A repeated type-parameter name in one generic declaration.
-pub(super) const DUPLICATE_TYPE_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("duplicate-type-parameter");
+pub(super) const DUPLICATE_TYPE_PARAMETER: DiagnosticCode =
+    DiagnosticCode("duplicate-type-parameter");
 /// A required type parameter follows one with a default.
-pub(super) const TYPE_PARAMETER_DEFAULT_ORDER: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("type-parameter-default-order");
+pub(super) const TYPE_PARAMETER_DEFAULT_ORDER: DiagnosticCode =
+    DiagnosticCode("type-parameter-default-order");
 /// A call or class keyword argument is specified more than once.
-pub(super) const DUPLICATE_KEYWORD_ARGUMENT: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("duplicate-keyword-argument");
+pub(super) const DUPLICATE_KEYWORD_ARGUMENT: DiagnosticCode =
+    DiagnosticCode("duplicate-keyword-argument");
 /// A `nonlocal` declaration occurs at module scope.
-pub(super) const NONLOCAL_AT_MODULE: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("nonlocal-at-module");
+pub(super) const NONLOCAL_AT_MODULE: DiagnosticCode = DiagnosticCode("nonlocal-at-module");
 /// A `nonlocal` declaration names a current function parameter.
-pub(super) const NONLOCAL_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("nonlocal-parameter");
+pub(super) const NONLOCAL_PARAMETER: DiagnosticCode = DiagnosticCode("nonlocal-parameter");
 /// One lexical scope declares the same name both global and nonlocal.
-pub(super) const NONLOCAL_GLOBAL_CONFLICT: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("nonlocal-global-conflict");
+pub(super) const NONLOCAL_GLOBAL_CONFLICT: DiagnosticCode =
+    DiagnosticCode("nonlocal-global-conflict");
 /// A `global` declaration names a current function parameter.
-pub(super) const GLOBAL_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("global-parameter");
+pub(super) const GLOBAL_PARAMETER: DiagnosticCode = DiagnosticCode("global-parameter");
 /// An annotation targets a name already declared global in its scope.
-pub(super) const ANNOTATED_GLOBAL: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("annotated-global");
+pub(super) const ANNOTATED_GLOBAL: DiagnosticCode = DiagnosticCode("annotated-global");
 /// A named expression rebinds an enclosing comprehension's iteration variable.
-pub(super) const COMPREHENSION_REBIND: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("comprehension-rebind");
+pub(super) const COMPREHENSION_REBIND: DiagnosticCode = DiagnosticCode("comprehension-rebind");
 
 /// A starred target has no enclosing tuple or list unpacking target.
-pub(super) const BARE_STARRED_TARGET: ryo_language::DiagnosticCode =
-    ryo_language::DiagnosticCode("starred-assignment-target");
+pub(super) const BARE_STARRED_TARGET: DiagnosticCode = DiagnosticCode("starred-assignment-target");
 
 /// The text `named expression cannot be used within a type annotation`.
 pub(super) const NAMED_EXPRESSION_IN_ANNOTATION_MESSAGE: &str =

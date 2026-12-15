@@ -1,11 +1,11 @@
 //! TypeScript `flow_step` rows: the steps of the file's basic blocks that are elements, in block order, as the read kept them from `oxc_semantic`'s graph.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Flow as _, Integer};
+use ryo_language::{
+    Dictionary, FillItem, Flow as _, FlowStep, Instruments, Integer, RelationsItem, Rows,
+};
 
 /// Reads the `flow-step` rows of one TypeScript file from the graphs its read kept.
 pub(super) struct FlowStepItem<I, V, S> {
@@ -36,7 +36,7 @@ where
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::FlowStep;
+    type Relation = FlowStep;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -47,7 +47,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::FlowStep as RelationsItem>::Row;
+            type Row = <FlowStep as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);

@@ -1,19 +1,23 @@
 //! Construct the worker's `standard_library_import` reader.
+use super::item::StandardLibraryImportItem;
+use crate::domain::standard_library::interface::WriteStandardLibrary;
+use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, StandardLibraryImport};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::FillItem<
+) -> impl for<'a> FillItem<
     Instruments = I,
-    Relation = ryo_language::StandardLibraryImport,
-    File<'a> = crate::types::IndexedFile<'a, I>,
+    Relation = StandardLibraryImport,
+    File<'a> = IndexedFile<'a, I>,
 > + Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::standard_library::interface::WriteStandardLibrary + Send + Sync + 'static,
+    I: Instruments,
+    W: WriteStandardLibrary + Send + Sync + 'static,
 {
-    super::item::StandardLibraryImportItem::new(instruments, writer)
+    StandardLibraryImportItem::new(instruments, writer)
 }

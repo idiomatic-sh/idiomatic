@@ -1,7 +1,6 @@
 //! The library's kinds mapped onto the language's, the standards' names: every node kind of `ruff_python_ast` onto the `CPython` `ast`
 //! kind it stands for, or onto the closed list of the extras the standard lacks; every token kind of its lexer onto the name of
 //! Python's `token` module, a keyword being a `NAME`.
-
 use super::types::Strings;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -9,6 +8,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{AnyNodeRef, NodeKind as RuffNode};
+use ryo_language::Flag;
 
 /// A kind of node of the library's tree, and the kind of string an interpolation inside it is in.
 pub(super) struct NodeSchema {
@@ -185,7 +185,7 @@ impl From<NodeSchema> for Kind {
 }
 
 /// Checks whether a Ruff token kind is mapped to Python's `NAME` token (identifiers and keywords).
-const fn is_name_token(kind: TokenKind) -> ryo_language::Flag {
+const fn is_name_token(kind: TokenKind) -> Flag {
     if matches!(
         kind,
         TokenKind::Identifier
@@ -229,9 +229,9 @@ const fn is_name_token(kind: TokenKind) -> ryo_language::Flag {
             | TokenKind::Match
             | TokenKind::Type
     ) {
-        ryo_language::Flag::Raised
+        Flag::Raised
     } else {
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
 }
 
@@ -318,7 +318,7 @@ fn non_name_token(kind: TokenKind) -> Token {
 impl From<TokenSchema> for Kind {
     fn from(schema: TokenSchema) -> Self {
         let kind = schema.0;
-        if is_name_token(kind) == ryo_language::Flag::Raised {
+        if is_name_token(kind) == Flag::Raised {
             Kind::Token(Token::Name)
         } else {
             Kind::Token(non_name_token(kind))

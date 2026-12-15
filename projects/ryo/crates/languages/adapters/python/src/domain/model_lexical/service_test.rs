@@ -1,16 +1,19 @@
 //! The `lexical` service's cases: what a class of node is to the name rules, on values, and the scope a node of a parsed
 //! source is evaluated in.
-
 use super::interface::{BuildLexical as _, ModelLexical as _};
 use super::service::ModelLexicalService;
-use super::types::{NodeClass, ScopeForm, SyntaxForm};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{LexicalBuilder, LexicalModel, NodeClass, ScopeForm, SyntaxForm};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_names::interface::InternNames;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, Position};
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
+use ryo_language::{FileId, NameText, Position};
+use std::cell::RefCell;
 
 /// What a row asks.
 type Input = Question;
@@ -99,10 +102,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Gives the module and star distinguishable codes, recording their order.
-struct ImportNames<'a>(&'a std::cell::RefCell<Vec<String>>);
+struct ImportNames<'a>(&'a RefCell<Vec<String>>);
 
-impl crate::domain::model_names::interface::InternNames for ImportNames<'_> {
-    fn intern(&self, _table: &mut NameTable, text: ryo_language::NameText<'_>) -> NameCode {
+impl InternNames for ImportNames<'_> {
+    fn intern(&self, _table: &mut NameTable, text: NameText<'_>) -> NameCode {
         let value = <&str>::from(text);
         self.0.borrow_mut().push(value.to_owned());
         match value {
@@ -120,15 +123,15 @@ fn subject(input: Input) -> Value {
             ModelLexicalService.syntax_form(class),
         ),
         Question::Wildcard => {
-            let calls = std::cell::RefCell::new(Vec::new());
-            let builder = super::types::LexicalBuilder {
+            let calls = RefCell::new(Vec::new());
+            let builder = LexicalBuilder {
                 lexical: ModelLexicalService,
                 names: ImportNames(&calls),
                 instruments: QuietKit,
             };
-            let mut model = super::types::LexicalModel::default();
+            let mut model = LexicalModel::default();
             let mut names = NameTable::default();
-            viewed(
+            model_view::viewed(
                 &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
                 "from source import *\n",
                 FileId::from(0),
@@ -150,7 +153,7 @@ fn subject(input: Input) -> Value {
         }
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
-            viewed(
+            model_view::viewed(
                 &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
                 source,
                 FileId::from(0),
@@ -180,5 +183,5 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,13 +1,13 @@
 //! Annotation scopes: named expressions are restricted in deferred and generic annotations.
-
 use super::super::constants::{NAMED_EXPRESSION_IN_ANNOTATION_MESSAGE, PARSER_ERROR};
 use super::super::types::{
-    DeferredAnnotations, Depth, FutureAnnotations, GenericScope, SemanticSyntaxDiagnostic,
+    DeferredAnnotations, Depth, FutureAnnotations, GenericScope, RuffPasses,
+    SemanticSyntaxDiagnostic,
 };
-use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
-use ruff_python_ast::{Expr, PythonVersion, Stmt};
+use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::{Expr, ModModule, PythonVersion, Stmt, TypeParam, visitor};
 use ruff_text_size::Ranged as _;
-use ryo_language::{DiagnosticPhase, TreeImpact};
+use ryo_language::{DiagnosticPhase, Instruments, PointName, TreeImpact};
 
 /// Validate expressions inside native deferred or generic annotation scopes.
 #[derive(Default)]
@@ -59,7 +59,7 @@ impl<'a> Visitor<'a> for AnnotationVisitor {
                 if let Some(returns) = function.returns.as_deref() {
                     self.annotation(returns, GenericScope(function.type_params.is_some()));
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::ClassDef(class) => {
                 if class.type_params.is_some()
@@ -72,17 +72,17 @@ impl<'a> Visitor<'a> for AnnotationVisitor {
                         self.invalid_expression(&keyword.value);
                     }
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::AnnAssign(assignment) => {
                 if self.future_annotations.0 || self.deferred_runtime_annotations.0 {
                     self.invalid_expression(&assignment.annotation);
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::TypeAlias(alias) => {
                 self.invalid_expression(&alias.value);
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::ImportFrom(_)
             | Stmt::Return(_)
@@ -104,12 +104,12 @@ impl<'a> Visitor<'a> for AnnotationVisitor {
             | Stmt::Pass(_)
             | Stmt::Break(_)
             | Stmt::Continue(_)
-            | Stmt::IpyEscapeCommand(_) => walk_stmt(self, stmt),
+            | Stmt::IpyEscapeCommand(_) => visitor::walk_stmt(self, stmt),
         }
     }
 
-    fn visit_type_param(&mut self, type_param: &'a ruff_python_ast::TypeParam) {
-        if let ruff_python_ast::TypeParam::TypeVar(variable) = type_param
+    fn visit_type_param(&mut self, type_param: &'a TypeParam) {
+        if let TypeParam::TypeVar(variable) = type_param
             && let Some(bound) = &variable.bound
         {
             self.invalid_expression(bound);
@@ -149,7 +149,7 @@ impl<'a> Visitor<'a> for AnnotationVisitor {
                 impact: TreeImpact::Preserved,
             });
         }
-        walk_expr(self, expr);
+        visitor::walk_expr(self, expr);
     }
 }
 
@@ -158,28 +158,24 @@ pub(in super::super) trait AnnotationCheck {
     /// Checks named expressions in annotations under the active Python version.
     fn annotations(
         &self,
-        module: &ruff_python_ast::ModModule,
+        module: &ModModule,
         target_version: PythonVersion,
         future_annotations: FutureAnnotations,
     ) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N, G> AnnotationCheck
-    for super::super::types::RuffPasses<I, N, G>
-{
+impl<I: Instruments, N, G> AnnotationCheck for RuffPasses<I, N, G> {
     fn annotations(
         &self,
-        module: &ruff_python_ast::ModModule,
+        module: &ModModule,
         target_version: PythonVersion,
         future_annotations: FutureAnnotations,
     ) -> Vec<SemanticSyntaxDiagnostic> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.annotations)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.annotations)
+        )));
         let mut visitor = AnnotationVisitor {
             future_annotations,
             deferred_runtime_annotations: DeferredAnnotations(

@@ -1,11 +1,14 @@
 //! Contract for the `conditions` domain concept.
-
 use super::types::PlatformCondition;
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::Asked;
+use crate::domain::rust_targets::types::Platform;
+use ryo_language::Instruments;
 
 /// Operations over Cargo dependency platform conditions.
 pub(crate) trait Conditions {
     /// The batch operation bound to one worker.
-    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths>: Batch;
+    type Batch<I: Instruments, P: Paths>: Batch;
 
     /// Returns the empty platform condition used for unconditional dependencies.
     fn unconditional(&self) -> PlatformCondition;
@@ -23,10 +26,7 @@ pub(crate) trait Batch {
     /// Resolve the outstanding platform conditions, retaining earlier answers.
     fn resolve(
         &self,
-        pending: &mut crate::domain::paths::types::Asked<
-            crate::domain::rust_targets::types::Platform,
-            PlatformCondition,
-        >,
-        show: impl FnMut(&crate::domain::rust_targets::types::Platform) -> PlatformCondition,
+        pending: &mut Asked<Platform, PlatformCondition>,
+        show: impl FnMut(&Platform) -> PlatformCondition,
     );
 }

@@ -1,15 +1,18 @@
 //! Unit tests for the public `ryo_python` factory and point vocabulary.
-
 use crate::fixtures::contract::QuietKit;
 use crate::settings::{PythonTargetVersion, Settings};
 use crate::types::PythonPoint;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
+    CellsService, DiagnosticRowsService, Dictionaries, FileTrees, FixedNamesError, Function,
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
-    OutcomeName, PointName, ProjectUse, WalkEngine as _, WalkFactoryServicePort,
+    OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
+    ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort, SymbolTableService,
+    TextRoles, WalkEngine as _, WalkFactoryServicePort, WalkSelection,
 };
+use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Quiet `Instruments` implementation for root entry tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -53,30 +56,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageName;
@@ -90,29 +93,26 @@ where
 }
 
 /// Link both registration policies through the caller's selected trees.
-fn register<R>(
-    settings: Settings,
-    registrar: &mut R,
-) -> Result<R::Registered, ryo_language::FixedNamesError>
+fn register<R>(settings: Settings, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
 where
     R: LanguageRegistration<QuietInstruments>,
 {
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietInstruments);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(registrar.trees()).clone();
+    let lookup = FileTrees::lookup(registrar.trees()).clone();
     let project = QuietInstruments;
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+    let dependencies = ryo_language::factory::new(WalkSelection {
         instruments: QuietInstruments,
-        project: move || ryo_language::ProjectDependencies {
+        project: move || ProjectDependencies {
             files: ryo_language::factory::new(project).files(),
             context: ryo_language::factory::new(project).context(),
         },
-        worker: move |observer| ryo_language::TextRoles {
+        worker: move |observer| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
             relations: settings,
         },
     })
@@ -124,8 +124,8 @@ where
 fn ordinary_registration_accepts_default_and_custom_settings() {
     let default_connection = register(
         Settings::default(),
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
+        &mut OrdinaryRegistration(
+            SymbolTableService,
             ryo_language::testing::trees::factory::new(QuietInstruments),
         ),
     )
@@ -135,8 +135,8 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
     let settings = Settings::new(PythonTargetVersion::Py312);
     let custom_connection = register(
         settings,
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
+        &mut OrdinaryRegistration(
+            SymbolTableService,
             ryo_language::testing::trees::factory::new(QuietInstruments),
         ),
     )
@@ -205,7 +205,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     }
     #[cfg(not(bless))]
     {
-        let folders: std::collections::BTreeSet<_> = bundle
+        let folders: BTreeSet<_> = bundle
             .relations
             .iter()
             .map(|entry| entry.relation)
@@ -215,9 +215,8 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
             bundle.relations.len(),
             "unique fixture folders"
         );
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
-        let pinned: std::collections::BTreeSet<_> = std::fs::read_dir(root)
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
+        let pinned: BTreeSet<_> = std::fs::read_dir(root)
             .expect("fixture directory")
             .map(|entry| entry.expect("fixture entry"))
             .filter(|entry| entry.path().join("expected.rs").is_file())
@@ -235,8 +234,8 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_eq!(bundle.relations.len(), 0_usize);
     assert!(bundle.manifests.is_empty());
     assert!(bundle.unfilled.is_empty());
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/semantics/unsupported.py");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/semantics/unsupported.py");
     let raw = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => panic!("failed to read {}: {error}", path.display()),
@@ -247,7 +246,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_eq!(<&[u8]>::from(slice).len(), raw.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
     let read = crate::fixtures::contracts::probe(QuietKit, QuietKit)
-        .reading::<ryo_language::Function>("item.py", "def sample():\n    return 1\n");
+        .reading::<Function>("item.py", "def sample():\n    return 1\n");
     assert_eq!(read.rows.len(), 1_usize);
     assert_eq!(read.rows.first().map(Vec::len), Some(4_usize));
     let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");

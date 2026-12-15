@@ -1,19 +1,20 @@
 //! The `binding_event` relation of the language: every lexical binding or deletion event in Python control flow.
-
 use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{BindingEvent, FillItem, Instruments};
+use std::sync::Arc;
 
 /// Reads the `binding_event` rows of one Python file from its syntax tree.
 pub(super) struct BindingEventItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    bindings: std::sync::Arc<W>,
+    bindings: Arc<W>,
 }
 
 impl<I, W> BindingEventItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, bindings: std::sync::Arc<W>) -> Self {
+    pub(super) const fn new(instruments: I, bindings: Arc<W>) -> Self {
         Self {
             instruments,
             bindings,
@@ -21,12 +22,10 @@ impl<I, W> BindingEventItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: BindingFactsServicePort> ryo_language::FillItem
-    for BindingEventItem<I, W>
-{
+impl<I: Instruments, W: BindingFactsServicePort> FillItem for BindingEventItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::BindingEvent;
+    type Relation = BindingEvent;
 
     ryo_language::fills! {
         method BindingEventItem, self, kit = &self.instruments;

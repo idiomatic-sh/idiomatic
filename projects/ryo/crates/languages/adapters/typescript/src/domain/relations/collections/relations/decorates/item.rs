@@ -1,8 +1,7 @@
 //! TypeScript decorates rows.
-
 use crate::domain::decorations::interface::DecorationsServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Decorates, Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `decorates` rows of one TypeScript file from its syntax tree.
 pub(super) struct DecoratesItem<I, D> {
@@ -29,7 +28,7 @@ where
     D: DecorationsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Decorates;
+    type Relation = Decorates;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

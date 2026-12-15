@@ -1,7 +1,7 @@
 //! What every `conditions` adapter must pass.
-
 use super::super::interface::ConditionsOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::rust_targets::types::Platform;
 
 /// The platform as a manifest writes it.
@@ -51,7 +51,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl ConditionsOutboundPort) {
-    run(CASES, Word::Succeeds, |platform| {
+    cases::run(CASES, Word::Succeeds, |platform| {
         // The answer is leaked: a row compares it with text that lives for the whole run.
         Ok(Box::leak(adapter.show(&Platform(platform.into())).0))
     });

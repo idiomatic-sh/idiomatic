@@ -1,11 +1,11 @@
 //! Linear growth checks over generated TypeScript modules of size `N` and `4N`.
-
-use super::contract::{QuietKit, all_columns};
+use super::contract;
+use super::contract::QuietKit;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    FileSummary, LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 
@@ -68,10 +68,10 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
     let mut elements = 0_usize;
     reader
         .visit(visit, &mut symbols, &mut |file, _syms| {
-            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+            elements = usize::from(FileSummary::from(file.tree).elements);
             for &rel in &answered {
                 sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
+                let demand = contract::all_columns(CatalogService.kinds(rel).len());
                 let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
                 assert!(
                     matches!(answer, FactAnswer::Answered(_)),
@@ -87,7 +87,7 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
 
 /// Verifies linear row and syntax-element scaling between `N = 32` and `4N = 128`.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     let (small_elems, small_rows) = measure_size(&linked, 32)?;
     let (large_elems, large_rows) = measure_size(&linked, 128)?;

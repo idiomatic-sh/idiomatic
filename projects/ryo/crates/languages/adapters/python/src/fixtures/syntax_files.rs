@@ -1,12 +1,19 @@
 //! A walked file for the tests of the concepts that read one: the source walked into a table by the language's own walk, and the
 //! typed nodes of a second parse numbered in the same order, which stand for the nodes the walk lends only inside a visit.
-
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::use_case::PythonWalkScratch;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
-use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
-use ryo_language::{FileColumns, FileId, NameText, Position, SyntaxCompleteness};
+use ruff_python_ast::{
+    AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, Mod, NodeIndex, PySourceType,
+};
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    Count, Element, FileColumns, FileId, FileSummary, FileTrees, NameText, Position,
+    SyntaxCompleteness, TreeRead, TreeWrite as _,
+};
 
 /// The shared literal used to check worker row projections.
 pub(crate) const PERCENT_LITERAL: &str = "'%s'\n";
@@ -54,13 +61,12 @@ impl<'t> SourceOrderVisitor<'t> for Numbering<'_, 't> {
 
 /// The parent of each node of a finished table and where its subtree ends, by id: what the walk lends beside its typed nodes.
 pub(crate) fn outline(table: &FileColumns) -> (Vec<Position>, Vec<Position>) {
-    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(table).nodes))
-        .unwrap_or(u32::MAX);
+    let count = u32::try_from(usize::from(FileSummary::from(table).nodes)).unwrap_or(u32::MAX);
     let parents: Vec<Position> = (0..count)
-        .map(|id| ryo_language::Element::from((table, Position::from(id))).parent)
+        .map(|id| Element::from((table, Position::from(id))).parent)
         .collect();
     let ends: Vec<Position> = (0..count)
-        .map(|id| ryo_language::Element::from((table, Position::from(id))).subtree_end)
+        .map(|id| Element::from((table, Position::from(id))).subtree_end)
         .collect();
     (parents, ends)
 }
@@ -74,16 +80,12 @@ pub(crate) fn with_file<F>(source: &str, read: &mut F)
 where
     F: FnMut(&SyntaxFile<'_>),
 {
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let walked = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     read(&walked.file());
 }
@@ -97,10 +99,10 @@ pub(crate) struct SyntaxFixture<'a, T> {
     ends: Vec<Position>,
 }
 
-impl<'a, T: ryo_language::TreeRead> SyntaxFixture<'a, T> {
+impl<'a, T: TreeRead> SyntaxFixture<'a, T> {
     /// Number the typed nodes in the same order as the production walk.
-    pub(crate) fn new(source: &'a str, syntax: &'a ruff_python_ast::Mod, mut table: T) -> Self {
-        let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
+    pub(crate) fn new(source: &'a str, syntax: &'a Mod, mut table: T) -> Self {
+        let mut scratch = PythonWalkScratch::default();
         let walk = super::contracts::walk();
         let walked = super::walking::walked(
             &walk,
@@ -142,7 +144,7 @@ impl<'a, T: ryo_language::TreeRead> SyntaxFixture<'a, T> {
                 ends,
                 nodes,
                 annotations: BindingAnnotationTiming::Immediate,
-                declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
+                declarations: AnnotatedDeclarations::Unbound,
             },
             text: NameText::from(*source),
             file: FileId::from(0_u32),
@@ -166,11 +168,10 @@ pub(crate) fn literal_id(file: &SyntaxFile<'_>) -> Position {
 
 /// Build a token with a logical spelling distinct from the source span.
 /// The lookup under test is selected independently of the writer used here.
-pub(crate) fn decoded_literal() -> impl ryo_language::TreeRead {
-    use ryo_language::{FileTrees as _, TreeRead as _, TreeWrite as _};
-    let trees = ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit);
+pub(crate) fn decoded_literal() -> impl TreeRead {
+    let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let mut tree = trees.empty();
-    let writer = tree.writer(ryo_language::Count::from(2_usize));
+    let writer = tree.writer(Count::from(2_usize));
     writer.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
     writer.decoded_token(
         0_u16.into(),

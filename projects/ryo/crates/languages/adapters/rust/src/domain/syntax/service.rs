@@ -1,11 +1,15 @@
 //! Rust syntax vocabulary and tree navigation.
 use super::constants::SPACE;
-use super::types::{self, Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
+use super::types;
+use super::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
-    ElementReads as _, ElementReadsService, NameText, Names as _, NamesService, Offset, Position,
-    Symbol, SymbolTable as _, SymbolTableService, Symbols, Tree,
+    ByteSlice, Cells, Element, ElementForm, ElementReads as _, ElementReadsService, FieldNames,
+    FileColumns, FileId, FixedNames, Instruments, NameStart, NameText, Names as _, NamesService,
+    NodeId, Offset, Position, Symbol, SymbolTable as _, SymbolTableService, Symbols, Tree,
+    TreeLookup, WalkVocabulary,
 };
 
 ryo_language::kinds!(@names pub(crate), types);
@@ -160,11 +164,7 @@ fn push_tokens(tree: &Tree<'_>, symbols: &mut Symbols, at: Position, gap: &mut G
 }
 
 /// Stage the spelling at `at` for the caller to finish, collapsing trivia to single spaces.
-pub(crate) fn stage_collapsed(
-    tree: &Tree<'_>,
-    symbols: &mut Symbols,
-    at: Position,
-) -> ryo_language::NameStart {
+pub(crate) fn stage_collapsed(tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> NameStart {
     let begun = NamesService.begin_name(symbols);
     push_tokens(tree, symbols, at, &mut Gap::Start);
     begun
@@ -224,8 +224,6 @@ pub(crate) fn is_type(tree: &Tree<'_>, at: Position) -> Typeness {
     }
 }
 
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId};
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
 pub(super) struct SyntaxService<I, C, Q, K> {
@@ -239,13 +237,7 @@ pub(super) struct SyntaxService<I, C, Q, K> {
     instruments: I,
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxService<I, C, Q, K>
-{
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q, K> {
     /// Bind the registering worker.
     pub(super) const fn new(instruments: I, cells: C, lookup: Q, fields: K) -> Self {
         Self {
@@ -257,12 +249,8 @@ impl<
     }
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxServicePort for SyntaxService<I, C, Q, K>
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q, K>
 {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
@@ -284,11 +272,7 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || {
-                types::kind_name(types::kind_of(
-                    ryo_language::Element::from((table, at)).kind,
-                ))
-            },
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
         )
     }
 
@@ -306,10 +290,10 @@ impl<
             )
             .into(),
             || {
-                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = ryo_language::Element::from((table, at)).span;
+                let span = Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -322,11 +306,11 @@ impl<
         )
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
             kinds: kind_names(&self.instruments),
             fields: (self.fields)(),
-            fixed: ryo_language::FixedNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
         }
     }
 }

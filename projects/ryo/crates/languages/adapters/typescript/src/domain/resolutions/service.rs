@@ -1,5 +1,4 @@
 //! Implementation of `ResolutionsServicePort`: finds plain type names and enclosing declaration holders.
-
 use super::interface::ResolutionsServicePort;
 use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -8,7 +7,10 @@ use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Cells as _, CellsService, NodeId, Position};
+use ryo_language::{
+    Cells as _, CellsService, Dictionary, Instruments, NodeId, PointName, Position, ResolvesRow,
+    Rows,
+};
 
 /// Reads resolutions with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -27,7 +29,7 @@ pub(super) struct ResolutionsService<I, V, S, N, B> {
 
 impl<I, V, S, N, B> ResolutionsService<I, V, S, N, B>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, bindings: B) -> Self {
@@ -43,7 +45,7 @@ where
 
 impl<I, V, S, N, B> ResolutionsServicePort for ResolutionsService<I, V, S, N, B>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -54,16 +56,14 @@ where
     fn resolves_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ResolvesRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ResolutionsService.resolves_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ResolutionsService.resolves_rows)
+        )));
         {
             let bindings = &self.bindings;
             let mut word_buf = file.model.word_buf.borrow_mut();
@@ -80,7 +80,7 @@ where
                 let Some(definition) = bindings.declaration(file, &index, written) else {
                     continue;
                 };
-                rows.write(ryo_language::ResolvesRow {
+                rows.write(ResolvesRow {
                     occurrence: self.views.node_cell(file, at),
                     owner: self.holder(file, at),
                     name,

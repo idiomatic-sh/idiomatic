@@ -1,5 +1,4 @@
 //! The `node` concept's interface.
-
 use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
@@ -8,9 +7,9 @@ use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
 use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement, Mod, ModExpression};
-
 use ryo_language::{
-    ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, NameText, NodeId, Offset, Position,
+    ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, IdentifierRow, NameText, NodeId,
+    Offset, Position, Rows,
 };
 
 /// Convert syntax positions and field names to the coordinates used by the file tree.
@@ -137,6 +136,6 @@ pub(crate) trait WriteNode {
         &self,
         syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
+        rows: &mut impl Rows<IdentifierRow>,
     );
 }

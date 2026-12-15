@@ -1,12 +1,15 @@
 //! The `literal_facts` concept's interface.
-
 use super::types::{LiteralPiece, StringValue};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Flag, Position};
+use ryo_language::{
+    BytesLiteralRow, Dictionary, Flag, InterpolatedStringLiteralRow, LiteralPropertiesRow,
+    Position, Rows, StringLiteralRow,
+};
 
 /// The `literal_facts` concept interface.
 pub(crate) trait LiteralFacts {
@@ -62,8 +65,8 @@ pub(crate) trait WriteLiteralFacts {
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BytesLiteralRow>,
     );
     /// Write all string literal rows for this syntax tree.
     fn string_literal_rows(
@@ -71,22 +74,22 @@ pub(crate) trait WriteLiteralFacts {
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StringLiteralRow>,
     );
     /// Write all interpolated string literal rows for this syntax tree.
     fn interpolated_string_literal_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InterpolatedStringLiteralRow>,
     );
     /// Write all literal properties rows for this syntax tree.
     fn literal_properties_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        memo: &mut crate::domain::model_names::types::FixedWords,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
+        memo: &mut FixedWords,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<LiteralPropertiesRow>,
     );
 }

@@ -1,7 +1,7 @@
 //! Compare every Python reader with independent typed rows through the production walk.
-
 use crate::fixtures::contract::{Key, Reading};
-use crate::fixtures::reading::{Cell, Expected, normalize_rows};
+use crate::fixtures::reading;
+use crate::fixtures::reading::{Cell, Expected};
 use ryo_language::{
     CatalogMembership, CellKind, ColumnNumber, FactAnswer, FillExtent, PartialRows, RelationsItem,
 };
@@ -55,8 +55,8 @@ pub(crate) fn check_extent(
             (result, Vec::new())
         }
     };
-    normalize_rows(actual.relation, &mut expected);
-    normalize_rows(actual.relation, &mut actual.rows);
+    reading::normalize_rows(actual.relation, &mut expected);
+    reading::normalize_rows(actual.relation, &mut actual.rows);
     assert_eq!(actual.rows, expected, "{:?}", actual.relation);
     actual.rows.len()
 }
@@ -112,8 +112,8 @@ pub(crate) fn check_keys<Item>(
                     "unexpected rows for {shown} {name:?} {miss:?}"
                 );
                 let mut actual: Vec<_> = keys.into_iter().flat_map(lookup).collect();
-                normalize_rows(relation, &mut expected);
-                normalize_rows(relation, &mut actual);
+                reading::normalize_rows(relation, &mut expected);
+                reading::normalize_rows(relation, &mut actual);
                 assert_eq!(actual, expected, "{shown} {name:?}");
             };
         let complete = FactAnswer::Answered(FillExtent::Asked);

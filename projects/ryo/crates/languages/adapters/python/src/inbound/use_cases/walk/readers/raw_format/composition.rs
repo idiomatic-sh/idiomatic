@@ -1,32 +1,26 @@
 //! Static raw-token reader binding; ordinary decoded format demand remains independent.
-
-use crate::domain::format_syntax::types::{ErrorParts, Summarized};
-use crate::domain::literal_facts::interface::WriteLiteralFacts;
-use crate::domain::raw_format::interface::RawFormatServicePort;
-
-use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::raw_format::types::{RawSegment, SegmentOrdinal};
-use crate::domain::relations::types::PythonFile;
-
+use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
 use crate::domain::format_syntax::types::{
-    DynamicInput, FormatDialect, FormatInput, FormatParseResult,
+    DynamicInput, ErrorParts, FormatDialect, FormatInput, FormatParseResult, Summarized,
 };
-
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
-
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::constants::INCOMPLETE;
-
-use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
-use crate::domain::raw_format::types::RawFormatToken;
+use crate::domain::raw_format::interface::RawFormatServicePort;
+use crate::domain::raw_format::types::{RawFormatToken, RawSegment, SegmentOrdinal};
+use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{
-    Column, Demand, Dictionary, Fill, FillExtent, Missing, RawFormatFieldRow,
-    RawFormatSegmentColumn, RawFormatSegmentRow, ReportText, Rows, SyntaxCompleteness,
+    Column, Demand, Dictionary, Fill, FillExtent, Flag, Integer, Missing, NameText, Position,
+    RawFormatFieldRow, RawFormatSegment, RawFormatSegmentColumn, RawFormatSegmentRow,
+    RelationsItem, ReportText, Rows, SyntaxCompleteness, TokenText,
 };
 
 /// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxOutboundPort`.
@@ -50,18 +44,13 @@ struct SegmentRead<'m> {
     /// Fixed names written so far.
     memo: &'m mut FixedWords,
     /// String tokens in source order.
-    tokens: &'m mut Vec<ryo_language::Position>,
+    tokens: &'m mut Vec<Position>,
     /// Percent-format parse result per token body.
     parses: &'m mut Vec<Option<FormatParseResult>>,
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    F,
-    W,
-    G: NodeServicePort,
-    T: WriteLiteralFacts,
-> RawFormatReader<'_, F, W, G, T, Voc>
+impl<Voc: NameBatchServicePort, F, W, G: NodeServicePort, T: WriteLiteralFacts>
+    RawFormatReader<'_, F, W, G, T, Voc>
 where
     W: RawFormatServicePort<Nodes = G>,
     F: FormatSyntaxOutboundPort,
@@ -71,15 +60,15 @@ where
         &self,
         file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
-        tokens: &mut Vec<ryo_language::Position>,
+        tokens: &mut Vec<Position>,
         parses: &mut Vec<Option<FormatParseResult>>,
     ) {
         parses.clear();
         self.literals.string_tokens(file, node, tokens);
         parses.extend(tokens.iter().map(|token| {
             let spelling = match self.writer.decoded(file.table, *token) {
-                ryo_language::TokenText::Decoded(text) => text,
-                ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
+                TokenText::Decoded(text) => text,
+                TokenText::AsWritten => self.nodes.written(file, *token),
             };
             self.literals
                 .raw_body(RawFormatToken(<&str>::from(spelling)))
@@ -114,26 +103,20 @@ where
             rows.write(RawFormatSegmentRow {
                 id: self.nodes.node_cell(syntax, id),
                 segment: self.nodes.node_cell(syntax, *token),
-                segment_ordinal: ryo_language::Integer::from(
-                    i64::try_from(ordinal).unwrap_or(i64::MAX),
-                ),
-                dialect: self.spelling.fixed_word(
-                    words,
-                    read.memo,
-                    ryo_language::NameText::from(PERCENT_STRING),
-                ),
+                segment_ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                dialect: self
+                    .spelling
+                    .fixed_word(words, read.memo, NameText::from(PERCENT_STRING)),
                 outcome: self.spelling.fixed_word(words, read.memo, summary.outcome),
                 error_category: self.spelling.fixed_word(words, read.memo, errors.category),
-                error_character: self
-                    .spelling
-                    .word(words, ryo_language::NameText::from(character)),
+                error_character: self.spelling.word(words, NameText::from(character)),
                 error_index: errors.index,
-                positional_consumption: ryo_language::Integer::from(
+                positional_consumption: Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: ryo_language::Flag::from(summary.summary.mapping_present),
-                dynamic_width: ryo_language::Flag::from(summary.summary.dynamic_width),
-                dynamic_precision: ryo_language::Flag::from(summary.summary.dynamic_precision),
+                mapping_present: Flag::from(summary.summary.mapping_present),
+                dynamic_width: Flag::from(summary.summary.dynamic_width),
+                dynamic_precision: Flag::from(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, *token),
             });
@@ -144,7 +127,7 @@ where
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
     pub(crate) fn fill_segment(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
+        file: &mut PythonFile<'_, impl BuildModel>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<RawFormatSegmentRow>,
@@ -152,13 +135,12 @@ where
         let syntax = file.syntax;
         let mut whole = self.writer.source_whole(syntax.completeness);
         if let Demand::Key { column, key } = demand {
-            let key_pos =
-                <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::TYPED_COLUMNS
-                    .iter()
-                    .position(|col| {
-                        Column::RawFormatSegment(*col)
-                            == Column::RawFormatSegment(RawFormatSegmentColumn::Id)
-                    });
+            let key_pos = <RawFormatSegment as RelationsItem>::TYPED_COLUMNS
+                .iter()
+                .position(|col| {
+                    Column::RawFormatSegment(*col)
+                        == Column::RawFormatSegment(RawFormatSegmentColumn::Id)
+                });
             let asked = usize::try_from(u32::from(*column)).unwrap_or(usize::MAX);
             if key_pos == Some(asked) {
                 let found = self.nodes.keyed_id(syntax.file, *key).and_then(|id| {
@@ -211,7 +193,7 @@ where
     /// Reuse the file's scratch buffers without staging the parsed file.
     pub(crate) fn fill_field(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
+        file: &mut PythonFile<'_, impl BuildModel>,
         words: &mut Dictionary,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {

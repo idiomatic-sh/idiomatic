@@ -1,46 +1,69 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
-
-use super::contract::QuietKit;
+use super::contract::{QuietKit, RelationProbe};
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::format_syntax::types::{
+    FormatArgument, FormatCharacter, FormatFieldOrdinal, FormatFieldValue, FormatFlags,
+    FormatParseResult, FormatQuantityMode, FormatSummary, ParsedFormat, PositionalConsumption,
+};
+use crate::domain::indent_region::interface::IndentRegionServicePort;
+use crate::domain::links::types::Linked;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::lookup_path::interface::LookupPathServicePort;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::raw_format::interface::RawFormatServicePort;
-use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
+use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
+use crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort;
+use crate::inbound::use_cases::walk::use_case::{
+    PythonWalkScratch, WalkPorts, WalkProviderService,
+};
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::settings::Settings;
 use crate::types::{PythonSemantics, SemanticProvider};
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxServicePort, WalkProviderServicePort,
+};
+use ryo_language::{
+    CatalogMembership, Cells, CellsService, DiagnosticRowsService, Dictionaries, Dictionary,
+    FileId, FileTrees, FillExtent, FixedNamesError, FrozenDictionary, Instruments,
+    LanguageConnection, Missing, NodeId, OrdinaryRegistration, Position, ProjectDependencies,
+    ProjectInputsServicePort as _, Recognition, RelationsItem, ReportText, Rows, SourcePath,
+    Symbol, SymbolTableService, TextBytes, TextRoles, WalkParts, WalkSelection,
+};
+use ryo_replay::PointProbe;
 
 /// Link the production worker and dictionary with independently chosen instruments.
-pub(crate) fn linked<I>(
-    worker: I,
-    storage: I,
-) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn linked<I>(worker: I, storage: I) -> Result<LanguageConnection, FixedNamesError>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
     let trees = ryo_language::testing::trees::factory::new(storage);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let lookup = FileTrees::lookup(&trees).clone();
     let project = worker.clone();
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+    let dependencies = ryo_language::factory::new(WalkSelection {
         instruments: worker.clone(),
-        project: move || ryo_language::ProjectDependencies {
+        project: move || ProjectDependencies {
             files: ryo_language::factory::new(project.clone()).files(),
             context: ryo_language::factory::new(project.clone()).context(),
         },
-        worker: move |observer| ryo_language::TextRoles {
+        worker: move |observer| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
             relations: Settings::default(),
         },
     })
@@ -49,7 +72,7 @@ where
         worker,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
@@ -60,10 +83,8 @@ type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer> = W
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch,
-> {
+pub(crate) fn walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = PythonWalkScratch> {
     walk_with_nodes(crate::domain::node::factory::new())
 }
 
@@ -79,36 +100,28 @@ pub(crate) fn walk_with_nodes(
     impl BraceFormatOutboundPort,
     impl FormatSyntaxOutboundPort,
     impl LiteralExpressionOutboundPort,
-    impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    impl crate::domain::fact_notes::interface::FactNotesServicePort,
-    impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
+    impl LanguageServicePort + Send + Sync + 'static,
+    impl FactNotesServicePort,
+    impl FillsServicePort<QuietKit>,
     impl FormatSyntaxServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl LiteralExpressionParsingServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
-    impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
-    impl crate::domain::model_names::interface::NameBatchServicePort,
-    impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-    impl crate::domain::rendering::interface::RenderingServicePort<Instruments = QuietKit>
-    + Send
-    + Sync
-    + 'static,
-    impl crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
-    + Send
-    + Sync
-    + 'static,
+    impl IndentRegionServicePort + Send + Sync + 'static,
+    impl NameBatchServicePort,
+    impl SyntaxServicePort + Send + Sync + 'static,
+    impl RenderingServicePort<Instruments = QuietKit> + Send + Sync + 'static,
+    impl StandardFormatSpecServicePort + Send + Sync + 'static,
 > {
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: ryo_language::testing::dictionaries::factory::new(QuietKit),
-                lookup: ryo_language::FileTrees::lookup(
-                    &ryo_language::testing::trees::factory::new(QuietKit),
-                )
-                .clone(),
-                cells: ryo_language::CellsService,
+                lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                    .clone(),
+                cells: CellsService,
                 source: (),
-                diagnostics: ryo_language::DiagnosticRowsService::new(
+                diagnostics: DiagnosticRowsService::new(
                     QuietKit,
                     ryo_language::testing::dictionaries::factory::new(QuietKit),
                 ),
@@ -160,30 +173,28 @@ pub(crate) fn walk_with_nodes(
 /// Recognize only a caller-selected path.
 struct SelectedFile;
 
-impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
-    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+impl LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref() == "selected.probe" {
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         } else {
-            ryo_language::Recognition::Declines
+            Recognition::Declines
         }
     }
 }
 
 /// Keep the production worker graph while substituting its recognition policy.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
+pub(crate) fn selected_walk() -> impl WalkProviderServicePort {
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: ryo_language::testing::dictionaries::factory::new(QuietKit),
-                lookup: ryo_language::FileTrees::lookup(
-                    &ryo_language::testing::trees::factory::new(QuietKit),
-                )
-                .clone(),
-                cells: ryo_language::CellsService,
+                lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                    .clone(),
+                cells: CellsService,
                 source: (),
-                diagnostics: ryo_language::DiagnosticRowsService::new(
+                diagnostics: DiagnosticRowsService::new(
                     QuietKit,
                     ryo_language::testing::dictionaries::factory::new(QuietKit),
                 ),
@@ -234,11 +245,10 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.
 #[must_use = "caller resolves Python project manifests through this use case"]
-pub(crate) fn project()
--> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> + PerFileProject {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -246,34 +256,30 @@ pub(crate) fn project()
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(
-    worker: I,
-    storage: I,
-) -> super::contract::RelationProbe<impl ryo_language::Cells, impl ryo_language::Dictionaries>
+pub(crate) fn probe<I>(worker: I, storage: I) -> RelationProbe<impl Cells, impl Dictionaries>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::contract::RelationProbe::new(
+    RelationProbe::new(
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
         linked(worker, storage).expect("link python"),
-        ryo_language::CellsService,
+        CellsService,
     )
 }
 
 /// Select the real namespace traversal for semantic row tests.
-pub(crate) fn lookup()
--> impl crate::domain::lookup_path::interface::LookupPathServicePort + Send + Sync + 'static {
+pub(crate) fn lookup() -> impl LookupPathServicePort + Send + Sync + 'static {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     crate::domain::lookup_path::factory::new(
         crate::domain::model_names::factory::new(
-            crate::domain::model_names::service::ModelNamesService,
+            ModelNamesService,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             QuietKit,
         ),
         ModelLexicalService,
         crate::factory::lexical_facts(
             crate::domain::model_names::factory::new(
-                crate::domain::model_names::service::ModelNamesService,
+                ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
                 QuietKit,
             ),
@@ -290,17 +296,13 @@ pub(crate) fn lookup()
 pub(crate) const REBIND: &str = "x = 1\nx = 2\nx\n";
 
 /// Expected identities in the source-order walk (which contains syntax nodes only).
-pub(crate) fn node(position: u32) -> ryo_language::NodeId {
-    ryo_language::Cells::node_id(
-        &ryo_language::CellsService,
-        ryo_language::FileId::from(0),
-        ryo_language::Position::from(position),
-    )
+pub(crate) fn node(position: u32) -> NodeId {
+    Cells::node_id(&CellsService, FileId::from(0), Position::from(position))
 }
 
 /// The exact sequence of occurrences or bindings emitted by a semantic projection.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Positions(pub(crate) Vec<ryo_language::NodeId>);
+pub(crate) struct Positions(pub(crate) Vec<NodeId>);
 
 /// Observe the primary node of each relation in source order. The item fixtures check all columns.
 macro_rules! observe {
@@ -359,31 +361,26 @@ impl<T> Default for Projected<T> {
     }
 }
 
-impl<T> ryo_language::Rows<T> for Projected<T> {
+impl<T> Rows<T> for Projected<T> {
     fn write(&mut self, row: T) {
         self.rows.push(row);
     }
 
-    fn partial(&mut self, _cause: ryo_language::ReportText<'_>, _missing: ryo_language::Missing) {
+    fn partial(&mut self, _cause: ReportText<'_>, _missing: Missing) {
         self.partial += 1;
     }
 
-    fn partial_at(
-        &mut self,
-        _file: ryo_language::FileId,
-        report: ryo_language::ReportText<'_>,
-        missing: ryo_language::Missing,
-    ) {
+    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
         self.partial(report, missing);
     }
 }
 
 /// Predeclare the projection vocabulary independently of writer traversal order.
 /// Reserve symbol zero for the fixed empty word before interning other labels.
-pub(crate) fn projection_words() -> ryo_language::Dictionary {
-    let mut words = ryo_language::Dictionaries::layer(
+pub(crate) fn projection_words() -> Dictionary {
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     for text in [
         "",
@@ -408,14 +405,13 @@ pub(crate) fn projection_words() -> ryo_language::Dictionary {
 pub(crate) fn projection_point<Item>(
     name: &'static str,
     relation: &'static str,
-    extent: ryo_language::FillExtent,
+    extent: FillExtent,
     files: &'static [(&'static str, &'static str)],
 ) where
-    Item: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[Item; 0]>,
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
 {
-    use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = probe(point.worker(), point.storage());
     let source = Source::Fixture(files, crate::fixtures::relations::named(relation));
     let count = contract::check_extent(source, extent, |path, text| {
@@ -427,20 +423,16 @@ pub(crate) fn projection_point<Item>(
 }
 
 /// Encode independently specified vocabulary in the fixture dictionary.
-pub(crate) fn symbol(words: &mut ryo_language::Dictionary, text: &str) -> ryo_language::Symbol {
-    ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+pub(crate) fn symbol(words: &mut Dictionary, text: &str) -> Symbol {
+    Symbol::from(u32::from(Dictionaries::intern(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         words,
-        ryo_language::TextBytes::from(text.as_bytes()),
+        TextBytes::from(text.as_bytes()),
     )))
 }
 
 /// The one plain positional conversion in a percent-s fixture.
-pub(crate) fn positional_string() -> crate::domain::format_syntax::types::FormatParseResult {
-    use crate::domain::format_syntax::types::{
-        FormatArgument, FormatCharacter, FormatFieldOrdinal, FormatFieldValue, FormatFlags,
-        FormatParseResult, FormatQuantityMode, FormatSummary, ParsedFormat, PositionalConsumption,
-    };
+pub(crate) fn positional_string() -> FormatParseResult {
     FormatParseResult::Parsed(ParsedFormat {
         fields: vec![FormatFieldValue {
             ordinal: FormatFieldOrdinal(0),
@@ -458,9 +450,9 @@ pub(crate) fn positional_string() -> crate::domain::format_syntax::types::Format
 }
 
 /// Compose the production name encoder for unit fixtures.
-pub(crate) fn spelling() -> impl crate::domain::model_names::interface::NameBatchServicePort {
+pub(crate) fn spelling() -> impl NameBatchServicePort {
     crate::domain::model_names::factory::new(
-        crate::domain::model_names::service::ModelNamesService,
+        ModelNamesService,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         QuietKit,
     )

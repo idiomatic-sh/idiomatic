@@ -1,11 +1,13 @@
 //! The `merging` service's cases: the manifests of one directory are one package.
-
 use super::interface::MergingServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::{
-    Declared, ManifestPath, Naming, Package, PackageName, Reference, Requirement, Written,
+    Checkout, Declared, Interpreter, ManifestPath, Naming, Package, PackageName, Reference,
+    Requirement, Specifier, Written,
 };
-use ryo_language::{DependencyKind, Optionality};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{DependencyKind, DependencyOrigin, Flag, Optionality};
 
 /// The manifests of a repository: each with its path, the name it declares if it declares one, and its requirements.
 type Input = &'static [(&'static str, &'static str, &'static [&'static str])];
@@ -65,11 +67,11 @@ fn packages(manifests: Input) -> Vec<Package> {
                         kind: DependencyKind::Normal,
                         optional: Optionality::Required,
                         reference: Reference::Named,
-                        origin: ryo_language::DependencyOrigin::Registry,
-                        specifier: crate::domain::packages::types::Specifier(Box::default()),
-                        exact: ryo_language::Flag::Lowered,
-                        checkout: crate::domain::packages::types::Checkout::default(),
-                        interpreter: crate::domain::packages::types::Interpreter::default(),
+                        origin: DependencyOrigin::Registry,
+                        specifier: Specifier(Box::default()),
+                        exact: Flag::Lowered,
+                        checkout: Checkout::default(),
+                        interpreter: Interpreter::default(),
                     })
                     .collect(),
                 sources: Vec::new(),
@@ -81,7 +83,7 @@ fn packages(manifests: Input) -> Vec<Package> {
 
 fn subject(manifests: Input) -> Value {
     let found = packages(manifests);
-    let lines: Vec<String> = super::factory::new(crate::fixtures::contract::QuietKit)
+    let lines: Vec<String> = super::factory::new(QuietKit)
         .merged(found)
         .iter()
         .map(|package| {
@@ -104,8 +106,8 @@ fn subject(manifests: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// A named declaration takes precedence even when its path sorts after an anonymous one.

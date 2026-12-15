@@ -1,29 +1,26 @@
 //! The `dependencies` service's cases, on values alone.
-
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::interface::ReadDeclarations as _;
+use super::interface::Batch as _;
+use super::types::{DeclarationReader, Dependency, DependencyBatch, Shared};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::conditions::interface::Conditions;
+use crate::domain::conditions::types::{PlatformBatch, PlatformCondition};
+use crate::domain::dependencies::interface::{Dependencies as _, ReadDeclarations as _};
 use crate::domain::dependencies::service::DependenciesService;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
-
-use super::types::Shared;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::Checkout;
-use crate::domain::rust_targets::types::DependencySection;
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::Patch;
-use crate::domain::rust_targets::types::Platform;
-use crate::domain::rust_targets::types::Replacement;
-use crate::domain::rust_targets::types::Revision;
-use crate::domain::rust_targets::types::Source;
-use crate::domain::rust_targets::types::Version;
-use crate::domain::rust_targets::types::WorkspaceDependency;
-use crate::domain::rust_targets::types::WrittenPath;
-use crate::domain::workspaces::fixtures::answering;
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::service::PathsService;
+use crate::domain::paths::types::{Asked, RepoPath, Section};
+use crate::domain::rust_targets::interface::RustTargets;
+use crate::domain::rust_targets::types::{
+    BindingName, Checkout, DependencySection, Inheritance, Library, Manifest, PackageName, Patch,
+    Platform, Replacement, Revision, Source, TargetBatch, TargetDiscovery, TargetName, Version,
+    WorkspaceDependency, WrittenPath,
+};
+use crate::domain::workspaces::fixtures;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
+use ryo_language::{DependencyKind, DependencyOrigin, Flag, Instruments, Optionality};
+use std::collections::BTreeMap;
 
 /// What a row of the cases does.
 #[derive(Clone, Copy)]
@@ -111,7 +108,7 @@ fn subject(scenario: Input) -> Value {
         } else {
             Section::Present(Version(written.into()))
         };
-        return if DependenciesService.exactness(&requirement) == ryo_language::Flag::Raised {
+        return if DependenciesService.exactness(&requirement) == Flag::Raised {
             "exact"
         } else {
             "a range"
@@ -161,7 +158,7 @@ fn subject(scenario: Input) -> Value {
             },
         );
     }
-    let found = answering(&[], |looking| {
+    let found = fixtures::answering(&[], |looking| {
         crate::factory::declarations().declared_of(
             &directory,
             &manifest,
@@ -292,25 +289,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Both the current package and its neighbor have a library, but only the neighbor is external.
 fn externs() -> Value {
-    use super::interface::Batch as _;
-    use super::types::Dependency;
-    use crate::domain::conditions::types::PlatformCondition;
-    use crate::domain::rust_targets::types::{Library, TargetName};
     let source = RepoPath("app/Cargo.toml".into());
     let target = RepoPath("dep/Cargo.toml".into());
     let library = Library {
         root: RepoPath("dep/src/lib.rs".into()),
         name: TargetName("library".into()),
     };
-    let libraries = std::collections::BTreeMap::from([
-        (source.clone(), library.clone()),
-        (target.clone(), library),
-    ]);
+    let libraries = BTreeMap::from([(source.clone(), library.clone()), (target.clone(), library)]);
     let local = Dependency {
         source: source.clone(),
         target: Some(target),
@@ -345,13 +335,16 @@ fn externs() -> Value {
         },
     ];
     let mut selected = Vec::new();
-    super::types::DependencyBatch::new(RenamedTargets, crate::fixtures::contract::QuietKit)
-        .visit_externs(&dependencies, &libraries, |_, _, _, name| {
+    DependencyBatch::new(RenamedTargets, QuietKit).visit_externs(
+        &dependencies,
+        &libraries,
+        |_, _, _, name| {
             selected.push(name.0);
-        });
+        },
+    );
     assert_eq!(selected.join(", "), "library, alternate");
     let mut actual = Vec::new();
-    crate::factory::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
+    crate::factory::dependency_batch(QuietKit).visit_externs(
         &dependencies,
         &libraries,
         |_, _, _, name| {
@@ -363,38 +356,27 @@ fn externs() -> Value {
 
 /// Use a recognizable spelling for the default dependency condition.
 struct AlternateConditions;
-impl crate::domain::conditions::interface::Conditions for AlternateConditions {
-    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
-        crate::domain::conditions::types::PlatformBatch<I, P>;
-    fn unconditional(&self) -> crate::domain::conditions::types::PlatformCondition {
-        crate::domain::conditions::types::PlatformCondition("selected".into())
+impl Conditions for AlternateConditions {
+    type Batch<I: Instruments, P: Paths> = PlatformBatch<I, P>;
+    fn unconditional(&self) -> PlatformCondition {
+        PlatformCondition("selected".into())
     }
 }
 
 /// Give aliases a spelling independent of the package name.
 struct RenamedTargets;
-impl crate::domain::rust_targets::interface::RustTargets for RenamedTargets {
-    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
-        crate::domain::rust_targets::types::TargetBatch<I, P>;
-    type Discovery<P: crate::domain::paths::interface::Paths> =
-        crate::domain::rust_targets::types::TargetDiscovery<P>;
-    fn crate_name(&self, _: &PackageName) -> crate::domain::rust_targets::types::TargetName {
-        crate::domain::rust_targets::types::TargetName("alternate".into())
+impl RustTargets for RenamedTargets {
+    type Batch<I: Instruments, P: Paths> = TargetBatch<I, P>;
+    type Discovery<P: Paths> = TargetDiscovery<P>;
+    fn crate_name(&self, _: &PackageName) -> TargetName {
+        TargetName("alternate".into())
     }
 }
 
 /// Verify both dependencies against the inherited path declaration.
 fn verify_selection(directory: &RepoPath, manifest: &Manifest, shared: Shared<'_>) {
-    let reader = super::types::DeclarationReader::new(
-        crate::fixtures::project::RestrictedPaths(crate::domain::paths::service::PathsService),
-        AlternateConditions,
-    );
-    let found = reader.declared_of(
-        directory,
-        manifest,
-        shared,
-        &mut crate::domain::paths::types::Asked::default(),
-    );
+    let reader = DeclarationReader::new(RestrictedPaths(PathsService), AlternateConditions);
+    let found = reader.declared_of(directory, manifest, shared, &mut Asked::default());
     assert_eq!(found.len(), 1);
     assert!(found[0].target.is_none());
     assert_eq!(&*found[0].condition.0, "selected");

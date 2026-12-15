@@ -1,14 +1,15 @@
 //! Bind the `bun` adapter to the worker.
+use super::adapter::ManifestReadingBunAdapter;
+use crate::domain::catalogs::interface::CatalogEntries;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
 
 /// Bind the bun reader to the linked provider.
 #[must_use = "constructs the bun manifest reader"]
-pub(crate) fn new<I, C>(
-    instruments: I,
-    catalogs: C,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
+pub(crate) fn new<I, C>(instruments: I, catalogs: C) -> impl ManifestReadingOutboundPort
 where
-    I: ryo_language::Instruments,
-    C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
+    I: Instruments,
+    C: CatalogEntries + Send + Sync,
 {
-    super::adapter::ManifestReadingBunAdapter::new(instruments, catalogs)
+    ManifestReadingBunAdapter::new(instruments, catalogs)
 }

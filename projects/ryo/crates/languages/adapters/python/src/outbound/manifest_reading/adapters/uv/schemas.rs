@@ -2,7 +2,6 @@
 //! own types: `[tool.uv.workspace]` for the members of a workspace and what it leaves out, `[tool.uv.sources]` for where a package
 //! of the repository is found, and at which revision of a git repository, and `override-dependencies` for the requirements that take
 //! the place of others.
-
 use super::adapter::ManifestReadingUvAdapter;
 use crate::domain::packages::constants::TOOL_TABLE;
 use crate::domain::packages::interface::PackagesServicePort;
@@ -15,6 +14,8 @@ use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use ryo_language::{DependencyOrigin, NameText, ToolMessage};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use toml::de::Error as DeError;
+use toml::{Table, Value};
 
 /// A string value read from a `uv` table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -48,7 +49,7 @@ struct ManifestSchema {
 #[derive(Debug, Default, Deserialize)]
 struct ToolSchema {
     /// The `[tool.uv]` table.
-    uv: Option<toml::Value>,
+    uv: Option<Value>,
 }
 
 /// A `[tool.uv]`.
@@ -196,10 +197,10 @@ impl<I, P: PackagesServicePort> ManifestReadingUvAdapter<I, P> {
         manifest: &ManifestPath,
         text: NameText<'_>,
     ) -> Result<Declared, ManifestReadingError> {
-        let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+        let unreadable = |error: DeError| ManifestReadingError::Unreadable {
             reason: ToolMessage::from(error.message().to_owned()),
         };
-        let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
+        let pyproject: Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
         let tool = match pyproject.get(TOOL_TABLE) {
             Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
             None => ToolSchema::default(),

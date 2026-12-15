@@ -1,10 +1,9 @@
 //! What an adapter's cases compare: a declaration, as one line of text.
-
-use crate::domain::packages::types::{Checkout, Declared, Naming, Reference};
+use crate::domain::packages::types::{Checkout, Declared, MetadataDemand, Naming, Reference};
 use crate::domain::patterns::types::Pattern;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
-use ryo_language::{DependencyOrigin, FilePath, ManifestFile, ManifestText};
+use ryo_language::{DependencyOrigin, FilePath, Flag, ManifestFile, ManifestText, ToolMessage};
 
 /// The manifests a case gives an adapter: each with its path and its text. The first is the one read; all are available to it.
 pub(crate) type Files = &'static [(&'static str, &'static str)];
@@ -78,7 +77,7 @@ pub(crate) fn shown(declared: &Declared) -> String {
             };
             let version = if each.specifier.0.is_empty() {
                 String::new()
-            } else if each.exact == ryo_language::Flag::Raised {
+            } else if each.exact == Flag::Raised {
                 format!(" <{}>!", each.specifier.0)
             } else {
                 format!(" <{}>", each.specifier.0)
@@ -133,19 +132,14 @@ where
         .collect();
     let Some(own) = all.first() else {
         return Err(ManifestReadingError::Unreadable {
-            reason: ryo_language::ToolMessage::from("the row gives no manifest to read".to_owned()),
+            reason: ToolMessage::from("the row gives no manifest to read".to_owned()),
         });
     };
     build(all.clone())
-        .read(
-            own,
-            crate::domain::packages::types::MetadataDemand::Projection,
-        )
+        .read(own, MetadataDemand::Projection)
         .declaration
         .ok_or_else(|| ManifestReadingError::Unreadable {
-            reason: ryo_language::ToolMessage::from(
-                "a projection read declared nothing".to_owned(),
-            ),
+            reason: ToolMessage::from("a projection read declared nothing".to_owned()),
         })?
         .map(|declared| shown(&declared))
 }

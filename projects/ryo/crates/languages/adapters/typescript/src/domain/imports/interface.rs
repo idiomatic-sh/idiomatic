@@ -1,20 +1,21 @@
 //! Contract for extracting TypeScript import bindings and module sources.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Position, Symbol};
+use ryo_language::{
+    Dictionary, Instruments as InstrumentsPort, Position, Rows, StaticImportRow, Symbol,
+};
 
 /// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
 pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Stream all static import rows for the requested file.
     fn static_import_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StaticImportRow>,
     );
 
     /// Iterates each imported binding node (or `at` itself for a side-effect import).

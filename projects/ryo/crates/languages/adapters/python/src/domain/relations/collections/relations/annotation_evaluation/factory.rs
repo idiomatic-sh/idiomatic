@@ -1,23 +1,25 @@
 //! Construct the worker's `annotation_evaluation` reader.
+use super::item::AnnotationEvaluationItem;
+use crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::types::IndexedFile;
+use ryo_language::{AnnotationEvaluation, FillItem, Instruments, TreeLookup};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I>(
-    lookup: impl ryo_language::TreeLookup,
-    spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
+    lookup: impl TreeLookup,
+    spelling: impl NameBatchServicePort,
     instruments: I,
-    evaluations: impl crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort
-    + Send
-    + Sync
-    + 'static,
-) -> impl for<'a> ryo_language::FillItem<
+    evaluations: impl AnnotationEvaluationServicePort + Send + Sync + 'static,
+) -> impl for<'a> FillItem<
     Instruments = I,
-    Relation = ryo_language::AnnotationEvaluation,
-    File<'a> = crate::types::IndexedFile<'a, I>,
+    Relation = AnnotationEvaluation,
+    File<'a> = IndexedFile<'a, I>,
 > + Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::AnnotationEvaluationItem::new(lookup, spelling, instruments, evaluations)
+    AnnotationEvaluationItem::new(lookup, spelling, instruments, evaluations)
 }

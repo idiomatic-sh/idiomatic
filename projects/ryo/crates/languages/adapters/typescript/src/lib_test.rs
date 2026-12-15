@@ -1,16 +1,24 @@
 //! Unit tests for the public `ryo_typescript` factory and point vocabulary.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::QuietKit;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::{QuietKit, SampleText};
+use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort as _;
 use crate::types::TypescriptPoint;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
-    OutcomeName, PointName, ProjectUse, WalkEngine as _, WalkFactoryServicePort,
+    ByteSlice, CellsService, DiagnosticRowsService, Dictionaries, FileTrees, FixedNamesError,
+    FlowRoles, Function, Instruments, KeysService, LanguageBuild, LanguageName,
+    LanguageRegistration, LosslessTreesService, MeasurementCount, NumberedWalk,
+    OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
+    ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort, SourceLocation, SourcePath,
+    SourceTextService, SymbolTableService, TextRoles, WalkEngine as _, WalkFactoryServicePort,
+    WalkSelection,
 };
 use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Quiet `Instruments` implementation for root entry tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,32 +62,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I>
-    for RootCapturingRegistrar<T>
-{
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for RootCapturingRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageName;
@@ -96,7 +102,7 @@ type FieldEvents = Vec<(&'static str, bool)>;
 
 /// Record vocabulary construction and the function reader selected by the worker.
 #[derive(Clone, Default)]
-struct WorkerTrace(std::sync::Arc<std::sync::Mutex<FieldEvents>>);
+struct WorkerTrace(Arc<Mutex<FieldEvents>>);
 
 impl WorkerTrace {
     fn record(&self, point: &'static str, entering: bool) {
@@ -227,7 +233,7 @@ const CASES: &[Case<Scenario, Answer, ()>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |case| {
+    cases::run(CASES, Word::Succeeds, |case| {
         Ok(match case {
             Scenario::Vocabulary => {
                 both_registrars_record_field_names_inside_the_walk_vocabulary_span()
@@ -248,8 +254,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
     let trace = WorkerTrace::default();
     let _connection = register(
         trace.clone(),
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
+        &mut OrdinaryRegistration(
+            SymbolTableService,
             ryo_language::testing::trees::factory::new(trace.clone()),
         ),
     )
@@ -272,8 +278,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
 fn linked_succeeds() -> Answer {
     let connection = register(
         RootQuietInstruments,
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
+        &mut OrdinaryRegistration(
+            SymbolTableService,
             ryo_language::testing::trees::factory::new(RootQuietInstruments),
         ),
     )
@@ -317,7 +323,6 @@ fn typescript_point_maps_every_variant_to_distinct_point_name() -> Answer {
 
 /// Read the expected bundle and compare the parser oracle.
 fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
-    use ryo_language::walk::interface::WalkProviderServicePort as _;
     let bundle = crate::fixtures::expected();
     assert!(
         !bundle.kinds.is_empty(),
@@ -336,7 +341,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
     if cfg!(bless) {
         assert_eq!(bundle.relations.len(), 0_usize);
     } else {
-        let folders: std::collections::BTreeSet<_> = bundle
+        let folders: BTreeSet<_> = bundle
             .relations
             .iter()
             .map(|entry| entry.relation)
@@ -346,9 +351,8 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
             bundle.relations.len(),
             "unique fixture folders"
         );
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
-        let pinned: std::collections::BTreeSet<_> = std::fs::read_dir(root)
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
+        let pinned: BTreeSet<_> = std::fs::read_dir(root)
             .expect("fixture directory")
             .map(|entry| entry.expect("fixture entry"))
             .filter(|entry| entry.path().join("expected.rs").is_file())
@@ -373,10 +377,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(Word::Fails, Word::Rejects);
     let read = crate::fixtures::contracts::probe(QuietKit, QuietKit)
-        .reading::<ryo_language::Function>(
-            ryo_language::SourcePath::from("item.ts"),
-            crate::fixtures::contract::SampleText(sample),
-        )
+        .reading::<Function>(SourcePath::from("item.ts"), SampleText(sample))
         .expect("read function");
     assert_eq!(read.rows.len(), 1_usize);
     assert!(read.columns > 0_usize);
@@ -389,8 +390,6 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
 
 /// Check both host formats against malformed bytes.
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
-    use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort as _;
-    use ryo_language::{ByteSlice, SourcePath};
     let readers = crate::fixtures::contracts::real_worker(RootQuietInstruments);
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
@@ -422,12 +421,9 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
 
 /// Observe the function reader on the worker recorder.
 fn function_reader_uses_the_workers_recorder() -> Answer {
-    use crate::fixtures::contract::SampleText;
-    use ryo_language::Function;
-
     let sample = "function sample(): number { return 1; }\n";
     let trace = WorkerTrace::default();
-    let path = ryo_language::SourcePath::from("item.ts");
+    let path = SourcePath::from("item.ts");
     let quiet = crate::fixtures::contracts::probe(QuietKit, QuietKit)
         .reading::<Function>(path, SampleText(sample))
         .expect("read function");
@@ -463,17 +459,16 @@ fn function_reader_uses_the_workers_recorder() -> Answer {
 
 /// Observe the nested line index and fill measurements.
 fn line_index_uses_the_workers_recorder_inside_the_location_fill() -> Answer {
-    use crate::fixtures::contract::SampleText;
     let worker = WorkerTrace::default();
     let storage = WorkerTrace::default();
     let reader = crate::fixtures::contracts::probe(worker.clone(), storage.clone());
-    let path = ryo_language::SourcePath::from("lines.ts");
+    let path = SourcePath::from("lines.ts");
     let sample = "let x = 1;\r\nx++;";
     let recorded = reader
-        .reading::<ryo_language::SourceLocation>(path, SampleText(sample))
+        .reading::<SourceLocation>(path, SampleText(sample))
         .expect("read source locations");
     let quiet = crate::fixtures::contracts::probe(QuietKit, QuietKit)
-        .reading::<ryo_language::SourceLocation>(path, SampleText(sample))
+        .reading::<SourceLocation>(path, SampleText(sample))
         .expect("read quiet locations");
     assert_eq!(recorded, quiet);
     let fill = "SourceLocationItem.fill";
@@ -497,30 +492,30 @@ fn line_index_uses_the_workers_recorder_inside_the_location_fill() -> Answer {
 }
 
 /// Register on the caller's actual tree store and recorder.
-fn register<I, R>(kit: I, registrar: &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+fn register<I, R>(kit: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(registrar.trees()).clone();
+    let lookup = FileTrees::lookup(registrar.trees()).clone();
     let project_kit = kit.clone();
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+    let dependencies = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
-        project: move || ryo_language::ProjectDependencies {
+        project: move || ProjectDependencies {
             files: ryo_language::factory::new(project_kit.clone()).files(),
             context: ryo_language::factory::new(project_kit.clone()).context(),
         },
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::FlowRoles {
-                keys: ryo_language::KeysService,
-                flow_source: ryo_language::LosslessTreesService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: FlowRoles {
+                keys: KeysService,
+                flow_source: LosslessTreesService,
             },
         },
     })

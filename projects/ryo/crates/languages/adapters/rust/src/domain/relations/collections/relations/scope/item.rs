@@ -1,9 +1,8 @@
 //! The `scope` relation of the language: the module of a file, the modules, `impl`s, traits and functions in it, each with the scope that
 //! encloses it; the module of the file encloses itself.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::scopes::interface::WriteScopes;
-use ryo_language::{Dictionary, FillItem, Rows, Scope, ScopeRow};
+use ryo_language::{Dictionary, FillItem, Instruments, Rows, Scope, ScopeRow};
 
 /// The reader implementing the `scope` relation's rows.
 pub(super) struct ScopeItem<I, W> {
@@ -23,7 +22,7 @@ impl<I, W> ScopeItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteScopes> FillItem for ScopeItem<I, W> {
+impl<I: Instruments, W: WriteScopes> FillItem for ScopeItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Scope;

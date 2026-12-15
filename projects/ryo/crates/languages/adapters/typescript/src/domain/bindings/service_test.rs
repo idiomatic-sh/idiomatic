@@ -1,11 +1,13 @@
 //! Unit cases for `BindingsService`.
-
 use super::interface::BindingsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::Definition;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::{BoundName, WordBuffer};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
-use ryo_language::{FrozenDictionary, Offset, Position};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use ryo_language::{DeclarationKind, Dictionaries, FileTrees, FrozenDictionary, Offset, Position};
 
 type Input = usize;
 type Value = &'static str;
@@ -34,7 +36,7 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
             redeclares: None,
         })
         .collect();
-    let mut dict = ryo_language::Dictionaries::layer(
+    let mut dict = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
@@ -42,8 +44,7 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.certainty(&mut sink, &candidates);
@@ -67,19 +68,15 @@ fn succeeds() {
         scopes.clone(),
     ));
     let service = super::factory::new(QuietKit, syntax, names, scopes);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Index both declarations and resolve the type reference without rebuilding.
 fn check(service: &impl BindingsServicePort) {
-    use super::types::Definition;
-    use crate::fixtures::contracts::dictionary;
-    use ryo_language::DeclarationKind;
-
     let (mut sample, semantics) = fixture::linked_type();
     let mut input = sample.file();
     input.semantics = Some(&semantics);
-    let mut words = dictionary(QuietKit, &["type", "unique-declaration", "unique"]);
+    let mut words = fixture::dictionary(QuietKit, &["type", "unique-declaration", "unique"]);
     let mut buf = WordBuffer::default();
     let mut sink = fixture::sink(&mut words, &mut buf);
     let class = BoundName {

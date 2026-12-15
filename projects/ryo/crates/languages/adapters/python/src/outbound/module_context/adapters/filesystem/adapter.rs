@@ -4,24 +4,24 @@ use super::constants::{
     MODULE_MARKER_PATH_IS_NOT_UTF_8, PATH_SEPARATOR, PYTHON_EXTENSION, STUB_EXTENSION,
     UNRESOLVED_MODULE_CONTEXT_OBSERVATION,
 };
-use crate::domain::module_context::{
-    constants as module_constants,
-    interface::{InventoryContextServicePort, ModuleContextServicePort},
-    types::{
-        Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
-        PartialContext,
-    },
+use crate::domain::module_context::constants as module_constants;
+use crate::domain::module_context::interface::{
+    InventoryContextServicePort, ModuleContextServicePort,
+};
+use crate::domain::module_context::types::{
+    Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
+    PartialContext,
 };
 use crate::domain::project_namespace::types::EntryPresence;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::{
-    ByteSlice, DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
-    ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository, ToolMessage,
+    ByteSlice, DependencyFingerprint, FileId, FilePath, Instruments, PointName, ProjectDependency,
+    ProjectDependencyState, ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository,
+    ToolMessage,
 };
-use std::{
-    collections::BTreeSet,
-    path::{Component, Path, PathBuf},
-};
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 /// 128-bit FNV-1a offset basis for consulted dependency fingerprints.
 const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -116,7 +116,7 @@ impl<I, C: ModuleContextServicePort, V> ModuleContextFilesystemAdapter<I, C, V> 
                             )
                         }
                         Ok(_) => (false, None),
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
+                        Err(error) if error.kind() == ErrorKind::NotFound => (false, None),
                         Err(error) => {
                             return Err(failed(ToolMessage::from(format!(
                                 "cannot inspect {}: {error}",
@@ -197,13 +197,13 @@ fn record_given_consulted(
 
 impl<I, C, V> ModuleContextOutboundPort for ModuleContextFilesystemAdapter<I, C, V>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     C: ModuleContextServicePort + Send + Sync,
     V: InventoryContextServicePort + Send + Sync,
 {
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ModuleContextFilesystemAdapter.resolve)
@@ -315,9 +315,7 @@ where
         match std::fs::metadata(root.join(path.as_ref())) {
             Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
             Ok(_) => Some(EntryPresence::Absent),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Some(EntryPresence::Absent)
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Some(EntryPresence::Absent),
             Err(_) => None,
         }
     }

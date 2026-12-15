@@ -1,8 +1,10 @@
 //! Unit tests for the `analyzed-source` manifest relation item.
-
 use super::item::AnalyzedSourceItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, Reading, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{IMPORTS, Reading};
+use ryo_language::Relation;
 
 /// Repository files fed into the manifest item.
 type Input = &'static [(&'static str, &'static str)];
@@ -31,15 +33,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs `AnalyzedSourceItem` over `files`.
 fn subject(files: Input) -> Value {
-    reading::<AnalyzedSourceItem>(files)
+    projects::reading::<AnalyzedSourceItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(
-        &AnalyzedSourceItem,
-        ryo_language::Relation::AnalyzedSource,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&AnalyzedSourceItem, Relation::AnalyzedSource, CASES);
 }

@@ -1,5 +1,4 @@
 //! Implementation of `NameFactsServicePort`: names, bindings, parameters, and heritage from TypeScript trees.
-
 use super::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, CONSTANT, EXTENDS, HASHBANG, LINE_COMMENT,
     OPEN_COMPUTED, OPEN_PARAMETERS, USING,
@@ -14,9 +13,9 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
-use ryo_language::Integer;
 use ryo_language::{
-    DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService, UnknownReason,
+    AnnotatesRow, DeclarationKind, Dictionary, InheritsRow, Instruments, Integer, NameText,
+    ParameterRow, PointName, Position, Rows, Symbol, Terms as _, TermsService, UnknownReason,
 };
 
 /// Reads name facts with the dependencies selected for this worker.
@@ -34,7 +33,7 @@ pub(super) struct NameFactsService<I, V, S, A> {
 
 impl<I, V, S, A> NameFactsService<I, V, S, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, assembly: A) -> Self {
@@ -49,7 +48,7 @@ where
 
 impl<I, V, S, A> NameFactsService<I, V, S, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
@@ -74,7 +73,7 @@ where
 }
 impl<I, V, S, A> NameFactsServicePort for NameFactsService<I, V, S, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
@@ -588,16 +587,14 @@ where
     fn parameter_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ParameterRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.parameter_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.parameter_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -612,7 +609,7 @@ where
                 ],
             ) {
                 for (ordinal, parameter) in self.parameters(file, at).enumerate() {
-                    rows.write(ryo_language::ParameterRow {
+                    rows.write(ParameterRow {
                         id: self.views.node_cell(file, parameter),
                         kind: self.syntax.parameter_kind(file, parameter),
                         refinement: self.syntax.kind_symbol(file, &mut words, parameter),
@@ -630,16 +627,14 @@ where
     fn annotates_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<AnnotatesRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.annotates_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.annotates_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -650,7 +645,7 @@ where
                 let Some(annotation) = self.nodes(file, at).next() else {
                     continue;
                 };
-                rows.write(ryo_language::AnnotatesRow {
+                rows.write(AnnotatesRow {
                     occurrence: self.views.node_cell(file, at),
                     owner: self.views.node_cell(file, self.syntax.parent(file, at)),
                     annotation: self.written(file, &mut words, annotation),
@@ -664,16 +659,14 @@ where
     fn inherits_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InheritsRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.inherits_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.inherits_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -686,7 +679,7 @@ where
                 ],
             ) {
                 for base in self.bases(file, at) {
-                    rows.write(ryo_language::InheritsRow {
+                    rows.write(InheritsRow {
                         occurrence: self.views.node_cell(file, base),
                         declaration: self.views.node_cell(file, at),
                         target: self.target(file, &mut words, base),

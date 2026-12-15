@@ -1,9 +1,9 @@
 //! Translate percent grammar results into the format reader’s outcomes.
-
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
 use crate::domain::percent_grammar::interface::PercentGrammarServicePort;
 use crate::domain::percent_grammar::types::Failure;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use ryo_language::{Instruments, PointName};
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]
@@ -24,12 +24,12 @@ impl<I, G> FormatSyntaxRuffLiteralCformatAdapter<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: PercentGrammarServicePort + Send + Sync + 'static>
-    FormatSyntaxOutboundPort for FormatSyntaxRuffLiteralCformatAdapter<I, G>
+impl<I: Instruments, G: PercentGrammarServicePort + Send + Sync + 'static> FormatSyntaxOutboundPort
+    for FormatSyntaxRuffLiteralCformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(FormatSyntaxRuffLiteralCformatAdapter.parse)

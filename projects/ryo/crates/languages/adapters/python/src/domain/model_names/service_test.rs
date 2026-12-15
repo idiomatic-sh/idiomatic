@@ -1,10 +1,11 @@
 //! The `names` service's cases, on values alone.
-
-use super::interface::{FindName as _, InternNames as _, ModelNames as _};
+use super::interface::{FindName as _, InternNames as _, ModelNames as _, NameBatchServicePort};
 use super::service::ModelNamesService;
-use super::types::{NameCode, NameTable};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::NameText;
+use super::types::{FixedWords, NameCode, NameTable};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Dictionaries, FrozenDictionary, NameText, Symbol};
 
 /// The names interned, in order, and the name asked about.
 type Input = (&'static [&'static str], &'static str);
@@ -69,18 +70,18 @@ fn subject((names, asked): Input) -> Value {
     ))
 }
 
-fn check(service: &impl super::interface::NameBatchServicePort) {
-    let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+fn check(service: &impl NameBatchServicePort) {
+    let mut words = Dictionaries::layer(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &FrozenDictionary::default(),
     );
-    let mut known = super::types::FixedWords::default();
+    let mut known = FixedWords::default();
     let labels = ["import", "local", "import", ""].map(NameText::from);
     // Empty input uses the protocol sentinel even when the first interned word has id zero.
     let expected = [
-        ryo_language::Symbol::from(0_u32),
-        ryo_language::Symbol::from(1_u32),
-        ryo_language::Symbol::from(0_u32),
+        Symbol::from(0_u32),
+        Symbol::from(1_u32),
+        Symbol::from(0_u32),
         super::constants::EMPTY_WORD,
     ];
     assert_eq!(
@@ -93,8 +94,8 @@ fn check(service: &impl super::interface::NameBatchServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         ModelNamesService,
-        ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
-        crate::fixtures::contract::QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,10 +1,19 @@
 //! Canonical spelling and row projection of parsed percent fields.
-
 use super::interface::FormatSyntaxServicePort;
-
-use super::types::{FlagSpelling, FormatFlag, FormatFlags};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::Projected;
+use super::types::{FlagSpelling, FormatFlag, FormatFlags, PercentOutcome};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Projected, symbol};
+use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::{contracts, syntax_files};
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, FileId, FileTrees, FillExtent, FormatField, FormatFieldRow, FormatParse,
+    FormatParseRow, Offset,
+};
 
 /// Flags in their original source order.
 type Input = &'static [FormatFlag];
@@ -42,21 +51,16 @@ fn subject(input: Input) -> Value {
 }
 
 /// A module and expression statement precede the string, then its token follows.
-fn expected_projection() -> (
-    Projected<ryo_language::FormatParseRow>,
-    Projected<ryo_language::FormatFieldRow>,
-) {
-    use crate::fixtures::contracts::{node, symbol};
-    use ryo_language::{ByteSpan, FileId, Offset};
-    let occurrence = node(2);
+fn expected_projection() -> (Projected<FormatParseRow>, Projected<FormatFieldRow>) {
+    let occurrence = contracts::node(2);
     let span = ByteSpan {
         start: Offset::from(0),
         end: Offset::from(4),
     };
     let file_id = FileId::from(0);
-    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    let mut vocabulary = contracts::projection_words();
     let expected_parse = Projected {
-        rows: vec![ryo_language::FormatParseRow {
+        rows: vec![FormatParseRow {
             id: occurrence,
             dialect: symbol(&mut vocabulary, "percent-string"),
             representation: symbol(&mut vocabulary, "decoded-string"),
@@ -74,7 +78,7 @@ fn expected_projection() -> (
         partial: 0,
     };
     let expected = Projected {
-        rows: vec![ryo_language::FormatFieldRow {
+        rows: vec![FormatFieldRow {
             id: occurrence,
             ordinal: ryo_language::Integer::from(0),
             argument_kind: symbol(&mut vocabulary, "positional"),
@@ -92,30 +96,25 @@ fn expected_projection() -> (
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl FormatSyntaxServicePort) {
-    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let (expected_parse, expected) = expected_projection();
-    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let source = syntax_files::PERCENT_LITERAL;
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
-    let id = literal_id(&file);
+    let id = syntax_files::literal_id(&file);
 
-    let mut words = crate::fixtures::contracts::projection_words();
-    let mut memo = crate::domain::model_names::types::FixedWords::default();
+    let mut words = contracts::projection_words();
+    let mut memo = FixedWords::default();
 
     let outcomes = || {
-        std::iter::once(super::types::PercentOutcome {
+        std::iter::once(PercentOutcome {
             id,
-            parsed: Some(crate::fixtures::contracts::positional_string()),
+            parsed: Some(contracts::positional_string()),
         })
     };
     let mut summaries = Projected::default();
@@ -132,50 +131,47 @@ fn check(service: &impl FormatSyntaxServicePort) {
 
 /// Keep the original boundary checks alongside the complete row comparison.
 fn check_boundaries(service: &impl FormatSyntaxServicePort) {
-    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
-        let mut words = crate::fixtures::contracts::projection_words();
-        let mut memo = crate::domain::model_names::types::FixedWords::default();
-        let id = crate::fixtures::syntax_files::literal_id(file);
+    syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = contracts::projection_words();
+        let mut memo = FixedWords::default();
+        let id = syntax_files::literal_id(file);
 
         let mut rows = Projected::default();
-        let outcomes = || std::iter::once(super::types::PercentOutcome { id, parsed: None });
+        let outcomes = || std::iter::once(PercentOutcome { id, parsed: None });
         service.parse_rows(file, outcomes(), &mut words, &mut memo, &mut rows);
         assert_eq!(rows.rows.len(), 1);
         let mut fields = Projected::default();
         service.field_rows(file, outcomes(), &mut words, &mut memo, &mut fields);
         assert_eq!(fields.rows.len(), 0);
-        assert_eq!(
-            rows.rows[0].id,
-            crate::fixtures::contracts::node(u32::from(id))
-        );
+        assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));
         assert_eq!(rows.partial, 0);
     });
 }
 
 #[test]
 fn succeeds() {
-    crate::fixtures::contracts::projection_point::<ryo_language::FormatParse>(
+    contracts::projection_point::<FormatParse>(
         "ryo_python::domain::format_syntax::service::PercentWriter.parse_rows",
         "format_parse",
-        ryo_language::FillExtent::Whole,
+        FillExtent::Whole,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/format_parse/input.py"),
         )],
     );
-    crate::fixtures::contracts::projection_point::<ryo_language::FormatField>(
+    contracts::projection_point::<FormatField>(
         "ryo_python::domain::format_syntax::service::PercentWriter.field_rows",
         "format_field",
-        ryo_language::FillExtent::Whole,
+        FillExtent::Whole,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/format_field/input.py"),
         )],
     );
     check(&super::factory::new(
-        crate::fixtures::contracts::spelling(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

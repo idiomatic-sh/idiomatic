@@ -1,6 +1,5 @@
 //! The `repository` port's fake runs the port's contract.
-
-use super::super::contract::{FILES, check};
+use super::super::contract::FILES;
 use super::RepositoryFake;
 
 #[test]
@@ -11,5 +10,5 @@ fn succeeds() {
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect(),
     };
-    check(&fake);
+    crate::outbound::repository::fixtures::contract::check(&fake);
 }

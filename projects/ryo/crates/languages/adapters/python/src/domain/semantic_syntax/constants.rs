@@ -1,4 +1,5 @@
 //! Vocabulary of Python typing contexts and physical source mapping.
+use ryo_language::NameText;
 /// The `typing.` typing or mapping vocabulary.
 pub(crate) const TYPING: &str = "typing.";
 /// The `typing_extensions.` typing or mapping vocabulary.
@@ -172,8 +173,8 @@ pub(super) const WEAKREF_WEAK_VALUE_DICTIONARY: &str = "weakref.WeakValueDiction
 /// Resolved Python constructor vocabulary: `weakref.WeakSet`.
 pub(super) const WEAKREF_WEAK_SET: &str = "weakref.WeakSet";
 /// The words of an embedded expression's row, the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[ryo_language::NameText<'static>] = &[
-    ryo_language::NameText(DEFERRED_CONTEXT),
-    ryo_language::NameText(EXACT_MAPPING),
-    ryo_language::NameText(HOST_MAPPING),
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(DEFERRED_CONTEXT),
+    NameText(EXACT_MAPPING),
+    NameText(HOST_MAPPING),
 ];

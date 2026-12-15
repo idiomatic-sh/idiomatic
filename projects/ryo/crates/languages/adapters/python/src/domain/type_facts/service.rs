@@ -1,19 +1,16 @@
 //! The `type_facts` service: free functions over the parser's own expressions. The basic type of an expression is read from its
 //! own syntax and the types of its operands: a literal's from its payload, a display's and a comprehension's from what it
 //! builds, an operation's from Python's numeric tower, a conditional's and a boolean operation's as the union of its branches.
-
 use super::interface::TypeFactsServicePort;
-use crate::domain::expression_types::constants::literal_type;
-
+use crate::domain::expression_types::constants as expression_types_constants;
+use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
-
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use ruff_python_ast::{AnyNodeRef, Expr, Operator, UnaryOp};
+use ryo_language::{Instruments, PointName};
 
 /// Check whether the left type is included in the right type.
 fn subtype(left: BasicType, right: BasicType) -> TypeInclusion {
@@ -84,7 +81,7 @@ pub(super) struct TypeFactsService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsService<I, G> {
+impl<I: Instruments, G: NodeServicePort> TypeFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
     pub(super) const fn new(nodes: G, instruments: I) -> Self {
@@ -92,9 +89,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsServicePort
-    for TypeFactsService<I, G>
-{
+impl<I: Instruments, G: NodeServicePort> TypeFactsServicePort for TypeFactsService<I, G> {
     /// Combine branch results while preserving known subtype relationships.
     fn union(&self, left: Resolution, right: Resolution) -> Resolution {
         match (left, right) {
@@ -278,19 +273,17 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsServicePort
             LiteralFactsService
                 .properties(node)
                 .map_or(Resolution::Unknown, |literal| {
-                    Resolution::Atom(literal_type(literal.kind))
+                    Resolution::Atom(expression_types_constants::literal_type(literal.kind))
                 })
         }
     }
 
     fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TypeFactsService.resolutions)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TypeFactsService.resolutions)
+        )));
         // By place: the file's own nodes, whose place is their id, then the nodes of each embedded segment (the expression of a
         // string read as a type), as today's reading types them.
         let nodes = file.tree.nodes;

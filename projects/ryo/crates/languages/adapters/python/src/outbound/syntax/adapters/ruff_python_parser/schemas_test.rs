@@ -1,11 +1,12 @@
 //! The schemas' cases: each of the library's node and token kinds is the language's kind of the same meaning, the standards' names:
 //! a keyword is a `NAME`, an interpolation is the kind of the string it is in, and the library's nodes the standard lacks are extras.
-
-use super::schemas::{node_kind, token_kind};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::schemas;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
 use ruff_python_ast::NodeKind as RuffNode;
@@ -172,8 +173,8 @@ const fn dropped(piece: Piece) -> Option<&'static str> {
 /// The language's kind of a kind of the library.
 fn kind_of_piece(piece: Piece) -> Kind {
     match piece {
-        Piece::Node(kind, strings) => node_kind(kind, strings),
-        Piece::Token(kind) => token_kind(kind),
+        Piece::Node(kind, strings) => schemas::node_kind(kind, strings),
+        Piece::Token(kind) => schemas::token_kind(kind),
     }
 }
 
@@ -183,7 +184,7 @@ fn accounted(piece: Piece) -> bool {
         return !reason.is_empty();
     }
     let kind = kind_of_piece(piece);
-    kind_of(kind_bits(kind)) == kind
+    syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
 }
 
 /// Every kind the library names, from the library's own enumeration: one entry for each kind, so that a kind the library adds is
@@ -213,5 +214,5 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,8 +1,7 @@
 //! TypeScript function rows from its standard syntax tree.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::scopes::interface::ScopesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Function, Instruments, RelationsItem, Rows};
 
 /// Reads the `function` rows of one TypeScript file from its syntax tree.
 pub(super) struct FunctionItem<I, L> {
@@ -29,7 +28,7 @@ where
     L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Function;
+    type Relation = Function;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

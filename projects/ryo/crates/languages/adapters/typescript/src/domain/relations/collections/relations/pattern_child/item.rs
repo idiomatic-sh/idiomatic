@@ -1,8 +1,7 @@
 //! TypeScript `pattern_child` rows: the edges of the regular-expression patterns the file carries, in pattern order.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::patterns::interface::PatternsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, PatternChild, RelationsItem, Rows};
 
 /// Reads the `pattern-child` rows of one TypeScript file from its lazily parsed regex patterns.
 pub(super) struct PatternChildItem<I, T> {
@@ -29,7 +28,7 @@ where
     T: PatternsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::PatternChild;
+    type Relation = PatternChild;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

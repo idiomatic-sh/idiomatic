@@ -1,6 +1,8 @@
 //! Read one terminal outcome for every visible function definition.
 use super::constants::INCOMPLETE;
+use crate::domain::terminal_facts::interface::TerminalFacts;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, FunctionTerminal, Instruments};
 
 /// Reads one terminal outcome for each visible function.
 pub(super) struct FunctionTerminalItem<I, Voc> {
@@ -10,9 +12,7 @@ pub(super) struct FunctionTerminalItem<I, Voc> {
     instruments: I,
 }
 
-impl<Voc: crate::domain::terminal_facts::interface::TerminalFacts + Send + Sync + 'static, I>
-    FunctionTerminalItem<I, Voc>
-{
+impl<Voc: TerminalFacts + Send + Sync + 'static, I> FunctionTerminalItem<I, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(facts: Voc, instruments: I) -> Self {
         Self { facts, instruments }
@@ -20,14 +20,12 @@ impl<Voc: crate::domain::terminal_facts::interface::TerminalFacts + Send + Sync 
 }
 
 // The engine fills `function-terminal` from the walked file: every row of the file, once.
-impl<
-    Voc: crate::domain::terminal_facts::interface::TerminalFacts + Send + Sync + 'static,
-    I: ryo_language::Instruments,
-> ryo_language::FillItem for FunctionTerminalItem<I, Voc>
+impl<Voc: TerminalFacts + Send + Sync + 'static, I: Instruments> FillItem
+    for FunctionTerminalItem<I, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::FunctionTerminal;
+    type Relation = FunctionTerminal;
 
     ryo_language::fills! {
         method FunctionTerminalItem, self, kit = &self.instruments;

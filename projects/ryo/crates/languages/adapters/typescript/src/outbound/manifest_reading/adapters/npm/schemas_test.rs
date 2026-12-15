@@ -1,9 +1,12 @@
 //! Package manifest shape validation, dependency precedence and workspace forms.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::manifest_reading::{
-    interface::ManifestReadingOutboundPort as _, types::ManifestRequest,
-};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::catalogs::service::CatalogsService;
+use crate::domain::catalogs::types::RequirementReader;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
 type Input = (&'static str, &'static str);
@@ -54,10 +57,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject((path, text): Input) -> Result<Value, Failure> {
     let declared = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         crate::fixtures::contracts::packages(),
-        crate::domain::catalogs::service::CatalogsService,
-        crate::domain::catalogs::types::RequirementReader {
+        CatalogsService,
+        RequirementReader {
             packages: crate::fixtures::contracts::packages(),
         },
     )
@@ -69,7 +72,7 @@ fn subject((path, text): Input) -> Result<Value, Failure> {
         candidates: &[FilePath::from("packages/core/package.json".to_owned())],
     })
     .map_err(|error| match error {
-        crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
+        ManifestReadingError::Unreadable(_message) => (),
     })?;
     if path == "package.json" && !declared.requirements.is_empty() {
         assert_eq!(declared.requirements[0].kind, DependencyKind::Normal);
@@ -90,9 +93,9 @@ fn subject((path, text): Input) -> Result<Value, Failure> {
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

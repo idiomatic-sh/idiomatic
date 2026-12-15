@@ -1,6 +1,6 @@
 //! Unit tests for the `language` concept: file recognition and supported relation lookup.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::{Recognition, SourcePath};
@@ -65,5 +65,5 @@ fn check(service: &impl LanguageServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

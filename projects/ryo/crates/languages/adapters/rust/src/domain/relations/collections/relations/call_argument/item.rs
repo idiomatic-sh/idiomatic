@@ -1,9 +1,8 @@
 //! The `call_argument` relation of the language: each argument of a call whose callee is a path written out, or of a method called by
 //! name, by its place among the arguments.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::references::interface::ReferencesServicePort;
-use ryo_language::{CallArgument, CallArgumentRow, Dictionary, FillItem, Rows};
+use ryo_language::{CallArgument, CallArgumentRow, Dictionary, FillItem, Instruments, Rows};
 
 /// The reader implementing the `call_argument` relation's rows.
 pub(super) struct CallArgumentItem<I, W> {
@@ -23,7 +22,7 @@ impl<I, W> CallArgumentItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for CallArgumentItem<I, W> {
+impl<I: Instruments, W: ReferencesServicePort> FillItem for CallArgumentItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = CallArgument;

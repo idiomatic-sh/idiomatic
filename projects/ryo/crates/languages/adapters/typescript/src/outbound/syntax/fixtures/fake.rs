@@ -1,15 +1,18 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
-
+use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
-use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
-use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
+use crate::domain::file_view::types::{
+    FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
+    TokenSpellings,
+};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Dialect, Kind, ScriptPath, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    FieldCode, FileColumns, IdentifierTest, NameText, Offset, SourceWords, SyntaxAcceptance,
-    WalkError, WordForm,
+    ByteSlice, FieldCode, FileColumns, IdentifierTest, Instruments, NameText, Offset, SourceWords,
+    SyntaxAcceptance, TreeRead, WalkError, WalkRequest, WordForm,
 };
 
 /// Identifier classifier for `SyntaxFake`.
@@ -35,9 +38,9 @@ impl IdentifierTest for FakeIdentifierTest {
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch<()>;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// A single visit to a file using the worker's parser storage.
@@ -64,13 +67,13 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch<()>)>
     }
 }
 
-impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
+impl<I: Instruments> ScriptParserServicePort<I> for SyntaxFake {
     fn with_dialect<Tree>(
         reader: Self::Reader<'_, Tree>,
         dialect: Dialect,
     ) -> Self::Reader<'_, Tree>
     where
-        Tree: ryo_language::TreeRead,
+        Tree: TreeRead,
     {
         SyntaxFakeReader {
             dialect: Some(dialect),
@@ -79,8 +82,8 @@ impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
     }
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
-    fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let _dialect = self
             .dialect
             .or_else(|| ScriptPath(request.path).into())
@@ -102,10 +105,14 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
         let end = Offset::from(u32::try_from(text.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let no_field = FieldCode::from(0_u16);
-        builder.enter_node(kind_bits(Kind::Node(Node::Program)), no_field, start);
+        builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::Program)),
+            no_field,
+            start,
+        );
         let acceptance = if std::str::from_utf8(text).is_err() {
             builder.token(
-                kind_bits(Kind::Extra(crate::domain::extras::types::Extra::Error)),
+                syntax_types::kind_bits(Kind::Extra(Extra::Error)),
                 no_field,
                 start,
                 end,
@@ -121,7 +128,7 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
                 } else {
                     Kind::Token(Token::Identifier)
                 };
-                builder.token(kind_bits(kind), no_field, start, end);
+                builder.token(syntax_types::kind_bits(kind), no_field, start, end);
             }
             SyntaxAcceptance::Accepted
         };
@@ -179,7 +186,7 @@ impl LazyFactsServicePort for SyntaxFake {
 
     fn read_patterns(
         &self,
-        _text: ryo_language::ByteSlice<'_>,
+        _text: ByteSlice<'_>,
         _tree: &FileColumns,
         _decoded: &TokenSpellings,
         _semantics: Option<&SemanticFacts>,

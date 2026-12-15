@@ -1,12 +1,12 @@
 //! The `node_fields` service's cases: the fields the children of a node fill, as its typed node says them, in the order they are
 //! written.
-
 use super::interface::NodeFieldsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::ChildField;
-use crate::domain::node::types::Placed;
-use ruff_python_ast::AnyNodeRef;
+use crate::domain::node::types::{ChildField, Placed};
+use crate::fixtures::contract::QuietKit;
+use ruff_python_ast::{AnyNodeRef, ModModule};
 
 /// Select the whole module or its first statement for field projection.
 #[derive(Clone, Copy)]
@@ -64,8 +64,8 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
     };
     let mut fields = Vec::new();
     super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        crate::domain::expression_fields::factory::new(crate::fixtures::contract::QuietKit),
+        QuietKit,
+        crate::domain::expression_fields::factory::new(QuietKit),
     )
     .child_fields(
         Placed {
@@ -80,7 +80,7 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
 }
 
 /// The fixture contains a single statement in the module body.
-fn statement(module: &ruff_python_ast::ModModule) -> Vec<ChildField<'_>> {
+fn statement(module: &ModModule) -> Vec<ChildField<'_>> {
     let [first] = module.body.as_slice() else {
         panic!("expected exactly one statement")
     };
@@ -112,11 +112,7 @@ fn check(service: &impl NodeFieldsServicePort) {
 
 #[test]
 fn succeeds() {
-    let expressions =
-        crate::domain::expression_fields::factory::new(crate::fixtures::contract::QuietKit);
-    check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        expressions,
-    ));
-    run(CASES, Word::Succeeds, subject);
+    let expressions = crate::domain::expression_fields::factory::new(QuietKit);
+    check(&super::factory::new(QuietKit, expressions));
+    cases::run(CASES, Word::Succeeds, subject);
 }

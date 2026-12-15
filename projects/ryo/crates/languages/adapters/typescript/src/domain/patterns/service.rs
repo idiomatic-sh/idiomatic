@@ -1,17 +1,20 @@
 //! Implementation of `PatternsServicePort`: reads lazily parsed regular-expression pattern elements.
-
 use super::constants::{BODY, MALFORMED, MALFORMED_FLAGS, MAX, MIN, PARSED};
 use super::interface::PatternsServicePort;
 use super::types::PatternRole;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{PatternElementFact, PatternParentKind, TypeScriptFile};
-use crate::domain::file_view::types::{PatternFlagStatus, PatternNesting};
+use crate::domain::file_view::types::{
+    PatternElementFact, PatternFlagStatus, PatternNesting, PatternParentKind, TypeScriptFile,
+};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_name};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::Integer;
-use ryo_language::{NameText, Symbol};
+use ryo_language::{
+    Dictionary, Instruments, Integer, NameText, PatternChildRow, PatternParseRow, PatternSyntaxRow,
+    PointName, Rows, Symbol,
+};
 
 /// Reads patterns with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -26,7 +29,7 @@ pub(super) struct PatternsService<I, V, S> {
 
 impl<I, V, S> PatternsService<I, V, S>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S) -> Self {
@@ -40,7 +43,7 @@ where
 
 impl<I, V, S> PatternsServicePort for PatternsService<I, V, S>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
 {
@@ -49,16 +52,14 @@ where
     fn pattern_parse_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<PatternParseRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PatternsService.pattern_parse_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PatternsService.pattern_parse_rows)
+        )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -71,7 +72,7 @@ where
                     (Some(_), PatternFlagStatus::Accepted) => MALFORMED,
                     (Some(_), PatternFlagStatus::Refused) => MALFORMED_FLAGS,
                 };
-                rows.write(ryo_language::PatternParseRow {
+                rows.write(PatternParseRow {
                     carrier: self.views.node_cell(file, fact.host),
                     flags: self
                         .syntax
@@ -94,25 +95,24 @@ where
     fn pattern_syntax_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<PatternSyntaxRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PatternsService.pattern_syntax_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PatternsService.pattern_syntax_rows)
+        )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
             for element in &patterns.elements {
-                let kind = self
-                    .syntax
-                    .derived(&mut words, kind_name(Kind::Pattern(element.kind)));
+                let kind = self.syntax.derived(
+                    &mut words,
+                    syntax_types::kind_name(Kind::Pattern(element.kind)),
+                );
                 let text = self.text(file, &mut words, element);
-                rows.write(ryo_language::PatternSyntaxRow {
+                rows.write(PatternSyntaxRow {
                     id: self.views.node_cell(file, element.id),
                     carrier: self.views.node_cell(file, element.carrier),
                     kind,
@@ -129,16 +129,14 @@ where
     fn pattern_child_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<PatternChildRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PatternsService.pattern_child_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PatternsService.pattern_child_rows)
+        )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -146,7 +144,7 @@ where
                 if element.nesting != PatternNesting::Nested {
                     continue;
                 }
-                rows.write(ryo_language::PatternChildRow {
+                rows.write(PatternChildRow {
                     parent: self.views.node_cell(file, element.parent),
                     child: self.views.node_cell(file, element.id),
                     ordinal: Integer::from(i64::from(u32::from(element.ordinal))),

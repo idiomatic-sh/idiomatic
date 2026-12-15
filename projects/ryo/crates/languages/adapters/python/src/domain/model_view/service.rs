@@ -1,27 +1,20 @@
 //! Lazily build and read the provider's selected semantic stages.
-
-use super::interface::SemanticsAccess;
-use super::interface::{BuildModel, ModelView};
-use super::types::{Built, ModelPart, ModelRead, PartState, SemanticModel};
+use super::interface::{BuildModel, ModelView, SemanticsAccess};
+use super::types::{Built, ModelBuilder, ModelPart, ModelRead, PartState, SemanticModel};
+use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_declarations::interface::BuildDeclarations;
-use crate::domain::model_definitions::interface::BuildDefinitions;
-use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-
+use crate::domain::model_definitions::interface::{BuildDefinitions, ModelDefinitionsServicePort};
+use crate::domain::model_definitions::types::Routing;
 use crate::domain::model_flow::interface::ModelFlow;
 use crate::domain::model_lexical::interface::BuildLexical;
-use crate::domain::model_names::interface::ModelNames;
-use crate::domain::model_resolution::interface::BuildResolution;
-use crate::domain::model_schedule::interface::ModelSchedule;
-
-use crate::domain::model_definitions::types::Routing;
-
 use crate::domain::model_lexical::types::TypedTree;
-
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_reaching::types::FlowSource;
+use crate::domain::model_resolution::interface::BuildResolution;
 use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
-
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model_schedule::interface::ModelSchedule;
 use crate::domain::model_schedule::types::ScheduleSource;
+use ryo_language::{Instruments, PointName};
 
 /// The `model_view` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,7 +30,7 @@ impl ModelView for ModelViewService {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: BuildLexical,
     C: BuildDeclarations,
     D: BuildDefinitions,
@@ -46,7 +39,7 @@ impl<
     F: ModelFlow,
     N: ModelNames,
     A: ModelDefinitionsServicePort,
-> BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>
+> BuildModel for ModelBuilder<I, L, C, D, R, S, F, N, A>
 {
     type Instruments = I;
     fn built(
@@ -57,13 +50,11 @@ impl<
         tree: TypedTree<'_, '_>,
     ) {
         if part != ModelPart::Nothing && built.lexical == PartState::Pending {
-            let mark = self
-                .instruments
-                .enter(ryo_language::PointName::from(concat!(
-                    module_path!(),
-                    stringify!(::),
-                    stringify!(ModelBuilder.prepare_lexical)
-                )));
+            let mark = self.instruments.enter(PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelBuilder.prepare_lexical)
+            )));
             self.names.clear_words(model.words.get_mut());
             self.lexical
                 .build(&mut model.lexical, &mut model.names, tree);

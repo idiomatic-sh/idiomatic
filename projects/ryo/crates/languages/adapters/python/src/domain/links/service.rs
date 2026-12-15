@@ -2,22 +2,18 @@
 //! repository's packages and their `src` directories. A relative import starts from the file's own package. A module is its `__init__.py`, its
 //! `.py`, or failing those their stubs, and a directory of Python files without either is a namespace package. `from m import n` names
 //! the module `m.n` when there is one, and `m` otherwise.
-
-use super::interface::LinksServicePort;
-use std::collections::BTreeSet;
-
-use ryo_language::{FileId, FilePath};
-
 use super::constants::{DOT, MODULE, PACKAGE, ROOT, SEPARATOR, SOURCE_LAYOUT, STUB};
+use super::interface::LinksServicePort;
 use super::types::{
     Dotted, FilePlace, Found, ImportOutcome, Link, Linked, Listing, PythonFileIndex,
     UnlinkedImport, WrittenImport,
 };
 use crate::domain::fact_notes::types::{ImportForm, ImportNote, Note};
 use crate::domain::language::types::PythonFileKind;
-
 use crate::domain::packages::types::{PackageLocation, PackageSet};
 use crate::domain::patterns::types::Directory;
+use ryo_language::{FileId, FilePath, Instruments, PointName, SourcePath};
+use std::collections::BTreeSet;
 
 /// The path `part`, its parts separated by `/`, under `directory`: `part` alone under the root.
 fn joined(directory: Directory<'_>, part: FilePlace<'_>) -> PackageLocation {
@@ -94,8 +90,7 @@ fn file_id(place: PythonFileIndex) -> FileId {
 fn python_directories(files: &[FilePath]) -> BTreeSet<Directory<'_>> {
     let mut directories = BTreeSet::new();
     for file in files.iter().filter(|file| {
-        PythonFileKind::from(ryo_language::SourcePath::from(file.as_ref()))
-            == PythonFileKind::Source
+        PythonFileKind::from(SourcePath::from(file.as_ref())) == PythonFileKind::Source
     }) {
         let mut directory = Some(directory_of_file(FilePlace(file.as_ref())));
         while let Some(each) = directory {
@@ -230,23 +225,21 @@ pub(super) struct LinksService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LinksService<I> {
+impl<I: Instruments> LinksService<I> {
     /// Bind the kit once across project requests.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> LinksServicePort for LinksService<I> {
+impl<I: Instruments> LinksServicePort for LinksService<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
         // Preserve the established replay identity across the resolver migration.
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LinkResolver.linked)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LinkResolver.linked)
+        )));
         let directories = python_directories(files);
         let listing = Listing {
             files,

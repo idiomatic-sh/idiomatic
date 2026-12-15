@@ -1,8 +1,9 @@
 // The unit and integration suites use the same typed oracle, dictionary and tree numbering.
 use ryo_language::{
-    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, FileId, Flag,
-    Integer, Offset, Position, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    Terms as _, TermsService, TextId, UnknownName, Value,
+    ByteSlice, ByteSpan, CellKind, CellWord, Cells as _, CellsService, Dictionary, Element,
+    FileColumns, FileId, FileSummary, Flag, Integer, Offset, Position, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes, TextId,
+    UnknownName, Value,
 };
 
 /// One-based line and column coordinate matching build-139 `Want` debug formatting.
@@ -344,7 +345,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
             }
         }
         Value::Span(span_val) => {
-            if span_val == ryo_language::ByteSpan::NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -375,9 +376,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         }
     }
     if let Some(table) = context.lookup {
-        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
-            &table[TextId::from(u32::from(symbol))],
-        ));
+        let raw = <&[u8]>::from(TextBytes::from(&table[TextId::from(u32::from(symbol))]));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
         match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
@@ -427,7 +426,7 @@ pub(crate) fn reading(
 
 /// Maps every `FileColumns` position to its DFS pre-order index (matching `expected.rs` node numbering).
 pub(crate) fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
-    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let total = usize::from(FileSummary::from(tree).elements);
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
     let mut visited = vec![false; total];
@@ -447,11 +446,7 @@ pub(crate) fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
             *slot = next;
         }
         next = next.saturating_add(1);
-        for &child in ryo_language::Element::from((tree, pos))
-            .children
-            .iter()
-            .rev()
-        {
+        for &child in Element::from((tree, pos)).children.iter().rev() {
             stack.push(child);
         }
     }
@@ -460,7 +455,7 @@ pub(crate) fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = ryo_language::Element::from((tree, pos)).parent;
+        let parent = Element::from((tree, pos)).parent;
         let parent_idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
         if parent == pos || visited.get(parent_idx).copied().unwrap_or(false) {
             stack.push(pos);
@@ -476,11 +471,7 @@ pub(crate) fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
                     *slot = next;
                 }
                 next = next.saturating_add(1);
-                for &child in ryo_language::Element::from((tree, cur))
-                    .children
-                    .iter()
-                    .rev()
-                {
+                for &child in Element::from((tree, cur)).children.iter().rev() {
                     stack.push(child);
                 }
             }

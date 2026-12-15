@@ -1,8 +1,7 @@
 //! The `reference` relation of the language: a path used where it is not declared, by the name it writes.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::references::interface::ReferencesServicePort;
-use ryo_language::{Dictionary, FillItem, Reference, ReferenceRow, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, Reference, ReferenceRow, Rows};
 
 /// The reader implementing the `reference` relation's rows.
 pub(super) struct ReferenceItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> ReferenceItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for ReferenceItem<I, W> {
+impl<I: Instruments, W: ReferencesServicePort> FillItem for ReferenceItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Reference;

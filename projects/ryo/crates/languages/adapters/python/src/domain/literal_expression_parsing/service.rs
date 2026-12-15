@@ -1,12 +1,15 @@
 //! Reconstruct preserved logical string carriers and cache only syntactic outcomes.
 use super::constants;
-
+use super::interface::LiteralExpressionParsingServicePort;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
-use crate::domain::node::interface::NodeServicePort;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::NameText;
+use ryo_language::{
+    Dictionary, FileColumns, Instruments, LiteralExpressionParseRow, Missing, NameText, PointName,
+    Position, ReportText, Rows, SyntaxCompleteness, TokenText, TreeLookup,
+};
 
 /// Missing logical carriers must remain observable through a partial relation read.
 pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
@@ -32,12 +35,8 @@ pub(super) struct LiteralExpressionParsingService<I, N, Voc, Q> {
     nodes: N,
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> LiteralExpressionParsingService<I, N, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    LiteralExpressionParsingService<I, N, Voc, Q>
 {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(lookup: Q, spelling: Voc, nodes: N, instruments: I) -> Self {
@@ -50,20 +49,11 @@ impl<
     }
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> super::interface::LiteralExpressionParsingServicePort
-    for LiteralExpressionParsingService<I, N, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    LiteralExpressionParsingServicePort for LiteralExpressionParsingService<I, N, Voc, Q>
 {
     type Nodes = N;
-    fn decoded<'f>(
-        &self,
-        columns: &'f ryo_language::FileColumns,
-        at: ryo_language::Position,
-    ) -> ryo_language::TokenText<'f> {
+    fn decoded<'f>(&self, columns: &'f FileColumns, at: Position) -> TokenText<'f> {
         self.lookup.decoded_of(columns, at)
     }
 
@@ -71,28 +61,25 @@ impl<
         &self,
         syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = LiteralAnswer>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::LiteralExpressionParseRow>,
+        rows: &mut impl Rows<LiteralExpressionParseRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralParseWriter.parse_rows)
-            )));
-        let mut whole =
-            if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-                ryo_language::SyntaxCompleteness::Incomplete
-            } else {
-                syntax.completeness.lexical
-            };
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LiteralParseWriter.parse_rows)
+        )));
+        let mut whole = if syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+            SyntaxCompleteness::Incomplete
+        } else {
+            syntax.completeness.lexical
+        };
         for LiteralAnswer { id, outcome } in outcomes {
             if outcome == LiteralParseOutcome::Unavailable {
-                whole = ryo_language::SyntaxCompleteness::Incomplete;
+                whole = SyntaxCompleteness::Incomplete;
             }
-            rows.write(ryo_language::LiteralExpressionParseRow {
+            rows.write(LiteralExpressionParseRow {
                 id: self.nodes.node_cell(syntax, id),
                 dialect: self.spelling.fixed_word(
                     words,
@@ -104,11 +91,8 @@ impl<
                 span: self.nodes.span_at(syntax, id),
             });
         }
-        if whole == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
+        if whole == SyntaxCompleteness::Incomplete {
+            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
 
         self.instruments.leave(mark, &[]);

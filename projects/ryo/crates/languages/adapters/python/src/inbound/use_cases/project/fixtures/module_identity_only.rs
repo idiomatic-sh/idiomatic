@@ -1,8 +1,9 @@
 //! A group of the contract's cases.
 //!
 //! The case `module_identity_only_preserves_inputs_without_projecting_or_validating`.
-
+use crate::domain::module_context::types::ModuleContexts;
 use crate::domain::packages::types::MetadataDemand;
+use crate::domain::project_namespace::types::EntryPresence;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
@@ -11,11 +12,11 @@ use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use crate::outbound::notes::adapters::postcard;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     FilePath, GivenProjectInventory, ManifestFile, ManifestName, ManifestText, ObservedEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+    ProjectError, ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -179,10 +180,7 @@ impl<M> ModuleContextOutboundPort for ContextProbe<M>
 where
     M: ModuleContextOutboundPort,
 {
-    fn resolve(
-        &self,
-        request: &ProjectRequest<'_>,
-    ) -> Result<crate::domain::module_context::types::ModuleContexts, ProjectError> {
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
         let _previous_lookups = self.seen.lookups.fetch_add(1_usize, Ordering::Relaxed);
         let _previous_manifests = self
             .seen
@@ -201,7 +199,7 @@ where
         &self,
         request: &ProjectRequest<'_>,
         path: &FilePath,
-    ) -> Option<crate::domain::project_namespace::types::EntryPresence> {
+    ) -> Option<EntryPresence> {
         self.inner.directory_presence(request, path)
     }
 }

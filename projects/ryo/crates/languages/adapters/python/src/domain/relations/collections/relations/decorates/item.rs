@@ -1,17 +1,16 @@
 //! The `decorates` relation of the language: each decorator of a function or a class, in its place, by the dotted name it writes or
 //! calls and the arguments it passes; any other decorator has the unknown value of a dynamic decorator.
-
 use crate::domain::extras::types::Extra;
-use crate::types::IndexedFile;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::name_facts::interface::WriteNameFacts;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::Numbered;
+use crate::domain::syntax::types::Kind;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
-
 use crate::domain::unresolved_names::types::Unresolved;
-
-use crate::domain::node::types::Numbered;
-
-use crate::domain::syntax::types::Kind;
+use crate::types::IndexedFile;
+use ryo_language::{Decorates, FillItem, Instruments};
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
 pub(super) struct DecoratesItem<I, G, W, Voc> {
@@ -25,9 +24,7 @@ pub(super) struct DecoratesItem<I, G, W, Voc> {
     writer: W,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
-    DecoratesItem<I, G, W, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G, W> DecoratesItem<I, G, W, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
         Self {
@@ -39,16 +36,12 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    W: crate::domain::name_facts::interface::WriteNameFacts,
-> ryo_language::FillItem for DecoratesItem<I, G, W, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, W: WriteNameFacts> FillItem
+    for DecoratesItem<I, G, W, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Decorates;
+    type Relation = Decorates;
     ryo_language::fills! {
         method DecoratesItem, self, kit = &self.instruments;
         fn fill(
@@ -57,7 +50,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Decorates as ryo_language::RelationsItem>::Row;
+            type Row = <Decorates as ryo_language::RelationsItem>::Row;
             let names = &mut file.buffers.text;
             for Numbered { id, .. } in self.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
                 let ordinal = self.writer.decorator_ordinal(&file.syntax, id);

@@ -1,12 +1,18 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
-
+use super::use_case::TypeScriptScratch;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::ScriptParserServicePort;
+use crate::domain::model::interface::ModelServicePort;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{
+    CellsService, DiagnosticRowsService, FieldNames, FileTrees, FlowRoles, Instruments,
+    KeysService, LosslessTreesService, MeasurementCount, OutcomeName, PointName, SourceTextService,
+    TextRoles, WalkParts,
+};
 
 /// Silent `Instruments` implementation for `walk` unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -25,18 +31,17 @@ impl Instruments for WalkQuietInstruments {
 /// Distinguishes the selected vocabulary from the native grammar.
 struct SelectedFields;
 
-impl crate::domain::fields::interface::FieldsServicePort for SelectedFields {
-    fn names(&self) -> ryo_language::FieldNames {
-        ryo_language::FieldNames(vec![ryo_language::NameText::from("selected-field")])
+impl FieldsServicePort for SelectedFields {
+    fn names(&self) -> FieldNames {
+        FieldNames(vec![ryo_language::NameText::from("selected-field")])
     }
 }
 
 /// Builds a worker wired with `SyntaxFake`, `EmbeddedFake`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
-pub(crate) fn fake_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = WalkQuietInstruments,
-    Scratch = super::use_case::TypeScriptScratch<()>,
-> {
+pub(crate) fn fake_walk()
+-> impl WalkProviderServicePort<Instruments = WalkQuietInstruments, Scratch = TypeScriptScratch<()>>
+{
     host_walk(SyntaxFake, EmbeddedFake, EmbeddedFake)
 }
 
@@ -45,14 +50,14 @@ pub(super) fn host_walk<S>(
     syntax: S,
     vue: impl EmbeddedOutboundPort + 'static,
     svelte: impl EmbeddedOutboundPort + 'static,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<
+) -> impl WalkProviderServicePort<
     Instruments = WalkQuietInstruments,
-    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
+    Scratch = TypeScriptScratch<S::Projection>,
 >
 where
     S: ScriptParserServicePort<WalkQuietInstruments>,
 {
-    let keys = ryo_language::KeysService;
+    let keys = KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);
     selected_worker(
         WalkQuietInstruments,
@@ -70,31 +75,28 @@ pub(super) fn selected_worker<I, S>(
     syntax: S,
     vue: impl EmbeddedOutboundPort + 'static,
     svelte: impl EmbeddedOutboundPort + 'static,
-    fields: impl crate::domain::fields::interface::FieldsServicePort + Send + Sync + 'static,
-    indexes: impl crate::domain::model::interface::ModelServicePort<Instruments = I>,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = I,
-    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
->
+    fields: impl FieldsServicePort + Send + Sync + 'static,
+    indexes: impl ModelServicePort<Instruments = I>,
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = TypeScriptScratch<S::Projection>>
 where
     I: Instruments,
     S: ScriptParserServicePort<I>,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
-    let lookup = ryo_language::FileTrees::lookup(&trees);
+    let lookup = FileTrees::lookup(&trees);
     super::factory::new(
         kit.clone(),
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(kit.clone()),
-                diagnostics: ryo_language::DiagnosticRowsService::new(kit, words.clone()),
-                relations: ryo_language::FlowRoles {
-                    keys: ryo_language::KeysService,
-                    flow_source: ryo_language::LosslessTreesService,
+                cells: CellsService,
+                source: SourceTextService::owned(kit.clone()),
+                diagnostics: DiagnosticRowsService::new(kit, words.clone()),
+                relations: FlowRoles {
+                    keys: KeysService,
+                    flow_source: LosslessTreesService,
                 },
             },
             constructors: (

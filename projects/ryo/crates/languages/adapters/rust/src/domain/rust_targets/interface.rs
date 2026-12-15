@@ -1,18 +1,16 @@
 //! Contract for the `targets` domain concept.
-
 use crate::domain::paths::interface::Paths;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
-
 use crate::domain::paths::types::{Asked, Entry, RepoPath};
 use crate::domain::rust_targets::types::{Manifest, PackageName, PackageSection, TargetName};
+use ryo_language::Instruments;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Operations provided by the `targets` domain concept.
 pub(crate) trait RustTargets {
     /// The discovery bound to the collaborators chosen for this provider.
     type Discovery<P: Paths>: DiscoverTargets;
     /// The batch operation bound to one worker.
-    type Batch<I: ryo_language::Instruments, P: Paths>: Batch;
+    type Batch<I: Instruments, P: Paths>: Batch;
 
     /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
     /// Cargo passes it to the compiler.

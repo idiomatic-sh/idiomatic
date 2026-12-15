@@ -1,17 +1,17 @@
 //! The exact diagnostic of a `Cargo.toml` the reader refuses, for the project in `manifests/invalid-manifest/`.
-
-use super::contract::{ManifestDiagnosticExpectedRow, ManifestExpected, file, name, span};
+use super::contract;
+use super::contract::{ManifestDiagnosticExpectedRow, ManifestExpected};
 
 /// The rows every manifest relation must give for the project in `manifests/invalid-manifest/`: the one diagnostic of the refused
 /// `Cargo.toml`.
 pub(super) fn expected() -> ManifestExpected {
     ManifestExpected::of("invalid-manifest").rows(&[ManifestDiagnosticExpectedRow {
-        file: file("Cargo.toml"),
-        span: span((1, 1), (1, 1)),
-        location_kind: name("file-origin"),
-        phase: name("parse"),
-        schema: name("cargo-manifest"),
-        code: name("unreadable-manifest"),
-        message: name("unclosed table, expected `]`"),
+        file: contract::file("Cargo.toml"),
+        span: contract::span((1, 1), (1, 1)),
+        location_kind: contract::name("file-origin"),
+        phase: contract::name("parse"),
+        schema: contract::name("cargo-manifest"),
+        code: contract::name("unreadable-manifest"),
+        message: contract::name("unclosed table, expected `]`"),
     }])
 }

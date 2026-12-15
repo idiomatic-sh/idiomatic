@@ -1,11 +1,12 @@
 //! The `expression_fields` service's cases: the fields the children of an expression fill, as its typed node says them, in the
 //! order they are written.
-
 use super::interface::ExpressionFieldsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::ChildField;
-use ruff_python_ast::{AnyNodeRef, Stmt};
+use crate::fixtures::contract::QuietKit;
+use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
 
 /// A source whose first statement is an expression asked for the fields of its children.
 type Input = &'static str;
@@ -42,7 +43,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
         return Err(());
     };
     let mut fields = Vec::new();
-    super::factory::new(crate::fixtures::contract::QuietKit)
+    super::factory::new(QuietKit)
         .expression_child_fields(AnyNodeRef::from(statement.value.as_ref()), &mut fields);
     let names: Vec<&'static str> = fields.iter().map(|each| each.field.into()).collect();
     Ok(Box::leak(names.join(" ").into_boxed_str()))
@@ -55,7 +56,7 @@ fn check(service: &impl ExpressionFieldsServicePort) {
         panic!("expected an expression")
     };
     let expression = statement.value.as_ref();
-    let ruff_python_ast::Expr::Attribute(attr) = expression else {
+    let Expr::Attribute(attr) = expression else {
         panic!("expected an attribute")
     };
     let value = attr.value.as_ref();
@@ -99,6 +100,6 @@ fn check(service: &impl ExpressionFieldsServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

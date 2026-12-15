@@ -1,18 +1,20 @@
 //! Construct the syntax component for one worker.
-
+use super::service::SyntaxService;
+use crate::domain::labels::interface::LabelsServicePort;
 use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Cells, FixedNames, Instruments, TreeLookup};
 
 /// Bind vocabulary measurement and the node encoder at registration.
 pub(crate) fn new<I, C>(
     instruments: I,
     cells: C,
-    lookup: impl ryo_language::TreeLookup,
-    labels: impl crate::domain::labels::interface::LabelsServicePort + Clone + Send + Sync + 'static,
-    fixed: impl Into<ryo_language::FixedNames> + Copy + Send + Sync + 'static,
+    lookup: impl TreeLookup,
+    labels: impl LabelsServicePort + Clone + Send + Sync + 'static,
+    fixed: impl Into<FixedNames> + Copy + Send + Sync + 'static,
 ) -> impl SyntaxServicePort + Clone + Send + Sync + 'static
 where
-    I: ryo_language::Instruments,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+    I: Instruments,
+    C: Cells + Clone + Send + Sync + 'static,
 {
-    super::service::SyntaxService::new(instruments, cells, lookup, labels, fixed)
+    SyntaxService::new(instruments, cells, lookup, labels, fixed)
 }

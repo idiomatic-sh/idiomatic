@@ -2,6 +2,8 @@
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
+use ruff_python_ast::ExprStringLiteral;
+use ryo_language::NameText;
 
 /// Parse a reconstructed carrier and discard all temporary syntax trees.
 pub(crate) trait LiteralExpressionOutboundPort: Send + Sync + 'static {
@@ -11,7 +13,7 @@ pub(crate) trait LiteralExpressionOutboundPort: Send + Sync + 'static {
     /// Parses an existing string-literal AST node directly in place against `source`.
     fn parse_in_place(
         &self,
-        literal: &ruff_python_ast::ExprStringLiteral,
-        source: ryo_language::NameText<'_>,
+        literal: &ExprStringLiteral,
+        source: NameText<'_>,
     ) -> LiteralParseOutcome;
 }

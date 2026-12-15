@@ -1,13 +1,26 @@
 //! Keyed-fill equivalence checks against whole fills.
-
 use super::super::use_case::PythonWalkScratch;
-use crate::fixtures::contract::ColumnSink;
-use crate::fixtures::contracts::walk as python_walk;
-use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand};
-use crate::outbound::syntax::fixtures::library::fixture_sources;
+use crate::domain::indent_region::interface::IndentRegionServicePort;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
+use crate::domain::model::types::KeyTableState;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::types::{Analysed, Built, FillBuffers};
+use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::domain::relations::types::PythonFile;
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
+use crate::fixtures::{contracts, walking};
+use crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort;
+use crate::inbound::use_cases::walk::use_case::DirectFile;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
+use crate::outbound::syntax::fixtures::{library, model_view};
+use crate::types::PythonWalk;
+use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
-    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource as _, FillExtent, Relation,
-    WalkError,
+    CellWord, ColumnNumber, Demand, Dictionaries, Dictionary, FactAnswer, FactSource as _, FileId,
+    FileTrees, FillExtent, Fillers, FrozenDictionary, Missing, NameText, ParsedFile,
+    ParsedVisitServicePort, PartialRows, Relation, SyntaxCompleteness, WalkError,
 };
 
 /// Mode of a keyed-fill equivalence check.
@@ -56,10 +69,8 @@ struct KeyChecker<'a, W> {
     faults: &'a mut Vec<String>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for KeyChecker<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for KeyChecker<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -67,13 +78,13 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
         match self.asked {
             KeyCheck::Relation(relation) => {
                 let mut whole = ColumnSink::default();
-                let demand = whole_demand(relation);
+                let demand = walking::whole_demand(relation);
                 let answer = facts.fill(relation, &demand, self.words, &mut whole);
                 if matches!(answer, FactAnswer::Refused(_)) {
                     return;
                 }
                 let expected = rows_of(&whole);
-                for (column, place, _) in declared_keys(relation) {
+                for (column, place, _) in walking::declared_keys(relation) {
                     let mut distinct: Vec<u64> = whole
                         .columns
                         .get(place)
@@ -101,7 +112,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
             }
             KeyCheck::Undeclared => {
                 let mut whole = ColumnSink::default();
-                let demand = whole_demand(Relation::TokenLink);
+                let demand = walking::whole_demand(Relation::TokenLink);
                 let _unused = facts.fill(Relation::TokenLink, &demand, self.words, &mut whole);
                 let key = whole
                     .columns
@@ -139,22 +150,22 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
         ),
         KeyCheck::Relation(_) | KeyCheck::Undeclared => {}
     }
-    let walk = python_walk();
+    let walk = contracts::walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
-    let mut words = match walk_words(&walk) {
+    let mut words = match walking::walk_words(&walk) {
         Ok(words) => words,
         Err(_error) => return Err(WalkError::Library),
     };
     let mut faults = Vec::new();
-    for (path, bytes) in fixture_sources()
+    for (path, bytes) in library::fixture_sources()
         .map_err(|_unread| WalkError::Library)?
         .into_iter()
         .take(60_usize)
     {
-        ryo_language::Dictionaries::clear(
+        Dictionaries::clear(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut words,
         );
@@ -165,7 +176,7 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
             words: &mut words,
             faults: &mut faults,
         };
-        walked_with(
+        walking::walked_with(
             &walk,
             "input.py",
             &bytes,
@@ -177,29 +188,15 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
     Ok(faults.join("\n"))
 }
 
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
-use crate::domain::model::types::KeyTableState;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers};
-use crate::domain::node::types::{SyntaxFile, Wholeness};
-use crate::domain::relations::types::PythonFile;
-use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::walk::use_case::DirectFile;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
-
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
 fn class_fill<U, Voc>(
-    reader: &crate::types::PythonWalk<
+    reader: &PythonWalk<
         QuietKit,
-        impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
+        impl FillsServicePort<QuietKit>,
         U,
         Voc,
-        impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-        impl crate::domain::rendering::interface::RenderingServicePort<Instruments = QuietKit>
-        + Send
-        + Sync
-        + 'static,
+        impl SyntaxServicePort + Send + Sync + 'static,
+        impl RenderingServicePort<Instruments = QuietKit> + Send + Sync + 'static,
     >,
     file: &mut DirectFile<'_, QuietKit>,
     relation: Relation,
@@ -207,8 +204,8 @@ fn class_fill<U, Voc>(
     words: &mut Dictionary,
 ) -> (FactAnswer, ColumnSink)
 where
-    U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    Voc: NameBatchServicePort,
 {
     let mut sink = ColumnSink::default();
     let answer = ryo_language::connection::factory::new(reader, file)
@@ -220,10 +217,10 @@ where
 /// The next file pass must again produce exactly the complete row in both demand modes.
 fn check_class_refusal(relation: Relation, reason: &str) {
     let source = "1\n";
-    let walk = crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new());
+    let walk = contracts::walk_with_nodes(crate::domain::node::factory::new());
     let mut buffers = FillBuffers::default();
     let mut visits = 0_usize;
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0_u32),
@@ -252,15 +249,15 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 },
             };
 
-            let mut words = ryo_language::Dictionaries::layer(
+            let mut words = Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
-            let whole = whole_demand(relation);
+            let whole = walking::whole_demand(relation);
             let (success, columns) =
                 class_fill(&walk.ports.direct, &mut file, relation, &whole, &mut words);
             assert!(matches!(success, FactAnswer::Answered(_)));
-            let keys = declared_keys(relation);
+            let keys = walking::declared_keys(relation);
             let [(_, place, _)] = keys.as_slice() else {
                 panic!("expected one id column for {relation:?}")
             };

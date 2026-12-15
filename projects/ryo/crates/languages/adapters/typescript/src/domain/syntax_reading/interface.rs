@@ -1,17 +1,17 @@
 //! Contract for reading a walked TypeScript file's syntax tree and interning row text cells.
-
 use super::types::WordSink;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
+    Dictionary, Flag, Instruments as InstrumentsPort, KindBits, NameText, NumericLiteralRow,
+    Offset, ParameterKind, Position, PropertyId, Rows, Symbol,
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w>;
@@ -98,6 +98,6 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
         &self,
         file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+        rows: &mut impl Rows<NumericLiteralRow>,
     );
 }

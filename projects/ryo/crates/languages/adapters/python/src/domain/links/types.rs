@@ -1,11 +1,13 @@
 //! The types of the `links` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use ryo_language::{FileId, Offset};
-
 use crate::domain::fact_notes::types::ImportSpelling;
+use crate::domain::module_context::types::ModuleContexts;
 use crate::domain::packages::types::{
-    FilePlacement, PackageSet, Wired, Wiring, WorkspaceMembership,
+    FilePlacement, ManifestValidations, PackageSet, Wired, Wiring, WorkspaceMembership,
 };
+use crate::domain::patterns::types::Directory;
+use crate::domain::project_namespace::types::NamespaceMemberships;
+use ryo_language::{FileId, FilePath, Offset};
+use std::collections::BTreeSet;
 
 /// An import written in one file that names a module another file is, by the files' numbers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,11 +45,11 @@ pub(crate) struct Linked {
     #[cfg(test)]
     pub outcomes: Vec<ImportOutcome>,
     /// Host-scoped imported-root membership, independent of successful dependency linking.
-    pub namespace_memberships: crate::domain::project_namespace::types::NamespaceMemberships,
+    pub namespace_memberships: NamespaceMemberships,
     /// Requested metadata diagnostics, independent of dependency projection.
-    pub manifest_validation: crate::domain::packages::types::ManifestValidations,
+    pub manifest_validation: ManifestValidations,
     /// Optional project module identities and explicit context incompleteness.
-    pub module_context: crate::domain::module_context::types::ModuleContexts,
+    pub module_context: ModuleContexts,
     /// The links, by source file, then place, then target.
     pub dependencies: Vec<Link>,
     /// The Python files whose imports were all examined, in order.
@@ -93,9 +95,9 @@ pub(crate) enum ImportOutcome {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Listing<'a> {
     /// The paths of the files.
-    pub files: &'a [ryo_language::FilePath],
+    pub files: &'a [FilePath],
     /// The directories that hold a Python file, at any depth.
-    pub directories: &'a std::collections::BTreeSet<crate::domain::patterns::types::Directory<'a>>,
+    pub directories: &'a BTreeSet<Directory<'a>>,
 }
 
 /// The path of a file, relative to the root of the repository: one the run lists, or one a module may be.

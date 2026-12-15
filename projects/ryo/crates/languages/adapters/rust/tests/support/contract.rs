@@ -1,14 +1,15 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-rust`: typed row expectations,
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
-
 use super::tables_fake::{Collect, ColumnSink};
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Demand, Dictionary, FileColumns, FileId, Flag, Instruments, Integer,
-    KindBits, LanguageConnection, MeasurementCount, Offset, OutcomeName, PointName, Position,
-    Relation, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _,
-    TermsService, TextCarriage, TextId, UnknownName, Value,
+    BuildersService, ByteSlice, ByteSpan, Catalog as _, CatalogService, CellKind, CellWord,
+    Cells as _, CellsService, ColumnNumber, ColumnSet, DecodedService, Demand, Dictionary, Element,
+    ElementReadsService, ExpansionMarksService, ExpansionRoles, FileColumns, FileId, FileSummary,
+    FileTrees, FixedNamesError, Flag, Instruments, Integer, KindBits, LanguageConnection,
+    MeasurementCount, NameText, NamesService, Offset, OrdinaryRegistration, OutcomeName, PointName,
+    Position, ProjectDependencies, ProjectInputsServicePort as _, Relation, ShapesService, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes,
+    TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -389,7 +390,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
             }
         }
         Value::Span(span_val) => {
-            if span_val == ryo_language::ByteSpan::NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -420,9 +421,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         }
     }
     if let Some(table) = context.lookup {
-        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
-            &table[TextId::from(u32::from(symbol))],
-        ));
+        let raw = <&[u8]>::from(TextBytes::from(&table[TextId::from(u32::from(symbol))]));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
         match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
@@ -554,17 +553,17 @@ pub(crate) fn load_unreachable_kinds(
 pub(crate) fn record_spelled_kinds(
     tree: &FileColumns,
     words: &[Symbol],
-    kinds: &[ryo_language::NameText<'static>],
+    kinds: &[NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
 ) {
-    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
         let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
         if sym == Symbol::NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let kind_idx = usize::from(u16::from(ryo_language::Element::from((tree, pos)).kind));
+        let kind_idx = usize::from(u16::from(Element::from((tree, pos)).kind));
         if let Some(name) = kinds.get(kind_idx) {
             let _: bool = seen_spelled.insert(<&str>::from(*name).to_owned());
         }
@@ -613,36 +612,36 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for project dependencies and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
-    let dependencies = move || ryo_language::ProjectDependencies {
+    let dependencies = move || ProjectDependencies {
         files: ryo_language::factory::new(project_kit.clone()).files(),
         context: ryo_language::factory::new(project_kit.clone()).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: dependencies,
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
                 symbols: SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },
@@ -652,7 +651,7 @@ where
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 

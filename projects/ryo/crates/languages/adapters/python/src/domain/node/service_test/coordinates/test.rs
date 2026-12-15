@@ -1,6 +1,6 @@
 //! The node index port maps syntax positions and ASDL fields to table coordinates.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 use ryo_language::{Count, FieldCode, Position};
@@ -38,5 +38,5 @@ fn check(service: &impl NodeIndexServicePort) {
 fn succeeds() {
     check(&super::super::super::factory::new());
     let service = super::super::super::factory::new();
-    run(CASES, Word::Succeeds, |field| Ok(subject(&service, field)));
+    cases::run(CASES, Word::Succeeds, |field| Ok(subject(&service, field)));
 }

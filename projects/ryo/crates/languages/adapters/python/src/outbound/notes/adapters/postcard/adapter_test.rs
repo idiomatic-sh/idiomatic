@@ -1,14 +1,12 @@
 //! Exercise the notes contract and the exact postcard framing of a single import.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::fixtures::contract::check;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use crate::selects;
+use crate::{cases, selects};
 use ryo_language::{ByteSlice, Bytes, Offset};
 
 type Input = &'static [u8];
@@ -48,7 +46,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     let adapter = super::factory::new(QuietKit);
-    check(&adapter);
+    crate::outbound::notes::fixtures::contract::check(&adapter);
     let note = Note {
         imports: vec![ImportNote {
             form: ImportForm::Name,
@@ -63,10 +61,10 @@ fn succeeds() {
     adapter.write(&note, &mut bytes);
     assert_eq!(<&[u8]>::from(bytes.as_slice()), ONE_IMPORT);
     assert_eq!(adapter.note_in(ByteSlice::from(ONE_IMPORT)), Ok(note));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

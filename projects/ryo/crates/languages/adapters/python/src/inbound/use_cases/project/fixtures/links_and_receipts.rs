@@ -1,22 +1,22 @@
 //! Scenarios covering source-link resolution, batched entry observations, and per-file row parity.
-
-use super::support::{FakeReaders, empty_contract, fake_contract, project_contract};
+use super::support;
+use super::support::FakeReaders;
 use crate::domain::fact_notes::types::{ImportSpelling, Note};
-use crate::domain::links::{
-    interface::LinksServicePort,
-    types::{Link, Linked},
-};
+use crate::domain::links::interface::LinksServicePort;
+use crate::domain::links::types::{Link, Linked};
 use crate::domain::packages::types::PackageSet;
-use crate::domain::project_namespace::types::{EntryKind, MembershipState};
+use crate::domain::project_namespace::types::{EntryKind, MembershipState, NamespaceMembership};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::notes_of;
-use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
+use crate::fixtures::projects;
+use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase};
 use ryo_language::{
-    ByteSlice, EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile,
-    ManifestText, ObservedEntries, ObservedEntryState, ProjectEntries, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
+    ByteSlice, Bytes, EntryObservation, FileId, FilePath, GivenProjectInventory, LinkedProject,
+    ManifestFile, ManifestText, ObservedEntries, ObservedEntryState, ProjectContextServicePort,
+    ProjectDependencies, ProjectEngine as _, ProjectEntries, ProjectInputsServicePort as _,
+    ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
+    ProjectSearchScope, Relation, Repository, RootPath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols,
 };
-use ryo_language::{LinkedProject, ProjectEngine as _, ProjectInputsServicePort as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -24,17 +24,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(Default)]
 struct NamespaceCollect {
     /// Emitted namespace membership rows.
-    rows: Vec<ryo_language::ProjectNamespaceMembershipRow>,
+    rows: Vec<ProjectNamespaceMembershipRow>,
 }
 
 /// Helper trait forwarding only `ProjectNamespaceMembershipRow`.
 trait RecordRow: Sized {
     /// Records `self` into `out` when it is a namespace membership row.
-    fn record(self, _out: &mut Vec<ryo_language::ProjectNamespaceMembershipRow>) {}
+    fn record(self, _out: &mut Vec<ProjectNamespaceMembershipRow>) {}
 }
 
-impl RecordRow for ryo_language::ProjectNamespaceMembershipRow {
-    fn record(self, out: &mut Vec<ryo_language::ProjectNamespaceMembershipRow>) {
+impl RecordRow for ProjectNamespaceMembershipRow {
+    fn record(self, out: &mut Vec<ProjectNamespaceMembershipRow>) {
         out.push(self);
     }
 }
@@ -94,15 +94,11 @@ fn observed_for_files(candidates: &ProjectEntries, files: &[FilePath]) -> Observ
 }
 
 /// Formats collected namespace rows as sorted text lines.
-fn shown_namespace_rows(
-    symbols: &ryo_language::Symbols,
-    rows: &[ryo_language::ProjectNamespaceMembershipRow],
-) -> Vec<String> {
-    use ryo_language::SymbolTable as _;
-    let text = |sym: ryo_language::Symbol| -> &str {
-        match ryo_language::SymbolTableService.text_of(symbols, ByteSlice::from(&b""[..]), sym) {
-            ryo_language::SymbolText::Text(name) => <&str>::from(name),
-            ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => "",
+fn shown_namespace_rows(symbols: &Symbols, rows: &[ProjectNamespaceMembershipRow]) -> Vec<String> {
+    let text = |sym: Symbol| -> &str {
+        match SymbolTableService.text_of(symbols, ByteSlice::from(&b""[..]), sym) {
+            SymbolText::Text(name) => <&str>::from(name),
+            SymbolText::NoBytes | SymbolText::NotUtf8 => "",
         }
     };
     let mut out: Vec<String> = rows
@@ -138,7 +134,7 @@ impl<L: LinksServicePort> LinksServicePort for RecordingLinks<'_, L> {
 
 /// Both graphs must link the written alias to the second file with the original byte span.
 fn check_links(
-    contract: &impl ryo_language::project::interface::ProjectUseCase<Derived = Linked>,
+    contract: &impl ProjectUseCase<Derived = Linked>,
     request: &ProjectRequest<'_>,
 ) -> String {
     let resolved = match contract.resolve(request) {
@@ -168,7 +164,7 @@ fn check_links(
 
 /// Verifies Python files are examined when a link relation is requested.
 pub(in super::super) fn python_files_examined_for_links() -> String {
-    let contract = fake_contract();
+    let contract = support::fake_contract();
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
@@ -181,7 +177,10 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
         FilePath::from("a.py".to_owned()),
         FilePath::from("b.py".to_owned()),
     ];
-    let owned_notes = [notes_of("a.py", "import b\n"), notes_of("b.py", "x = 1\n")];
+    let owned_notes = [
+        projects::notes_of("a.py", "import b\n"),
+        projects::notes_of("b.py", "x = 1\n"),
+    ];
     let notes = [owned_notes[0].as_slice(), owned_notes[1].as_slice()];
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
     let request = ProjectRequest {
@@ -196,7 +195,7 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
         wanted: &wanted,
     };
     let calls = AtomicUsize::new(0);
-    let observed = project_contract(
+    let observed = support::project_contract(
         FakeReaders,
         RecordingLinks {
             inner: crate::domain::links::factory::new(QuietKit),
@@ -220,22 +219,22 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
 
 /// Verifies batched namespace observations match the project receipt and `file_entries`.
 pub(in super::super) fn batch_observations_match_receipt() -> String {
-    let contract = empty_contract();
+    let contract = support::empty_contract();
     let files = vec![
         FilePath::from("app.py".to_owned()),
         FilePath::from("pkg/__init__.py".to_owned()),
         FilePath::from("pkg/mod.py".to_owned()),
     ];
     let notes = [
-        notes_of("app.py", "import pkg.mod\n"),
-        notes_of("pkg/__init__.py", ""),
-        notes_of("pkg/mod.py", ""),
+        projects::notes_of("app.py", "import pkg.mod\n"),
+        projects::notes_of("pkg/__init__.py", ""),
+        projects::notes_of("pkg/mod.py", ""),
     ];
     let search_scope = ProjectSearchScope::Declared(vec![FilePath::from(String::new())]);
     let given_inventory = GivenProjectInventory::default();
     let empty_observed = ObservedEntries::default();
     let root = RootPath::from(String::new());
-    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let wanted = [Relation::ProjectNamespaceMembership];
     let mut request = ProjectRequest {
         search_scope: &search_scope,
@@ -249,7 +248,7 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    LinkedProject::new(empty_contract(), QuietKit).project_entries(&request, &mut entries);
+    LinkedProject::new(support::empty_contract(), QuietKit).project_entries(&request, &mut entries);
     let mut file_entries = ProjectEntries::default();
     contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
@@ -267,20 +266,22 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
 }
 
 /// Keep file and note positions in a single order across both request forms.
-fn ordered_imports() -> (Vec<FilePath>, Vec<ryo_language::Bytes>) {
-    let mut sorted = crate::fixtures::projects::IMPORTS.to_vec();
+fn ordered_imports() -> (Vec<FilePath>, Vec<Bytes>) {
+    let mut sorted = projects::IMPORTS.to_vec();
     sorted.sort_unstable();
     sorted
         .into_iter()
-        .map(|(path, text)| (FilePath::from(path.to_owned()), notes_of(path, text)))
+        .map(|(path, text)| {
+            (
+                FilePath::from(path.to_owned()),
+                projects::notes_of(path, text),
+            )
+        })
         .unzip()
 }
 
 /// Render the grouped rows for comparison with a single file's response.
-fn grouped_rows(
-    all: &[crate::domain::project_namespace::types::NamespaceMembership],
-    file_id: FileId,
-) -> Vec<String> {
+fn grouped_rows(all: &[NamespaceMembership], file_id: FileId) -> Vec<String> {
     let mut wanted: Vec<String> = all
         .iter()
         .filter(|row| row.file == file_id)
@@ -325,9 +326,7 @@ struct RecordingContext<C> {
     calls: Arc<ContextCalls>,
 }
 
-impl<C: ryo_language::ProjectContextServicePort> ryo_language::ProjectContextServicePort
-    for RecordingContext<C>
-{
+impl<C: ProjectContextServicePort> ProjectContextServicePort for RecordingContext<C> {
     fn receipt<'a>(&'a self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
         let _previous = self.calls.receipts.fetch_add(1_usize, Ordering::Relaxed);
         self.inner.receipt(entries)
@@ -347,7 +346,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
     let build = || {
         crate::factory::build_project(
             QuietKit,
-            ryo_language::ProjectDependencies {
+            ProjectDependencies {
                 files: ryo_language::factory::new(QuietKit).files(),
                 context: RecordingContext {
                     inner: ryo_language::factory::new(QuietKit).context(),
@@ -373,8 +372,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
         let given_inventory = GivenProjectInventory::default();
         let empty_observed = ObservedEntries::default();
         let root = RootPath::from(String::new());
-        let note_slices: Vec<ByteSlice<'_>> =
-            notes.iter().map(ryo_language::Bytes::as_slice).collect();
+        let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
         let wanted_relations = [Relation::ProjectNamespaceMembership];
         let skeleton = ProjectRequest {
             search_scope: &search_scope,
@@ -413,7 +411,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             let mut entries = ProjectEntries::default();
             contract.file_entries(&skeleton, file_id, note, &mut entries);
             let own = observed_for_files(&entries, &files);
-            let mut symbols = ryo_language::Symbols::default();
+            let mut symbols = Symbols::default();
             let mut out = NamespaceCollect::default();
             let alone =
                 match contract.file_rows(&skeleton, file_id, note, &own, &mut symbols, &mut out) {
@@ -440,8 +438,8 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
 /// REQ-LANGUAGES-8 end-to-end: `project_entries` and `file_entries` omit child probes under
 /// `Absent` parents while preserving membership across a second `Present` root.
 pub(in super::super) fn project_entries_prunes_absent_parent_children() -> String {
-    let contract = empty_contract();
-    let note = notes_of("app.py", "import pkg.sub\n");
+    let contract = support::empty_contract();
+    let note = projects::notes_of("app.py", "import pkg.sub\n");
     let search = vec![
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_present".to_owned()),
@@ -462,7 +460,7 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
                 state: ObservedEntryState::File,
             },
         ],
-        completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
     };
     let empty_observed = ObservedEntries::default();
     let root = RootPath::from(String::new());
@@ -481,7 +479,7 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    LinkedProject::new(empty_contract(), QuietKit)
+    LinkedProject::new(support::empty_contract(), QuietKit)
         .project_entries(&given_req, &mut project_entries);
     let project_absent_children = project_entries
         .0

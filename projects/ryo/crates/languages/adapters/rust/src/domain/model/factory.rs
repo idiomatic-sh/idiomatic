@@ -1,8 +1,11 @@
 //! Select the index reader for one worker.
+use super::interface::ModelServicePort;
+use super::service::ModelService;
+use ryo_language::{Instruments, Shapes};
 /// Share the reset operation with the line reader.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-    shapes: impl ryo_language::Shapes + Clone + Send + Sync + 'static,
-) -> impl super::interface::ModelServicePort + Clone + Send + Sync + 'static {
-    super::service::ModelService::new(instruments, shapes)
+    instruments: impl Instruments,
+    shapes: impl Shapes + Clone + Send + Sync + 'static,
+) -> impl ModelServicePort + Clone + Send + Sync + 'static {
+    ModelService::new(instruments, shapes)
 }

@@ -1,42 +1,44 @@
 //! The provider recognizes Rust files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! The walk classifies requested fields and hydrates elements on the first semantic fill.
-
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_extraction::interface::FactExtractionServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::file_view::types::FileParts;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
-    NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
-};
-
-use crate::domain::file_view::types::RustFile;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{FileParts, RustFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS};
-use crate::domain::syntax::types::TokenBitWord;
-
 use crate::domain::mention::constants::MENTION;
-
+use crate::domain::mention::interface::MentionServicePort;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, kind_of};
+use crate::domain::syntax::constants::{
+    NO_CONFIGURATION, NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE,
+};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::RustPoint;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use ryo_language::{
-    Count, CountName, Elements, ExpansionId, ExpansionMarks as _, Expansions, FieldRequest,
-    FileColumns, FileRelation, Flag, Instruments, KindBits, MeasurementCount, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
-    Position, ProjectUse, PropertyId, PropertyText, Recognition, Relation, ReportText,
-    SkippedDirectory, SourcePath, SourceWords, Symbols, TableBuilder, UnknownName, WalkError,
-    WalkRequest,
+use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
+    WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
+use ryo_language::{
+    AbsenceCause, Builders, Count, CountName, Coverage, Demand, Dictionary, Element, Elements,
+    EmbeddedSpans, ExpansionId, ExpansionMarks, Expansions, FieldRequest, FileColumns,
+    FileCompleteness, FileDiagnostics, FileNotes, FileRelation, FileSummary, Fill,
+    FillCompleteness, Fillers, Flag, Instruments, KindBits, MeasurementCount, NamedFills,
+    NoSyntaxRenderer, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
+    Relation, RelationsItem, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbols,
+    SyntaxCompleteness, TableBuilder, TableFill, TextCarriage, TreeLookup, TreeRead, UnknownName,
+    WalkError, WalkRequest, WalkVocabulary,
+};
+use std::ops::Range;
 use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
@@ -143,10 +145,10 @@ pub(crate) struct WalkFile<'f, P> {
 
 impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
 where
-    Q: ryo_language::TreeLookup,
+    Q: TreeLookup,
     I: Instruments,
-    B: ryo_language::Builders,
-    X: ryo_language::ExpansionMarks,
+    B: Builders,
+    X: ExpansionMarks,
     A: FieldsServicePort<Instruments = I>,
 {
     /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
@@ -156,7 +158,7 @@ where
         token_bits: &[TokenBitWord],
         open: &mut Vec<OpenHydrateFrame>,
         table_builder: &mut TableBuilder<'_>,
-        range: std::ops::Range<Position>,
+        range: Range<Position>,
         expansion: Option<ExpansionOrigin>,
     ) {
         open.clear();
@@ -171,7 +173,7 @@ where
                 self.expansion_marks
                     .mark_expansion(table_builder, pos, origin.host, origin.id);
             }
-            let element = ryo_language::Element::from((tree, pos));
+            let element = Element::from((tree, pos));
             let kind = element.kind;
             let span = element.span;
             if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
@@ -192,7 +194,7 @@ where
                 }
             } else {
                 self.builders.enter_node(table_builder, kind, span.start);
-                if kind_of(kind) == Kind::Node(Node::Literal) {
+                if syntax_types::kind_of(kind) == Kind::Node(Node::Literal) {
                     for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
                         if let PropertyText::Recorded(val) =
                             self.lookup.property_of(tree, pos, prop)
@@ -215,9 +217,9 @@ where
 impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
     WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
 where
-    Q: ryo_language::TreeLookup,
-    B: ryo_language::Builders,
-    X: ryo_language::ExpansionMarks,
+    Q: TreeLookup,
+    B: Builders,
+    X: ExpansionMarks,
     A: FieldsServicePort<Instruments = I>,
     I: Instruments,
 {
@@ -232,7 +234,7 @@ where
             self.view.symbols,
             self.view.source,
         );
-        for diagnostic in ryo_language::FileDiagnostics::from(self.tree) {
+        for diagnostic in FileDiagnostics::from(self.tree) {
             self.ports.builders.diagnose(
                 &mut table_builder,
                 ReportText::from(<&str>::from(diagnostic.message)),
@@ -241,12 +243,9 @@ where
             );
         }
         let total = Position::from(
-            u32::try_from(usize::from(
-                ryo_language::FileSummary::from(self.tree).elements,
-            ))
-            .unwrap_or(u32::MAX),
+            u32::try_from(usize::from(FileSummary::from(self.tree).elements)).unwrap_or(u32::MAX),
         );
-        let own_end = ryo_language::EmbeddedSpans::from(self.tree)
+        let own_end = EmbeddedSpans::from(self.tree)
             .next()
             .map_or(total, |seg| seg.root);
         self.ports.hydrate_segment(
@@ -257,13 +256,10 @@ where
             Position::from(0_u32)..own_end,
             None,
         );
-        let marks =
-            ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService::new(
-                &self.ports.instruments,
-            );
+        let marks = ExpansionAdoptionService::new(&self.ports.instruments);
         let mut exp_number = 0_u32;
         let mut last_host: Option<Position> = None;
-        for seg in ryo_language::EmbeddedSpans::from(self.tree) {
+        for seg in EmbeddedSpans::from(self.tree) {
             let exp_id = if last_host == Some(seg.host) {
                 ExpansionId::from(exp_number.saturating_sub(1_u32))
             } else {
@@ -338,23 +334,23 @@ where
 impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>
 where
-    Q: ryo_language::TreeLookup,
-    B: ryo_language::Builders + Send + Sync + 'static,
-    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    Q: TreeLookup,
+    B: Builders + Send + Sync + 'static,
+    X: ExpansionMarks + Send + Sync + 'static,
+    View: FileViewServicePort + Send + Sync + 'static,
+    D: ModelServicePort + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
+    F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
-    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
+    M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = RustScratch;
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
@@ -481,7 +477,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -492,7 +488,7 @@ pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProvi
     visit: &'a mut V,
 }
 
-impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
@@ -515,18 +511,18 @@ impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, V, Tree> WalkUseCase
         V,
     >
 where
-    Q: ryo_language::TreeLookup,
-    Tree: ryo_language::TreeRead,
-    B: ryo_language::Builders + Send + Sync + 'static,
-    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    Q: TreeLookup,
+    Tree: TreeRead,
+    B: Builders + Send + Sync + 'static,
+    X: ExpansionMarks + Send + Sync + 'static,
+    View: FileViewServicePort + Send + Sync + 'static,
+    D: ModelServicePort + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
+    F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
-    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
+    M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -583,7 +579,7 @@ where
                 built
             };
             debug_assert_eq!(
-                ryo_language::FileSummary::from(finished_tree).elements,
+                FileSummary::from(finished_tree).elements,
                 scratch.parser.written,
                 "the measured Rust element count must include every written node and token"
             );
@@ -661,17 +657,17 @@ macro_rules! absent {
 impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> Fillers
     for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
 where
-    Q: ryo_language::TreeLookup,
-    B: ryo_language::Builders + Send + Sync + 'static,
-    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    Q: TreeLookup,
+    B: Builders + Send + Sync + 'static,
+    X: ExpansionMarks + Send + Sync + 'static,
+    V: FileViewServicePort + Send + Sync + 'static,
+    D: ModelServicePort + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
+    F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
-    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
+    M: MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -750,7 +746,7 @@ where
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(ryo_language::FileSummary::from(file.tree).errors) == 0 {
+        let whole = if usize::from(FileSummary::from(file.tree).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete
@@ -773,11 +769,11 @@ where
         }
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             let mut sinks = out.iter_mut();
             request
                 .relations
@@ -800,8 +796,8 @@ where
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|file, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|file, out| {
             file.ensure_elements();
             let notes = &file.ports.notes;
             let FileParts { tree, .. } = file.ports.files.split(&mut file.view);
@@ -810,7 +806,7 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        match kind_of(kind) {
+        match syntax_types::kind_of(kind) {
             Kind::Token(token) => {
                 if token == Token::Error {
                     TextCarriage::Omitted

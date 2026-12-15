@@ -1,29 +1,20 @@
 //! The `dependencies` service: the dependencies of a package on packages of the repository, with no IO and no ports.
-
 use super::constants::INHERITED;
-use super::types::{DeclaredDependency, Shared};
+use super::interface::{Batch, Dependencies, ReadDeclarations};
+use super::types::{DeclarationReader, DeclaredDependency, Dependency, DependencyBatch, Shared};
+use crate::domain::conditions::interface::Conditions;
 use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{Asked, Relative, RepoPath, Section};
 use crate::domain::rust_targets::interface::RustTargets;
+use crate::domain::rust_targets::types::{
+    Inheritance, Library, Manifest, PackageName, Platform, Replacement, Revision, TargetName,
+    Version,
+};
+use ryo_language::{Flag, Instruments, NameText, PointName};
+use std::collections::BTreeMap;
 
-use crate::domain::rust_targets::types::{Library, TargetName};
-
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Asked, Relative};
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::Platform;
-use crate::domain::rust_targets::types::Replacement;
-use crate::domain::rust_targets::types::Revision;
-use crate::domain::rust_targets::types::Version;
-use ryo_language::{Flag, NameText};
-
-use super::types::DeclarationReader;
-
-impl<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>
-    super::interface::ReadDeclarations for DeclarationReader<P, C>
-{
+impl<P: Paths, C: Conditions> ReadDeclarations for DeclarationReader<P, C> {
     type Paths = P;
     type Conditions = C;
     /// Bind declaration discovery at registration.
@@ -186,12 +177,9 @@ fn exactness(requirement: &Section<Version>) -> Flag {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DependenciesService;
 
-impl super::interface::Dependencies for DependenciesService {
-    type Reader<
-        P: crate::domain::paths::interface::Paths,
-        C: crate::domain::conditions::interface::Conditions,
-    > = DeclarationReader<P, C>;
-    type Batch<I: ryo_language::Instruments, T: RustTargets> = super::types::DependencyBatch<I, T>;
+impl Dependencies for DependenciesService {
+    type Reader<P: Paths, C: Conditions> = DeclarationReader<P, C>;
+    type Batch<I: Instruments, T: RustTargets> = DependencyBatch<I, T>;
 
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a> {
         requirement_text(requirement)
@@ -214,9 +202,7 @@ impl super::interface::Dependencies for DependenciesService {
     }
 }
 
-impl<I: ryo_language::Instruments, T: RustTargets> super::interface::Batch
-    for super::types::DependencyBatch<I, T>
-{
+impl<I: Instruments, T: RustTargets> Batch for DependencyBatch<I, T> {
     type Targets = T;
     type Instruments = I;
     fn new(targets: T, instruments: I) -> Self {
@@ -227,12 +213,12 @@ impl<I: ryo_language::Instruments, T: RustTargets> super::interface::Batch
     }
     fn visit_externs(
         &self,
-        dependencies: &[super::types::Dependency],
-        libraries: &std::collections::BTreeMap<RepoPath, Library>,
-        mut emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
+        dependencies: &[Dependency],
+        libraries: &BTreeMap<RepoPath, Library>,
+        mut emit: impl FnMut(&Dependency, &RepoPath, &Library, TargetName),
     ) {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(DependencyBatch.visit_externs)

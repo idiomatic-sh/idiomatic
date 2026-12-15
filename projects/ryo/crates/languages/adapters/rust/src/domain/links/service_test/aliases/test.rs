@@ -1,7 +1,9 @@
 //! A `use` that renames binds a path only where the innermost block or inline module that holds the `use` holds the path, with no
 //! inline module between them; elsewhere the path names what it writes.
-use super::super::{Repository, declares, facts, writes};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::{Failure as CaseFailure, Value as CaseValue};
+use super::super::{Fixture, Repository, declares, facts};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_tree::types::{ModuleSegment, ModuleSpelling, WrittenPathRef};
 use ryo_language::{ByteSpan, Offset};
 
@@ -14,7 +16,7 @@ fn engine_path(enclosing: &[&str], place: (u32, u32)) -> WrittenPathRef {
             .collect(),
         start: Offset::from(place.0),
         end: Offset::from(place.1),
-        ..writes(&["engine", "query", "f"])
+        ..super::super::writes(&["engine", "query", "f"])
     }
 }
 
@@ -117,11 +119,11 @@ fn an_alias_in_an_inline_module_and_the_path_in_another_of_the_same_name() -> Re
 }
 
 /// What a row is given: the parent table's input.
-type Input = super::super::Fixture;
+type Input = Fixture;
 /// What a row expects: the parent table's value.
-type Value = super::super::Value;
+type Value = CaseValue;
 /// What a refused row expects: the parent table's failure.
-type Failure = super::super::Failure;
+type Failure = CaseFailure;
 
 /// Runs one row through the parent table's subject.
 fn subject(input: Input) -> Value {
@@ -178,5 +180,5 @@ const TO_THE_CRATE: &str = "a/src/lib.rs -> a/src/shared.rs, a/src/lib.rs -> b/s
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

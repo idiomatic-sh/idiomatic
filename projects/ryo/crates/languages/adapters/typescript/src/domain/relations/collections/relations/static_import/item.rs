@@ -1,9 +1,8 @@
 //! TypeScript `static_import` rows from its standard syntax tree: every import declaration, every dynamic `import(..)` and every call of
 //! `require`, whose binding is unknown and whose module is unknown unless a string names it.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::imports::interface::ImportsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, StaticImport};
 
 /// Reads the `static-import` rows of one TypeScript file from its syntax tree.
 pub(super) struct StaticImportItem<I, M> {
@@ -30,7 +29,7 @@ where
     M: ImportsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::StaticImport;
+    type Relation = StaticImport;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

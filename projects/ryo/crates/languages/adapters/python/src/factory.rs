@@ -1,52 +1,77 @@
 //! Link or register this provider with caller-supplied dependencies.
-
+use crate::domain::binding_facts::interface::BindingFactsServicePort;
+#[cfg(test)]
+use crate::domain::indent_region::interface::IndentRegionServicePort;
+use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
+use crate::domain::language::constants::PYTHON_MANIFESTS;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
+#[cfg(test)]
+use crate::domain::lexical_facts::interface::LexicalVocabulary;
+use crate::domain::links::types::Linked;
 use crate::domain::literal_facts::service::LiteralWriter;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::module_context::interface::ModuleContextServicePort as _;
-use crate::domain::name_facts::service::CallArgumentWriter;
-use crate::domain::numeric_literals::service::NumericLiteralWriter;
-use crate::domain::relations::collections::relations as rows;
-use crate::domain::standard_library::service::StandardImportWriter;
-use crate::domain::unresolved_names::interface::UnresolvedNames;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use crate::domain::unresolved_names::types::Unresolved;
-
-use std::sync::Arc;
-
-use crate::types::{PythonSemantics, SemanticProvider};
-
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
 use crate::domain::model_flow::service::ModelFlowService;
 use crate::domain::model_frames::service::ModelFramesService;
+use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::interface::{FindName, NameBatchServicePort};
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_reaching::service::ModelReachingService;
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_schedule::service::ModelScheduleService;
+use crate::domain::model_view::service::ModelViewService;
 use crate::domain::model_view::types::ModelBuilder;
+use crate::domain::module_context::interface::ModuleContextServicePort as _;
+use crate::domain::name_facts::service::CallArgumentWriter;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::service::NodeService;
+use crate::domain::node::types::IdentifierWriter;
+use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::packages::types::MetadataDemand;
+use crate::domain::relations::collections::relations as rows;
+#[cfg(test)]
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::domain::shape_facts::service::ShapeFactsService;
+use crate::domain::standard_library::service::StandardImportWriter;
 use crate::domain::terminal_facts::service::TerminalFactsService;
+use crate::domain::unresolved_names::interface::UnresolvedNames;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-#[cfg(test)]
-use crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort;
-use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+use crate::inbound::use_cases::walk::readers::fills::interface::{
+    Readers, RelationReadersServicePort,
+};
+use crate::inbound::use_cases::walk::use_case::PythonWalkScratch;
 use crate::outbound::manifest_reading::adapters::{pep621, pip, pipenv, poetry, uv};
 use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, RequirementPorts};
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::adapters::filesystem;
-use crate::types::ModelLookups;
+use crate::settings::Settings;
+#[cfg(test)]
+use crate::types::PythonWalk;
+use crate::types::{ModelLookups, PythonSemantics, SemanticProvider};
 use rows::annotation_evaluation;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{BoundWalkServicePort as _, TextRoles, WalkDependenciesServicePort};
-use ryo_language::{Instruments, ManifestFile, ManifestName};
+#[cfg(test)]
+use ryo_language::CellsService;
+use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
+#[cfg(test)]
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{
+    BoundWalkServicePort as _, Cells as CellsPort, DiagnosticRows, Dictionaries, FilesServicePort,
+    FixedNamesError, Instruments, LanguageRegistration, ManifestFile, ManifestName,
+    ProjectContextServicePort, ProjectDependencies, TextRoles, TreeLookup,
+    WalkDependenciesServicePort, WalkFactoryServicePort,
+};
+use std::sync::Arc;
 
-use crate::domain::language::constants::PYTHON_MANIFESTS;
+#[cfg(test)]
+use crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort;
 
 /// Only pip needs the current inventory to follow includes.
 struct PythonReaderFactory<E, U, T, F, V> {
@@ -109,23 +134,18 @@ where
 pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Diagnostics>(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkProviderServicePort<
-        Instruments = I,
-        Scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch,
-    >,
+) -> impl WalkFactoryServicePort<
+    Worker: WalkProviderServicePort<Instruments = I, Scratch = PythonWalkScratch>,
 >
 where
     I: Instruments,
     D: WalkDependenciesServicePort<I>,
-    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings>
-        + Send
-        + Sync
-        + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
-    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
+    D::Worker:
+        Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send + Sync + 'static,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Clone + Send + Sync + 'static,
+    Diagnostics: DiagnosticRows + Send + Sync + 'static,
 {
     let selected = D::Bound::from((
         dependencies,
@@ -179,8 +199,8 @@ const fn unresolved_names() -> impl UnresolvedNames + Send + Sync + 'static {
 
 #[cfg(test)]
 /// Select the same wire format for lexical facts and named columns.
-const fn cells() -> impl ryo_language::Cells + Clone + Send + Sync + 'static {
-    ryo_language::CellsService
+const fn cells() -> impl CellsPort + Clone + Send + Sync + 'static {
+    CellsService
 }
 
 #[cfg(test)]
@@ -192,33 +212,21 @@ pub(crate) fn direct_walk<Q, I, L, S, Voc, Diag>(
     model: &ModelLookups<I, S>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     lexical: Arc<L>,
-) -> crate::types::PythonWalk<
+) -> PythonWalk<
     I,
     impl FillsServicePort<I> + use<Q, Diag, Voc, I, L, S>,
-    impl crate::domain::indent_region::interface::IndentRegionServicePort
-    + Send
-    + Sync
-    + 'static
-    + use<Q, Diag, Voc, I, L, S>,
+    impl IndentRegionServicePort + Send + Sync + 'static + use<Q, Diag, Voc, I, L, S>,
     Voc,
-    impl ryo_language::walk::interface::SyntaxServicePort
-    + Send
-    + Sync
-    + 'static
-    + use<Q, Diag, Voc, I, L, S>,
-    impl crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
-    + Send
-    + Sync
-    + 'static
-    + use<Q, Diag, Voc, I, L, S>,
+    impl SyntaxServicePort + Send + Sync + 'static + use<Q, Diag, Voc, I, L, S>,
+    impl RenderingServicePort<Instruments = I> + Send + Sync + 'static + use<Q, Diag, Voc, I, L, S>,
 >
 where
-    Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Diag: DiagnosticRows + Send + Sync + 'static,
+    Voc: NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
-    Q: ryo_language::TreeLookup,
+    Q: TreeLookup,
 {
     let instruments = model.instruments.clone();
     let literals = LiteralWriter::new(spelling.clone(), nodes, instruments.clone());
@@ -240,7 +248,7 @@ where
     );
     let links = crate::domain::token_links::factory::new(instruments.clone());
     let layout = crate::domain::layout_facts::factory::new(nodes, links, instruments.clone());
-    crate::types::PythonWalk {
+    PythonWalk {
         vocabulary,
         renderer: crate::domain::rendering::factory::new(spelling.clone(), instruments.clone()),
         nodes,
@@ -268,10 +276,10 @@ pub(crate) fn lexical_facts<I, G, S, Voc>(
     model: &ModelLookups<I, S>,
 ) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static + use<Voc, I, G, S>>
 where
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
-    G: crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
 {
     let instruments = model.instruments.clone();
     Arc::new(crate::domain::lexical_facts::factory::new(
@@ -280,7 +288,7 @@ where
         nodes,
         cells(),
         model.resolution.clone(),
-        crate::domain::lexical_facts::interface::LexicalVocabulary {
+        LexicalVocabulary {
             batch: spelling,
             origins: crate::domain::unresolved_names::factory::new(
                 unresolved_names(),
@@ -303,28 +311,16 @@ pub(crate) fn semantic_rows<I, G, L, N, S, Voc>(
     names: N,
     model: &ModelLookups<I, S>,
 ) -> (
-    Arc<
-        impl crate::domain::binding_facts::interface::BindingFactsServicePort
-        + Send
-        + Sync
-        + 'static
-        + use<Voc, I, G, L, N, S>,
-    >,
-    Arc<
-        impl crate::domain::keyed_rows::interface::KeyedRowsServicePort
-        + Send
-        + Sync
-        + 'static
-        + use<Voc, I, G, L, N, S>,
-    >,
+    Arc<impl BindingFactsServicePort + Send + Sync + 'static + use<Voc, I, G, L, N, S>>,
+    Arc<impl KeyedRowsServicePort + Send + Sync + 'static + use<Voc, I, G, L, N, S>>,
 )
 where
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
-    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    G: NodeServicePort + Copy + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
-    N: crate::domain::model_names::interface::FindName + Clone + Send + Sync + 'static,
+    N: FindName + Clone + Send + Sync + 'static,
 {
     let instruments = model.instruments.clone();
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
@@ -348,7 +344,7 @@ where
         Arc::clone(&bindings),
         lookup,
         names,
-        crate::domain::model_view::service::ModelViewService,
+        ModelViewService,
         instruments,
     ));
     (bindings, keyed)
@@ -365,12 +361,12 @@ pub(crate) fn build_readers<Q, I, L, S, Voc, Diag>(
     lexical: Arc<L>,
 ) -> impl RelationReadersServicePort<I> + use<Q, Diag, Voc, I, L, S>
 where
-    Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Diag: DiagnosticRows + Send + Sync + 'static,
+    Voc: NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
-    Q: ryo_language::TreeLookup,
+    Q: TreeLookup,
 {
     let kit = model.instruments.clone();
     let words = || spelling.clone();
@@ -391,15 +387,10 @@ where
     let binding = || Arc::clone(&bindings);
     let key = || Arc::clone(&keyed);
     let names = || Arc::clone(&lexical);
-    let shape_facts = crate::domain::shape_facts::service::ShapeFactsService::new(
-        lookup.clone(),
-        words(),
-        nodes,
-        kit_copy(),
-    );
+    let shape_facts = ShapeFactsService::new(lookup.clone(), words(), nodes, kit_copy());
     let features = rows::compiler_feature::factory::new(lookup.clone(), words(), kit_copy());
     let annotations = annotation_evaluation::factory::new(lookup, words(), kit_copy(), evaluation);
-    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
+    Readers {
         binding_event: rows::binding_event::factory::new(kit_copy(), binding()),
         binding_resolution: rows::binding_resolution::factory::new(kit_copy(), binding()),
         binding_use: rows::binding_use::factory::new(kit_copy(), binding()),
@@ -443,7 +434,7 @@ where
         decorates: rows::decorates::factory::new(words(), kit_copy(), nodes, arguments()),
         identifier: rows::identifier::factory::new(
             kit_copy(),
-            crate::domain::node::types::IdentifierWriter {
+            IdentifierWriter {
                 nodes,
                 instruments: kit_copy(),
                 spelling: words(),
@@ -471,13 +462,12 @@ where
 /// Compose the Python project reader and its manifest adapters.
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
-) -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked>
-+ ryo_language::project::interface::PerFileProject
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase<Derived = Linked> + PerFileProject
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
 {
     let patterns = crate::domain::patterns::factory::new(instruments.clone());
     let packages = crate::domain::packages::factory::new(patterns, instruments.clone());
@@ -582,9 +572,8 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Definitions<L: ModelLexical> = Definitions<I, L>;
     type ModelResolution<L: ModelLexical + Clone> = Resolution<I, L>;
     type Stages<L: ModelLexical> = WorkerModel<I, L>;
-    type Literals<Voc: crate::domain::model_names::interface::NameBatchServicePort> =
-        LiteralWriter<I, Self::Nodes, Voc>;
-    type Nodes = crate::domain::node::service::NodeService;
+    type Literals<Voc: NameBatchServicePort> = LiteralWriter<I, Self::Nodes, Voc>;
+    type Nodes = NodeService;
     type Names = ModelNamesService;
     type Builder = WorkerModel<I, ModelLexicalService>;
 }
@@ -597,24 +586,22 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
 pub fn new<I, F, C, R, D, Words, Lookup, Cells, Diagnostics>(
     instruments: I,
     dependencies: D,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
     registrar: &mut R,
-) -> Result<R::Registered, ryo_language::FixedNamesError>
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync + 'static,
-    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
     D: WalkDependenciesServicePort<I>,
-    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
-    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings>
-        + Send
-        + Sync
-        + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Lookup: ryo_language::TreeLookup,
-    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
-    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
-    R: ryo_language::LanguageRegistration<I>,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    D::Worker:
+        Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send + Sync + 'static,
+    Words: Dictionaries<Instruments = I>,
+    Lookup: TreeLookup,
+    Cells: CellsPort + Clone + Send + Sync + 'static,
+    Diagnostics: DiagnosticRows + Send + Sync + 'static,
+    R: LanguageRegistration<I>,
 {
     let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);

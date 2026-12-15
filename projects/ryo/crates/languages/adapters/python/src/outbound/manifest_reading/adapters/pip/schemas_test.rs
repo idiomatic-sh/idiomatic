@@ -1,15 +1,18 @@
 //! The requirements file's cases: names, markers, comments, includes, constraints, paths and URLs.
-
 use super::super::factory;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
+use crate::outbound::manifest_reading::fixtures::shown;
+use crate::outbound::manifest_reading::fixtures::shown::Files;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::AvailableManifests;
-use crate::selects;
-use ryo_language::{DependencyFingerprint, ProjectDependencyState};
+use crate::{cases, selects};
+use ryo_language::{
+    DependencyFingerprint, FilePath, ManifestFile, ManifestText, ProjectDependencyState,
+};
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -159,11 +162,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_by(
+    shown::declared_by(
         |available| {
             factory::new(
                 contract::requirement_ports(),
-                contract::QuietKit,
+                QuietKit,
                 AvailableManifests(available),
             )
         },
@@ -174,21 +177,19 @@ fn subject(files: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
     let reading = factory::new(
         contract::requirement_ports(),
-        contract::QuietKit,
-        AvailableManifests(vec![ryo_language::ManifestFile {
-            path: ryo_language::FilePath::from("base.txt".to_owned()),
-            text: ryo_language::ManifestText::from("click>=8\n".to_owned()),
+        QuietKit,
+        AvailableManifests(vec![ManifestFile {
+            path: FilePath::from("base.txt".to_owned()),
+            text: ManifestText::from("click>=8\n".to_owned()),
         }]),
     )
     .read(
-        &ryo_language::ManifestFile {
-            path: ryo_language::FilePath::from("requirements.txt".to_owned()),
-            text: ryo_language::ManifestText::from(
-                "requests>=2\n-r base.txt\n-r missing.txt\n".to_owned(),
-            ),
+        &ManifestFile {
+            path: FilePath::from("requirements.txt".to_owned()),
+            text: ManifestText::from("requests>=2\n-r base.txt\n-r missing.txt\n".to_owned()),
         },
         MetadataDemand::Both,
     );
@@ -216,5 +217,5 @@ fn succeeds() {
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

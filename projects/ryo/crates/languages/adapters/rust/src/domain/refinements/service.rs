@@ -1,12 +1,12 @@
 //! Resolve the Rust spelling of a declaration on the selected worker.
-
 use super::interface::RefinementsServicePort;
 use super::types::Declared;
+use ryo_language::{Instruments, NameText, PointName};
 
 /// What a declaration is in Rust's own words: text that leaves the engine.
 #[must_use = "discarding the returned value drops computed data"]
-fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(match declared {
+fn refinement_name(declared: Declared) -> NameText<'static> {
+    NameText::from(match declared {
         Declared::Function => super::constants::FUNCTION,
         Declared::Struct => super::constants::STRUCT,
         Declared::Enum => super::constants::ENUM,
@@ -41,20 +41,20 @@ pub(super) struct RefinementsService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> RefinementsService<I> {
+impl<I: Instruments> RefinementsService<I> {
     /// Bind the recorder once at worker construction.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> RefinementsServicePort for RefinementsService<I> {
+impl<I: Instruments> RefinementsServicePort for RefinementsService<I> {
     type Instruments = I;
 
     #[inline]
-    fn refinement_name(&self, declared: Declared) -> ryo_language::NameText<'static> {
+    fn refinement_name(&self, declared: Declared) -> NameText<'static> {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(RefinementsService.refinement_name)

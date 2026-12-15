@@ -1,8 +1,7 @@
 //! TypeScript `numeric_literal` rows: the kind and value the parser decoded for each numeric literal, never its spelling.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, NumericLiteral, RelationsItem, Rows};
 
 /// Reads the `numeric-literal` rows of one TypeScript file from the numeric properties of its literals.
 pub(super) struct NumericLiteralItem<I, S> {
@@ -29,7 +28,7 @@ where
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::NumericLiteral;
+    type Relation = NumericLiteral;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

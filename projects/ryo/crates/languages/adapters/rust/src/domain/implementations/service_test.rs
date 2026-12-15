@@ -1,17 +1,18 @@
 //! Unit tests for the `implementations` domain service.
-
 use super::interface::{Implementations as _, Index as _};
 use super::service::ImplementationsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::{
-    ByteSlice, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
-    SymbolTableService, SymbolText, Tree,
+    ByteSlice, ElementReads as _, ElementReadsService, FileId, Instruments, MeasurementCount,
+    OutcomeName, PointName, SymbolTable as _, SymbolTableService, SymbolText, Tree,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `ImplementationsService`.
 #[derive(Clone, Copy)]
@@ -62,7 +63,7 @@ fn subject(scenario: Input) -> Value {
             } else {
                 crate::scripted_tree!(SourceFile { Struct { Name {Ident("S")} }, Enum { Name {Ident("S")} } })
             };
-            let (elements, mut symbols, text) = table_of(&piece);
+            let (elements, mut symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
@@ -70,13 +71,13 @@ fn subject(scenario: Input) -> Value {
             };
             let Some(at) = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Struct))
+                .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Struct))
             else {
                 return "missing struct";
             };
             let Some(name) = ElementReadsService
                 .positions(&elements)
-                .find(|pos| kind(&tree, *pos) == Kind::Node(Node::Name))
+                .find(|pos| syntax::kind(&tree, *pos) == Kind::Node(Node::Name))
                 .and_then(|pos| crate::domain::syntax::service::name_text(&tree, pos))
             else {
                 return "missing name";
@@ -90,9 +91,9 @@ fn subject(scenario: Input) -> Value {
             } else {
                 2
             };
-            if log.notes.load(std::sync::atomic::Ordering::Relaxed) != expected_notes {
+            if log.notes.load(Ordering::Relaxed) != expected_notes {
                 "unexpected note assignments"
-            } else if log.builds.load(std::sync::atomic::Ordering::Relaxed) != 1 {
+            } else if log.builds.load(Ordering::Relaxed) != 1 {
                 "unexpected index builds"
             } else if first != next {
                 "changed"
@@ -105,8 +106,8 @@ fn subject(scenario: Input) -> Value {
             }
         }
         Scenario::TraitImplHeader => {
-            let piece = tree_of("impl A for B {}")
-                .or_else(|| tree_of("impl S {}"))
+            let piece = trees::tree_of("impl A for B {}")
+                .or_else(|| trees::tree_of("impl S {}"))
                 .unwrap_or_else(|| {
                     crate::scripted_tree!(SourceFile {
                         Impl {
@@ -118,7 +119,7 @@ fn subject(scenario: Input) -> Value {
                         }
                     })
                 });
-            let (elements, mut symbols, text) = table_of(&piece);
+            let (elements, mut symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
@@ -126,7 +127,7 @@ fn subject(scenario: Input) -> Value {
             };
             let found = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Impl))
+                .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Impl))
                 .and_then(|at| ImplementationsService.implemented(&tree, &mut symbols, at))
                 .is_some_and(|header| {
                     matches!(
@@ -141,30 +142,30 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Observe the one index build and its assignment for each declaration.
 #[derive(Clone, Debug, Default)]
 struct IndexLog {
     /// Completed index builds.
-    builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    builds: Arc<AtomicUsize>,
     /// Completed note assignments.
-    notes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    notes: Arc<AtomicUsize>,
 }
 
-impl ryo_language::Instruments for IndexLog {
-    type Start = ryo_language::PointName;
+impl Instruments for IndexLog {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(counts.len(), 0);
         let counter = if <&str>::from(start)
             == "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
         {
             assert_eq!(
-                self.builds.load(std::sync::atomic::Ordering::Relaxed),
+                self.builds.load(Ordering::Relaxed),
                 0,
                 "all writes belong to the first build"
             );
@@ -176,7 +177,7 @@ impl ryo_language::Instruments for IndexLog {
             );
             &self.builds
         };
-        let _previous = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = counter.fetch_add(1, Ordering::Relaxed);
     }
-    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }

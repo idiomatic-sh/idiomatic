@@ -1,8 +1,7 @@
 //! A group of the contract's cases.
 //!
 //! The case `primary_metadata_rejection_keeps_real_dependency_projection`.
-
-use super::support::pep_contract;
+use super::support;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     FileId, FilePath, GivenProjectInventory, ManifestFile, ManifestText, ObservedEntries,
@@ -11,7 +10,7 @@ use ryo_language::{
 
 pub(crate) fn primary_metadata_rejection_keeps_real_dependency_projection() -> String {
     let mut seen: Vec<String> = Vec::new();
-    let contract = pep_contract();
+    let contract = support::pep_contract();
     let text = "[project]\nname = 'example'\nversion = '1.0'\nauthors = [{email = 1}]\ndependencies = ['requests>=2']\n";
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();

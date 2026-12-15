@@ -1,18 +1,23 @@
 //! What the `project` use case promises: it names `pyproject.toml`, reads the packages the manifests declare through the port,
 //! refuses a manifest the tool cannot read without stopping the run, links the files only when a relation of the links is asked
 //! for, and matches batched observations against the returned project receipt.
-
 use super::fixtures;
-use super::fixtures::support::fake_contract;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::notes_of;
+use super::fixtures::support;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::packages::types::{FilePlacement, Wiring, WorkspaceMembership};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::projects;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::LanguageServicePort as _;
 use ryo_language::{
-    ByteSlice, Bytes, FilePath, GivenProjectInventory, ManifestFile, ManifestText, ObservedEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Recognition, Relation, Repository, RootPath,
-    SourcePath,
+    ByteSlice, Bytes, FileId, FilePath, GivenProjectInventory, Instruments, ManifestFile,
+    ManifestText, MeasurementCount, ObservedEntries, OutcomeName, PointName, PrimaryFileRole,
+    ProjectDependencies, ProjectError, ProjectInputsServicePort as _, ProjectRequest,
+    ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +52,7 @@ enum Answer {
     /// Wiring, workspace, placement and membership calls for three successive requests.
     PackageCalls([[usize; 4]; 3]),
     /// The primary role for an explicitly selected file.
-    Role(ryo_language::PrimaryFileRole),
+    Role(PrimaryFileRole),
 }
 
 type Input = Ask;
@@ -180,55 +185,55 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("explicit_root_manifest"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("pyproject.toml"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Configuration)),
     },
     Case {
         name: CaseName("explicit_nested_manifest"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("pkg/pyproject.toml"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Configuration)),
     },
     Case {
         name: CaseName("explicit_alternative_manifest"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("Pipfile"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Configuration)),
     },
     Case {
         name: CaseName("explicit_source_module"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("invalid.py"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
     Case {
         name: CaseName("explicit_explicit_text"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("input.txt"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
     Case {
         name: CaseName("explicit_stub"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("module.pyi"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
     Case {
         name: CaseName("explicit_manifest_with_suffix"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("pyproject.toml.py"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
     Case {
         name: CaseName("explicit_unrelated_toml"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("other.toml"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
     Case {
         name: CaseName("explicit_unregistered_lockfile"),
         word: Word::Succeeds,
         input: || Ask::PrimaryRole("poetry.lock"),
-        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+        expect: Expect::Value(Answer::Role(PrimaryFileRole::Source)),
     },
 ];
 
@@ -244,12 +249,12 @@ fn subject(ask: Input) -> Result<Value, Failure> {
         Ask::Files(files, asked) => (files, asked),
         Ask::Scenario(given) => return Ok(Answer::Observed(scenario(given))),
     };
-    let contract = fake_contract();
+    let contract = support::fake_contract();
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
     let root = RootPath::from(String::new());
-    let language = crate::domain::language::factory::new(crate::fixtures::contract::QuietKit);
+    let language = crate::domain::language::factory::new(QuietKit);
     let manifests: Vec<ManifestFile> = files
         .iter()
         .filter(|(path, _)| language.recognizes(SourcePath::from(*path)) == Recognition::Declines)
@@ -264,7 +269,7 @@ fn subject(ask: Input) -> Result<Value, Failure> {
         .collect();
     let owned_notes: Vec<Bytes> = files
         .iter()
-        .map(|(path, text)| notes_of(path, text))
+        .map(|(path, text)| projects::notes_of(path, text))
         .collect();
     let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
     let wanted: &[Relation] = match asked {
@@ -330,25 +335,25 @@ fn scenario(given: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// Count the four package passes on the kit selected by the production project factory.
 #[derive(Clone, Debug, Default)]
-struct ProjectKit(std::sync::Arc<[std::sync::atomic::AtomicUsize; 4]>);
+struct ProjectKit(Arc<[AtomicUsize; 4]>);
 
 impl ProjectKit {
     fn take_calls(&self) -> [usize; 4] {
         self.0
             .each_ref()
-            .map(|count| count.swap(0, std::sync::atomic::Ordering::SeqCst))
+            .map(|count| count.swap(0, Ordering::SeqCst))
     }
 }
 
-impl ryo_language::Instruments for ProjectKit {
+impl Instruments for ProjectKit {
     type Start = ();
 
-    fn enter(&self, point: ryo_language::PointName) {
+    fn enter(&self, point: PointName) {
         let points = [
             "ryo_python::domain::dependencies::service::DependencyReader.wirings_in",
             "ryo_python::domain::packages::service::PackageReader.holdings_in",
@@ -356,25 +361,21 @@ impl ryo_language::Instruments for ProjectKit {
             "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of",
         ];
         for (name, calls) in points.into_iter().zip(self.0.iter()) {
-            if ryo_language::PointName::from(name) == point {
-                let _previous = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if PointName::from(name) == point {
+                let _previous = calls.fetch_add(1, Ordering::SeqCst);
             }
         }
     }
 
-    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 fn package_rows_follow_current_files_and_demand() -> Result<Value, Failure> {
-    use crate::domain::packages::types::{FilePlacement, Wiring, WorkspaceMembership};
-    use crate::fixtures::contract::QuietKit;
-    use ryo_language::{FileId, ProjectInputsServicePort as _};
-
     let kit = ProjectKit::default();
     let project = crate::factory::build_project(
         kit.clone(),
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },

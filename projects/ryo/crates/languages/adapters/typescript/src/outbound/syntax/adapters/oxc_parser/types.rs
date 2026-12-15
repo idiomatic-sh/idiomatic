@@ -1,11 +1,14 @@
 //! The compact flat projection arena while Oxc's typed visitor projects its nodes, with zero borrows on the parser allocator.
-
 use crate::domain::file_view::types::SiblingHandle;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use oxc_allocator::Allocator;
+use oxc_semantic::NodeId;
 use oxc_span::Span;
-use ryo_language::{Count, FloatBits, NameText, Offset, Position, PropertyId};
+use ryo_language::{
+    BlockNumber, Count, FloatBits, FlowStepFact, NameText, Offset, Position, PropertyId,
+};
 
 /// Whether `VisitorStack` records Oxc semantic `NodeId` mappings alongside projected nodes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,8 +154,8 @@ pub(crate) struct OxcWalkScratch {
     pub flow_positions: NodePositions,
 }
 
-impl core::fmt::Debug for OxcWalkScratch {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl Debug for OxcWalkScratch {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(OxcWalkScratch))
             .field(
                 super::constants::DEBUG_FIELD_ALLOCATOR_CAPACITY,
@@ -345,7 +348,7 @@ pub(super) enum PatternFlags<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftReference {
     /// Parser semantic node id of the `IdentifierReference`.
-    pub node: oxc_semantic::NodeId,
+    pub node: NodeId,
     /// Declaration start offset resolved by `oxc_semantic::Scoping`, if bound.
     pub declaration: Option<Offset>,
     /// Reference read/write/type flags spelling.
@@ -356,7 +359,7 @@ pub(crate) struct DraftReference {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftRedeclaration {
     /// Parser semantic node id of the redeclaring `BindingIdentifier`.
-    pub node: oxc_semantic::NodeId,
+    pub node: NodeId,
     /// Byte start offset of the symbol's first declaration.
     pub first: Offset,
 }
@@ -367,7 +370,7 @@ pub(crate) struct FlowDraft {
     /// Every step with a node: its block, place and kind, and the node's id.
     pub cfg_steps: Vec<DraftStep>,
     /// Every node's block, by node id.
-    pub node_blocks: Vec<ryo_language::BlockNumber>,
+    pub node_blocks: Vec<BlockNumber>,
     /// Draft semantic references when piggybacking semantics alongside node-positioned CFG.
     pub references: Vec<DraftReference>,
     /// Draft semantic redeclarations when piggybacking semantics alongside node-positioned CFG.
@@ -378,9 +381,9 @@ pub(crate) struct FlowDraft {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftStep {
     /// The step, its node not yet placed.
-    pub step: ryo_language::FlowStepFact,
+    pub step: FlowStepFact,
     /// The parser's id of its node.
-    pub node: oxc_semantic::NodeId,
+    pub node: NodeId,
 }
 
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.

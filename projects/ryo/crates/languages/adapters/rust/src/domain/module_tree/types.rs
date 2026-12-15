@@ -1,12 +1,11 @@
 //! The types of the `module_tree` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use std::collections::BTreeMap;
-
-use ryo_language::Offset;
-
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::WrittenPath;
+use ryo_language::{ByteSpan, Offset};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::ops::Deref;
 
 /// One crate's declared module tree, discovered from its root file. A module path is relative to the crate root; the root module is the empty path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,9 +19,9 @@ pub(crate) struct ModuleTree {
     /// Each module that could not be followed, and why: no file for it, two, or a file already being loaded.
     pub gaps: Vec<Unfollowed>,
     /// The modules declared under `#[cfg(test)]`: they and every module inside them are built for the unit tests alone.
-    pub tests: std::collections::BTreeSet<ModulePath>,
+    pub tests: BTreeSet<ModulePath>,
     /// The modules declared without `pub`: another crate cannot name them, nor anything inside them.
-    pub unexported: std::collections::BTreeSet<ModulePath>,
+    pub unexported: BTreeSet<ModulePath>,
 }
 
 /// Where a `mod` declaration puts its module: the module's path, and the directories its children and its `#[path]` resolve under.
@@ -70,8 +69,8 @@ pub(crate) enum Unfollowed {
     },
 }
 
-impl std::fmt::Display for Unfollowed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Unfollowed {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Files {
                 file,
@@ -97,7 +96,7 @@ impl std::fmt::Display for Unfollowed {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ModuleSegment(pub Box<str>);
 
-impl std::ops::Deref for ModuleSegment {
+impl Deref for ModuleSegment {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -105,8 +104,8 @@ impl std::ops::Deref for ModuleSegment {
     }
 }
 
-impl std::fmt::Display for ModuleSegment {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ModuleSegment {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -115,7 +114,7 @@ impl std::fmt::Display for ModuleSegment {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ModulePath(pub Vec<ModuleSegment>);
 
-impl std::ops::Deref for ModulePath {
+impl Deref for ModulePath {
     type Target = [ModuleSegment];
 
     fn deref(&self) -> &[ModuleSegment] {
@@ -123,7 +122,7 @@ impl std::ops::Deref for ModulePath {
     }
 }
 
-impl std::borrow::Borrow<[ModuleSegment]> for ModulePath {
+impl Borrow<[ModuleSegment]> for ModulePath {
     fn borrow(&self) -> &[ModuleSegment] {
         &self.0
     }
@@ -133,8 +132,8 @@ impl std::borrow::Borrow<[ModuleSegment]> for ModulePath {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ModuleText(pub Box<str>);
 
-impl std::fmt::Display for ModuleText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ModuleText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -214,7 +213,7 @@ pub(crate) struct WrittenPathRef {
     pub bound: Option<ModuleSegment>,
     /// Where a `use` leaf binds its name: the innermost block of statements or inline module around it, by its span. None for a path
     /// that is not a `use` leaf and for a `use` written at the top of its file, which binds in the whole file.
-    pub scope: Option<ryo_language::ByteSpan>,
+    pub scope: Option<ByteSpan>,
 }
 
 /// A path as the file writes it from where it starts to where it ends, its whitespace left out: `crate::a::<T>::b`.

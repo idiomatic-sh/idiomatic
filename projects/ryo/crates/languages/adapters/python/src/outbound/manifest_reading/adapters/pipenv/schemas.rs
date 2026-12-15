@@ -1,7 +1,6 @@
 //! The shape of a `Pipfile`, which the language does not control, and its conversion into the port's own types: `[packages]` are what
 //! the package needs, `[dev-packages]` what developing it needs. A package is a version or a table (`version`, `markers`, `path`,
 //! `editable`, `extras`, `git`).
-
 use super::adapter::ManifestReadingPipenvAdapter;
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
@@ -14,6 +13,8 @@ use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use ryo_language::{DependencyKind, DependencyOrigin, NameText, Optionality, ToolMessage};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use toml::Value;
+use toml::de::Error as DeError;
 
 /// A string value read from a `Pipfile`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -34,10 +35,10 @@ struct PipenvDirectorySchema(Box<str>);
 struct PipfileSchema {
     /// The packages the project runs with, by name.
     #[serde(default)]
-    packages: BTreeMap<PipenvKeySchema, toml::Value>,
+    packages: BTreeMap<PipenvKeySchema, Value>,
     /// The packages it is developed with, by name.
     #[serde(default, rename = "dev-packages")]
-    dev_packages: BTreeMap<PipenvKeySchema, toml::Value>,
+    dev_packages: BTreeMap<PipenvKeySchema, Value>,
 }
 
 /// A `Pipfile` and the directory it is in, which its paths are from.
@@ -77,19 +78,19 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
     /// The requirements of one table, all of one kind.
     fn requirements(
         &self,
-        packages: BTreeMap<PipenvKeySchema, toml::Value>,
+        packages: BTreeMap<PipenvKeySchema, Value>,
         kind: DependencyKind,
         directory: Directory<'_>,
     ) -> Result<Vec<Requirement>, ManifestReadingError> {
         let mut out = Vec::with_capacity(packages.len());
         for (name, package) in packages {
-            let table: PackageTableSchema = match package {
-                toml::Value::String(version) => PackageTableSchema {
-                    version: Some(PipenvTextSchema(version)),
-                    ..PackageTableSchema::default()
-                },
-                toml::Value::Table(table) => {
-                    table.try_into().map_err(|error: toml::de::Error| {
+            let table: PackageTableSchema =
+                match package {
+                    Value::String(version) => PackageTableSchema {
+                        version: Some(PipenvTextSchema(version)),
+                        ..PackageTableSchema::default()
+                    },
+                    Value::Table(table) => table.try_into().map_err(|error: DeError| {
                         ManifestReadingError::Unreadable {
                             reason: ToolMessage::from(format!(
                                 "invalid Pipfile package {:?}: {}",
@@ -97,21 +98,20 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
                                 error.message()
                             )),
                         }
-                    })?
-                }
-                toml::Value::Integer(_)
-                | toml::Value::Float(_)
-                | toml::Value::Boolean(_)
-                | toml::Value::Datetime(_)
-                | toml::Value::Array(_) => {
-                    return Err(ManifestReadingError::Unreadable {
-                        reason: ToolMessage::from(format!(
-                            "Pipfile package {:?} must be a version string or table",
-                            name.0
-                        )),
-                    });
-                }
-            };
+                    })?,
+                    Value::Integer(_)
+                    | Value::Float(_)
+                    | Value::Boolean(_)
+                    | Value::Datetime(_)
+                    | Value::Array(_) => {
+                        return Err(ManifestReadingError::Unreadable {
+                            reason: ToolMessage::from(format!(
+                                "Pipfile package {:?} must be a version string or table",
+                                name.0
+                            )),
+                        });
+                    }
+                };
             let origin = if table.path.is_some() {
                 DependencyOrigin::Path
             } else if table.git.is_some() {
@@ -183,7 +183,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
         manifest: &ManifestPath,
         text: NameText<'_>,
     ) -> Result<Declared, ManifestReadingError> {
-        let pipfile = toml::from_str(<&str>::from(text)).map_err(|error: toml::de::Error| {
+        let pipfile = toml::from_str(<&str>::from(text)).map_err(|error: DeError| {
             ManifestReadingError::Unreadable {
                 reason: ToolMessage::from(error.message().to_owned()),
             }

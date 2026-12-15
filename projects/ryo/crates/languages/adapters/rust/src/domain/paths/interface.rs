@@ -1,14 +1,14 @@
 //! Contract for the `paths` domain concept.
-
 use super::types::{
     Asked, Entry, EntryName, Height, Lying, ManifestSupply, Ownership, PathLinking, Relative,
     RepoPath, Section, Settlement,
 };
+use ryo_language::{FilePath, Instruments, ManifestFile, Relation};
 
 /// Operations provided by the `paths` domain concept.
 pub(crate) trait Paths {
     /// Project selection following these repository conventions.
-    type Selector<I: ryo_language::Instruments>: SelectProject;
+    type Selector<I: Instruments>: SelectProject;
     /// What a section holds, none when it is absent.
     fn present<T>(&self, section: Section<T>) -> Option<T>;
 
@@ -58,8 +58,8 @@ pub(crate) trait Paths {
     /// directory when a path goes on below the name.
     fn entries_among(
         &self,
-        files: &[ryo_language::FilePath],
-        supplied: &[ryo_language::ManifestFile],
+        files: &[FilePath],
+        supplied: &[ManifestFile],
         directory: &RepoPath,
     ) -> Vec<Entry>;
 
@@ -76,8 +76,8 @@ pub(crate) trait SelectProject {
     /// Measure project selection with the chosen worker.
     fn new(instruments: Self::Instruments) -> Self;
     /// Whether the manifests a run supplies include a manifest of the language.
-    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply;
+    fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply;
 
     /// Whether any of the relations asked for links the source files to one another.
-    fn linking_of(&self, wanted: &[ryo_language::Relation]) -> PathLinking;
+    fn linking_of(&self, wanted: &[Relation]) -> PathLinking;
 }

@@ -1,7 +1,9 @@
 //! The `language` service's cases.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::{Recognition, SourcePath};
 
 /// A path.
 type Input = &'static str;
@@ -38,25 +40,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    super::factory::new(crate::fixtures::contract::QuietKit)
-        .recognizes(ryo_language::SourcePath::from(path))
-        == ryo_language::Recognition::Reads
+    super::factory::new(QuietKit).recognizes(SourcePath::from(path)) == Recognition::Reads
 }
 
 /// A native suffix followed by another extension does not match.
 fn check(service: &impl LanguageServicePort) {
     assert_eq!(
-        service.recognizes(ryo_language::SourcePath::from("mod.py")),
-        ryo_language::Recognition::Reads
+        service.recognizes(SourcePath::from("mod.py")),
+        Recognition::Reads
     );
     assert_eq!(
-        service.recognizes(ryo_language::SourcePath::from("mod.py.bak")),
-        ryo_language::Recognition::Declines
+        service.recognizes(SourcePath::from("mod.py.bak")),
+        Recognition::Declines
     );
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

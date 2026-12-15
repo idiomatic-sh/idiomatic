@@ -1,10 +1,8 @@
 //! Implementation of `VisibilitiesServicePort`: reads `export` and class member accessibility modifiers.
-
 use super::constants::{ACCESSIBILITIES, SPACE};
 use super::interface::VisibilitiesServicePort;
-use crate::domain::file_view::interface::FileViewServicePort;
-
 use super::types::{Declaring, Visible};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
@@ -13,7 +11,9 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
-use ryo_language::{ByteSpan, NameText, Position, Symbol};
+use ryo_language::{
+    ByteSpan, Dictionary, Instruments, NameText, PointName, Position, Rows, Symbol, VisibilityRow,
+};
 
 /// Reads visibilities with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -32,7 +32,7 @@ pub(super) struct VisibilitiesService<I, V, S, N, A> {
 
 impl<I, V, S, N, A> VisibilitiesService<I, V, S, N, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, assembly: A) -> Self {
@@ -48,7 +48,7 @@ where
 
 impl<I, V, S, N, A> VisibilitiesService<I, V, S, N, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
@@ -138,7 +138,7 @@ where
 }
 impl<I, V, S, N, A> VisibilitiesServicePort for VisibilitiesService<I, V, S, N, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
@@ -149,16 +149,14 @@ where
     fn visibility_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<VisibilityRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(VisibilitiesService.visibility_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(VisibilitiesService.visibility_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -173,7 +171,7 @@ where
                 ],
             ) {
                 for visible in self.visible(file, at) {
-                    rows.write(ryo_language::VisibilityRow {
+                    rows.write(VisibilityRow {
                         occurrence: self.views.node_cell(file, visible.occurrence),
                         declaration: self.views.node_cell(file, visible.declaration),
                         text: self.written(file, &mut words, &visible),

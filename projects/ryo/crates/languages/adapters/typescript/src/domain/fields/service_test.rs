@@ -1,10 +1,10 @@
 //! Unit cases for `FieldsService`.
-
 use super::interface::FieldsServicePort;
 use super::types::Field;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::FieldCode;
-use ryo_language::Fillers as _;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FieldCode, FieldNames, Fillers as _, NameText};
 use strum::IntoEnumIterator as _;
 
 /// Scenarios checking field numbering and names.
@@ -38,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> bool {
     match scenario {
         Scenario::SequentialCodes => {
-            let names = super::factory::new(crate::fixtures::contract::QuietKit).names();
+            let names = super::factory::new(QuietKit).names();
             let published = crate::fixtures::contracts::walk().vocabulary();
             published.fields == names
                 && names.0.len() == Field::iter().count()
@@ -55,17 +55,17 @@ fn subject(scenario: Scenario) -> bool {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Field code order is fixed by the grammar vocabulary.
 fn check(service: &impl FieldsServicePort) {
     let vocabulary = "none alternate argument arguments attributes block body callee cases check-type children closing-element closing-fragment consequent constraint declaration declarations decorators default discriminant element-type element-types elements exported expr-name expression expressions extends extends-type false-type finalizer handler id implements imported index-type init initializer key label left literal local members meta module-reference name name-type namespace object object-type opening-element opening-fragment operator options param parameter parameter-name parameters params properties property qualifier quasi quasis return-type right source specifiers super-class super-type-arguments tag test true-type type-annotation type-arguments type-name type-parameter type-parameters types update value";
-    let expected = ryo_language::FieldNames(
+    let expected = FieldNames(
         vocabulary
             .split_ascii_whitespace()
-            .map(ryo_language::NameText::from)
+            .map(NameText::from)
             .collect(),
     );
     assert_eq!(service.names(), expected);

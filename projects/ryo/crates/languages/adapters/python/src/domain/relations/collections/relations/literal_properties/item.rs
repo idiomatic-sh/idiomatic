@@ -1,6 +1,7 @@
 //! Emit optional primitive-literal properties from parser-owned payloads.
-
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, LiteralProperties};
 
 /// The optional Python primitive-literal reader.
 pub(super) struct LiteralPropertiesItem<I, W> {
@@ -20,12 +21,10 @@ impl<I, W> LiteralPropertiesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::WriteLiteralFacts>
-    ryo_language::FillItem for LiteralPropertiesItem<I, W>
-{
+impl<I: Instruments, W: WriteLiteralFacts> FillItem for LiteralPropertiesItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::LiteralProperties;
+    type Relation = LiteralProperties;
     ryo_language::fills! {
         method LiteralPropertiesItem, self, kit = &self.instruments;
         fn fill(

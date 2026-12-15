@@ -1,33 +1,33 @@
 //! Select parsed annotation expressions using lexical typing context, never lint rules.
 use super::constants::{
-    ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
-};
-use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
-
-use super::types::{TypeContext, TypingForm};
-use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
-use crate::domain::nodes::types::Category;
-use ryo_language::Position;
-
-use super::constants::{
-    ABSTRACT_SET, ASYNC_CONTEXT_MANAGER, ASYNC_GENERATOR, ASYNC_ITERABLE, ASYNC_ITERATOR,
-    AWAITABLE, BUILTIN_DICT, BUILTIN_FROZENSET, BUILTIN_LIST, BUILTIN_SET, BUILTIN_TUPLE,
-    BUILTIN_TYPE, BUILTINS, CALLABLE, CHAIN_MAP, CLASS_VAR, COLLECTION, COLLECTIONS_ABSTRACT,
-    COLLECTIONS_CHAIN_MAP, COLLECTIONS_COUNTER, COLLECTIONS_DEFAULTDICT, COLLECTIONS_DEQUE,
-    COLLECTIONS_ORDERED_DICT, CONCATENATE, CONTAINER, CONTEXT_MANAGER,
+    ABSTRACT_SET, ANNOTATED, ASYNC_CONTEXT_MANAGER, ASYNC_GENERATOR, ASYNC_ITERABLE,
+    ASYNC_ITERATOR, AWAITABLE, BUILTIN_DICT, BUILTIN_FROZENSET, BUILTIN_LIST, BUILTIN_SET,
+    BUILTIN_TUPLE, BUILTIN_TYPE, BUILTINS, CALLABLE, CAST, CHAIN_MAP, CLASS_VAR, COLLECTION,
+    COLLECTIONS_ABSTRACT, COLLECTIONS_CHAIN_MAP, COLLECTIONS_COUNTER, COLLECTIONS_DEFAULTDICT,
+    COLLECTIONS_DEQUE, COLLECTIONS_ORDERED_DICT, CONCATENATE, CONTAINER, CONTEXT_MANAGER,
     CONTEXTLIB_ABSTRACT_ASYNC_CONTEXT_MANAGER, CONTEXTLIB_ABSTRACT_CONTEXT_MANAGER, COROUTINE,
-    COUNTER, DEFAULT_DICT, DEQUE, DICT, FINAL, FROZEN_SET, GENERATOR, GENERIC, IO, ITEMS_VIEW,
-    ITERABLE, ITERATOR, KEYS_VIEW, LIST, MAPPING, MAPPING_VIEW, MATCH, MUTABLE_MAPPING,
-    MUTABLE_SEQUENCE, MUTABLE_SET, NOT_REQUIRED, OPTIONAL, ORDERED_DICT, PATTERN, PROTOCOL,
-    RE_MATCH, RE_PATTERN, REQUIRED, REVERSIBLE, SEQUENCE, SET, TUPLE, TYPE, TYPE_GUARD, TYPE_IS,
-    UNION, UNPACK, VALUES_VIEW, WEAKREF_WEAK_KEY_DICTIONARY, WEAKREF_WEAK_SET,
+    COUNTER, DEFAULT_DICT, DEFERRED_CONTEXT, DEQUE, DICT, EXACT_MAPPING, FINAL, FROZEN_SET,
+    GENERATOR, GENERIC, HOST_MAPPING, IO, ITEMS_VIEW, ITERABLE, ITERATOR, KEYS_VIEW, LIST, LITERAL,
+    MAPPING, MAPPING_VIEW, MATCH, MUTABLE_MAPPING, MUTABLE_SEQUENCE, MUTABLE_SET, NEW_TYPE,
+    NOT_REQUIRED, OPTIONAL, ORDERED_DICT, PATTERN, PROTOCOL, RE_MATCH, RE_PATTERN, REQUIRED,
+    REVERSIBLE, SEQUENCE, SET, TUPLE, TYPE, TYPE_ALIAS, TYPE_GUARD, TYPE_IS, TYPE_VAR, TYPING,
+    TYPING_EXTENSIONS, UNION, UNPACK, VALUES_VIEW, WEAKREF_WEAK_KEY_DICTIONARY, WEAKREF_WEAK_SET,
     WEAKREF_WEAK_VALUE_DICTIONARY,
 };
+use super::interface::SemanticSyntaxServicePort;
+use super::types::{TypeContext, TypingForm};
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::SyntaxFile;
+use crate::domain::nodes::types::Category;
+use ryo_language::{
+    ByteSpan, Cells, CellsService, Dictionary, Element, EmbeddedExpression, EmbeddedExpressionRow,
+    EmbeddedMapping, Instruments, NameText, PointName, Position, RelationsItem, Rows,
+};
+
 /// Whether a `typing` / `typing_extensions` member name takes type subscription operands.
-fn typing_subscription_operands(name: ryo_language::NameText<'_>) -> TypeContext {
+fn typing_subscription_operands(name: NameText<'_>) -> TypeContext {
     if matches!(
         <&str>::from(name),
         ABSTRACT_SET
@@ -88,7 +88,7 @@ fn typing_subscription_operands(name: ryo_language::NameText<'_>) -> TypeContext
 
 /// Whether subscription operands of this resolved standard-library object are types.
 /// Literal and Annotated have distinct value-operand rules handled by the caller.
-fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContext {
+fn generic_subscription_operands(path: NameText<'_>) -> TypeContext {
     let path = <&str>::from(path);
     if let Some(name) = path.strip_prefix(BUILTINS) {
         return if matches!(
@@ -109,7 +109,7 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
         .strip_prefix(TYPING)
         .or_else(|| path.strip_prefix(TYPING_EXTENSIONS))
     {
-        return typing_subscription_operands(ryo_language::NameText::from(name));
+        return typing_subscription_operands(NameText::from(name));
     }
     if let Some(name) = path.strip_prefix(COLLECTIONS_ABSTRACT) {
         return if matches!(
@@ -173,11 +173,8 @@ pub(super) struct SemanticSyntaxService<I, N, Voc> {
     nodes: N,
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> SemanticSyntaxService<I, N, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    SemanticSyntaxService<I, N, Voc>
 {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
@@ -189,13 +186,10 @@ impl<
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> super::interface::SemanticSyntaxServicePort for SemanticSyntaxService<I, N, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> SemanticSyntaxServicePort
+    for SemanticSyntaxService<I, N, Voc>
 {
-    fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
+    fn typing_form(&self, path: NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
             return TypingForm::Generic;
         }
@@ -244,47 +238,39 @@ impl<
         &self,
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<EmbeddedExpressionRow>,
     ) {
         /// One row of the relation.
-        type Row = <ryo_language::EmbeddedExpression as ryo_language::RelationsItem>::Row;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(EmbeddedExpressionWriter.embedded_rows)
-            )));
+        type Row = <EmbeddedExpression as RelationsItem>::Row;
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(EmbeddedExpressionWriter.embedded_rows)
+        )));
         let segments = syntax.tree.segments;
         for segment in segments {
-            let span = ryo_language::Element::from((syntax.table, segment.root)).span;
+            let span = Element::from((syntax.table, segment.root)).span;
             rows.write(Row {
-                root: ryo_language::Cells::node_id(
-                    &ryo_language::CellsService,
-                    syntax.file,
-                    segment.root,
-                ),
-                host: ryo_language::Cells::node_id(
-                    &ryo_language::CellsService,
+                root: Cells::node_id(&CellsService, syntax.file, segment.root),
+                host: Cells::node_id(
+                    &CellsService,
                     syntax.file,
                     self.nodes.table_id(segments, segment.host),
                 ),
-                context: self.spelling.fixed_word(
-                    words,
-                    memo,
-                    ryo_language::NameText::from(DEFERRED_CONTEXT),
-                ),
+                context: self
+                    .spelling
+                    .fixed_word(words, memo, NameText::from(DEFERRED_CONTEXT)),
                 mapping: self.spelling.fixed_word(
                     words,
                     memo,
-                    ryo_language::NameText::from(match segment.mapping {
-                        ryo_language::EmbeddedMapping::Exact(_) => EXACT_MAPPING,
-                        ryo_language::EmbeddedMapping::WholeHost => HOST_MAPPING,
+                    NameText::from(match segment.mapping {
+                        EmbeddedMapping::Exact(_) => EXACT_MAPPING,
+                        EmbeddedMapping::WholeHost => HOST_MAPPING,
                     }),
                 ),
                 file: syntax.file,
-                span: ryo_language::ByteSpan {
+                span: ByteSpan {
                     start: span.start,
                     end: span.end,
                 },

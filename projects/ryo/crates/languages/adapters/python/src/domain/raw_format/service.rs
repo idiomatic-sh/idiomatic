@@ -1,14 +1,16 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
-
+use super::interface::RawFormatServicePort;
 use super::types::{RawSegment, SegmentOrdinal};
-use crate::domain::format_syntax::types::FormatParseResult;
-use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling};
+use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling, FormatParseResult};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::SyntaxFile;
-use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
-use ryo_language::{Missing, ReportText};
+use crate::domain::node::types::{SyntaxFile, Wholeness};
+use ryo_language::{
+    Dictionary, FileColumns, Instruments, Integer, Missing, NameText, PointName, Position,
+    RawFormatFieldRow, ReportText, Rows, SyntaxCompleteness, TokenText, TreeLookup,
+};
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct RawFormatService<I, N, Voc, Q> {
@@ -22,12 +24,8 @@ pub(super) struct RawFormatService<I, N, Voc, Q> {
     nodes: N,
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> RawFormatService<I, N, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    RawFormatService<I, N, Voc, Q>
 {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(lookup: Q, spelling: Voc, nodes: N, instruments: I) -> Self {
@@ -40,19 +38,11 @@ impl<
     }
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> super::interface::RawFormatServicePort for RawFormatService<I, N, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    RawFormatServicePort for RawFormatService<I, N, Voc, Q>
 {
     type Nodes = N;
-    fn decoded<'f>(
-        &self,
-        columns: &'f ryo_language::FileColumns,
-        at: ryo_language::Position,
-    ) -> ryo_language::TokenText<'f> {
+    fn decoded<'f>(&self, columns: &'f FileColumns, at: Position) -> TokenText<'f> {
         self.lookup.decoded_of(columns, at)
     }
 
@@ -69,10 +59,7 @@ impl<
     }
 
     /// Whether the file was read whole by its parser and lexer.
-    fn source_whole(
-        &self,
-        completeness: crate::domain::node::types::Wholeness,
-    ) -> SyntaxCompleteness {
+    fn source_whole(&self, completeness: Wholeness) -> SyntaxCompleteness {
         if completeness.syntax == SyntaxCompleteness::Incomplete {
             SyntaxCompleteness::Incomplete
         } else {
@@ -88,13 +75,11 @@ impl<
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RawFieldWriter.field_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RawFieldWriter.field_rows)
+        )));
         let source = self.source_whole(syntax.completeness);
         let mut whole = source;
         let mut first_field = 0_usize;
@@ -126,34 +111,30 @@ impl<
                 rows.write(RawFormatFieldRow {
                     id: self.nodes.node_cell(syntax, id),
                     segment: self.nodes.node_cell(syntax, token),
-                    segment_ordinal: ryo_language::Integer::from(
+                    segment_ordinal: Integer::from(
                         i64::try_from(segment_index).unwrap_or(i64::MAX),
                     ),
-                    ordinal: ryo_language::Integer::from(i64::try_from(among).unwrap_or(i64::MAX)),
-                    segment_field_ordinal: ryo_language::Integer::from(
+                    ordinal: Integer::from(i64::try_from(among).unwrap_or(i64::MAX)),
+                    segment_field_ordinal: Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
                     argument_kind: self.spelling.fixed_word(words, memo, selection.kind),
                     mapping_key: self.spelling.word(words, selection.key),
-                    conversion: self
+                    conversion: self.spelling.word(words, NameText::from(conversion)),
+                    width_mode: self
                         .spelling
-                        .word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        ryo_language::NameText::from(field.width),
-                    ),
+                        .fixed_word(words, memo, NameText::from(field.width)),
                     precision_mode: self.spelling.fixed_word(
                         words,
                         memo,
-                        ryo_language::NameText::from(field.precision),
+                        NameText::from(field.precision),
                     ),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, token),
                     flags: self.spelling.fixed_word(
                         words,
                         memo,
-                        ryo_language::NameText::from(FlagSpelling::from(field.flags).0),
+                        NameText::from(FlagSpelling::from(field.flags).0),
                     ),
                 });
             }

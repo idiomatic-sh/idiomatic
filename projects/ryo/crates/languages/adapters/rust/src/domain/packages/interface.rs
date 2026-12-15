@@ -1,30 +1,30 @@
 //! Contract for the `packages` domain concept.
-
-use crate::domain::dependencies::types::Dependency;
-
 use super::errors::PackagesError;
-use super::types::{Analysis, Cause, Diagnosed, PackageRefusal};
-use crate::domain::paths::types::RepoPath;
+use super::types::{Analysis, Cause, Diagnosed, PackageRefusal, Packages as PackagesData};
+use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::types::Dependency;
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{RepoPath, Settlement};
+use crate::domain::rust_targets::interface::DiscoverTargets;
 use crate::domain::rust_targets::types::Manifest;
+use crate::domain::workspaces::interface::Workspaces;
 use crate::domain::workspaces::types::Looking;
+use ryo_language::{FilePath, Instruments, ManifestFile, NameText, Symbol, Symbols};
+use std::collections::BTreeSet;
 
 /// Operations provided by the `packages` domain concept.
 pub(crate) trait Packages {
     /// The reader bound to the collaborators chosen for this provider.
     type Reader<
-        I: ryo_language::Instruments,
-        P: crate::domain::paths::interface::Paths,
-        W: crate::domain::workspaces::interface::Workspaces,
-        T: crate::domain::rust_targets::interface::DiscoverTargets,
-        D: crate::domain::dependencies::interface::ReadDeclarations,
+        I: Instruments,
+        P: Paths,
+        W: Workspaces,
+        T: DiscoverTargets,
+        D: ReadDeclarations,
     >: ReadPackages;
 
     /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-    fn named(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol;
+    fn named(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
 
     /// Why a manifest Cargo refused leaves the rows of a relation partly read.
     fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause;
@@ -33,15 +33,10 @@ pub(crate) trait Packages {
     fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis;
 
     /// The manifests refused that are among the `files` the run lists.
-    fn diagnoses_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> Vec<Diagnosed>;
+    fn diagnoses_in(&self, files: &[FilePath], packages: &PackagesData) -> Vec<Diagnosed>;
 
     /// Whether the package a dependency is on is held by no workspace that was read.
-    fn is_unanalyzed(&self, packages: &super::types::Packages, dependency: &Dependency)
-    -> Analysis;
+    fn is_unanalyzed(&self, packages: &PackagesData, dependency: &Dependency) -> Analysis;
 
     /// Why a dependency on a package that no workspace holds leaves the rows partly read.
     fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause;
@@ -80,16 +75,13 @@ pub(crate) trait ReadPackages {
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
     /// Gather manifest paths for package members, dependencies and target roots.
-    fn named_manifests(
-        &self,
-        packages: &super::types::Packages,
-    ) -> std::collections::BTreeSet<RepoPath>;
+    fn named_manifests(&self, packages: &PackagesData) -> BTreeSet<RepoPath>;
     /// Select supplied Cargo manifests in the caller's order.
-    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
 
     /// Whether discovery can finish without further repository reads.
-    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement;
+    fn settled(&self, looking: &Looking) -> Settlement;
 
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
-    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
+    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> PackagesData;
 }

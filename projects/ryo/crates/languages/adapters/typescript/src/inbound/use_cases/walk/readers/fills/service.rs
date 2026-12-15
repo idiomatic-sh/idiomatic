@@ -1,18 +1,19 @@
 //! Dispatch each demand through the typed reader selected for this worker.
-
 use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::file_view::interface::LazyFactsServicePort;
-use crate::domain::file_view::types::{FlowInput, FlowScope};
-use crate::domain::file_view::types::{PassState, TokenOrdinal, TokenSpellings};
-use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
+use crate::domain::file_view::types::{
+    FlowInput, FlowScope, PassState, TokenOrdinal, TokenSpellings, TypeScriptFile,
+    TypeScriptWalkFile,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, FileColumns, Fill, FillDispatch as _,
-    Instruments, LosslessTreesService, NameText, PointName, Position, Relation, RelationsItem,
-    Rows, Trees as _,
+    AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, Element, FileColumns, FileSummary, Fill,
+    FillDispatch as _, Instruments, LosslessTreesService, NameText, PointName, Position, Relation,
+    RelationsItem, Rows, Trees as _,
 };
 
 /// One provider's relation readers and worker recorder.
@@ -54,7 +55,7 @@ fn decoded_token_text<'a>(
     let Ok(index) = usize::try_from(u32::from(token_pos)) else {
         return None;
     };
-    let ordinal = index.checked_sub(usize::from(ryo_language::FileSummary::from(tree).nodes))?;
+    let ordinal = index.checked_sub(usize::from(FileSummary::from(tree).nodes))?;
     let Ok(ordinal_u32) = u32::try_from(ordinal) else {
         return None;
     };
@@ -80,40 +81,40 @@ fn has_regexp_constructor(
     script: ByteSlice<'_>,
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
-    let calls = &tree[kind_bits(Kind::Node(Node::CallExpression))];
-    let news = &tree[kind_bits(Kind::Node(Node::NewExpression))];
+    let calls = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
+    let news = &tree[syntax_types::kind_bits(Kind::Node(Node::NewExpression))];
     for &call in calls.iter().chain(news.iter()) {
-        let Some(callee) = ryo_language::Element::from((tree, call))
+        let Some(callee) = Element::from((tree, call))
             .children
             .iter()
             .copied()
             .find(|&child| {
                 matches!(
-                    kind_of(ryo_language::Element::from((tree, child)).kind),
+                    syntax_types::kind_of(Element::from((tree, child)).kind),
                     Kind::Node(_)
                 )
             })
         else {
             continue;
         };
-        if kind_of(ryo_language::Element::from((tree, callee)).kind) != Kind::Node(Node::Identifier)
+        if syntax_types::kind_of(Element::from((tree, callee)).kind) != Kind::Node(Node::Identifier)
         {
             continue;
         }
-        let name = ryo_language::Element::from((tree, callee))
+        let name = Element::from((tree, callee))
             .children
             .iter()
             .copied()
             .find(|&child| {
                 matches!(
-                    kind_of(ryo_language::Element::from((tree, child)).kind),
+                    syntax_types::kind_of(Element::from((tree, child)).kind),
                     Kind::Token(Token::Identifier | Token::Keyword)
                 )
             })
             .and_then(|tok| decoded_token_text(tree, decoded, tok))
             .or_else(|| {
                 let source = <&str>::from(LosslessTreesService.readable_text(script).0);
-                let span = ryo_language::Element::from((tree, callee)).span;
+                let span = Element::from((tree, callee)).span;
                 let Ok(from) = usize::try_from(u32::from(span.start)) else {
                     return None;
                 };
@@ -136,11 +137,9 @@ fn has_pattern_carriers(
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
     let bytes = <&[u8]>::from(script);
-    for &lit in &tree[kind_bits(Kind::Node(Node::Literal))] {
-        let start = usize::try_from(u32::from(
-            ryo_language::Element::from((tree, lit)).span.start,
-        ))
-        .unwrap_or(usize::MAX);
+    for &lit in &tree[syntax_types::kind_bits(Kind::Node(Node::Literal))] {
+        let start =
+            usize::try_from(u32::from(Element::from((tree, lit)).span.start)).unwrap_or(usize::MAX);
         if bytes.get(start) == Some(&b'/') {
             return CarrierPresence::Present;
         }

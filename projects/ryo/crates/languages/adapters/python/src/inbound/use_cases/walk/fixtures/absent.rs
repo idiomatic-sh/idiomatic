@@ -1,10 +1,11 @@
 //! Absent-relation proof: a relation the walk does not fill is refused with `AbsenceCause::NotYetRead`.
-
 use super::super::use_case::PythonWalkScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::contracts::walk as python_walk;
-use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
-use ryo_language::{AbsenceCause, Dictionary, FactAnswer, FactSource as _, Relation, WalkError};
+use crate::fixtures::{contracts, walking};
+use ryo_language::{
+    AbsenceCause, Dictionary, FactAnswer, FactSource as _, FileTrees, Fillers, ParsedFile,
+    ParsedVisitServicePort, Relation, WalkError,
+};
 
 /// Visitor capturing the `FactAnswer` for a single relation.
 struct AnswerVisitor<'a, W> {
@@ -18,15 +19,13 @@ struct AnswerVisitor<'a, W> {
     answer: Option<FactAnswer>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for AnswerVisitor<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for AnswerVisitor<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let demand = whole_demand(self.relation);
+        let demand = walking::whole_demand(self.relation);
         self.answer = Some(facts.fill(
             self.relation,
             &demand,
@@ -38,19 +37,19 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 
 /// Checks that querying a relation Python does not fill returns `FactAnswer::Refused(NotYetRead)`.
 pub(in super::super) fn check_absent(relation: Relation) -> Result<String, WalkError> {
-    let walk = python_walk();
+    let walk = contracts::walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
-    let mut words = walk_words(&walk).map_err(|_err| WalkError::Library)?;
+    let mut words = walking::walk_words(&walk).map_err(|_err| WalkError::Library)?;
     let mut visitor = AnswerVisitor {
         worker: &walk,
         relation,
         words: &mut words,
         answer: None,
     };
-    walked_with(
+    walking::walked_with(
         &walk,
         "input.py",
         b"x = 1\nprint(x)\n",

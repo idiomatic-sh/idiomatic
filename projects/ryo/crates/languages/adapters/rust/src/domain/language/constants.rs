@@ -1,11 +1,11 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
+use ryo_language::SkippedDirectory;
 
 /// The ending of the paths of Rust source files.
 pub(crate) const EXTENSION: &str = ".rs";
 
 /// The directories the language never reads: Cargo writes a package's build output to `target`.
-pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] =
-    &[ryo_language::SkippedDirectory::literal(b"target")];
+pub(crate) const SKIPS: &[SkippedDirectory] = &[SkippedDirectory::literal(b"target")];
 
 /// What the language is called, in listings.
 pub(crate) const NAME: &str = "rust";

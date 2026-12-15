@@ -1,14 +1,14 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
-
 use super::interface::{NameFacts as _, WriteNameFacts as _};
-use super::service::NameFactsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::service::{CallArgumentWriter, NameFactsService};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-
 use crate::domain::node::types::Numbered;
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword};
 
 /// A source.
@@ -45,12 +45,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    let writer = super::service::CallArgumentWriter::new(
+    let writer = CallArgumentWriter::new(
         crate::fixtures::contracts::spelling(),
         NodeService,
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     );
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
         for Numbered { id, node } in NodeService.typed_nodes(file) {
             if let Some(found) = writer.imported(file, id, &mut names) {
@@ -97,5 +97,5 @@ fn subject(source: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

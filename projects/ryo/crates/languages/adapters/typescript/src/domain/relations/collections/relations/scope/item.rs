@@ -1,8 +1,7 @@
 //! TypeScript scope rows from its standard syntax tree.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::scopes::interface::ScopesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, Scope};
 
 /// Reads the `scope` rows of one TypeScript file from its syntax tree.
 pub(super) struct ScopeItem<I, L> {
@@ -29,7 +28,7 @@ where
     L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Scope;
+    type Relation = Scope;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

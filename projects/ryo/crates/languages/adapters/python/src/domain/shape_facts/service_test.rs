@@ -1,15 +1,18 @@
 //! The `shape_facts` service's cases: which expression statements of a source are written with one structure.
-
 use super::interface::ShapeFacts as _;
 use super::service::ShapeFactsService;
 use super::types::ShapeBuild;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model::types::TextBuffer;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model::types::{KeyTable, KeyTableState, TextBuffer};
+use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::key_storage::KeyObservation;
+use crate::fixtures::syntax_files;
 use ruff_python_ast::AnyNodeRef;
+use ryo_language::{Count, Dictionaries, FileTrees, FrozenDictionary, PointName};
 
 /// A source.
 #[derive(Clone, Copy)]
@@ -20,7 +23,7 @@ enum Scenario {
 type Input = Scenario;
 /// For each expression statement of the source, the text of the expression its shape's class is named by; joined by `|`.
 type Value = &'static str;
-type Failure = crate::domain::model::types::KeyTableState;
+type Failure = KeyTableState;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -61,21 +64,18 @@ fn subject(input: Input) -> Result<Value, Failure> {
         return Err(preflight());
     };
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
-        let mut index = crate::domain::model::types::KeyTable::default();
-        let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+    syntax_files::with_file(source, &mut |file| {
+        let mut index = KeyTable::default();
+        let mut words = Dictionaries::layer(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ))
-            .clone(),
+            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             crate::fixtures::contracts::spelling(),
             NodeService,
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
         )
         .shapes(
             file,
@@ -106,34 +106,31 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// A complete parse with a refused class vector must exit before any structural key is interned.
 fn preflight() -> Failure {
-    let mut index = crate::domain::model::types::KeyTable::default();
-    index.reservations.class_count = Some(ryo_language::Count::from(usize::MAX));
-    let probe = crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+    let mut index = KeyTable::default();
+    index.reservations.class_count = Some(Count::from(usize::MAX));
+    let probe = KeyObservation::new(PointName::from(
         "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
     ));
-    with_file("1\n2\n", &mut |file| {
-        let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+    syntax_files::with_file("1\n2\n", &mut |file| {
+        let mut words = Dictionaries::layer(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                probe.clone(),
-            ))
-            .clone(),
+            FileTrees::lookup(&ryo_language::testing::trees::factory::new(probe.clone())).clone(),
             crate::domain::model_names::factory::new(
-                crate::domain::model_names::service::ModelNamesService,
+                ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(probe.clone()),
                 probe.clone(),
             ),

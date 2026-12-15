@@ -1,9 +1,9 @@
 //! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into the bound file tree.
-
-use super::script::{Piece, replay_output, text_of};
+use super::script;
+use super::script::Piece;
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, WalkError, WalkRequest};
+use ryo_language::{Instruments, TreeRead, WalkError, WalkRequest};
 
 /// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
@@ -11,7 +11,7 @@ pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// Script and destination for one file.
@@ -38,16 +38,16 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let worker = self.worker.take().ok_or(WalkError::Library)?;
         let text: &[u8] = request.source.into();
         let tree = worker
             .0
             .iter()
-            .find(|piece| text_of(piece).as_bytes() == text)
+            .find(|piece| script::text_of(piece).as_bytes() == text)
             .expect("syntax fake needs a script spelling the requested source");
-        replay_output(tree, self.writer, self.scratch);
+        script::replay_output(tree, self.writer, self.scratch);
         Ok(())
     }
 }

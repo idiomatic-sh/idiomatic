@@ -1,12 +1,12 @@
 //! The `terminal_facts` service's cases: how the functions of a source end.
-
 use super::interface::TerminalFacts as _;
 use super::service::TerminalFactsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
 use ruff_python_ast::AnyNodeRef;
 
 /// A source.
@@ -51,14 +51,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<&'static str> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtFunctionDef(function) = numbered.node {
                 shown.push(<&str>::from(
                     TerminalFactsService::new(
                         crate::fixtures::contracts::spelling(),
                         NodeService,
-                        crate::fixtures::contract::QuietKit,
+                        QuietKit,
                     )
                     .outcome(function),
                 ));
@@ -70,5 +70,5 @@ fn subject(source: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

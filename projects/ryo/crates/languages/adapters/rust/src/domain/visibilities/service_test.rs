@@ -1,12 +1,13 @@
 //! Unit tests for the `visibilities` domain service.
-
 use super::interface::VisibilitiesServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::script;
+use ryo_language::{ByteSlice, CellsService, ElementReads as _, ElementReadsService, FileId, Tree};
 
 /// Scenarios exercising `VisibilitiesService`.
 #[derive(Clone, Copy)]
@@ -46,7 +47,7 @@ fn subject(scenario: Input) -> Value {
                     BlockExpr { StmtList { LCurly("{"), RCurly("}") } }
                 }
             });
-            let (elements, _symbols, text) = table_of(&piece);
+            let (elements, _symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
@@ -54,24 +55,22 @@ fn subject(scenario: Input) -> Value {
             };
             let found = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
+                .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Visibility))
                 .and_then(|at| {
                     super::factory::new(
-                        crate::fixtures::contract::QuietKit,
+                        QuietKit,
                         crate::fixtures::contracts::file_view(
-                            crate::fixtures::contract::QuietKit,
-                            ryo_language::testing::dictionaries::factory::new(
-                                crate::fixtures::contract::QuietKit,
-                            ),
+                            QuietKit,
+                            ryo_language::testing::dictionaries::factory::new(QuietKit),
                             ElementReadsService,
                         ),
                         ElementReadsService,
-                        ryo_language::CellsService,
+                        CellsService,
                     )
                     .visible(&tree, at)
                     .next()
                 })
-                .is_some_and(|decl| kind(&tree, decl) == Kind::Node(Node::Fn));
+                .is_some_and(|decl| syntax::kind(&tree, decl) == Kind::Node(Node::Fn));
             if found { "fn" } else { "none" }
         }
     }
@@ -79,5 +78,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

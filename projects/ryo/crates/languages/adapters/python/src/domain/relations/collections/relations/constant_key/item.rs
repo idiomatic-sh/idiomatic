@@ -1,17 +1,18 @@
 //! Read supported constant-expression equivalence classes.
-
-use crate::domain::key_facts::constants::STORAGE_REFUSED;
+use crate::domain::key_facts::constants::{INCOMPLETE, STORAGE_REFUSED};
 use crate::domain::key_facts::interface::KeyFactsServicePort;
-use crate::domain::model::types::KeyClass;
-use crate::domain::model::types::KeyTableState;
+use crate::domain::key_facts::types::KeyBuild;
+use crate::domain::model::types::{KeyClass, KeyTableState};
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::model_view::types::PartState;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::SyntaxFile;
 use crate::domain::relations::types::PythonFile;
 use crate::types::IndexedFile;
-
-use crate::domain::key_facts::types::KeyBuild;
-use crate::domain::model_view::types::PartState;
-
-use crate::domain::key_facts::constants::INCOMPLETE;
-use crate::domain::node::types::SyntaxFile;
+use ryo_language::{
+    ConstantKey, ConstantKeyRow, Dictionary, FillItem, Instruments, KeyedFillItem, Missing,
+    Position, ReportText, Rows, SyntaxCompleteness,
+};
 
 /// Reads one source's supported constant-expression keys.
 pub(super) struct ConstantKeyItem<I, G, K> {
@@ -35,34 +36,21 @@ impl<I, G, K> ConstantKeyItem<I, G, K> {
 }
 
 /// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
-fn told_incomplete(
-    file: &PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-    rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
-) {
-    if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-        rows.partial(
-            ryo_language::ReportText::from(INCOMPLETE),
-            ryo_language::Missing::Any,
-        );
+fn told_incomplete(file: &PythonFile<'_, impl BuildModel>, rows: &mut impl Rows<ConstantKeyRow>) {
+    if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+        rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
     }
 }
 
-impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePort>
-    ConstantKeyItem<I, G, K>
-{
+impl<I, G: NodeServicePort, K: KeyFactsServicePort> ConstantKeyItem<I, G, K> {
     /// The row of the constant `id`, whose value's class is `class`.
-    fn key_row(
-        &self,
-        file: &SyntaxFile<'_>,
-        id: ryo_language::Position,
-        class: KeyClass,
-    ) -> ryo_language::ConstantKeyRow {
+    fn key_row(&self, file: &SyntaxFile<'_>, id: Position, class: KeyClass) -> ConstantKeyRow {
         let (id, key) = (
             self.nodes.table_id(file.tree.segments, id),
             self.nodes
                 .table_id(file.tree.segments, class.representative),
         );
-        ryo_language::ConstantKeyRow {
+        ConstantKeyRow {
             id: self.nodes.node_cell(file, id),
             key: self.nodes.node_cell(file, key),
             file: file.file,
@@ -74,8 +62,8 @@ impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePo
     /// constants are keyed whole, once, by the first fill that asks, whole or by key.
     fn keyed_constants(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-        words: &mut ryo_language::Dictionary,
+        file: &mut PythonFile<'_, impl BuildModel>,
+        words: &mut Dictionary,
     ) -> KeyTableState {
         if file.analysed.keys == PartState::Pending {
             let index = &mut file.buffers.keys;
@@ -97,31 +85,28 @@ impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePo
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
-impl<
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    K: KeyFactsServicePort,
-> ryo_language::FillItem for ConstantKeyItem<I, G, K>
+impl<I: Instruments, G: NodeServicePort, K: KeyFactsServicePort> FillItem
+    for ConstantKeyItem<I, G, K>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::ConstantKey;
+    type Relation = ConstantKey;
 
     ryo_language::fills! {
         method ConstantKeyItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             if self.keyed_constants(file, words) == KeyTableState::Partial {
-                rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+                rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
             let classes = file.buffers.keys.classes.iter();
             for (place, class) in classes.enumerate() {
                 if let Some(class) = class {
-                    let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+                    let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
                     rows.write(self.key_row(&file.syntax, place, *class));
                 }
             }
@@ -130,18 +115,15 @@ impl<
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    K: KeyFactsServicePort,
-> ryo_language::KeyedFillItem for ConstantKeyItem<I, G, K>
+impl<I: Instruments, G: NodeServicePort, K: KeyFactsServicePort> KeyedFillItem
+    for ConstantKeyItem<I, G, K>
 {
     ryo_language::fills! {
         method ConstantKeyItem, self, kit = &self.instruments;
-        keys(ryo_language::ConstantKey);
+        keys(ConstantKey);
         key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
             if self.keyed_constants(file, words) == KeyTableState::Partial {
-                rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+                rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
             let found = self.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)

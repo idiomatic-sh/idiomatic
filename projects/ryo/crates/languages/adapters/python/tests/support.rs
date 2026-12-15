@@ -1,11 +1,12 @@
 //! Test support owned by this provider, shared cleanly across integration test binaries.
+use self::contract as reading;
+use contract::{FixtureLanguage, QuietKit};
 
 pub(crate) mod allocation;
 pub(crate) mod conformance;
 pub(crate) mod contract;
 
 // The unit and integration modules share the same typed row definitions.
-use self::contract as reading;
 
 pub(crate) mod numbered;
 pub(crate) mod points;
@@ -13,8 +14,6 @@ pub(crate) mod relations;
 pub(crate) mod replay;
 pub(crate) mod routes;
 pub(crate) mod table_fill;
-
-use contract::{FixtureLanguage, QuietKit};
 
 /// Root of this provider's captured fixtures.
 #[derive(Clone, Copy, Debug)]

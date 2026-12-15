@@ -5,12 +5,14 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_view::interface::BuildModel;
 use crate::domain::node::interface::NodeServicePort;
-
 use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::nodes::types::Node;
 use crate::domain::relations::types::PythonFile;
-use crate::domain::{nodes::types::Node, syntax::types::Kind};
+use crate::domain::syntax::types::Kind;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use ryo_language::{Dictionary, FormatFieldRow, FormatParseRow, Position, Rows};
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
 pub(crate) struct FormatReader<'p, F, W, G> {
@@ -37,7 +39,7 @@ where
     }
 
     /// Keep all grammar results, including malformed and unavailable answers.
-    fn outcome(&self, id: ryo_language::Position, value: StringValue<'_>) -> PercentOutcome {
+    fn outcome(&self, id: Position, value: StringValue<'_>) -> PercentOutcome {
         let parsed = match value {
             StringValue::Known(text) => Some(self.port.parse(
                 FormatInput(<&str>::from(text)),
@@ -66,9 +68,9 @@ where
     /// Writes `format-parse` rows for `file` into `rows`.
     pub(crate) fn fill_parse(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
+        file: &mut PythonFile<'_, impl BuildModel>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FormatParseRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
@@ -79,9 +81,9 @@ where
     /// Writes `format-field` rows for `file` into `rows`.
     pub(crate) fn fill_field(
         &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
+        file: &mut PythonFile<'_, impl BuildModel>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FormatFieldRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;

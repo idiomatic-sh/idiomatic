@@ -1,5 +1,4 @@
 //! Assemble manifest facts and project repository package edges and ownership.
-
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
 use super::interface::{
     CombineDeclarationsServicePort, ManifestPathsServicePort, PackageLocationsServicePort,
@@ -11,8 +10,8 @@ use super::types::{
     Stage, Version,
 };
 use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Optionality, Refused,
-    ToolMessage, WorkspaceMemberRow,
+    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Instruments, Optionality,
+    PointName, Refused, ToolMessage, WorkspaceMemberRow,
 };
 
 /// Assemble declarations using the policy selected by the project.
@@ -24,7 +23,7 @@ pub(super) struct PackagesService<I, D> {
     declarations: D,
 }
 
-impl<I: ryo_language::Instruments, D> PackagesService<I, D> {
+impl<I: Instruments, D> PackagesService<I, D> {
     /// Bind the project dependencies once.
     pub(super) const fn new(instruments: I, declarations: D) -> Self {
         Self {
@@ -308,21 +307,19 @@ impl From<PackageView<'_>> for Vec<FilePackageRow> {
     }
 }
 
-impl<I: ryo_language::Instruments, D: CombineDeclarationsServicePort> PackagesServicePort
+impl<I: Instruments, D: CombineDeclarationsServicePort> PackagesServicePort
     for PackagesService<I, D>
 {
     type Instruments = I;
     type Declarations = D;
 
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Preserve the recorded point across the service migration.
-                stringify!(PackageAssembler.assembled)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the recorded point across the service migration.
+            stringify!(PackageAssembler.assembled)
+        )));
         let (own, foreign): (Vec<_>, Vec<_>) = facts
             .into_iter()
             .partition(|fact| fact.manifest == fact.about);

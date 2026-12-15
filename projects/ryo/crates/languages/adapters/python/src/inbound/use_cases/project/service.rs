@@ -1,5 +1,4 @@
 //! Manifest reading for the Python project use case, from classifying demand through collecting adapter results.
-
 use crate::domain::links::types::Linked;
 use crate::domain::merging::interface::MergingServicePort;
 use crate::domain::packages::types::{
@@ -9,8 +8,8 @@ use crate::domain::packages::types::{
 use crate::outbound::manifest_reading::types::ManifestRead;
 use crate::types::PythonPoint;
 use ryo_language::{
-    CountName, FileId, FilePath, Instruments, ManifestFile, ManifestName, MeasurementCount,
-    PointName, ProjectDependency, ProjectRequest, Relation,
+    CountName, FileId, FilePath, FilesServicePort, Flag, Instruments, ManifestFile, ManifestName,
+    MeasurementCount, PointName, ProjectDependency, ProjectRequest, Relation,
 };
 
 /// Builds request-scoped manifest readers and invokes matching adapters without trait-object erasure.
@@ -66,7 +65,7 @@ pub(super) struct ReadPackages {
 
 impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectPorts<R, C, N, I, F, P, M, L, S, G, A, D>
 where
-    F: ryo_language::FilesServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
     G: MergingServicePort + Send + Sync,
     R: ReaderFactory,
     I: Instruments,
@@ -77,8 +76,8 @@ where
             return ReadPackages::default();
         };
         let demand = classification.demand;
-        let projection_wanted = classification.projection == ryo_language::Flag::Raised;
-        let diagnostics_wanted = classification.diagnostics == ryo_language::Flag::Raised;
+        let projection_wanted = classification.projection == Flag::Raised;
+        let diagnostics_wanted = classification.diagnostics == Flag::Raised;
         let mark = self
             .instruments
             .enter(PointName::from(PythonPoint::ProjectManifest));
@@ -142,9 +141,9 @@ struct DemandClassification {
     /// Combined metadata demand mode for files in the request.
     demand: MetadataDemand,
     /// Whether dependency/workspace projection was requested.
-    projection: ryo_language::Flag,
+    projection: Flag,
     /// Whether manifest validation diagnostics were requested.
-    diagnostics: ryo_language::Flag,
+    diagnostics: Flag,
 }
 
 /// Classifies the manifest metadata demand implied by `wanted` relations.
@@ -170,14 +169,14 @@ fn classify_demand(wanted: &[Relation]) -> Option<DemandClassification> {
     Some(DemandClassification {
         demand,
         projection: if projection_wanted {
-            ryo_language::Flag::Raised
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         },
         diagnostics: if diagnostics_wanted {
-            ryo_language::Flag::Raised
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         },
     })
 }

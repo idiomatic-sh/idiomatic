@@ -1,9 +1,10 @@
 //! The rayon adapter of the job scheduling port: the port's contract rows run through it, then the cases specific to it.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::job_scheduling::fixtures::contract::check;
 use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort as _;
+use rayon::ThreadPoolBuilder;
+use ryo_replay::PointProbe;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row of the cases asks of the adapter: how many threads the pool it is called inside has.
@@ -23,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs jobs with the adapter inside a pool of `threads`, and answers whether each ran on one of that pool's workers.
 fn subject(threads: Input) -> Value {
-    let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(threads).build() else {
+    let Ok(pool) = ThreadPoolBuilder::new().num_threads(threads).build() else {
         return false;
     };
     let inside = AtomicBool::new(true);
@@ -42,24 +43,24 @@ fn subject(threads: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |threads| Ok(subject(threads)));
+    crate::outbound::job_scheduling::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |threads| Ok(subject(threads)));
     let wiring = [Case {
         name: CaseName("factory_uses_the_callers_recorder"),
         word: Word::Succeeds,
         input: || {
-            ryo_replay::PointProbe::new(
+            PointProbe::new(
                 "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
             )
         },
         expect: Expect::Value(vec![7, 3, 7]),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
     });
 }
 
-fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Vec<usize> {
+fn factory_uses_the_callers_recorder(point: &PointProbe) -> Vec<usize> {
     let adapter = super::factory::new(point.worker());
     point
         .verify_once(|| adapter.run(&[7_usize, 2, 5], &|at, n| usize::from(at) + n))

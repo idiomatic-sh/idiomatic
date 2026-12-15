@@ -1,14 +1,12 @@
 //! A syntax tree written by hand in the language's own kinds: its nodes and tokens, and the text they spell. The tests of the domain
 //! build the tree they read from one, so they depend on no parser.
-
-use crate::domain::syntax::types::kind_bits;
-use crate::domain::syntax::types::{Kind, ParserScratch};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, ParserScratch, TokenBitWord};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, Elements, NameText, Offset, ReportText, Symbols,
-    TableBuilder,
+    Builders as _, BuildersService, ByteSlice, Count, Elements, FieldCode, NameText, Offset,
+    PropertyId, ReportText, Symbols, TableBuilder, TreeRead,
 };
-use ryo_language::{Count, PropertyId};
 
 /// A piece of a tree written by hand.
 #[derive(Clone, Debug)]
@@ -78,11 +76,7 @@ fn decoded_string(
 }
 
 /// Write the script and record token positions independently of the native parser.
-pub(super) fn replay_output(
-    piece: &Piece,
-    out: &mut impl ryo_language::TreeRead,
-    scratch: &mut ParserScratch,
-) {
+pub(super) fn replay_output(piece: &Piece, out: &mut impl TreeRead, scratch: &mut ParserScratch) {
     scratch.token_bits.clear();
     scratch.written = Count::default();
     replayed_output(piece, &mut Offset::from(0_u32), out, scratch);
@@ -92,15 +86,13 @@ pub(super) fn replay_output(
 fn replayed_output(
     piece: &Piece,
     at: &mut Offset,
-    out: &mut impl ryo_language::TreeRead,
+    out: &mut impl TreeRead,
     scratch: &mut ParserScratch,
 ) {
     if !matches!(piece, Piece::Error(_)) {
         let index = usize::from(scratch.written);
         if index.is_multiple_of(64) {
-            scratch
-                .token_bits
-                .push(crate::domain::syntax::types::TokenBitWord::default());
+            scratch.token_bits.push(TokenBitWord::default());
         }
         if matches!(piece, Piece::Token(..)) {
             scratch.token_bits.last_mut().expect("token word").0 |= 1_u64 << (index % 64);
@@ -109,7 +101,7 @@ fn replayed_output(
     }
     match piece {
         Piece::Node(kind, children) => {
-            out.enter_node(kind_bits(*kind), ryo_language::FieldCode::NO_FIELD, *at);
+            out.enter_node(syntax_types::kind_bits(*kind), FieldCode::NO_FIELD, *at);
             for child in children {
                 replayed_output(child, at, out, scratch);
             }
@@ -120,7 +112,7 @@ fn replayed_output(
             let end =
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
             let decoded = decoded_string(*kind, text, *value).map(NameText::from);
-            out.enter_node(kind_bits(*kind), ryo_language::FieldCode::NO_FIELD, start);
+            out.enter_node(syntax_types::kind_bits(*kind), FieldCode::NO_FIELD, start);
             if let Some(unescaped) = decoded {
                 out.node_property(PropertyId::from(0_u16), unescaped);
             }
@@ -142,7 +134,7 @@ pub(super) fn replay(piece: &Piece, builder: &mut TableBuilder<'_>) {
 fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
     match piece {
         Piece::Node(kind, children) => {
-            BuildersService.enter_node(builder, kind_bits(*kind), *at);
+            BuildersService.enter_node(builder, syntax_types::kind_bits(*kind), *at);
             for child in children {
                 replayed(child, at, builder);
             }
@@ -156,14 +148,14 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
                 Some(value) => {
                     BuildersService.decoded_token(
                         builder,
-                        kind_bits(*kind),
+                        syntax_types::kind_bits(*kind),
                         start,
                         end,
                         NameText::from(value),
                     );
                 }
                 None => {
-                    BuildersService.token(builder, kind_bits(*kind), start, end);
+                    BuildersService.token(builder, syntax_types::kind_bits(*kind), start, end);
                 }
             }
             *at = end;

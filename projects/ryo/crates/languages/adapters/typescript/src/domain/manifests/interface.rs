@@ -1,6 +1,5 @@
 //! Contract for classifying manifest-driven source-link demand in TypeScript.
-
-use ryo_language::Relation;
+use ryo_language::{Instruments as InstrumentsPort, Relation};
 
 /// Whether a project request requires linking per-file import notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +13,7 @@ pub(crate) enum LinksDemand {
 /// Interface classifying manifest-level demand for TypeScript project resolution.
 pub(crate) trait ManifestsServicePort: Clone + Send + Sync + 'static {
     /// The project recorder.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Answers whether `wanted` requires decoding and linking per-file import notes.
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;

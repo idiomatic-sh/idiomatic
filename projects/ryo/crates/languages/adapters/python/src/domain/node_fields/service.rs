@@ -1,13 +1,12 @@
 //! The `node_fields` service: the field each child of a node fills, read from the typed node (the fields of `Python.asdl`, by
 //! structure), in the order the children stand in the file. The engine's node table holds a field per child; the parser's walk
 //! gives each child without one, so the walk asks here as it opens a node and hands each child its field as the child opens.
-
 use super::interface::NodeFieldsServicePort;
 use crate::domain::expression_fields::interface::ExpressionFieldsServicePort;
-
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::{ChildField, Placed};
-use ruff_python_ast::{AnyNodeRef, Stmt};
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, ModModule, Stmt};
+use ryo_language::Instruments;
 
 /// Place statement and expression fields with one root-selected expression writer.
 #[derive(Debug)]
@@ -18,7 +17,7 @@ pub(super) struct NodeFieldsService<I, E> {
     expressions: E,
 }
 
-impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsService<I, E> {
+impl<I: Instruments, E: ExpressionFieldsServicePort> NodeFieldsService<I, E> {
     /// Bind field projections once per parser.
     pub(super) const fn new(instruments: I, expressions: E) -> Self {
         Self {
@@ -274,10 +273,10 @@ impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsSer
             };
             for argument in arguments.iter_source_order() {
                 match argument {
-                    ruff_python_ast::ArgOrKeyword::Arg(expression) => {
+                    ArgOrKeyword::Arg(expression) => {
                         self.expressions.put(out, positional, expression);
                     }
-                    ruff_python_ast::ArgOrKeyword::Keyword(keyword) => {
+                    ArgOrKeyword::Keyword(keyword) => {
                         self.expressions.put(out, Field::Keywords, keyword);
                     }
                 }
@@ -298,14 +297,10 @@ impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsSer
     }
 }
 
-impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsServicePort
+impl<I: Instruments, E: ExpressionFieldsServicePort> NodeFieldsServicePort
     for NodeFieldsService<I, E>
 {
-    fn module_body<'t>(
-        &self,
-        module: &'t ruff_python_ast::ModModule,
-        out: &mut Vec<ChildField<'t>>,
-    ) {
+    fn module_body<'t>(&self, module: &'t ModModule, out: &mut Vec<ChildField<'t>>) {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),

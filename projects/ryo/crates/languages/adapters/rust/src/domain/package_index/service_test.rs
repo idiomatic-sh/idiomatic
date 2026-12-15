@@ -1,10 +1,14 @@
 //! The `links` index's cases: which package holds a file.
-
+use super::service::PackageIndexService;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::package_index::interface::PackageIndex as _;
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::RepoPath;
+use crate::domain::rust_targets::interface::Batch;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FilePath;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The file whose package is asked for.
 type Fixture = &'static str;
@@ -55,7 +59,7 @@ fn subject(file: Fixture) -> Value {
         "src/lib.rs",
     ]
     .iter()
-    .map(|each| ryo_language::FilePath::from((*each).to_owned()))
+    .map(|each| FilePath::from((*each).to_owned()))
     .collect();
     let roots = BTreeMap::from([
         (
@@ -67,7 +71,7 @@ fn subject(file: Fixture) -> Value {
             BTreeSet::from([RepoPath("inner/src/lib.rs".into())]),
         ),
     ]);
-    let builder = crate::factory::package_index(crate::fixtures::contract::QuietKit);
+    let builder = crate::factory::package_index(QuietKit);
     let project = builder.build(&files, &[RepoPath("target".into())], &roots);
     assert_eq!(project.owners.directories.len(), 2);
     assert_eq!(project.kept.len(), 4);
@@ -83,7 +87,7 @@ fn subject(file: Fixture) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| {
+    cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
             Scenario::Injected => selected_targets_extend_ownership_to_their_directories(),
@@ -93,7 +97,7 @@ fn succeeds() {
 
 /// A target enumerator whose manifest declares an external crate root.
 struct ExternalTarget;
-impl crate::domain::rust_targets::interface::Batch for ExternalTarget {
+impl Batch for ExternalTarget {
     type Instruments = ();
     type Paths = ();
     fn new((): (), (): ()) -> Self {
@@ -113,18 +117,12 @@ impl crate::domain::rust_targets::interface::Batch for ExternalTarget {
 }
 
 fn selected_targets_extend_ownership_to_their_directories() -> Value {
-    use crate::fixtures::contract::QuietKit;
-    let files = ["app/Cargo.toml", "external/lib.rs"]
-        .map(|file| ryo_language::FilePath::from(file.to_owned()));
+    let files = ["app/Cargo.toml", "external/lib.rs"].map(|file| FilePath::from(file.to_owned()));
     let file = RepoPath("external/lib.rs".into());
     let baseline = crate::factory::package_index(QuietKit);
     let original = baseline.build(&files, &[], &BTreeMap::new());
     assert_eq!(baseline.package_of(&original.owners, &file), None);
-    let selected = super::service::PackageIndexService::new(
-        crate::domain::paths::service::PathsService,
-        ExternalTarget,
-        QuietKit,
-    );
+    let selected = PackageIndexService::new(PathsService, ExternalTarget, QuietKit);
     let changed = selected.build(&files, &[], &BTreeMap::new());
     assert_eq!(
         selected.package_of(&changed.owners, &file),

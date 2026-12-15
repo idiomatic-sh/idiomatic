@@ -1,7 +1,8 @@
 //! The `model_view` concept's interface.
-
-use super::types::{Built, ModelPart, ModelRead, SemanticModel};
+use super::types::{Built, ModelPart, ModelRead, ParsedModule, PythonScratch, SemanticModel};
 use crate::domain::model_lexical::types::TypedTree;
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{Instruments as InstrumentsPort, TreeRead, WalkError};
 
 /// The per-file view as the semantic fillers read it.
 pub(crate) trait SemanticsAccess {
@@ -22,7 +23,7 @@ pub(crate) trait ModelView {
 /// Lazily materializes a whole-file model.
 pub(crate) trait BuildModel {
     /// Kit selected at provider construction.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
     /// Builds the parts of `model` that `part` needs and `built` lacks, from the parser's own nodes: `tree` holds the node of each
     /// place with its parent and the end of its subtree, and each node's index is its place. It reads no node table, so the walk can
     /// ask it before its table is finished. Annotations are scheduled lazily when the model's language target defers them or the
@@ -37,13 +38,13 @@ pub(crate) trait BuildModel {
 }
 
 /// Python readers also lend their native module for lazy semantic queries.
-pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
-    ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = super::types::PythonScratch>
+pub(crate) trait ParsedModuleServicePort<I: InstrumentsPort>:
+    SyntaxOutboundPort<I, Scratch = PythonScratch>
 {
     /// Borrow the finished tree and its model while the reader owns the parse.
     fn parsed<'r, Tree>(
         reader: &'r mut Self::Reader<'_, Tree>,
-    ) -> Result<super::types::ParsedModule<'r>, ryo_language::WalkError>
+    ) -> Result<ParsedModule<'r>, WalkError>
     where
-        Tree: ryo_language::TreeRead;
+        Tree: TreeRead;
 }

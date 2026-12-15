@@ -1,10 +1,12 @@
 //! Percent grammar cases on decoded strings.
 use super::interface::PercentGrammarServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Cursor, Failure as ParseFailure, FlagRun};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::format_syntax::types::{
-    FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal, FormatFieldValue,
-    FormatFlags, FormatInput, FormatParseError, FormatQuantityMode, FormatScalarIndex,
-    FormatSummary, ParsedFormat, PositionalConsumption,
+    FlagSpelling, FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal,
+    FormatFieldValue, FormatFlags, FormatInput, FormatParseError, FormatQuantityMode,
+    FormatScalarIndex, FormatSummary, ParsedFormat, PositionalConsumption,
 };
 use crate::fixtures::contract::QuietKit;
 
@@ -38,7 +40,7 @@ fn check(service: &impl PercentGrammarServicePort) {
 
 type Input = FormatInput<'static>;
 type Value = PositionalConsumption;
-type Failure = super::types::Failure;
+type Failure = ParseFailure;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -68,13 +70,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, subject);
-    run(FLAG_CASES, Word::Succeeds, |input| Ok(flag_run(input)));
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(FLAG_CASES, Word::Succeeds, |input| Ok(flag_run(input)));
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// The characters after a `%`, fed to the flag grammar in order.
@@ -113,8 +115,6 @@ const FLAG_CASES: &[Case<FlagInput, FlagValue, FlagFailure>] = &[
 ];
 
 fn flag_run(input: FlagInput) -> FlagValue {
-    use super::types::{Cursor, FlagRun};
-    use crate::domain::format_syntax::types::FlagSpelling;
     let mut cursor = Cursor {
         characters: input.chars().enumerate(),
         peeked: None,

@@ -1,17 +1,15 @@
 //! Implementation of `ImportsServicePort`: reads TypeScript import bindings and module specifiers.
-
 use super::interface::ImportsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::scopes::interface::ScopesServicePort;
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::constants::REQUIRE;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Position, Symbol};
+use ryo_language::{Dictionary, Instruments, PointName, Position, Rows, StaticImportRow, Symbol};
 
 /// Reads imports with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -30,7 +28,7 @@ pub(super) struct ImportsService<I, V, S, N, L> {
 
 impl<I, V, S, N, L> ImportsService<I, V, S, N, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, scopes: L) -> Self {
@@ -46,7 +44,7 @@ where
 
 impl<I, V, S, N, L> ImportsServicePort for ImportsService<I, V, S, N, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -57,16 +55,14 @@ where
     fn static_import_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StaticImportRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ImportsService.static_import_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ImportsService.static_import_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -82,7 +78,7 @@ where
                     continue;
                 };
                 for binding in self.imports(file, at) {
-                    rows.write(ryo_language::StaticImportRow {
+                    rows.write(StaticImportRow {
                         occurrence: self.views.node_cell(file, at),
                         owner: self.scopes.owner(file, at),
                         binding: self.import_name(file, &mut words, binding),

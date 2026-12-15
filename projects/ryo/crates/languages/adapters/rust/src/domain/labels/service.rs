@@ -1,10 +1,11 @@
 //! Implementation of `LabelsServicePort`: grammar categories and kind-determined field roles.
-
 use super::interface::LabelsServicePort;
 use super::types::{Category, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::{FieldNames, Instruments, NameText, PointName};
+use strum::IntoEnumIterator as _;
 
 /// Table mapping syntax node kinds with fixed field roles to their `Field`.
 const KIND_ROLES: &[(Node, Field)] = &[
@@ -173,18 +174,18 @@ pub(super) struct LabelsService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LabelsService<I> {
+impl<I: Instruments> LabelsService<I> {
     /// Bind the vocabulary to the worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> LabelsServicePort for LabelsService<I> {
+impl<I: Instruments> LabelsServicePort for LabelsService<I> {
     type Instruments = I;
 
-    fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
-        ryo_language::NameText::from(<&'static str>::from(field))
+    fn field_name(&self, field: Field) -> NameText<'static> {
+        NameText::from(<&'static str>::from(field))
     }
 
     fn category(&self, element: Kind) -> Category {
@@ -266,17 +267,13 @@ impl<I: ryo_language::Instruments> LabelsServicePort for LabelsService<I> {
             .unwrap_or(Field::None)
     }
 
-    fn names(&self) -> ryo_language::FieldNames {
-        use strum::IntoEnumIterator as _;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OrderedLabels.names)
-            )));
-        let names =
-            ryo_language::FieldNames(Field::iter().map(|field| self.field_name(field)).collect());
+    fn names(&self) -> FieldNames {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OrderedLabels.names)
+        )));
+        let names = FieldNames(Field::iter().map(|field| self.field_name(field)).collect());
         self.instruments.leave(mark, &[]);
         names
     }

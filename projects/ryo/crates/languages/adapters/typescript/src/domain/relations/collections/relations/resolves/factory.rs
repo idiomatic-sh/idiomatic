@@ -1,18 +1,19 @@
 //! Construct the worker's `resolves` reader.
+use super::item::ResolvesItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::resolutions::interface::ResolutionsServicePort;
+use ryo_language::{FillItem, Instruments, Resolves};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    resolutions: impl crate::domain::resolutions::interface::ResolutionsServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Resolves,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    resolutions: impl ResolutionsServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Resolves, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::ResolvesItem::new(instruments, resolutions)
+    ResolvesItem::new(instruments, resolutions)
 }

@@ -1,13 +1,12 @@
 //! The accepted and the refused inputs of the `toml` adapter's schemas.
-
 use super::{ConfigSchema, ManifestSchema, ManifestSchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::Config;
-use crate::domain::rust_targets::types::Replacement;
 use crate::domain::rust_targets::types::{
-    Inheritance, Manifest, PackageName, Platform, Revision, Version,
+    Config, Inheritance, Manifest, PackageName, Platform, Replacement, Revision, Version,
 };
+use std::borrow::Cow;
 
 /// The shape a row converts.
 #[derive(Clone, Copy)]
@@ -23,7 +22,7 @@ enum Scenario {
 /// What a row converts: the text of a manifest, or of a configuration.
 type Input = Scenario;
 /// The dependencies the manifest declares, one each as `key kind version path source origin`, or the directory the configuration names.
-type Value = std::borrow::Cow<'static, str>;
+type Value = Cow<'static, str>;
 type Failure = ManifestSchemaError;
 
 /// The rows of this part's cases.
@@ -235,10 +234,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

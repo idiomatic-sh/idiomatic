@@ -1,12 +1,7 @@
 //! The projection of the adapter over a flat arena: `annotate`, `normalized`, `attach`, `jsx_names`, leaf insertion, and properties.
-
-use super::super::arena::service::{
-    alloc_leaf, alloc_node, append_child, clear_semantic_id, intern_text, leaf_handle,
-    next_sibling, node_at, node_at_mut, node_handle, piece_ref, push_decoded, push_prop,
-    semantic_id_of, set_next_sibling, span_of, splice_children, unlink_child,
-};
+use super::super::arena::service as arena;
 use super::super::constants::{NO_INDEX, SCRATCH_RETAIN_LIMIT};
-use super::super::schemas::token_kind;
+use super::super::schemas;
 use super::super::types::{
     ChildRange, CollectDecoded, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch,
     NodeIndex, OxcDecoded, OxcPasses, OxcWalkScratch, PieceHandle, PieceRef, PropIndex, PropValue,
@@ -24,20 +19,22 @@ use oxc_ast::ast::FormalParameter;
 use oxc_parser::ParserReturn;
 use oxc_semantic::{ReferenceId, Scoping};
 use oxc_span::{GetSpan as _, Span};
-use ryo_language::{FloatBits, NameText, Offset};
+use ryo_language::{FloatBits, Instruments, NameText, Offset, PointName, TreeRead};
+use std::cmp::Reverse;
 
 /// `ESTree` stores a binding's annotation inside the binding, including its range.
 pub(in super::super) fn annotate(arena: &mut FlatArena, piece: NodeIndex) {
     let mut prev = PieceHandle(NO_INDEX);
-    let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    let mut cur =
+        arena::node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
     let mut found = None;
-    while let Some(target) = piece_ref(cur) {
-        let next = next_sibling(arena, cur);
+    while let Some(target) = arena::piece_ref(cur) {
+        let next = arena::next_sibling(arena, cur);
         if let PieceRef::Node(child_idx) = target
-            && node_at(arena, child_idx)
+            && arena::node_at(arena, child_idx)
                 .is_some_and(|child| child.kind == Kind::Node(Node::TSTypeAnnotation))
         {
-            unlink_child(arena, piece, prev, cur, next);
+            arena::unlink_child(arena, piece, prev, cur, next);
             found = Some(child_idx);
             break;
         }
@@ -47,20 +44,21 @@ pub(in super::super) fn annotate(arena: &mut FlatArena, piece: NodeIndex) {
     let Some(annotation) = found else {
         return;
     };
-    let ann_end = node_at(arena, annotation).map_or(0_u32, |node| node.span.end);
-    let mut scan = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
-    while let Some(target) = piece_ref(scan) {
+    let ann_end = arena::node_at(arena, annotation).map_or(0_u32, |node| node.span.end);
+    let mut scan =
+        arena::node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    while let Some(target) = arena::piece_ref(scan) {
         if let PieceRef::Node(candidate) = target
-            && node_at(arena, candidate)
+            && arena::node_at(arena, candidate)
                 .is_some_and(|child| child.kind != Kind::Node(Node::Decorator))
         {
-            if let Some(binding) = node_at_mut(arena, candidate) {
+            if let Some(binding) = arena::node_at_mut(arena, candidate) {
                 binding.span.end = ann_end;
             }
-            append_child(arena, candidate, node_handle(annotation));
+            arena::append_child(arena, candidate, arena::node_handle(annotation));
             return;
         }
-        scan = next_sibling(arena, scan);
+        scan = arena::next_sibling(arena, scan);
     }
 }
 
@@ -86,7 +84,7 @@ pub(in super::super) fn normalized<'buf>(
 
 /// Stably sorts `piece`'s child list by `(start, Reverse(end))` reusing `scratch`.
 fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<SiblingHandle>) {
-    let Some(range) = node_at(arena, piece).map(|node| ChildRange {
+    let Some(range) = arena::node_at(arena, piece).map(|node| ChildRange {
         first: node.first_child,
         last: node.last_child,
     }) else {
@@ -95,16 +93,16 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
     if range.first.0 == NO_INDEX || range.first == range.last {
         return;
     }
-    let second = next_sibling(arena, range.first);
+    let second = arena::next_sibling(arena, range.first);
     if second == range.last {
-        let first_span = span_of(arena, range.first);
-        let second_span = span_of(arena, second);
-        if (second_span.start, std::cmp::Reverse(second_span.end))
-            < (first_span.start, std::cmp::Reverse(first_span.end))
+        let first_span = arena::span_of(arena, range.first);
+        let second_span = arena::span_of(arena, second);
+        if (second_span.start, Reverse(second_span.end))
+            < (first_span.start, Reverse(first_span.end))
         {
-            set_next_sibling(arena, second, range.first);
-            set_next_sibling(arena, range.first, PieceHandle(NO_INDEX));
-            if let Some(node) = node_at_mut(arena, piece) {
+            arena::set_next_sibling(arena, second, range.first);
+            arena::set_next_sibling(arena, range.first, PieceHandle(NO_INDEX));
+            if let Some(node) = arena::node_at_mut(arena, piece) {
                 node.first_child = second;
                 node.last_child = range.first;
             }
@@ -115,20 +113,20 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
     let mut cur = range.first;
     while cur.0 != NO_INDEX {
         scratch.push(SiblingHandle(cur.0));
-        cur = next_sibling(arena, cur);
+        cur = arena::next_sibling(arena, cur);
     }
     scratch.sort_by_key(|&handle| {
-        let span = span_of(arena, PieceHandle(handle.0));
-        (span.start, std::cmp::Reverse(span.end))
+        let span = arena::span_of(arena, PieceHandle(handle.0));
+        (span.start, Reverse(span.end))
     });
     for pair in scratch.windows(2) {
         if let [left, right] = *pair {
-            set_next_sibling(arena, PieceHandle(left.0), PieceHandle(right.0));
+            arena::set_next_sibling(arena, PieceHandle(left.0), PieceHandle(right.0));
         }
     }
     if let (Some(&new_first), Some(&new_last)) = (scratch.first(), scratch.last()) {
-        set_next_sibling(arena, PieceHandle(new_last.0), PieceHandle(NO_INDEX));
-        if let Some(node) = node_at_mut(arena, piece) {
+        arena::set_next_sibling(arena, PieceHandle(new_last.0), PieceHandle(NO_INDEX));
+        if let Some(node) = arena::node_at_mut(arena, piece) {
             node.first_child = PieceHandle(new_first.0);
             node.last_child = PieceHandle(new_last.0);
         }
@@ -139,7 +137,7 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
 /// Preserve source ordering while attaching a completed standard node or transparent wrapper without extra allocation.
 pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeIndex) {
     sort_children(projection.arena, piece, projection.sort_scratch);
-    let Some((kind, children)) = node_at(projection.arena, piece).map(|node| {
+    let Some((kind, children)) = arena::node_at(projection.arena, piece).map(|node| {
         (
             node.kind,
             ChildRange {
@@ -153,9 +151,9 @@ pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeInd
     if let Some(&parent) = projection.open.last() {
         let parent = NodeIndex(parent.0);
         if matches!(kind, Kind::Node(_)) {
-            append_child(projection.arena, parent, node_handle(piece));
+            arena::append_child(projection.arena, parent, arena::node_handle(piece));
         } else {
-            splice_children(projection.arena, parent, children);
+            arena::splice_children(projection.arena, parent, children);
         }
     } else if matches!(kind, Kind::Node(_)) {
         if projection.root.is_none() {
@@ -163,8 +161,8 @@ pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeInd
         }
     } else {
         let mut cur = children.first;
-        while let Some(target) = piece_ref(cur) {
-            let next = next_sibling(projection.arena, cur);
+        while let Some(target) = arena::piece_ref(cur) {
+            let next = arena::next_sibling(projection.arena, cur);
             if let PieceRef::Node(child_idx) = target
                 && projection.root.is_none()
             {
@@ -181,11 +179,12 @@ pub(in super::super) fn jsx_names(
     _track_nodes: TrackNodes,
     piece: NodeIndex,
 ) {
-    let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
-    while let Some(target) = piece_ref(cur) {
-        let next = next_sibling(arena, cur);
+    let mut cur =
+        arena::node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    while let Some(target) = arena::piece_ref(cur) {
+        let next = arena::next_sibling(arena, cur);
         if let PieceRef::Node(child_idx) = target
-            && let Some(child) = node_at_mut(arena, child_idx)
+            && let Some(child) = arena::node_at_mut(arena, child_idx)
             && child.kind == Kind::Node(Node::Identifier)
         {
             child.kind = Kind::Node(Node::JSXIdentifier);
@@ -200,24 +199,25 @@ fn split_decorators(arena: &mut FlatArena, piece: NodeIndex) -> DecoratorSplit {
     let mut dec_last = PieceHandle(NO_INDEX);
     let mut other_first = PieceHandle(NO_INDEX);
     let mut other_last = PieceHandle(NO_INDEX);
-    let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
-    while let Some(target) = piece_ref(cur) {
-        let next = next_sibling(arena, cur);
-        set_next_sibling(arena, cur, PieceHandle(NO_INDEX));
-        let is_decorator = matches!(target, PieceRef::Node(child_idx) if node_at(arena, child_idx)
+    let mut cur =
+        arena::node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    while let Some(target) = arena::piece_ref(cur) {
+        let next = arena::next_sibling(arena, cur);
+        arena::set_next_sibling(arena, cur, PieceHandle(NO_INDEX));
+        let is_decorator = matches!(target, PieceRef::Node(child_idx) if arena::node_at(arena, child_idx)
             .is_some_and(|child| child.kind == Kind::Node(Node::Decorator)));
         if is_decorator {
             if dec_first.0 == NO_INDEX {
                 dec_first = cur;
             } else {
-                set_next_sibling(arena, dec_last, cur);
+                arena::set_next_sibling(arena, dec_last, cur);
             }
             dec_last = cur;
         } else {
             if other_first.0 == NO_INDEX {
                 other_first = cur;
             } else {
-                set_next_sibling(arena, other_last, cur);
+                arena::set_next_sibling(arena, other_last, cur);
             }
             other_last = cur;
         }
@@ -244,14 +244,14 @@ pub(in super::super) fn parameter(
 ) {
     annotate(arena, piece);
     let split = split_decorators(arena, piece);
-    if let Some(node) = node_at_mut(arena, piece) {
+    if let Some(node) = arena::node_at_mut(arena, piece) {
         node.first_child = split.others.first;
         node.last_child = split.others.last;
     }
     if parameter.optional
         && parameter.type_annotation.is_none()
-        && let Some(PieceRef::Node(binding_idx)) = piece_ref(split.others.first)
-        && let Some(binding) = node_at_mut(arena, binding_idx)
+        && let Some(PieceRef::Node(binding_idx)) = arena::piece_ref(split.others.first)
+        && let Some(binding) = arena::node_at_mut(arena, binding_idx)
     {
         binding.span.end = parameter
             .initializer
@@ -259,24 +259,24 @@ pub(in super::super) fn parameter(
             .map_or(parameter.span.end, |_| parameter.pattern.span().end + 1_u32);
     }
     let property = parameter.accessibility.is_some() || parameter.readonly || parameter.r#override;
-    let whole = node_at(arena, piece).map_or(Span::new(0_u32, 0_u32), |node| node.span);
+    let whole = arena::node_at(arena, piece).map_or(Span::new(0_u32, 0_u32), |node| node.span);
     if parameter.initializer.is_some()
-        && let Some(node) = node_at_mut(arena, piece)
+        && let Some(node) = arena::node_at_mut(arena, piece)
     {
         node.kind = Kind::Node(Node::AssignmentPattern);
         node.span.start = parameter.pattern.span().start;
     }
     if property {
-        let old = node_at(arena, piece).copied();
-        let old_sem_id = semantic_id_of(arena, piece);
-        if let Some(node) = node_at_mut(arena, piece) {
+        let old = arena::node_at(arena, piece).copied();
+        let old_sem_id = arena::semantic_id_of(arena, piece);
+        if let Some(node) = arena::node_at_mut(arena, piece) {
             node.kind = Kind::Node(Node::TSParameterProperty);
             node.span = whole;
             node.first_child = PieceHandle(NO_INDEX);
             node.last_child = PieceHandle(NO_INDEX);
             node.first_prop = PropIndex(NO_INDEX);
         }
-        clear_semantic_id(arena, piece);
+        arena::clear_semantic_id(arena, piece);
         if let Some(argument) = old {
             if matches!(argument.kind, Kind::Node(_)) {
                 let arg_index = NodeIndex(u32::try_from(arena.nodes.len()).unwrap_or(NO_INDEX));
@@ -291,9 +291,9 @@ pub(in super::super) fn parameter(
                     };
                     arena.node_ids.push(pushed);
                 }
-                append_child(arena, piece, node_handle(arg_index));
+                arena::append_child(arena, piece, arena::node_handle(arg_index));
             } else {
-                splice_children(
+                arena::splice_children(
                     arena,
                     piece,
                     ChildRange {
@@ -303,11 +303,11 @@ pub(in super::super) fn parameter(
                 );
             }
         }
-        splice_children(arena, piece, split.decorators);
+        arena::splice_children(arena, piece, split.decorators);
     } else if parameter.initializer.is_some() {
-        splice_children(arena, piece, split.decorators);
-    } else if let Some(PieceRef::Node(binding_idx)) = piece_ref(split.others.first) {
-        splice_children(arena, binding_idx, split.decorators);
+        arena::splice_children(arena, piece, split.decorators);
+    } else if let Some(PieceRef::Node(binding_idx)) = arena::piece_ref(split.others.first) {
+        arena::splice_children(arena, binding_idx, split.decorators);
     } else {
         // A parameter with no binding child has no node to hold its decorators.
     }
@@ -320,15 +320,16 @@ pub(in super::super) fn expression_body(
     piece: NodeIndex,
 ) {
     let mut prev = PieceHandle(NO_INDEX);
-    let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    let mut cur =
+        arena::node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
     let mut found = None;
-    while let Some(target) = piece_ref(cur) {
-        let next = next_sibling(arena, cur);
+    while let Some(target) = arena::piece_ref(cur) {
+        let next = arena::next_sibling(arena, cur);
         if let PieceRef::Node(child_idx) = target
-            && node_at(arena, child_idx)
+            && arena::node_at(arena, child_idx)
                 .is_some_and(|child| child.kind == Kind::Node(Node::BlockStatement))
         {
-            unlink_child(arena, piece, prev, cur, next);
+            arena::unlink_child(arena, piece, prev, cur, next);
             found = Some(child_idx);
             break;
         }
@@ -338,16 +339,17 @@ pub(in super::super) fn expression_body(
     let Some(block) = found else {
         return;
     };
-    let mut stmt = node_at(arena, block).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
-    while let Some(target) = piece_ref(stmt) {
-        let next_stmt = next_sibling(arena, stmt);
+    let mut stmt =
+        arena::node_at(arena, block).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
+    while let Some(target) = arena::piece_ref(stmt) {
+        let next_stmt = arena::next_sibling(arena, stmt);
         if let PieceRef::Node(stmt_idx) = target
-            && let Some(children) = node_at(arena, stmt_idx).map(|node| ChildRange {
+            && let Some(children) = arena::node_at(arena, stmt_idx).map(|node| ChildRange {
                 first: node.first_child,
                 last: node.last_child,
             })
         {
-            splice_children(arena, piece, children);
+            arena::splice_children(arena, piece, children);
         }
         stmt = next_stmt;
     }
@@ -355,15 +357,16 @@ pub(in super::super) fn expression_body(
 
 /// Checks whether `node` has a direct `Literal` AST child with exact byte range `span`.
 fn has_literal_child(arena: &FlatArena, node: NodeIndex, span: Span) -> LiteralMatch {
-    let mut cur = node_at(arena, node).map_or(PieceHandle(NO_INDEX), |entry| entry.first_child);
-    while let Some(target) = piece_ref(cur) {
+    let mut cur =
+        arena::node_at(arena, node).map_or(PieceHandle(NO_INDEX), |entry| entry.first_child);
+    while let Some(target) = arena::piece_ref(cur) {
         if let PieceRef::Node(child_idx) = target
-            && node_at(arena, child_idx)
+            && arena::node_at(arena, child_idx)
                 .is_some_and(|child| child.kind == Kind::Node(Node::Literal) && child.span == span)
         {
             return LiteralMatch::Present;
         }
-        cur = next_sibling(arena, cur);
+        cur = arena::next_sibling(arena, cur);
     }
     LiteralMatch::Absent
 }
@@ -377,7 +380,7 @@ pub(in super::super) fn insert_leaf(
 ) {
     let mut current = root;
     loop {
-        let Some(node_kind) = node_at(arena, current).map(|node| node.kind) else {
+        let Some(node_kind) = arena::node_at(arena, current).map(|node| node.kind) else {
             return;
         };
         if node_kind == Kind::Node(Node::JSXAttribute)
@@ -391,10 +394,10 @@ pub(in super::super) fn insert_leaf(
             .get(cursor_slot)
             .map_or(PieceHandle(NO_INDEX), |handle| PieceHandle(handle.0));
         let mut descend = None;
-        while let Some(target) = piece_ref(cursor) {
+        while let Some(target) = arena::piece_ref(cursor) {
             let child_idx = match target {
                 PieceRef::Leaf(_) => {
-                    cursor = next_sibling(arena, cursor);
+                    cursor = arena::next_sibling(arena, cursor);
                     if let Some(slot) = cursors.get_mut(cursor_slot) {
                         *slot = SiblingHandle(cursor.0);
                     }
@@ -402,7 +405,7 @@ pub(in super::super) fn insert_leaf(
                 }
                 PieceRef::Node(index) => index,
             };
-            let Some(child) = node_at_mut(arena, child_idx) else {
+            let Some(child) = arena::node_at_mut(arena, child_idx) else {
                 break;
             };
             if child.kind == Kind::Node(Node::TemplateElement)
@@ -440,8 +443,8 @@ pub(in super::super) fn insert_leaf(
         {
             raw.kind = Kind::Token(Token::Identifier);
         }
-        let leaf_idx = alloc_leaf(arena, raw);
-        append_child(arena, current, leaf_handle(leaf_idx));
+        let leaf_idx = arena::alloc_leaf(arena, raw);
+        arena::append_child(arena, current, arena::leaf_handle(leaf_idx));
         return;
     }
 }
@@ -461,7 +464,7 @@ pub(in super::super) fn meta_words(
     ];
     if projection.collect_decoded == CollectDecoded::Yes {
         for (word, word_span) in words.into_iter().zip(spans) {
-            let range = push_decoded(projection.arena, word);
+            let range = arena::push_decoded(projection.arena, word);
             projection.decoded.push(OxcDecoded {
                 span: word_span,
                 range,
@@ -471,7 +474,7 @@ pub(in super::super) fn meta_words(
     }
     let track_nodes = projection.track_nodes;
     spans.map(|word_span| {
-        alloc_node(
+        arena::alloc_node(
             projection.arena,
             track_nodes,
             Kind::Node(Node::Identifier),
@@ -557,22 +560,22 @@ fn push_numeric_properties(
     mut head: PropIndex,
 ) -> PropIndex {
     if let AstKind::NumericLiteral(literal) = kind {
-        head = push_prop(
+        head = arena::push_prop(
             arena,
             head,
             NUMERIC_VALUE,
             PropValue::Float(FloatBits::from(literal.value.to_bits())),
         );
-        head = push_prop(
+        head = arena::push_prop(
             arena,
             head,
             NUMERIC_KIND,
             PropValue::Static(NameText::from(FLOAT_NUMBER)),
         );
     } else if let AstKind::BigIntLiteral(literal) = kind {
-        let range = intern_text(arena, NameText::from(literal.value.as_str()));
-        head = push_prop(arena, head, NUMERIC_VALUE, PropValue::Pooled(range));
-        head = push_prop(
+        let range = arena::intern_text(arena, NameText::from(literal.value.as_str()));
+        head = arena::push_prop(arena, head, NUMERIC_VALUE, PropValue::Pooled(range));
+        head = arena::push_prop(
             arena,
             head,
             NUMERIC_KIND,
@@ -587,7 +590,7 @@ fn push_numeric_properties(
 fn collect_raw_leaves(
     parsed: &ParserReturn<'_>,
     decoded: &[OxcDecoded],
-    out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
+    out: &mut NumberedWriter<'_, '_, impl TreeRead>,
     leaves: &mut Vec<RawLeaf>,
 ) {
     leaves.clear();
@@ -600,7 +603,7 @@ fn collect_raw_leaves(
     for token in &parsed.tokens {
         if token.start() < token.end() {
             let span = Span::new(token.start(), token.end());
-            let mapped = match token_kind(token.kind()) {
+            let mapped = match schemas::token_kind(token.kind()) {
                 Ok(token) => Kind::Token(token),
                 Err(unrecognized) => {
                     let message = format!("unrecognized parser token: {unrecognized:?}");
@@ -661,10 +664,10 @@ pub(in super::super) trait LeafProjection {
         length: Offset,
         root: NodeIndex,
         scratch: &mut OxcWalkScratch,
-        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
+        out: &mut NumberedWriter<'_, '_, impl TreeRead>,
     );
 }
-impl<I: ryo_language::Instruments, R> LeafProjection for OxcPasses<I, R> {
+impl<I: Instruments, R> LeafProjection for OxcPasses<I, R> {
     fn attach_leaves(
         &self,
         parsed: &ParserReturn<'_>,
@@ -672,15 +675,13 @@ impl<I: ryo_language::Instruments, R> LeafProjection for OxcPasses<I, R> {
         length: Offset,
         root: NodeIndex,
         scratch: &mut OxcWalkScratch,
-        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
+        out: &mut NumberedWriter<'_, '_, impl TreeRead>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OxcPasses.attach_leaves)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OxcPasses.attach_leaves)
+        )));
 
         collect_raw_leaves(parsed, &scratch.decoded, out, &mut scratch.raw_leaves);
         let arena = &mut scratch.arena;

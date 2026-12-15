@@ -1,6 +1,6 @@
 //! Bind numeric row extraction for one Rust worker.
-
 use super::interface::NumericLiteralsServicePort;
+use super::service::NumericLiteralsService;
 use crate::domain::file_view::interface::FileViewServicePort;
 use ryo_language::{Cells, Decoded, ElementReads, Instruments};
 
@@ -12,5 +12,5 @@ pub(crate) fn new(
     cells: impl Cells + Send + Sync,
     decoded: impl Decoded + Send + Sync,
 ) -> impl NumericLiteralsServicePort + Send + Sync {
-    super::service::NumericLiteralsService::new(instruments, view, elements, cells, decoded)
+    NumericLiteralsService::new(instruments, view, elements, cells, decoded)
 }

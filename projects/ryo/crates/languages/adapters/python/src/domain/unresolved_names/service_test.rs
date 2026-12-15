@@ -1,10 +1,13 @@
 //! The `unresolved_names` service's cases: the reasons are declared in their order.
-
 use super::interface::{OriginSymbolsServicePort, UnresolvedNames as _};
 use super::service::UnresolvedNamesService;
 use super::types::Unresolved;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::language::constants::UNKNOWN_REASONS;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Terms, TermsService, UnknownReason};
+use ryo_replay::PointProbe;
 use strum::IntoEnumIterator as _;
 
 /// Nothing is given: the reasons are the subject.
@@ -31,13 +34,13 @@ fn subject((): Input) -> Result<Value, Failure> {
         .zip(UNKNOWN_REASONS)
         .all(|(reason, each)| {
             UnresolvedNamesService.unknown(reason)
-                == ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, each.reason)
+                == Terms::unknown_symbol(&TermsService, each.reason)
         });
     if !numbered
         || declared.get(..reasons.len()) != Some(reasons.as_slice())
         || declared.len() != reasons.len() + 1
         || declared.last() != Some(&"semantic-rendering-unsupported")
-        || UNKNOWN_REASONS[reasons.len()].reason != ryo_language::UnknownReason::from(24_u8)
+        || UNKNOWN_REASONS[reasons.len()].reason != UnknownReason::from(24_u8)
         || UnresolvedNamesService.unknown(Unresolved::WildcardImport)
             == UnresolvedNamesService.unknown(Unresolved::StarBase)
     {
@@ -48,17 +51,14 @@ fn subject((): Input) -> Result<Value, Failure> {
 
 /// Qualified paths use the reserved origin reason.
 fn check(service: &impl OriginSymbolsServicePort) {
-    let expected = ryo_language::Terms::unknown_symbol(
-        &ryo_language::TermsService,
-        ryo_language::UnknownReason::from(23),
-    );
+    let expected = Terms::unknown_symbol(&TermsService, UnknownReason::from(23));
     assert_eq!(service.unknown_path(), expected);
 }
 
 /// Measure the fine-grained operation with its leaf clock selected.
 fn qualified_origin() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
-    let point = ryo_replay::PointProbe::new(POINT);
+    let point = PointProbe::new(POINT);
     let service = super::factory::new(UnresolvedNamesService, point.worker().at_point(POINT));
     point
         .verify_once(|| check(&service))
@@ -67,10 +67,7 @@ fn qualified_origin() {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        UnresolvedNamesService,
-        crate::fixtures::contract::QuietKit,
-    ));
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(UnresolvedNamesService, QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
     qualified_origin();
 }

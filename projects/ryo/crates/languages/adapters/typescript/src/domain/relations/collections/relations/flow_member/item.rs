@@ -1,9 +1,7 @@
 //! TypeScript `flow_member` rows: the block each element of the file's functions is evaluated in, as the read kept them from `oxc_semantic`'s graph.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::Integer;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, FlowMember, Instruments, Integer, RelationsItem, Rows};
 
 /// Reads the `flow-member` rows of one TypeScript file from the graphs its read kept.
 pub(super) struct FlowMemberItem<I, V> {
@@ -27,7 +25,7 @@ where
     V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::FlowMember;
+    type Relation = FlowMember;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -38,7 +36,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::FlowMember as RelationsItem>::Row;
+            type Row = <FlowMember as RelationsItem>::Row;
             let Some(flow) = &file.flow else {
                 return;
             };

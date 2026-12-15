@@ -1,13 +1,13 @@
 //! Bind Rust's project services to the selected link state.
-
 use super::use_case::{ProjectPorts, ProjectUseCaseImpl};
+use crate::domain::conditions::interface::Batch;
 use crate::domain::link_state::interface::LinkState;
-
-use crate::domain::links::interface::MergeLinks;
+use crate::domain::links::interface::{Links as LinksPort, MergeLinks};
+use crate::domain::links::types::Linked;
 use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::packages::interface::ReadPackages;
-use crate::domain::paths::interface::SelectProject;
+use crate::domain::paths::interface::{Paths as PathsPort, SelectProject};
 use crate::outbound::conditions::interface::ConditionsOutboundPort;
 use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
 use crate::outbound::manifest::interface::ManifestOutboundPort;
@@ -15,16 +15,14 @@ use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
 use crate::outbound::repository::interface::RepositoryOutboundPort;
 use crate::types::RustProjectInputs;
-use ryo_language::{Instruments, RootPath};
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{Instruments, NoPerFileProject, ProjectContextServicePort, RootPath};
 
 /// Construct the project use case with the caller's environment and numbering policy.
 pub(crate) fn new(
     env: impl ProjectPorts,
     listing: impl LinkState,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::links::types::Linked,
-    PerFile = ryo_language::NoPerFileProject,
-> {
+) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
     ProjectUseCaseImpl::new(env, listing)
 }
 
@@ -69,10 +67,10 @@ where
     Indexer: PackageIndex + Send + Sync,
     Selector: SelectProject + Send + Sync,
     Reader: ReadPackages + Send + Sync,
-    Paths: crate::domain::paths::interface::Paths + Send + Sync,
-    Links: crate::domain::links::interface::Links + Send + Sync,
-    Platforms: crate::domain::conditions::interface::Batch + Send + Sync,
-    Context: ryo_language::ProjectContextServicePort + Send + Sync,
+    Paths: PathsPort + Send + Sync,
+    Links: LinksPort + Send + Sync,
+    Platforms: Batch + Send + Sync,
+    Context: ProjectContextServicePort + Send + Sync,
     Merger: MergeLinks + Send + Sync,
     Roles: ManifestsServicePort + Send + Sync,
     Manifest: ManifestOutboundPort,

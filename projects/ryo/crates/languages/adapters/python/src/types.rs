@@ -1,13 +1,21 @@
 //! Measurement points and semantic stage binding of the Python language provider.
-
 use crate::domain::language::constants::{
     IDENTITY_PY37, IDENTITY_PY38, IDENTITY_PY39, IDENTITY_PY310, IDENTITY_PY311, IDENTITY_PY312,
     IDENTITY_PY313, IDENTITY_PY314, IDENTITY_PY315, POINT_PROJECT_CONTEXT, POINT_PROJECT_MANIFEST,
     POINT_WALK_FINISHED, POINT_WALK_MODEL, POINT_WALK_SYNTAX,
 };
+use crate::domain::lexical_facts::types::CatalogName;
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_names::interface::{InternNames, ModelNames, NameBatchServicePort};
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::qualification::types::Builtin;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
 use crate::settings::{PythonTargetVersion, Settings};
-use ryo_language::{ParseConfigurationIdentity, PointName};
+use ryo_language::{FixedNames, Instruments, NameText, ParseConfigurationIdentity, PointName};
+use std::collections::HashSet;
 
 /// Measurement points emitted by the Python language provider during file walks and project reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,19 +45,10 @@ impl From<PythonPoint> for PointName {
 }
 
 /// The indexed view shared by direct reads and the lazy walk.
-pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile<
-    'f,
-    <PythonSemantics as SemanticProvider<I>>::Builder,
->;
+pub(crate) type IndexedFile<'f, I> =
+    PythonFile<'f, <PythonSemantics as SemanticProvider<I>>::Builder>;
 /// The worker's readers for indexed files and lazy walk views.
-pub(crate) struct PythonWalk<
-    I: ryo_language::Instruments,
-    R,
-    U,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    Y,
-    Render,
-> {
+pub(crate) struct PythonWalk<I: Instruments, R, U, Voc: NameBatchServicePort, Y, Render> {
     /// Worker-selected grammar and field names.
     pub(crate) vocabulary: Y,
     /// Renderer shared by ordinary and lazy file callbacks.
@@ -67,32 +66,23 @@ pub(crate) struct PythonWalk<
 }
 
 /// Static type selection for the linked provider's semantic stages.
-pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+pub(crate) trait SemanticProvider<I: Instruments> {
     /// The vocabulary shared by all passes using the selected scope policy.
-    type Names: crate::domain::model_names::interface::ModelNames
-        + crate::domain::model_names::interface::InternNames
-        + Copy
-        + Send
-        + Sync
-        + 'static;
+    type Names: ModelNames + InternNames + Copy + Send + Sync + 'static;
     /// One worker-selected projection for token and decoded literal consumers.
-    type Literals<Voc: crate::domain::model_names::interface::NameBatchServicePort>: crate::domain::literal_facts::interface::WriteLiteralFacts
-        + Clone
-        + Send
-        + Sync
-        + 'static;
+    type Literals<Voc: NameBatchServicePort>: WriteLiteralFacts + Clone + Send + Sync + 'static;
     /// Node access shared by the linked file readers.
-    type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
+    type Nodes: NodeServicePort + Copy + Send + Sync + 'static;
     /// Declaration lookup for a chosen lexical policy.
-    type Declarations<L: crate::domain::model_lexical::interface::ModelLexical>;
+    type Declarations<L: ModelLexical>;
     /// Definition lookup for a chosen lexical policy.
-    type Definitions<L: crate::domain::model_lexical::interface::ModelLexical>;
+    type Definitions<L: ModelLexical>;
     /// Lexical resolution for a chosen lexical policy.
-    type ModelResolution<L: crate::domain::model_lexical::interface::ModelLexical + Clone>: Clone;
+    type ModelResolution<L: ModelLexical + Clone>: Clone;
     /// Semantic projections for direct readers for a chosen lexical policy.
-    type Stages<L: crate::domain::model_lexical::interface::ModelLexical>;
+    type Stages<L: ModelLexical>;
     /// Builder stored on the walk and lent to file views.
-    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I> + Clone;
+    type Builder: BuildModel<Instruments = I> + Clone;
 }
 
 /// Python provider's linked pass selection.
@@ -161,10 +151,7 @@ impl From<Settings> for ParseConfigurationIdentity<'static> {
 pub(crate) struct PythonManifests;
 
 /// The composition root's shared model readers.
-pub(crate) struct ModelLookups<
-    I: ryo_language::Instruments,
-    L: crate::domain::model_lexical::interface::ModelLexical + Clone,
-> {
+pub(crate) struct ModelLookups<I: Instruments, L: ModelLexical + Clone> {
     /// Read syntax and scope positions.
     pub(crate) lexical: L,
     /// Intern and classify names.
@@ -183,16 +170,16 @@ pub(crate) struct ModelLookups<
 #[derive(Clone, Copy)]
 pub(crate) struct FixedCatalog {
     /// Names written by the selected concept and relation readers.
-    pub(crate) concepts: &'static [&'static [ryo_language::NameText<'static>]],
+    pub(crate) concepts: &'static [&'static [NameText<'static>]],
     /// Builtins by language version.
-    pub(crate) builtins: &'static [crate::domain::qualification::types::Builtin],
+    pub(crate) builtins: &'static [Builtin],
     /// Attributes and module globals declared by Python.
-    pub(crate) catalogs: &'static [&'static [crate::domain::lexical_facts::types::CatalogName]],
+    pub(crate) catalogs: &'static [&'static [CatalogName]],
 }
 
-impl From<FixedCatalog> for ryo_language::FixedNames {
+impl From<FixedCatalog> for FixedNames {
     fn from(sources: FixedCatalog) -> Self {
-        let mut stated = std::collections::HashSet::new();
+        let mut stated = HashSet::new();
         let names = sources
             .catalogs
             .iter()

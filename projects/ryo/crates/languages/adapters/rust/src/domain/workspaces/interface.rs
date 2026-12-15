@@ -1,9 +1,9 @@
 //! Contract for the `workspaces` domain concept.
-
 use super::errors::WorkspacesError;
 use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration, WorkspaceMembers};
 use crate::domain::paths::types::{RepoPath, Settlement};
 use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
+use ryo_language::ManifestFile;
 
 /// Operations provided by the `workspaces` domain concept.
 pub(crate) trait Workspaces {
@@ -38,5 +38,5 @@ pub(crate) trait Workspaces {
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;
     /// Keep supplied Cargo manifest paths in input order for the workspace pass.
-    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
 }

@@ -1,21 +1,23 @@
 //! Compiler directives: `from __future__` imports are valid only in a module prefix, and only known features enable a mode.
-
 use super::super::constants::{
     ANNOTATIONS, BRACES, FUTURE, FUTURE_FEATURE_NOT_DEFINED, FUTURE_FEATURES,
     FUTURE_IMPORT_NOT_FIRST_MESSAGE, LAZY_FUTURE_IMPORT_MESSAGE, NOT_A_CHANCE, NOT_DEFINED,
     UNKNOWN_FEATURE,
 };
 use super::super::types::{
-    DiagnosticMessage, FutureAnnotations, FutureValidity, ParserRefusal, Said,
-    SemanticSyntaxDiagnostic,
+    DiagnosticMessage, FutureAnnotations, FutureDirectives, FutureValidity, ParserRefusal,
+    RuffPasses, Said, SemanticSyntaxDiagnostic,
 };
 use crate::domain::language::types::PythonSourceKind;
-use ruff_python_ast::Stmt;
+use crate::domain::model::types::AnnotatedDeclarations;
 use ruff_python_ast::token::{TokenKind, Tokens};
-use ruff_python_ast::visitor::{Visitor, walk_stmt};
-use ruff_python_ast::{StmtImportFrom, StmtTry};
+use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::{ModModule, Stmt, StmtImportFrom, StmtTry, visitor};
 use ruff_text_size::{Ranged, TextRange};
-use ryo_language::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_language::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Flag, Instruments, NameText, PointName,
+    TreeImpact,
+};
 use std::collections::HashSet;
 
 /// Visitor checking placement and feature names of `from __future__ import ...` statements.
@@ -80,50 +82,43 @@ impl<'a> Visitor<'a> for FutureImports<'_> {
                     .iter()
                     .any(|alias| alias.name.as_str() == ANNOTATIONS);
         }
-        walk_stmt(self, stmt);
+        visitor::walk_stmt(self, stmt);
     }
 }
 
 /// Whether a module's annotations are postponed: under a valid future import, or in a stub, which is never run.
-pub(crate) fn annotations_deferred(
-    future: FutureAnnotations,
-    kind: PythonSourceKind,
-) -> ryo_language::Flag {
+pub(crate) fn annotations_deferred(future: FutureAnnotations, kind: PythonSourceKind) -> Flag {
     if future.0 || kind == PythonSourceKind::Stub {
-        ryo_language::Flag::Raised
+        Flag::Raised
     } else {
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
 }
 
 /// What a declaration `x: T` without a value does to `x` in a source of this kind: a stub, which is never run, declares `x` by
 /// the typing specification; a module that runs gives it no value.
-pub(crate) const fn annotated_declarations(
-    kind: PythonSourceKind,
-) -> crate::domain::model::types::AnnotatedDeclarations {
+pub(crate) const fn annotated_declarations(kind: PythonSourceKind) -> AnnotatedDeclarations {
     match kind {
-        PythonSourceKind::Stub => crate::domain::model::types::AnnotatedDeclarations::Declared,
-        PythonSourceKind::Python => crate::domain::model::types::AnnotatedDeclarations::Unbound,
+        PythonSourceKind::Stub => AnnotatedDeclarations::Declared,
+        PythonSourceKind::Python => AnnotatedDeclarations::Unbound,
     }
 }
 
 /// The text of the module property that records [`annotated_declarations`].
-pub(crate) fn declarations_text(
-    declarations: crate::domain::model::types::AnnotatedDeclarations,
-) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(match declarations {
-        crate::domain::model::types::AnnotatedDeclarations::Declared => {
+pub(crate) fn declarations_text(declarations: AnnotatedDeclarations) -> NameText<'static> {
+    NameText::from(match declarations {
+        AnnotatedDeclarations::Declared => {
             crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED
         }
-        crate::domain::model::types::AnnotatedDeclarations::Unbound => {
+        AnnotatedDeclarations::Unbound => {
             crate::domain::syntax::constants::MODULE_DECLARATIONS_UNBOUND
         }
     })
 }
 
 /// The text of the module property that records [`annotations_deferred`].
-pub(crate) fn annotation_timing(deferred: ryo_language::Flag) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(if deferred == ryo_language::Flag::Raised {
+pub(crate) fn annotation_timing(deferred: Flag) -> NameText<'static> {
+    NameText::from(if deferred == Flag::Raised {
         crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
     } else {
         crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
@@ -133,7 +128,7 @@ pub(crate) fn annotation_timing(deferred: ryo_language::Flag) -> ryo_language::N
 /// Validate compiler directives and enable features only in a legal module prefix.
 /// Relative imports are ordinary imports, and rejected directives never enable a mode.
 pub(crate) fn module_future_annotations(
-    module: &ruff_python_ast::ModModule,
+    module: &ModModule,
     errors: &mut Vec<SemanticSyntaxDiagnostic>,
 ) -> FutureAnnotations {
     let mut permitted = HashSet::new();
@@ -216,29 +211,19 @@ pub(crate) fn unknown_futures(
 /// Checks module directives before walking any annotations.
 pub(in super::super) trait FutureImportsCheck {
     /// Checks module directives before walking any annotations.
-    fn directives(
-        &self,
-        module: &ruff_python_ast::ModModule,
-    ) -> super::super::types::FutureDirectives;
+    fn directives(&self, module: &ModModule) -> FutureDirectives;
 }
 
-impl<I: ryo_language::Instruments, N, G> FutureImportsCheck
-    for super::super::types::RuffPasses<I, N, G>
-{
-    fn directives(
-        &self,
-        module: &ruff_python_ast::ModModule,
-    ) -> super::super::types::FutureDirectives {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.directives)
-            )));
+impl<I: Instruments, N, G> FutureImportsCheck for RuffPasses<I, N, G> {
+    fn directives(&self, module: &ModModule) -> FutureDirectives {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.directives)
+        )));
         let mut errors = Vec::new();
         let annotations = module_future_annotations(module, &mut errors);
-        let answer = super::super::types::FutureDirectives {
+        let answer = FutureDirectives {
             annotations,
             errors,
         };

@@ -1,10 +1,12 @@
 //! The types of the model's `frames` part: plain data, public fields and derives, with no constructor and no inherent impl.
-
+use crate::domain::model::types::{BindingPhase, BindingPhaseKind, BindingStep};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::KeyHasher;
-use ryo_language::{Count, Position};
+use ryo_language::{Count, Instruments, Integer, Position};
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
+use std::iter::Enumerate;
+use std::slice::Iter;
 
 /// A place in the arena of reaching definitions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,18 +125,18 @@ pub(crate) enum FrameAction {
         /// Active branch or module.
         frame: FrameCode,
         /// The action in source order.
-        step: crate::domain::model::types::BindingStep,
+        step: BindingStep,
         /// Position in the schedule.
-        ordinal: ryo_language::Integer,
+        ordinal: Integer,
         /// Kind of deferred phase, absent in the module.
-        phase: Option<crate::domain::model::types::BindingPhaseKind>,
+        phase: Option<BindingPhaseKind>,
     },
     /// All control steps have been consumed.
     Complete,
 }
 
 /// A measured traversal borrowing the linked frame operations for one schedule.
-pub(crate) struct FrameCursor<'s, F, I: ryo_language::Instruments> {
+pub(crate) struct FrameCursor<'s, F, I: Instruments> {
     /// Linked control operations.
     pub(crate) frames: &'s F,
     /// Provider kit closing the traversal point.
@@ -142,12 +144,11 @@ pub(crate) struct FrameCursor<'s, F, I: ryo_language::Instruments> {
     /// Open traversal measurement.
     pub(crate) mark: Option<I::Start>,
     /// Remaining control and name steps with their original ordinals.
-    pub(crate) steps:
-        std::iter::Enumerate<std::slice::Iter<'s, crate::domain::model::types::BindingStep>>,
+    pub(crate) steps: Enumerate<Iter<'s, BindingStep>>,
     /// Deferred phases consumed in the order they begin.
-    pub(crate) phases: std::slice::Iter<'s, crate::domain::model::types::BindingPhase>,
+    pub(crate) phases: Iter<'s, BindingPhase>,
     /// Current frame.
     pub(crate) frame: Option<FrameCode>,
     /// Current deferred phase, if any.
-    pub(crate) phase: Option<crate::domain::model::types::BindingPhaseKind>,
+    pub(crate) phase: Option<BindingPhaseKind>,
 }

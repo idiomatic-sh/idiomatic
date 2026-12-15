@@ -1,14 +1,19 @@
 //! The types of the model's `view` part: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use crate::domain::model::types::BindingSchedule;
+use crate::domain::annotation_evaluation::types::AnnotationScratch;
+use crate::domain::expression_types::types::Resolution;
+use crate::domain::format_syntax::types::FormatParseResult;
+use crate::domain::layout_facts::types::{FileLines, IndentationRegion, LinkIndex};
+use crate::domain::model::types::{BindingSchedule, KeyClass, KeyTable, KeyWord, TextBuffer};
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_flow::types::{FlowModel, ScheduleOrder};
-use crate::domain::model_lexical::types::LexicalModel;
-use crate::domain::model_lexical::types::TypedTree;
+use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
+use crate::domain::node::types::{WalkBuffers, WalkedAst};
+use crate::domain::spec_facts::types::OwnedField;
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileColumns, FileId};
+use crate::domain::token_links::types::Opener;
+use ryo_language::{FileColumns, FileId, Position, ShapeWord, SyntaxCompleteness};
 use std::cell::RefCell;
 
 /// Which part of the model a filler reads: the flow part needs the lexical part.
@@ -43,7 +48,7 @@ pub(crate) struct ModelRead<'v> {
     /// The file's number in the run.
     pub file: FileId,
     /// Whether the syntax was read in full: a file whose syntax is not whole gives no complete answer from its model.
-    pub syntax: ryo_language::SyntaxCompleteness,
+    pub syntax: SyntaxCompleteness,
 }
 
 /// The text of a dotted or qualified name being written.
@@ -102,17 +107,6 @@ pub(crate) struct Built {
     pub reads_by_node: PartState,
 }
 
-use crate::domain::annotation_evaluation::types::AnnotationScratch;
-use crate::domain::expression_types::types::Resolution;
-use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::layout_facts::types::{FileLines, LinkIndex};
-use crate::domain::model::types::KeyTable;
-use crate::domain::model::types::TextBuffer;
-use crate::domain::model::types::{KeyClass, KeyWord};
-use crate::domain::spec_facts::types::OwnedField;
-use crate::domain::token_links::types::Opener;
-use ryo_language::{Position, ShapeWord};
-
 /// Which analyses of the whole file have been run for the file in hand: each is run once, by the first fill by key that reads
 /// it, and every later fill by key of the file reads what it left in the worker's buffers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,7 +141,7 @@ pub(crate) struct PythonScratch {
     /// Name assembled while resolving annotation hosts.
     pub(crate) path: QualifiedPath,
     /// Reusable syntax traversal buffers.
-    pub(crate) walk: crate::domain::node::types::WalkBuffers,
+    pub(crate) walk: WalkBuffers,
 }
 
 /// Tree and Python model lent by the bound reader for one visit.
@@ -155,7 +149,7 @@ pub(crate) struct ParsedModule<'a> {
     /// Published engine tree.
     pub(crate) table: &'a FileColumns,
     /// Token-free module and embedded expressions.
-    pub(crate) ast: &'a crate::domain::node::types::WalkedAst,
+    pub(crate) ast: &'a WalkedAst,
     /// Semantic buffers shared with string annotation resolution.
     pub(crate) model: &'a mut SemanticModel,
     /// Parts of the model already computed for this tree.
@@ -190,7 +184,7 @@ pub(crate) struct FillBuffers {
     /// Scratch open-region stack reused by indentation-region calculation.
     pub(crate) open_regions: Vec<IndentationRegion>,
     /// Scratch percent-format parse results reused by raw-format fillers.
-    pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
+    pub(crate) format_parses: Vec<Option<FormatParseResult>>,
 }
 
 /// Materializes the file's requested stages once with the provider's bound passes.

@@ -1,29 +1,19 @@
 //! The `targets` service: the source file of every target of a package, with no IO and no ports. What a directory holds is what the
 //! pass has been told; what it has not been told, it wants.
-
-use crate::domain::paths::interface::Paths;
-use std::collections::{BTreeMap, BTreeSet};
-
 use super::constants::{
     BENCHES, BIN, BUILD, CRATE_SEPARATOR, EXAMPLES, EXTENSION, HIDDEN, LIBRARY, MAIN,
     PACKAGE_SEPARATOR, SOURCE, TESTS,
 };
-
-use crate::domain::paths::types::Entry;
-use crate::domain::paths::types::EntryKind;
-
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Asked, Relative};
-use crate::domain::rust_targets::types::Build;
-use crate::domain::rust_targets::types::Discovery;
-use crate::domain::rust_targets::types::LibrarySection;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::PackageSection;
-use crate::domain::rust_targets::types::SourcePresence;
-use crate::domain::rust_targets::types::TargetName;
-use crate::domain::rust_targets::types::TargetSection;
+use super::interface::{Batch, DiscoverTargets, RustTargets};
+use super::types::{TargetBatch, TargetDiscovery};
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{Asked, Entry, EntryKind, Relative, RepoPath, Section};
+use crate::domain::rust_targets::types::{
+    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, SourcePresence,
+    TargetName, TargetSection,
+};
+use ryo_language::{Instruments, NameText, PointName};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
 /// Cargo passes it to the compiler.
@@ -32,9 +22,7 @@ fn crate_name(name: &PackageName) -> TargetName {
     TargetName(name.0.replace(PACKAGE_SEPARATOR, CRATE_SEPARATOR).into())
 }
 
-use super::types::TargetDiscovery;
-
-impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
+impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
     type Paths = P;
     /// Bind target discovery to the repository's path conventions.
     fn new(paths: P) -> Self {
@@ -197,17 +185,15 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RustTargetsService;
 
-impl super::interface::RustTargets for RustTargetsService {
+impl RustTargets for RustTargetsService {
     type Discovery<P: Paths> = TargetDiscovery<P>;
-    type Batch<I: ryo_language::Instruments, P: Paths> = super::types::TargetBatch<I, P>;
+    type Batch<I: Instruments, P: Paths> = TargetBatch<I, P>;
     fn crate_name(&self, name: &PackageName) -> TargetName {
         crate_name(name)
     }
 }
 
-impl<I: ryo_language::Instruments, P: Paths> super::interface::Batch
-    for super::types::TargetBatch<I, P>
-{
+impl<I: Instruments, P: Paths> Batch for TargetBatch<I, P> {
     type Paths = P;
     type Instruments = I;
     fn new(paths: P, instruments: I) -> Self {
@@ -220,7 +206,7 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::Batch
         mut emit: impl FnMut(RepoPath, Vec<RepoPath>),
     ) {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(TargetBatch.visit_roots)
@@ -257,7 +243,7 @@ fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName {
 }
 
 /// Whether a directory listing contains this source file.
-fn in_source(entries: &[Entry], file: ryo_language::NameText<'_>) -> SourcePresence {
+fn in_source(entries: &[Entry], file: NameText<'_>) -> SourcePresence {
     if entries
         .iter()
         .any(|each| &*each.name == <&str>::from(file) && each.kind == EntryKind::File)

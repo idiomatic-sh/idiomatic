@@ -1,5 +1,7 @@
 //! Parsed annotation expressions retain their host, context, and physical mapping.
+use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{EmbeddedExpression, FillItem, Instruments};
 
 /// Reads each enabled annotation expression once, from the native module root. It reads what completion adds, so it is
 /// `expanded`: a request that wants it has the annotations expanded. Expanded elements hold no module, so it still reads once.
@@ -22,14 +24,10 @@ impl<I, W> EmbeddedExpressionItem<I, W> {
 
 // The engine fills `embedded-expression` from the walked file: every row of the file, once. The walk embeds the expression of a
 // string only where the language reads the string as a type expression, so every segment it wrote is a row.
-impl<
-    I: ryo_language::Instruments,
-    W: crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort,
-> ryo_language::FillItem for EmbeddedExpressionItem<I, W>
-{
+impl<I: Instruments, W: SemanticSyntaxServicePort> FillItem for EmbeddedExpressionItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::EmbeddedExpression;
+    type Relation = EmbeddedExpression;
 
     ryo_language::fills! {
         method EmbeddedExpressionItem, self, kit = &self.instruments;

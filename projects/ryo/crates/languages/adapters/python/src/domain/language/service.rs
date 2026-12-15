@@ -1,9 +1,8 @@
 //! Native path recognition and file classification.
-
 use super::constants::EXTENSIONS;
-use super::types::PythonFileKind;
+use super::types::{PythonFileKind, PythonSourceKind};
 use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::{Instruments, PointName, Recognition, SourcePath};
 
 impl From<SourcePath<'_>> for PythonFileKind {
     fn from(path: SourcePath<'_>) -> Self {
@@ -35,7 +34,7 @@ pub(super) struct LanguageService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LanguageService<I> {
+impl<I: Instruments> LanguageService<I> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
     pub(super) const fn new(instruments: I) -> Self {
@@ -43,15 +42,13 @@ impl<I: ryo_language::Instruments> LanguageService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
+impl<I: Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LanguageService.recognizes)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LanguageService.recognizes)
+        )));
         let answer = reads(path);
         self.instruments.leave(start, &[]);
         answer
@@ -59,7 +56,7 @@ impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
 }
 
 /// Select stubs by a non-empty stem with the exact lowercase extension.
-impl From<SourcePath<'_>> for super::types::PythonSourceKind {
+impl From<SourcePath<'_>> for PythonSourceKind {
     fn from(path: SourcePath<'_>) -> Self {
         let name = <&str>::from(path)
             .rsplit(['/', '\\'])

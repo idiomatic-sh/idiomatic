@@ -1,14 +1,12 @@
 //! What postcard writes and reads, which the adapter does not control, and its conversion from and into the language's own types: the
 //! wire shape of a file's note, written from a view of the note that copies none of its paths, and read into a note of its own.
-
-use serde::{Deserialize, Serialize};
-
 use super::types::Leftover;
 use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{Bytes, Offset};
+use ryo_language::{ByteSlice, Bytes, Offset};
+use serde::{Deserialize, Serialize};
 
 /// A number, as it is written: how many packages up an import starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +131,7 @@ impl From<NoteSchema> for Note {
 }
 
 /// Whether `rest`, what postcard left, holds anything.
-fn left(rest: ryo_language::ByteSlice<'_>) -> Leftover {
+fn left(rest: ByteSlice<'_>) -> Leftover {
     if <&[u8]>::from(rest).is_empty() {
         Leftover::Nothing
     } else {
@@ -156,10 +154,10 @@ pub(super) fn write_as(note: &Note, out: &mut Bytes) {
 }
 
 /// The note `bytes` hold, when they hold exactly one.
-pub(super) fn note_from(bytes: ryo_language::ByteSlice<'_>) -> Result<Note, NotesError> {
+pub(super) fn note_from(bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
     let (schema, rest) = postcard::take_from_bytes::<NoteSchema>(<&[u8]>::from(bytes))
         .map_err(|_not_a_note| NotesError::NotANote)?;
-    match left(ryo_language::ByteSlice::from(rest)) {
+    match left(ByteSlice::from(rest)) {
         Leftover::Nothing => Ok(Note::from(schema)),
         Leftover::More => Err(NotesError::NotANote),
     }

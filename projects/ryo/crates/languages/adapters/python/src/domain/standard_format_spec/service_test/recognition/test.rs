@@ -1,11 +1,20 @@
 //! The observation describes the standard mini-language, not a custom value's `__format__`.
-
-use super::fixtures::{
-    dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separately,
-    static_clauses_and_unicode_fill_are_recognized,
-    unsupported_type_is_distinct_from_other_structural_error, zero_coercion_is_version_bound,
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::format_syntax::types::FormatCharacter;
+use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
+use crate::domain::standard_format_spec::types::{
+    FStringInput, FormatSpecText, PresentationCharacter, StandardSpecOutcome,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Positions, node};
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{Dictionaries, FileTrees, FrozenDictionary, NameText, Symbol, TextBytes};
 
 /// Which scenario a row runs.
 #[derive(Clone, Copy, Debug)]
@@ -62,30 +71,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> &'static str {
     let observed = match given {
         Given::StaticClausesAndUnicodeFillAreRecognized => {
-            static_clauses_and_unicode_fill_are_recognized()
+            fixtures::static_clauses_and_unicode_fill_are_recognized()
         }
         Given::UnsupportedTypeIsDistinctFromOtherStructuralError => {
-            unsupported_type_is_distinct_from_other_structural_error()
+            fixtures::unsupported_type_is_distinct_from_other_structural_error()
         }
         Given::DynamicOuterIsDeferredButNestedSpecsCanBeObservedSeparately => {
-            dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separately()
+            fixtures::dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separately()
         }
-        Given::ZeroCoercionIsVersionBound => zero_coercion_is_version_bound(),
+        Given::ZeroCoercionIsVersionBound => fixtures::zero_coercion_is_version_bound(),
     };
     Box::leak(observed.into_boxed_str())
 }
 
-use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
-use crate::domain::standard_format_spec::types::{
-    FStringInput, FormatSpecText, PresentationCharacter, StandardSpecOutcome,
-};
-use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{Positions, node};
-use ryo_language::{Dictionaries as _, NameText, Symbol, TextBytes};
-
 /// Check the grammar, projected vocabulary and the actual interpolation row.
 fn check(service: &impl StandardFormatSpecServicePort) {
-    let target = super::fixtures::target(11);
+    let target = fixtures::target(11);
     let outcome = StandardSpecOutcome::InvalidType(PresentationCharacter('y'));
     let label = NameText::from("invalid-type");
     assert_eq!(
@@ -94,34 +95,28 @@ fn check(service: &impl StandardFormatSpecServicePort) {
     );
     assert_eq!(service.label(outcome), label);
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let mut words = ryo_language::Dictionaries::layer(
-        &dictionaries,
-        &ryo_language::FrozenDictionary::default(),
-    );
+    let mut words = Dictionaries::layer(&dictionaries, &FrozenDictionary::default());
     let converted = Symbol::from(u32::from(
         dictionaries.intern(&mut words, TextBytes::from(b"r".as_slice())),
     ));
     let invalid = Symbol::from(u32::from(
         dictionaries.intern(&mut words, TextBytes::from(b"y".as_slice())),
     ));
-    let conversion = Some(crate::domain::format_syntax::types::FormatCharacter('r'));
+    let conversion = Some(FormatCharacter('r'));
     assert_eq!(service.conversion_word(&mut words, conversion), converted);
     assert_eq!(service.invalid_type_word(&mut words, outcome), invalid);
     let source = "f'{x:03d}'\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let input = FStringInput {
         syntax: &file,
         target,
         owned: &mut Vec::new(),
-        memo: &mut crate::domain::model_names::types::FixedWords::default(),
-        text: &mut crate::domain::model::types::TextBuffer::default(),
+        memo: &mut FixedWords::default(),
+        text: &mut TextBuffer::default(),
     };
     let expected = Positions(vec![node(2)]);
     let mut rows = Positions::default();
@@ -139,5 +134,5 @@ fn succeeds() {
         QuietKit,
     ));
 
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

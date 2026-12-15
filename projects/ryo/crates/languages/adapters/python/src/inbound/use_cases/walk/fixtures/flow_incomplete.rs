@@ -1,16 +1,17 @@
 //! Proof that `fills_are_complete_of` is flow-independent and every flow-dependent catalog
 //! relation reports `FactAnswer::Partial` when `FlowState::Incomplete`.
-
-use super::super::use_case::fills_are_complete_of;
+use super::super::use_case;
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::inbound::use_cases::walk::use_case::DirectFile;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
 use ryo_language::{
-    CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FileId, FillCompleteness,
-    FrozenDictionary, NameText, Relation, SyntaxCompleteness,
+    CellWord, ColumnNumber, Demand, Dictionaries, FactAnswer, FactSource as _, FileId,
+    FillCompleteness, FrozenDictionary, NameText, Relation, SyntaxCompleteness,
 };
 
 /// Relations requiring flow analysis.
@@ -32,11 +33,11 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let mut issues = Vec::new();
     let mut ran = false;
 
-    viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
+    model_view::viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         ran = true;
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
-        let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
+        let mut file = DirectFile {
             indexed: PythonFile {
                 builder: &walk.ports.builder,
                 syntax: SyntaxFile {
@@ -65,12 +66,12 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             },
         };
 
-        if fills_are_complete_of(file.indexed.syntax.completeness, file.indexed.target)
+        if use_case::fills_are_complete_of(file.indexed.syntax.completeness, file.indexed.target)
             != FillCompleteness::Complete
         {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
         }
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &FrozenDictionary::default(),
         );

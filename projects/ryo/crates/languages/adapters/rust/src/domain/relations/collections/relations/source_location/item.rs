@@ -1,12 +1,11 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes. A line ends at
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::model::interface::ModelServicePort;
 use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, FillItem, Integer, Offset, Rows, SourceLocation,
-    SourceLocationRow,
+    ByteSpan, Cells, Dictionary, ElementReads, FillItem, Instruments, Integer, Offset, Rows,
+    SourceLocation, SourceLocationRow,
 };
 
 /// Fills the `source-location` rows of one Rust file from its elements.
@@ -61,13 +60,8 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    L: ModelServicePort,
-    E: ElementReads,
-    C: Cells,
-> FillItem for SourceLocationItem<I, V, L, E, C>
+impl<I: Instruments, V: FileViewServicePort, L: ModelServicePort, E: ElementReads, C: Cells>
+    FillItem for SourceLocationItem<I, V, L, E, C>
 {
     type Instruments = I;
     type File<'a> = FileParts<'a>;

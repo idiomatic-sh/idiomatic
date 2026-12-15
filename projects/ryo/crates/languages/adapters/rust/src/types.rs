@@ -1,9 +1,8 @@
 //! Project inputs and measurement points for the Rust language provider.
-
 use crate::domain::language::constants::{
     POINT_PROJECT_SPREAD, POINT_WALK_FINISHED, POINT_WALK_SYNTAX, POINT_WALK_TREE,
 };
-use ryo_language::PointName;
+use ryo_language::{PointName, SourceWords};
 
 /// Measuring points entered by the Rust language walk and project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,5 +110,5 @@ pub(crate) struct RustParser<S> {
     /// Selected parser for this worker.
     pub(crate) syntax: S,
     /// Classify identifiers according to the selected parser.
-    pub(crate) source_words: ryo_language::SourceWords,
+    pub(crate) source_words: SourceWords,
 }

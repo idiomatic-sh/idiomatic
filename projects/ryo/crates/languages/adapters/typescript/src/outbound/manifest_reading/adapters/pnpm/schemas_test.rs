@@ -1,12 +1,13 @@
 //! YAML workspace shape validation, member globs and catalogs.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::catalogs::interface::ReadRequirements as _;
 use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::packages::types::{Binding, Directory, Spec};
-use crate::outbound::manifest_reading::{
-    interface::ManifestReadingOutboundPort as _, types::ManifestRequest,
-};
+use crate::domain::packages::types::{Binding, Declared, Directory, Spec};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
 type Input = &'static str;
@@ -53,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
     let declared = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         crate::fixtures::contracts::packages(),
         CatalogsService,
     )
@@ -70,7 +71,7 @@ fn subject(text: Input) -> Result<Value, Failure> {
         ],
     })
     .map_err(|error| match error {
-        crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
+        ManifestReadingError::Unreadable(_message) => (),
     })?;
     Ok((
         declared.members.len(),
@@ -80,7 +81,7 @@ fn subject(text: Input) -> Result<Value, Failure> {
     ))
 }
 /// Where each entry of the default catalog says its package comes from, once a `catalog:` requirement takes its version.
-fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str {
+fn origins(declared: &Declared) -> &'static str {
     let origins = declared
         .catalogs
         .default
@@ -109,9 +110,9 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

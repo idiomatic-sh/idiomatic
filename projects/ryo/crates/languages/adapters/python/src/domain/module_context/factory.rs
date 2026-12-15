@@ -1,8 +1,9 @@
 //! Construct the module naming policy.
+use super::interface::ModuleContextServicePort;
+use super::service::ModuleContextService;
+use ryo_language::Instruments;
 
 /// Resolve source names and package boundaries for a project.
-pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-) -> impl super::interface::ModuleContextServicePort + Send + Sync {
-    super::service::ModuleContextService::new(instruments)
+pub(crate) fn new(instruments: impl Instruments) -> impl ModuleContextServicePort + Send + Sync {
+    ModuleContextService::new(instruments)
 }

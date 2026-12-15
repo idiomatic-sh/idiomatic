@@ -1,4 +1,11 @@
 //! A standard mini-language observation; custom `__format__` may interpret the same text differently.
+use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::types::SyntaxFile;
+use crate::domain::spec_facts::types::OwnedField;
+use crate::domain::standard_library::types::TargetVersion;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 /// Recognition of one complete decoded format specification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +50,8 @@ pub(crate) struct StandardFormatTarget {
     /// Python minor version number.
     pub minor: TargetVersionPart,
 }
-impl From<crate::domain::standard_library::types::TargetVersion> for StandardFormatTarget {
-    fn from(target: crate::domain::standard_library::types::TargetVersion) -> Self {
+impl From<TargetVersion> for StandardFormatTarget {
+    fn from(target: TargetVersion) -> Self {
         Self {
             major: TargetVersionPart(target.major.0),
             minor: TargetVersionPart(target.minor.0),
@@ -86,7 +93,6 @@ pub(crate) enum DecimalDigit {
 }
 impl From<char> for DecimalDigit {
     fn from(value: char) -> Self {
-        use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
         if value.general_category() == GeneralCategory::DecimalNumber {
             Self::Decimal
         } else {
@@ -94,22 +100,22 @@ impl From<char> for DecimalDigit {
         }
     }
 }
-impl std::fmt::Display for PresentationCharacter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
+impl Display for PresentationCharacter {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&self.0, f)
     }
 }
 
 /// F-string output over the current file and its existing scratch space.
 pub(crate) struct FStringInput<'b, 'f> {
     /// Borrow the current syntax.
-    pub(crate) syntax: &'b crate::domain::node::types::SyntaxFile<'f>,
+    pub(crate) syntax: &'b SyntaxFile<'f>,
     /// Version of the format grammar.
     pub(crate) target: StandardFormatTarget,
     /// Interpolation order scratch space.
-    pub(crate) owned: &'b mut Vec<crate::domain::spec_facts::types::OwnedField>,
+    pub(crate) owned: &'b mut Vec<OwnedField>,
     /// Per-file cache for fixed labels.
-    pub(crate) memo: &'b mut crate::domain::model_names::types::FixedWords,
+    pub(crate) memo: &'b mut FixedWords,
     /// Joined literal scratch space.
-    pub(crate) text: &'b mut crate::domain::model::types::TextBuffer,
+    pub(crate) text: &'b mut TextBuffer,
 }

@@ -1,10 +1,11 @@
 //! The `paths` service's cases, on values alone.
-
 use super::types::{Lying, Relative};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{EntryKind, RepoPath};
+use ryo_language::{FilePath, ManifestFile, ManifestText};
 
 /// What a row of the cases does with paths.
 #[derive(Clone, Copy)]
@@ -119,12 +120,12 @@ fn subject(scenario: Input) -> Value {
     let shown = |made: RepoPath| -> &'static str { Box::leak(made.0) };
     match scenario {
         Scenario::Given(directory) => {
-            let files: Vec<ryo_language::FilePath> = ["b/src/lib.rs", "b/src/inner.rs", "bb/x.rs"]
-                .map(|each| ryo_language::FilePath::from((*each).to_owned()))
+            let files: Vec<FilePath> = ["b/src/lib.rs", "b/src/inner.rs", "bb/x.rs"]
+                .map(|each| FilePath::from((*each).to_owned()))
                 .to_vec();
-            let supplied = ["Cargo.toml", "b/Cargo.toml"].map(|each| ryo_language::ManifestFile {
-                path: ryo_language::FilePath::from((*each).to_owned()),
-                text: ryo_language::ManifestText::from(String::new()),
+            let supplied = ["Cargo.toml", "b/Cargo.toml"].map(|each| ManifestFile {
+                path: FilePath::from((*each).to_owned()),
+                text: ManifestText::from(String::new()),
             });
             let mut names: Vec<String> = PathsService
                 .entries_among(&files, &supplied, &path(directory))
@@ -162,5 +163,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,14 +1,16 @@
 //! The `file_view` service: implements `FileViewServicePort` over a walked file's `FileColumns`.
-
 use super::interface::FileViewServicePort;
 use super::types::{OpenedTree, TypeScriptFile};
 use crate::domain::syntax::constants::{
     DIAGNOSTIC_CODE_UNSPECIFIED, DIAGNOSTIC_IMPACT_INCOMPLETE, DIAGNOSTIC_PHASE_PARSE,
 };
-use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::ChildOrdinal;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::types::TypescriptPoint;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, NameText, NodeId, Position, Symbol, TextBytes,
+    ByteSpan, Cells as _, CellsService, ChildOrdinal, DiagnosticRows, Dictionaries, Dictionary,
+    Element, FileDiagnostics, FileSummary, Instruments, NameText, NodeId, PointName, Position,
+    Rows, Symbol, SyntaxErrorRow, TextBytes, TreeRead,
 };
 
 /// Reads file view with the dependencies selected for this worker.
@@ -22,13 +24,9 @@ pub(super) struct FileViewService<I, D, A> {
     instruments: I,
 }
 
-impl<
-    D: ryo_language::Dictionaries,
-    A: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
-    I,
-> FileViewService<I, D, A>
+impl<D: Dictionaries, A: DiagnosticRows + Clone + Send + Sync + 'static, I> FileViewService<I, D, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, dictionaries: D, diagnostics: A) -> Self {
@@ -40,13 +38,10 @@ where
     }
 }
 
-impl<
-    D: ryo_language::Dictionaries,
-    A: ryo_language::DiagnosticRows + Clone + Send + Sync + 'static,
-    I,
-> FileViewServicePort for FileViewService<I, D, A>
+impl<D: Dictionaries, A: DiagnosticRows + Clone + Send + Sync + 'static, I> FileViewServicePort
+    for FileViewService<I, D, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     type Instruments = I;
     fn of_kinds<'f>(
@@ -56,11 +51,11 @@ where
     ) -> impl Iterator<Item = Position> + 'f {
         kinds
             .iter()
-            .flat_map(move |kind| file.table[kind_bits(*kind)].iter().copied())
+            .flat_map(move |kind| file.table[syntax_types::kind_bits(*kind)].iter().copied())
     }
 
     fn written<'f>(&self, file: &TypeScriptFile<'f>, at: Position) -> NameText<'f> {
-        let span = ryo_language::Element::from((file.table, at)).span;
+        let span = Element::from((file.table, at)).span;
         file.source.row_text(span.start, span.end)
     }
 
@@ -69,7 +64,7 @@ where
     }
 
     fn span_at(&self, file: &TypeScriptFile<'_>, at: Position) -> ByteSpan {
-        ryo_language::Element::from((file.table, at)).span
+        Element::from((file.table, at)).span
     }
 
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
@@ -78,14 +73,14 @@ where
             .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
-    fn open<'f>(&self, writer: &'f mut impl ryo_language::TreeRead) -> OpenedTree<'f> {
-        let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::TypescriptPoint::Finished,
-        ));
+    fn open<'f>(&self, writer: &'f mut impl TreeRead) -> OpenedTree<'f> {
+        let start = self
+            .instruments
+            .enter(PointName::from(TypescriptPoint::Finished));
         let table = writer.finished().as_ref();
         let view = OpenedTree {
             table,
-            elements: ryo_language::FileSummary::from(table).elements,
+            elements: FileSummary::from(table).elements,
         };
         self.instruments.leave(start, &[]);
         view
@@ -94,23 +89,21 @@ where
         &self,
         file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
+        rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DiagnosticWriter.syntax_error_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DiagnosticWriter.syntax_error_rows)
+        )));
         self.diagnostics.write_diagnostics(
-            ryo_language::FileDiagnostics::from(file.table),
+            FileDiagnostics::from(file.table),
             file.file,
             words,
             rows,
         );
         if let Some(semantics) = file.semantics {
-            let base = usize::from(ryo_language::FileSummary::from(file.table).errors);
+            let base = usize::from(FileSummary::from(file.table).errors);
             for (offset, diag) in semantics.diagnostics.iter().enumerate() {
                 let ordinal = ChildOrdinal::from(
                     u32::try_from(base.saturating_add(offset)).unwrap_or(u32::MAX),
@@ -131,7 +124,7 @@ where
                     self.dictionaries
                         .intern(words, TextBytes::from(DIAGNOSTIC_CODE_UNSPECIFIED)),
                 ));
-                rows.write(ryo_language::SyntaxErrorRow {
+                rows.write(SyntaxErrorRow {
                     id: CellsService.diagnostic_id(file.file, ordinal),
                     message,
                     phase,

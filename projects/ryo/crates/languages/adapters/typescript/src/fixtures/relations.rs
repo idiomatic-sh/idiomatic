@@ -1,8 +1,9 @@
 //! Pinned typed rows for every TypeScript relation fixture.
+use super::reading::Expected;
+use std::sync::OnceLock;
 
 #[cfg(not(bless))]
 use super::contract::Unfilled;
-use super::reading::Expected;
 
 mod annotates;
 mod assigns;
@@ -94,7 +95,7 @@ pub(super) fn expected() -> Vec<Expected> {
 
 /// Return the complete typed oracle for one fixture directory.
 pub(crate) fn named(folder: &str) -> Expected {
-    static FIXTURES: std::sync::OnceLock<Vec<Expected>> = std::sync::OnceLock::new();
+    static FIXTURES: OnceLock<Vec<Expected>> = OnceLock::new();
     FIXTURES
         .get_or_init(expected)
         .iter()

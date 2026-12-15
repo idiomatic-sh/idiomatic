@@ -1,23 +1,20 @@
 //! The `workspaces` service: which workspace holds a package, and which packages a workspace holds, with no IO and no ports. What the
 //! files hold is what the pass has been told; what it has not been told, it wants (`Looking`).
-
-use std::collections::BTreeSet;
-
 use super::constants::{HERE, PATTERN, PENDING, SEPARATOR, UP};
 use super::errors::WorkspacesError;
+use super::interface::Workspaces;
 use super::types::{
     Exclusion, Globbing, Looking, Reason, SegmentMatch, WorkspaceConfiguration, WorkspaceMembers,
 };
-
+use crate::domain::dependencies::interface::ReadDeclarations;
 use crate::domain::dependencies::types::Shared;
-
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Entry, EntryKind, EntryName, Matching, Settlement};
-use crate::domain::paths::types::{Lying, Relative};
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::Pattern;
-use crate::domain::rust_targets::types::WorkspaceSection;
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{
+    Entry, EntryKind, EntryName, Lying, Matching, Relative, RepoPath, Section, Settlement,
+};
+use crate::domain::rust_targets::types::{Manifest, Pattern, WorkspaceSection};
+use ryo_language::{Instruments, ManifestFile, PointName};
+use std::collections::BTreeSet;
 
 /// Read workspace membership using the provider's paths and manifest resolver.
 #[derive(Debug)]
@@ -30,12 +27,7 @@ pub(crate) struct WorkspacesService<P, D, I> {
     instruments: I,
 }
 
-impl<
-    P: crate::domain::paths::interface::Paths,
-    D: crate::domain::dependencies::interface::ReadDeclarations,
-    I: ryo_language::Instruments,
-> WorkspacesService<P, D, I>
-{
+impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
     /// Bind workspace discovery once for this provider.
     pub(crate) const fn new(paths: P, dependencies: D, instruments: I) -> Self {
         Self {
@@ -130,12 +122,7 @@ impl<
     }
 }
 
-impl<
-    P: crate::domain::paths::interface::Paths,
-    D: crate::domain::dependencies::interface::ReadDeclarations,
-    I: ryo_language::Instruments,
-> super::interface::Workspaces for WorkspacesService<P, D, I>
-{
+impl<P: Paths, D: ReadDeclarations, I: Instruments> Workspaces for WorkspacesService<P, D, I> {
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason> {
         self.paths
             .told(&mut looking.manifests, path, || Err(Reason(PENDING.into())))
@@ -310,9 +297,9 @@ impl<
             Settlement::Wanting
         }
     }
-    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath> {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(WorkspaceInputs.candidates)

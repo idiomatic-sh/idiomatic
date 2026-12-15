@@ -8,29 +8,34 @@
 //!   `WorkspaceMember`) are decoded and verified against `tests/fixtures/manifests/{workspace,invalid-project}`
 //!   plus a two-root `ProjectNamespaceMembership` fixture preserving membership across roots.
 //! - The factory accepts every `PythonTargetVersion` and ties `Latest` to Ruff's resolved version (`python-target=3.15`).
-
-use super::contract::{
-    Cell, TreeRelation, TreeView, dfs_order_map, project_tree_relation, reading, remap_nodes,
-};
-use super::relations::{catalog_fixtures, indent_region_expected};
+use super::contract::{Cell, TreeRelation, TreeView};
+use super::relations::RelationFixture;
 use super::table_fill::ColumnSink;
-use ryo_language::ProjectInputsServicePort as _;
+use super::{contract, relations};
+use crate::support::contract::FixtureLanguage;
+use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
-    ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
-    FilePackageRow, FilePath, FileRelation, FileRows, GivenProjectInventory, Instruments,
-    LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile, ManifestText,
-    MeasurementCount, Missing, ModuleIdentityRow, NameRef, NamedRequest, NoteRequest, NumberedWalk,
-    ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow, PointName,
-    ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository, RootPath, Rows,
+    AnalyzedSourceRow, BrokenManifestProbe, ByteSlice, Bytes, Catalog as _, CatalogService,
+    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Coverage, Demand,
+    DiagnosticRowsService, Dictionaries, EntryObservation, FactAnswer, FieldRequest, FileId,
+    FilePackageRow, FilePath, FileRelation, FileRows, FileTrees, FillExtent, GivenProjectInventory,
+    Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration,
+    ManifestDiagnosticRow, ManifestFile, ManifestText, MeasurementCount, Missing,
+    ModuleIdentityRow, NameRef, NamedRequest, NoteRequest, NumberedReader, NumberedWalk,
+    ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow, PerFileSupport,
+    PointName, ProjectDependencies, ProjectEngine as RyoLanguageProjectEngine, ProjectEntries,
+    ProjectFileRows, ProjectInputsServicePort as _, ProjectInventoryCompleteness,
+    ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
+    RegistrationServicePort, Relation, RenderSupport, ReportText, Repository, RootPath, Rows,
     SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, TableFill, VisitRequest, WalkFactoryServicePort, WalkRequest, WordRequest,
-    WorkspaceMemberRow,
+    Symbols, TableFill, TextRoles, Value, VisitRequest, WalkFactoryServicePort, WalkRequest,
+    WalkSelection, WordRequest, WorkspaceMemberRow,
 };
 use ryo_python::settings::{PythonTargetVersion, Settings};
+use ryo_replay::Capture;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Captures decoded manifest rows across all 8 project relations Python answers.
@@ -192,8 +197,8 @@ struct CapturingRegistrar<T> {
 /// Inputs held until the provider commits its registration.
 type RegistrationInputs<'a, W, P, T> = (
     &'a mut CapturingRegistrar<T>,
-    ryo_language::LanguageName,
-    ryo_language::LanguageBuild,
+    LanguageName,
+    LanguageBuild,
     W,
     P,
 );
@@ -207,7 +212,7 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
@@ -222,16 +227,16 @@ impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for Cap
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
-        P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static;
+        D: Dictionaries<Instruments = I>,
+        P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
     for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
-    P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
+    D: Dictionaries<Instruments = I>,
+    P: ProjectEngine + 'static,
 {
     type Registered = String;
 
@@ -370,12 +375,12 @@ pub(super) fn all_columns_demand(relation: Relation) -> Demand {
 
 /// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
 fn check_one_catalog_relation(
-    language: &crate::support::contract::FixtureLanguage,
-    reader: &mut dyn ryo_language::NumberedReader,
+    language: &FixtureLanguage,
+    reader: &mut dyn NumberedReader,
 
     symbols: &mut Symbols,
     relations_dir: &Path,
-    item: super::relations::RelationFixture,
+    item: RelationFixture,
 ) {
     let walk = language.walk();
     let vocabulary = walk.vocabulary();
@@ -417,7 +422,7 @@ fn check_one_catalog_relation(
             words: WordRequest::Wanted,
         };
         let visited = reader.visit(request, symbols, &mut |file, visit_syms| {
-            let dfs_map = dfs_order_map(file.tree);
+            let dfs_map = contract::dfs_order_map(file.tree);
             if let Some(native) = tree_rel {
                 let view = TreeView {
                     tree: file.tree,
@@ -429,7 +434,7 @@ fn check_one_catalog_relation(
                     shown: &shown,
                     dfs_map: &dfs_map,
                 };
-                actual_dfs.extend(project_tree_relation(native, &view));
+                actual_dfs.extend(contract::project_tree_relation(native, &view));
                 return;
             }
             let mut sink = ColumnSink::default();
@@ -442,9 +447,10 @@ fn check_one_catalog_relation(
             );
             assert_eq!(sink.puts, sink.columns.len(), "every put column stored");
             let lookup = &*file.fact_words;
-            let decoded = reading(&sink.columns, col_kinds, lookup, &bytes, &shown, unknowns);
+            let decoded =
+                contract::reading(&sink.columns, col_kinds, lookup, &bytes, &shown, unknowns);
             actual_raw.extend(decoded.clone());
-            actual_dfs.extend(remap_nodes(decoded, &dfs_map));
+            actual_dfs.extend(contract::remap_nodes(decoded, &dfs_map));
         });
         assert!(
             visited.is_ok(),
@@ -452,32 +458,27 @@ fn check_one_catalog_relation(
         );
     }
     let mut expected_rows = item.expected.rows;
-    normalize_rows(relation, &mut expected_rows);
+    contract::normalize_rows(relation, &mut expected_rows);
     let mut actual = if relation == Relation::AnnotationEvaluation {
         actual_raw
     } else {
         actual_dfs
     };
-    normalize_rows(relation, &mut actual);
+    contract::normalize_rows(relation, &mut actual);
     assert_eq!(
         actual, expected_rows,
         "conformance mismatch for {relation:?} ({folder_name})"
     );
 }
 
-use super::contract::normalize_rows;
-
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
-fn check_catalog_relation_fixtures(
-    language: &crate::support::contract::FixtureLanguage,
-    relations_dir: &Path,
-) {
+fn check_catalog_relation_fixtures(language: &FixtureLanguage, relations_dir: &Path) {
     let walk = language.walk();
     let all = CatalogService.all();
     let mut reader = walk.open();
     let mut symbols = Symbols::default();
 
-    let fixtures = catalog_fixtures();
+    let fixtures = relations::catalog_fixtures();
     let answered_set: BTreeSet<Relation> = all
         .iter()
         .copied()
@@ -501,15 +502,12 @@ fn check_catalog_relation_fixtures(
 }
 
 /// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
-fn check_indent_region_fixture(
-    language: &crate::support::contract::FixtureLanguage,
-    relations_dir: &Path,
-) {
+fn check_indent_region_fixture(language: &FixtureLanguage, relations_dir: &Path) {
     let shown = "indent_region/input.py";
     let actual_rows = std::fs::read(relations_dir.join(shown))
         .map_err(|error| error.to_string())
         .and_then(|bytes| read_indent_region_fixture(language, shown, &bytes));
-    let expected = indent_region_expected();
+    let expected = relations::indent_region_expected();
     assert_eq!(
         actual_rows,
         Ok(expected.rows),
@@ -519,7 +517,7 @@ fn check_indent_region_fixture(
 
 /// Decodes the production named relation with the same column and DFS mapping as conformance.
 pub(super) fn read_indent_region_fixture(
-    language: &crate::support::contract::FixtureLanguage,
+    language: &FixtureLanguage,
     shown: &str,
     indent_bytes: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
@@ -557,7 +555,7 @@ pub(super) fn read_indent_region_fixture(
     };
     let mut actual_rows: Vec<Vec<Cell>> = Vec::new();
     let visited = reader.visit(request, &mut symbols, &mut |file, _visit_symbols| {
-        let dfs_map = dfs_order_map(file.tree);
+        let dfs_map = contract::dfs_order_map(file.tree);
         let mut sink = ColumnSink::default();
         let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
         let req = NamedRequest {
@@ -571,7 +569,7 @@ pub(super) fn read_indent_region_fixture(
             "indent-region named fill must complete: {results:?}"
         );
         let lookup = &*file.named_words;
-        let decoded = reading(
+        let decoded = contract::reading(
             &sink.columns,
             &col_kinds,
             lookup,
@@ -579,7 +577,7 @@ pub(super) fn read_indent_region_fixture(
             shown,
             unknowns,
         );
-        actual_rows = remap_nodes(decoded, &dfs_map);
+        actual_rows = contract::remap_nodes(decoded, &dfs_map);
     });
     visited.map_err(|error| format!("indent_region walk failed: {error:?}"))?;
     actual_rows.sort();
@@ -588,7 +586,7 @@ pub(super) fn read_indent_region_fixture(
 
 /// Probes every filesystem entry requested by `project_engine` under `workspace_dir`.
 fn observe_workspace_entries(
-    project_engine: &dyn ryo_language::ProjectEngine,
+    project_engine: &dyn RyoLanguageProjectEngine,
     request: &ProjectRequest<'_>,
     workspace_dir: &Path,
 ) -> ObservedEntries {
@@ -603,9 +601,7 @@ fn observe_workspace_entries(
                 Ok(meta) if meta.is_dir() => ObservedEntryState::Directory,
                 Ok(meta) if meta.is_file() => ObservedEntryState::File,
                 Ok(_) => ObservedEntryState::Other,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    ObservedEntryState::Missing
-                }
+                Err(err) if err.kind() == ErrorKind::NotFound => ObservedEntryState::Missing,
                 Err(_) => ObservedEntryState::Unknown,
             };
             EntryObservation {
@@ -815,7 +811,7 @@ pub(super) struct LoadedManifestCase {
 
 /// Prepare project inputs and notes in the same order as the fixture files.
 fn load_manifest_case(
-    language: &crate::support::contract::FixtureLanguage,
+    language: &FixtureLanguage,
     raw_files: &[(String, Vec<u8>)],
 ) -> LoadedManifestCase {
     let project_engine = language.project();
@@ -873,8 +869,8 @@ fn load_manifest_case(
 
 /// Load and check every project input before the selected operation.
 pub(super) fn load_replay_manifest(
-    language: &crate::support::contract::FixtureLanguage,
-    capture: &ryo_replay::Capture,
+    language: &FixtureLanguage,
+    capture: &Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -900,7 +896,7 @@ fn workspace_scope() -> ProjectSearchScope {
 /// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
 /// project relations.
 fn check_workspace_manifest_fixture(
-    language: &crate::support::contract::FixtureLanguage,
+    language: &FixtureLanguage,
     fixtures: &Path,
     manifest_relations: &[Relation],
 ) {
@@ -933,7 +929,7 @@ fn check_workspace_manifest_fixture(
     base_request.observed_entries = &observed;
 
     let mut project_symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let resolved = project_engine.project(&base_request, &mut project_symbols, &mut rows);
     assert!(
         resolved.is_ok(),
@@ -946,10 +942,7 @@ fn check_workspace_manifest_fixture(
 }
 
 /// Verifies `tests/fixtures/manifests/invalid-project` emits exact decoded `ManifestDiagnostic` rows.
-fn check_invalid_manifest_fixture(
-    language: &crate::support::contract::FixtureLanguage,
-    fixtures: &Path,
-) {
+fn check_invalid_manifest_fixture(language: &FixtureLanguage, fixtures: &Path) {
     let project_engine = language.project();
     let invalid_dir = fixtures.join("manifests/invalid-project");
     let invalid_text = std::fs::read_to_string(invalid_dir.join("pyproject.toml"));
@@ -987,7 +980,7 @@ fn check_invalid_manifest_fixture(
         search_scope: &search_scope,
     };
     let mut invalid_symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let invalid_resolved =
         project_engine.project(&invalid_request, &mut invalid_symbols, &mut rows);
     assert!(
@@ -1018,7 +1011,7 @@ fn check_invalid_manifest_fixture(
 }
 
 /// Verifies all 8 project/manifest relations against `tests/fixtures/manifests/{workspace,invalid-project}`.
-fn check_manifest_fixtures(language: &crate::support::contract::FixtureLanguage, fixtures: &Path) {
+fn check_manifest_fixtures(language: &FixtureLanguage, fixtures: &Path) {
     let project_engine = language.project();
     let manifest_relations = [
         Relation::AnalyzedSource,
@@ -1043,7 +1036,7 @@ fn check_manifest_fixtures(language: &crate::support::contract::FixtureLanguage,
 
 /// Checks registration and the configuration identity of each target version.
 fn check_public_api_and_settings() {
-    let default_lang = crate::support::contract::FixtureLanguage::linked(QuietKit);
+    let default_lang = FixtureLanguage::linked(QuietKit);
     assert!(
         default_lang.is_ok(),
         "linked failed: {:?}",
@@ -1077,7 +1070,7 @@ fn check_public_api_and_settings() {
     ];
     for (version, expected_identity) in versions {
         let settings = Settings::new(version);
-        let configured = super::contract::configured_provider(QuietKit, settings);
+        let configured = contract::configured_provider(QuietKit, settings);
         assert!(
             configured.is_ok(),
             "factory failed for {version:?}: {:?}",
@@ -1099,20 +1092,20 @@ fn check_public_api_and_settings() {
     let mut register = |settings| {
         let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
         let words = dictionaries.clone();
-        let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
+        let lookup = FileTrees::lookup(&registrar.trees).clone();
         let project = QuietKit;
-        let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        let dependencies = ryo_language::factory::new(WalkSelection {
             instruments: QuietKit,
-            project: move || ryo_language::ProjectDependencies {
+            project: move || ProjectDependencies {
                 files: ryo_language::factory::new(project).files(),
                 context: ryo_language::factory::new(project).context(),
             },
-            worker: move |observer| ryo_language::TextRoles {
+            worker: move |observer| TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: ryo_language::CellsService,
+                cells: CellsService,
                 source: (),
-                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                diagnostics: DiagnosticRowsService::new(observer, words.clone()),
                 relations: settings,
             },
         })
@@ -1146,10 +1139,7 @@ fn check_public_api_and_settings() {
 }
 
 /// Runs the conformance suite against `language` and `manifest_dir`.
-pub(crate) fn conformance(
-    language: &crate::support::contract::FixtureLanguage,
-    manifest_dir: &str,
-) {
+pub(crate) fn conformance(language: &FixtureLanguage, manifest_dir: &str) {
     let fixtures = Path::new(manifest_dir).join("tests/fixtures");
     let relations_dir = fixtures.join("relations");
     check_public_api_and_settings();
@@ -1158,11 +1148,11 @@ pub(crate) fn conformance(
     check_manifest_fixtures(language, &fixtures);
     let wanted_gate = ryo_language::check_project_wanted_gate(
         language,
-        ryo_language::BrokenManifestProbe::Broken {
+        BrokenManifestProbe::Broken {
             path: SourcePath::from("pyproject.toml"),
             text: ByteSlice::from(b"[project\nbroken".as_slice()),
         },
-        ryo_language::PerFileSupport::Supported,
+        PerFileSupport::Supported,
     );
     assert!(
         wanted_gate.is_ok(),
@@ -1172,7 +1162,7 @@ pub(crate) fn conformance(
         language,
         SourcePath::from("probe.py"),
         ByteSlice::from(b"x = 1\n".as_slice()),
-        ryo_language::RenderSupport::Supported,
+        RenderSupport::Supported,
     );
     assert!(
         render_cap.is_ok(),
@@ -1218,11 +1208,10 @@ ryo_language::each_relation!(manifest_answers);
 /// Replace local file and symbol identifiers with their provider-visible meaning.
 fn manifest_row(
     relation: Relation,
-    row: &[ryo_language::CellWord],
+    row: &[CellWord],
     files: &[FilePath],
     symbols: &Symbols,
 ) -> String {
-    use ryo_language::{Cells as _, CellsService, Value};
     let kinds = CatalogService.kinds(relation);
     assert_eq!(kinds.len(), row.len(), "catalog width for {relation:?}");
     let mut cells = Vec::new();
@@ -1243,7 +1232,7 @@ fn manifest_row(
 
 /// Run one requested relation through the public project port and decode every emitted cell.
 pub(super) fn replay_manifest(
-    language: &crate::support::contract::FixtureLanguage,
+    language: &FixtureLanguage,
     loaded: &LoadedManifestCase,
     folder: &str,
     relation: Relation,
@@ -1284,7 +1273,7 @@ pub(super) fn replay_manifest(
     };
     request.observed_entries = &observed;
     let mut symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let resolved = language
         .project()
         .project(&request, &mut symbols, &mut rows)
@@ -1327,7 +1316,7 @@ pub(super) fn replay_manifest(
 
 /// Exact response promised to an all-column request. The format reader
 /// emits a complete batch independent of the requested projection.
-pub(super) fn all_columns_extent(relation: Relation) -> ryo_language::FillExtent {
+pub(super) fn all_columns_extent(relation: Relation) -> FillExtent {
     if matches!(
         relation,
         Relation::FormatSpecification
@@ -1338,8 +1327,8 @@ pub(super) fn all_columns_extent(relation: Relation) -> ryo_language::FillExtent
             | Relation::BraceFormatField
             | Relation::BraceFormatParse
     ) {
-        ryo_language::FillExtent::Whole
+        FillExtent::Whole
     } else {
-        ryo_language::FillExtent::Asked
+        FillExtent::Asked
     }
 }

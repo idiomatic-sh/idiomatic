@@ -1,8 +1,8 @@
 //! What every `embedded` adapter must pass.
-
 use super::super::interface::EmbeddedOutboundPort;
 use super::super::types::Markup;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Written;
 use ryo_language::{Recognition, SourcePath};
 
@@ -45,7 +45,7 @@ const CLAIMS: &[Case<Input, Recognition, Failure>] = &[Case {
 
 /// Run the contract over `adapter`, which claims files ending in `own`.
 pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
-    run(BLOCKS, Word::Succeeds, |text| {
+    cases::run(BLOCKS, Word::Succeeds, |text| {
         let mut blocks = Vec::new();
         adapter.blocks(Markup(text), &mut blocks);
         Ok((
@@ -53,7 +53,7 @@ pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
             blocks.first().map_or(0, |block| usize::from(block.start)),
         ))
     });
-    run(CLAIMS, Word::Succeeds, |path| {
+    cases::run(CLAIMS, Word::Succeeds, |path| {
         Ok(adapter.claims(SourcePath::from(path)))
     });
     let name = format!("component{own}");

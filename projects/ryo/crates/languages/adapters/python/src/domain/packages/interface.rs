@@ -1,11 +1,10 @@
 //! The `packages` concept's interface.
-
 use super::types::{
     Cause, FilePlacement, ManifestPath, Normalized, PackageName, PackageSet, Parsed, Reference,
     Specifier, Wired, WorkspaceMembership, Written,
 };
-use crate::domain::patterns::types::PackageMembership;
-use crate::domain::patterns::types::{Directory, PatternPart};
+use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
+use ryo_language::{DependencyOrigin, FileId, FilePath};
 
 /// The `packages` concept interface.
 pub(crate) trait PackagesServicePort {
@@ -15,11 +14,11 @@ pub(crate) trait PackagesServicePort {
 
     /// Where the URL `url` says a package comes from: a git repository for `git+`, a path for `file:`, an archive for any other.
     #[must_use = "returns a value that should be used by the caller"]
-    fn url_origin(&self, url: PatternPart<'_>) -> ryo_language::DependencyOrigin;
+    fn url_origin(&self, url: PatternPart<'_>) -> DependencyOrigin;
 
     /// Where a PEP 508 requirement says its package comes from: the URL of its direct reference (`name @ url`), else the registry.
     #[must_use = "returns a value that should be used by the caller"]
-    fn origin_of(&self, requirement: &Written) -> ryo_language::DependencyOrigin;
+    fn origin_of(&self, requirement: &Written) -> DependencyOrigin;
 
     /// What a requirement names, and the marker it carries.
     #[must_use = "returns a value that should be used by the caller"]
@@ -37,11 +36,7 @@ pub(crate) trait PackagesServicePort {
 
     /// The number of the file of the manifest `manifest` among the files of the run, which are in the order of their paths.
     #[must_use = "returns a value that should be used by the caller"]
-    fn file_of(
-        &self,
-        files: &[ryo_language::FilePath],
-        manifest: &ManifestPath,
-    ) -> Option<ryo_language::FileId>;
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId>;
 
     /// The causes for which the project is read only in part: each manifest the tool refused, with what it said.
     fn causes_of(&self, packages: &PackageSet) -> Vec<Cause>;
@@ -51,18 +46,10 @@ pub(crate) trait PackagesServicePort {
 
     /// The members of the workspaces, as the rows of `workspace_member`.
     #[must_use = "returns a value that should be used by the caller"]
-    fn holdings_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &PackageSet,
-    ) -> Wired<WorkspaceMembership>;
+    fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership>;
 
     /// The package of each file of the run, as the rows of `file_package`: the one whose directory is the nearest above the file, or the
     /// file's own directory.
     #[must_use = "returns a value that should be used by the caller"]
-    fn placed_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &PackageSet,
-    ) -> Wired<FilePlacement>;
+    fn placed_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<FilePlacement>;
 }

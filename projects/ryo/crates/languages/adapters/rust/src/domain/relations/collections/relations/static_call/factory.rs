@@ -1,20 +1,19 @@
 //! Construct this worker's `static_call` reader.
-
+use super::item::StaticCallItem;
+use crate::domain::file_view::types::FileParts;
 use crate::domain::references::interface::ReferencesServicePort;
+use ryo_language::{FillItem, Instruments, StaticCall};
 
 /// Bind the reader to the worker's instruments and collaborators.
 pub(crate) fn new<I>(
     instruments: I,
     writer: impl ReferencesServicePort + Send + Sync + 'static,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::StaticCall,
-    File<'a> = crate::domain::file_view::types::FileParts<'a>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = StaticCall, File<'a> = FileParts<'a>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::StaticCallItem::new(instruments, writer)
+    StaticCallItem::new(instruments, writer)
 }

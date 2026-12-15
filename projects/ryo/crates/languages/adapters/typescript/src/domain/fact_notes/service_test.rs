@@ -1,31 +1,33 @@
 //! Import-note cases, the complete note contract and a worker-level reader swap.
-
 use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportSpelling, Note, Specifier};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{
     DecodedEntry, TokenOrdinal, TokenSpellings, TokenTextPool, TypeScriptFile,
 };
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Leaf, PatternNode, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::notes_of;
+use crate::fixtures::projects;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Bytes, Count, Dictionary, FieldCode, FieldRequest, FileId, Flag, KindBits, NameText,
-    Offset, ParameterKind, Position, PropertyId, SourcePath, Symbol, TreeWrite as _, WalkRequest,
+    ByteSlice, Bytes, CellsService, Count, DiagnosticRowsService, Dictionary, FieldCode,
+    FieldRequest, FileId, FileNotes, FileTrees, Fillers, Flag, FlowRoles, KeysService, KindBits,
+    LosslessTreesService, NameText, NumericLiteralRow, Offset, ParameterKind, ParsedFile,
+    ParsedVisitServicePort, Position, PropertyId, Rows, SourcePath, SourceTextService, Symbol,
+    TextRoles, TreeRead, TreeWrite as _, WalkParts, WalkRequest,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use strum::EnumCount as _;
 
 /// What a case starts from: a file, its path and its text: its notes, read back, each import shown as `specifier start..end`.
@@ -100,7 +102,7 @@ fn leaked(lines: Vec<String>) -> Value {
 }
 
 fn subject(Given(path, text): Input) -> Result<Value, Failure> {
-    let raw = notes_of(path, text);
+    let raw = projects::notes_of(path, text);
     let note = postcard::factory::new(QuietKit)
         .note_in(raw.as_slice())
         .map_err(drop)?;
@@ -109,13 +111,12 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
     check(&super::factory::new(
         crate::fixtures::contracts::tree_readers(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-                .clone(),
+            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         )
         .1,
         QuietKit,
@@ -125,23 +126,22 @@ fn succeeds() {
 
 /// A numbered import declaration containing one string with a decoded spelling.
 fn check(service: &impl FactNotesServicePort) {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let builder = ryo_language::TreeRead::writer(&mut tree, count);
+    let builder = TreeRead::writer(&mut tree, count);
     let field = FieldCode::from(0_u16);
     builder.enter_node(
-        kind_bits(Kind::Node(Node::ImportDeclaration)),
+        syntax_types::kind_bits(Kind::Node(Node::ImportDeclaration)),
         field,
         Offset::from(0_u32),
     );
     builder.enter_node(
-        kind_bits(Kind::Node(Node::Literal)),
+        syntax_types::kind_bits(Kind::Node(Node::Literal)),
         field,
         Offset::from(7_u32),
     );
     builder.token(
-        kind_bits(Kind::Token(Token::String)),
+        syntax_types::kind_bits(Kind::Token(Token::String)),
         field,
         Offset::from(7_u32),
         Offset::from(12_u32),
@@ -157,7 +157,7 @@ fn check(service: &impl FactNotesServicePort) {
         }],
     };
     let file = TypeScriptFile {
-        table: ryo_language::TreeRead::finished(builder).as_ref(),
+        table: TreeRead::finished(builder).as_ref(),
         source: ByteSlice::from(&b"import './a';"[..]),
         file: FileId::from(0_u32),
         model: &mut ReadIndexes::default(),
@@ -192,7 +192,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         &self,
         file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+        rows: &mut impl Rows<NumericLiteralRow>,
     ) {
         self.reader.numeric_literal_rows(file, words, rows);
     }
@@ -307,14 +307,12 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
 /// Request the same encoded note as the linked walk.
 struct Capture(Bytes);
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for Capture
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for Capture {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let ryo_language::FileNotes::FromFile(write) = W::notes() else {
+        let FileNotes::FromFile(write) = W::notes() else {
             panic!("the TypeScript provider must offer per-file notes")
         };
         write(file.model, &mut self.0);
@@ -326,12 +324,11 @@ fn read_note<W>(worker: &W) -> Vec<String>
 where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut capture = Capture(Bytes::default());
     let result = ryo_language::walk::factory::new(
         worker,
-        ryo_language::TreeRead::writer(&mut tree, W::KIND_COUNT),
+        TreeRead::writer(&mut tree, W::KIND_COUNT),
         &mut W::Scratch::default(),
         &mut capture,
     )
@@ -355,19 +352,19 @@ fn check_reader_selection() {
     let observed = Arc::clone(&decodes);
     let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
-    let lookup = ryo_language::FileTrees::lookup(&trees);
+    let lookup = FileTrees::lookup(&trees);
     let traced = crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(QuietKit),
-                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
-                relations: ryo_language::FlowRoles {
-                    keys: ryo_language::KeysService,
-                    flow_source: ryo_language::LosslessTreesService,
+                cells: CellsService,
+                source: SourceTextService::owned(QuietKit),
+                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: FlowRoles {
+                    keys: KeysService,
+                    flow_source: LosslessTreesService,
                 },
             },
             constructors: (

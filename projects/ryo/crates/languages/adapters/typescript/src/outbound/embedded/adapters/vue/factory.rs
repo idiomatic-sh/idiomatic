@@ -1,12 +1,13 @@
 //! Bind the `vue` adapter to the worker.
+use super::adapter::EmbeddedVueAdapter;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
 
 /// The adapter that reads the blocks of one single-file component format.
 #[must_use = "constructs the Vue embedded script adapter"]
-pub(crate) fn new<I>(
-    instruments: I,
-) -> impl crate::outbound::embedded::interface::EmbeddedOutboundPort
+pub(crate) fn new<I>(instruments: I) -> impl EmbeddedOutboundPort
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::adapter::EmbeddedVueAdapter::new(instruments)
+    EmbeddedVueAdapter::new(instruments)
 }

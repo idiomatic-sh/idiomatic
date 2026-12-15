@@ -1,20 +1,22 @@
 //! Construct the worker's `inherits` reader.
+use super::item::InheritsItem;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::node::interface::NodeServicePort;
+use crate::types::IndexedFile;
+use ryo_language::{Inherits, Instruments, KeyedFillItem};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, G>(
-    spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
+    spelling: impl NameBatchServicePort,
     instruments: I,
     nodes: G,
-) -> impl for<'a> ryo_language::KeyedFillItem<
-    Instruments = I,
-    Relation = ryo_language::Inherits,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> KeyedFillItem<Instruments = I, Relation = Inherits, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort + Send + Sync + 'static,
+    I: Instruments,
+    G: NodeServicePort + Send + Sync + 'static,
 {
-    super::item::InheritsItem::new(spelling, instruments, nodes)
+    InheritsItem::new(spelling, instruments, nodes)
 }

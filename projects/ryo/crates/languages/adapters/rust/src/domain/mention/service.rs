@@ -1,13 +1,15 @@
 //! Implementation of the `mention` named relation filler.
-
 use super::interface::MentionServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFill, Value};
+use ryo_language::{
+    ByteSpan, Cells, Dictionary, ElementReads, FileRows, Instruments, PointName, TableFill, Value,
+};
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
@@ -24,7 +26,7 @@ pub(super) struct MentionService<I, V, E, C, S> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
+impl<I: Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     /// Binds the measuring kit once at provider construction.
     #[must_use = "returns the mention reader"]
     pub(super) const fn new(view: V, elements: E, cells: C, scopes: S, instruments: I) -> Self {
@@ -38,13 +40,8 @@ impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    E: ElementReads,
-    C: Cells,
-    S: ScopesServicePort,
-> MentionServicePort for MentionService<I, V, E, C, S>
+impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: ScopesServicePort>
+    MentionServicePort for MentionService<I, V, E, C, S>
 {
     fn fill(
         &self,
@@ -52,13 +49,11 @@ impl<
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(MentionService.fill)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(MentionService.fill)
+        )));
         let mut occurrence_col = sink.take();
         let mut owner_col = sink.take();
         let mut target_col = sink.take();
@@ -71,13 +66,14 @@ impl<
             ..
         } = self.view.split(file);
         let tree = &owned;
-        let ident_kind = kind_bits(Kind::Token(Token::Ident));
+        let ident_kind = syntax_types::kind_bits(Kind::Token(Token::Ident));
         for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
             if self.elements.kind_at(tree.elements, at) != ident_kind {
                 continue;
             }
             let parent = self.elements.parent_at(tree.elements, at);
-            if kind_of(self.elements.kind_at(tree.elements, parent)) != Kind::Node(Node::TokenTree)
+            if syntax_types::kind_of(self.elements.kind_at(tree.elements, parent))
+                != Kind::Node(Node::TokenTree)
             {
                 continue;
             }

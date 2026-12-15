@@ -1,16 +1,16 @@
 //! Read numeric literal properties in syntax order.
-
 use super::constants::{FLOAT_NUMBER, WRITTEN_DIGITS_CAPACITY};
 use super::interface::NumericLiteralsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells, Decoded, DecodedText, Dictionary, ElementReads, Flag, FloatBits, Instruments,
-    NameText, NumericLiteralRow, ReportText, Tree,
+    NameText, NumericLiteralRow, PointName, ReportText, Tree,
 };
 
 /// Reads Rust numbers with the worker's syntax and symbol services.
@@ -50,15 +50,15 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decod
         words: &mut Dictionary,
     ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>> {
         // Keep the established replay point across the service rename.
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NumberWriter.numeric_literal_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let literal = kind_bits(Kind::Node(Node::Literal));
-        let tokens =
-            [Token::IntNumber, Token::FloatNumber].map(|token| kind_bits(Kind::Token(token)));
+        let literal = syntax_types::kind_bits(Kind::Node(Node::Literal));
+        let tokens = [Token::IntNumber, Token::FloatNumber]
+            .map(|token| syntax_types::kind_bits(Kind::Token(token)));
         self.view
             .visited(tree.elements, VisitScope::WithExpansions)
             .filter_map(move |at| {

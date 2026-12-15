@@ -1,6 +1,7 @@
 //! Read only demanded numeric occurrences, preserving partiality and real source IDs.
-
+use crate::domain::numeric_literals::interface::WriteNumericLiterals;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, NumericLiteral};
 
 /// Optional numeric literal reader; no projection runs until this relation is requested.
 pub(super) struct NumericLiteralItem<I, W> {
@@ -20,14 +21,10 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    W: crate::domain::numeric_literals::interface::WriteNumericLiterals,
-> ryo_language::FillItem for NumericLiteralItem<I, W>
-{
+impl<I: Instruments, W: WriteNumericLiterals> FillItem for NumericLiteralItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::NumericLiteral;
+    type Relation = NumericLiteral;
     ryo_language::fills! {
         method NumericLiteralItem, self, kit = &self.instruments;
         fn fill(

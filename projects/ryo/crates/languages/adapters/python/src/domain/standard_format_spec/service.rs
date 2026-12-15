@@ -2,21 +2,24 @@
 use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, RECOGNIZED};
 use super::interface::StandardFormatSpecServicePort;
 use super::types::{
-    Alignment, DecimalDigit, FormatSpecText, NestedFields, PresentationCharacter,
+    Alignment, DecimalDigit, FStringInput, FormatSpecText, NestedFields, PresentationCharacter,
     StandardFormatTarget, StandardSpecOutcome,
 };
 use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
 use crate::domain::spec_facts::interface::SpecFactsServicePort;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::AnyNodeRef;
+use ryo_language::{
+    Dictionary, FormatSpecificationRow, Instruments, Integer, NameText, PointName, Rows, Symbol,
+};
 
 /// Project interpolation rows using the selected field and node readers.
 #[derive(Debug)]
@@ -31,13 +34,7 @@ pub(super) struct StandardFormatSpecService<I, G, F, Voc> {
     facts: F,
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G,
-    F,
-> StandardFormatSpecService<I, G, F, Voc>
-{
+impl<Voc: NameBatchServicePort, I: Instruments, G, F> StandardFormatSpecService<I, G, F, Voc> {
     /// Bind the two readers once per worker.
     pub(super) const fn new(spelling: Voc, nodes: G, facts: F, instruments: I) -> Self {
         Self {
@@ -49,15 +46,11 @@ impl<
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-    F: SpecFactsServicePort,
-> StandardFormatSpecServicePort for StandardFormatSpecService<I, G, F, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFactsServicePort>
+    StandardFormatSpecServicePort for StandardFormatSpecService<I, G, F, Voc>
 {
-    fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static> {
-        ryo_language::NameText::from(match outcome {
+    fn label(&self, outcome: StandardSpecOutcome) -> NameText<'static> {
+        NameText::from(match outcome {
             StandardSpecOutcome::Recognized => RECOGNIZED,
             StandardSpecOutcome::Dynamic => DYNAMIC,
             StandardSpecOutcome::InvalidType(_) => INVALID_TYPE,
@@ -146,51 +139,45 @@ impl<
     }
     fn conversion_word(
         &self,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         conversion: Option<FormatCharacter>,
-    ) -> ryo_language::Symbol {
+    ) -> Symbol {
         let mut buffer = [0_u8; 4];
         self.spelling.word(
             words,
-            conversion.map_or(ryo_language::NameText::from(NO_TEXT), |each| {
-                ryo_language::NameText::from(&*each.0.encode_utf8(&mut buffer))
+            conversion.map_or(NameText::from(NO_TEXT), |each| {
+                NameText::from(&*each.0.encode_utf8(&mut buffer))
             }),
         )
     }
 
-    fn invalid_type_word(
-        &self,
-        words: &mut ryo_language::Dictionary,
-        outcome: StandardSpecOutcome,
-    ) -> ryo_language::Symbol {
+    fn invalid_type_word(&self, words: &mut Dictionary, outcome: StandardSpecOutcome) -> Symbol {
         let mut buffer = [0_u8; 4];
         self.spelling.word(
             words,
             match outcome {
                 StandardSpecOutcome::InvalidType(character) => {
-                    ryo_language::NameText::from(&*character.0.encode_utf8(&mut buffer))
+                    NameText::from(&*character.0.encode_utf8(&mut buffer))
                 }
                 StandardSpecOutcome::Recognized
                 | StandardSpecOutcome::Dynamic
-                | StandardSpecOutcome::OtherError => ryo_language::NameText::from(NO_TEXT),
+                | StandardSpecOutcome::OtherError => NameText::from(NO_TEXT),
             },
         )
     }
 
     fn fstring_rows(
         &self,
-        input: super::types::FStringInput<'_, '_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
+        input: FStringInput<'_, '_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FormatSpecificationRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FStringWriter.fstring_rows)
-            )));
-        let super::types::FStringInput {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FStringWriter.fstring_rows)
+        )));
+        let FStringInput {
             syntax,
             target,
             owned,
@@ -225,28 +212,22 @@ impl<
                     None => continue,
                 };
                 let parent = self.facts.parent_place(syntax, group, *each);
-                rows.write(ryo_language::FormatSpecificationRow {
+                rows.write(FormatSpecificationRow {
                     id: self.nodes.node_cell(syntax, each.owner),
-                    ordinal: ryo_language::Integer::from(
-                        i64::try_from(ordinal).unwrap_or(i64::MAX),
-                    ),
-                    parent_ordinal: ryo_language::Integer::from(
+                    ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                    parent_ordinal: Integer::from(
                         parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
                     ),
                     origin: self.nodes.node_cell(syntax, origin),
-                    source_kind: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        ryo_language::NameText::from(FSTRING),
-                    ),
+                    source_kind: self
+                        .spelling
+                        .fixed_word(words, memo, NameText::from(FSTRING)),
                     value,
                     outcome: self.spelling.fixed_word(words, memo, self.label(outcome)),
                     invalid_type: self.invalid_type_word(words, outcome),
-                    selector: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        ryo_language::NameText::from(NO_TEXT),
-                    ),
+                    selector: self
+                        .spelling
+                        .fixed_word(words, memo, NameText::from(NO_TEXT)),
                     conversion: self.conversion_word(
                         words,
                         interpolation.conversion.to_char().map(FormatCharacter),

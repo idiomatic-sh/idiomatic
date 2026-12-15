@@ -1,10 +1,9 @@
 //! What every `notes` adapter must pass.
-
 use super::super::errors::NotesError;
 use super::super::interface::NotesOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::Note;
-use crate::selects;
+use crate::{cases, selects};
 use ryo_language::{ByteSlice, Bytes};
 
 /// What a row of the contract asks of an adapter.
@@ -84,7 +83,7 @@ fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, Notes
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl NotesOutboundPort) {
-    run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
-    run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+    cases::run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
+    cases::run(CASES, Word::Refuses, |probe| answer(adapter, probe));
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

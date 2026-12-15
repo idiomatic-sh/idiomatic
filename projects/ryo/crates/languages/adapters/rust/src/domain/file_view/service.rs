@@ -1,10 +1,9 @@
 //! Implementation of `FileViewServicePort`: splitting a walked Rust file view, iterating positions, and converting cells.
-
 use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, Dictionary, ElementReads, Elements, Instruments, Position, Symbol, SymbolTable,
-    SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, Dictionaries, Dictionary, ElementReads, Elements, Instruments, NameText, PointName,
+    Position, Symbol, SymbolTable, SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Walked-file access shared by all readers on a worker.
@@ -20,7 +19,7 @@ pub(super) struct FileViewService<I, E, S, D> {
     symbols: S,
 }
 
-impl<D: ryo_language::Dictionaries, I: Instruments, E, S> FileViewService<I, E, S, D> {
+impl<D: Dictionaries, I: Instruments, E, S> FileViewService<I, E, S, D> {
     /// Bind the worker's recorder and traversal policy.
     pub(super) const fn new(instruments: I, dictionaries: D, elements: E, symbols: S) -> Self {
         Self {
@@ -32,8 +31,8 @@ impl<D: ryo_language::Dictionaries, I: Instruments, E, S> FileViewService<I, E, 
     }
 }
 
-impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable>
-    FileViewServicePort for FileViewService<I, E, S, D>
+impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
+    for FileViewService<I, E, S, D>
 {
     fn clear_symbols(&self, symbols: &mut Symbols) {
         self.symbols.clear_symbols(symbols);
@@ -64,7 +63,7 @@ impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTa
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        text: ryo_language::NameText<'_>,
+        text: NameText<'_>,
     ) -> Symbol {
         self.symbols.intern_derived(symbols, source, text)
     }
@@ -101,13 +100,11 @@ impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTa
         &'a self,
         file: &'a mut RustFile<'_>,
     ) -> impl RelationScopeServicePort + 'a {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.fill_relation)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.fill_relation)
+        )));
         RelationSpan {
             parts: self.split(file),
             instruments: &self.instruments,

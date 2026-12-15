@@ -1,6 +1,6 @@
 //! Write the configured Python target independently of syntax recovery.
-
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, LanguageTarget};
 
 /// Reads the parser target configured for the current source.
 pub(super) struct LanguageTargetItem<I> {
@@ -16,10 +16,10 @@ impl<I> LanguageTargetItem<I> {
 }
 
 // The engine fills `language-target` from the walked file: every row of the file, once.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for LanguageTargetItem<I> {
+impl<I: Instruments> FillItem for LanguageTargetItem<I> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::LanguageTarget;
+    type Relation = LanguageTarget;
 
     ryo_language::fills! {
         method LanguageTargetItem, self, kit = &self.instruments;
@@ -29,7 +29,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for LanguageTargetItem
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::LanguageTarget as ryo_language::RelationsItem>::Row;
+            type Row = <LanguageTarget as ryo_language::RelationsItem>::Row;
             rows.write(Row {
                 file: file.syntax.file,
                 major: ryo_language::Integer::from(file.target.major.0),

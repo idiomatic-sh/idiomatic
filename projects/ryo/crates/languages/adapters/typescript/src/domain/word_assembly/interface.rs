@@ -1,13 +1,12 @@
 //! Contract for assembling interned names.
-
 use super::types::NameMark;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{ByteSlice, NameText, Offset, Symbol};
+use ryo_language::{ByteSlice, Instruments as InstrumentsPort, NameText, Offset, Symbol};
 
 /// Build names inside a reusable file buffer.
 pub(crate) trait WordAssemblyServicePort: Clone + Send + Sync + 'static {
     /// Worker recorder for composite targets.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
     /// Begins a name made of parts: where its parts start.
     fn begin_name(&self, words: &mut WordSink<'_>) -> NameMark;
 

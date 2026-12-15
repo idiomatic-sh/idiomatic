@@ -1,15 +1,17 @@
 //! Contract for lexical scope ownership and function declaration names in TypeScript trees.
-
 use super::types::{Declaredness, LexicalScope};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{NodeId, Position, Symbol};
+use ryo_language::{
+    Dictionary, FunctionRow, Instruments as InstrumentsPort, NodeId, Position, Rows, ScopeRow,
+    Symbol,
+};
 
 /// Operations over lexical environments and declared functions.
 pub(crate) trait ScopesServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Whether `kind` introduces a new lexical scope.
     fn opens(&self, kind: Kind) -> LexicalScope;
@@ -28,16 +30,12 @@ pub(crate) trait ScopesServicePort: Clone + Send + Sync + 'static {
     ) -> Symbol;
 
     /// Write the scope rows of one TypeScript file.
-    fn scope_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
-    );
+    fn scope_rows(&self, file: &TypeScriptFile<'_>, rows: &mut impl Rows<ScopeRow>);
     /// Write the function rows of one TypeScript file.
     fn function_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FunctionRow>,
     );
 }

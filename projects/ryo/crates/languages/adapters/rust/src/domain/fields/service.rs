@@ -1,14 +1,13 @@
 //! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
-
 use super::interface::FieldsServicePort;
 use super::types::WrittenFieldTree;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax::types::{TokenBitWord, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Position};
+use ryo_language::{Element, FieldCode, FieldNames, FileColumns, Instruments, PointName, Position};
 
 /// Bind the grammar and recorder once per worker.
 #[derive(Clone)]
@@ -19,7 +18,7 @@ pub(super) struct FieldsService<I, L> {
     labels: L,
 }
 
-impl<I: ryo_language::Instruments, L> FieldsService<I, L> {
+impl<I: Instruments, L> FieldsService<I, L> {
     /// Retain the caller's labels across files.
     pub(super) const fn new(instruments: I, labels: L) -> Self {
         Self {
@@ -110,13 +109,10 @@ field_codes! {
 
 /// Direct children of the recorded parent, in source order.
 fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> + 'a {
-    ryo_language::Element::from((
-        view.tree,
-        ryo_language::Element::from((view.tree, view.at)).parent,
-    ))
-    .children
-    .iter()
-    .copied()
+    Element::from((view.tree, Element::from((view.tree, view.at)).parent))
+        .children
+        .iter()
+        .copied()
 }
 
 /// Whether `view.at` comes after the first token of kind `marker` among the children of its parent.
@@ -126,7 +122,7 @@ fn after(view: &WrittenFieldTree<'_>, marker: Kind) -> Following {
             return Following::Before;
         }
         if is_token_bit(view.token_bits, each) == Leaf::Token
-            && kind_of(ryo_language::Element::from((view.tree, each)).kind) == marker
+            && syntax_types::kind_of(Element::from((view.tree, each)).kind) == marker
         {
             return Following::After;
         }
@@ -153,7 +149,7 @@ fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
         .take_while(|each| *each != view.at)
         .filter(|each| {
             is_token_bit(view.token_bits, *each) == Leaf::Node
-                && kind_of(ryo_language::Element::from((view.tree, *each)).kind)
+                && syntax_types::kind_of(Element::from((view.tree, *each)).kind)
                     != Kind::Node(Node::Attr)
         })
         .count();
@@ -168,7 +164,7 @@ fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
 fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence {
     let before = siblings(view)
         .take_while(|each| *each != view.at)
-        .filter(|each| kind_of(ryo_language::Element::from((view.tree, *each)).kind) == wanted)
+        .filter(|each| syntax_types::kind_of(Element::from((view.tree, *each)).kind) == wanted)
         .count();
     if before == 0 {
         Precedence::Alone
@@ -415,7 +411,7 @@ fn declaration_role(
     if parent_node == Node::Impl && what == Category::Type {
         return if after(view, Kind::Token(Token::ForKw)) == Following::After
             || !siblings(view).any(|each| {
-                kind_of(ryo_language::Element::from((view.tree, each)).kind)
+                syntax_types::kind_of(Element::from((view.tree, each)).kind)
                     == Kind::Token(Token::ForKw)
             }) {
             Field::SelfTy
@@ -516,7 +512,7 @@ fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
 
 impl<I, L> FieldsServicePort for FieldsService<I, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: LabelsServicePort<Instruments = I>,
 {
     type Instruments = I;
@@ -529,15 +525,15 @@ where
         is_token_bit(token_bits, at)
     }
 
-    fn vocabulary(&self) -> ryo_language::FieldNames {
+    fn vocabulary(&self) -> FieldNames {
         self.labels.names()
     }
 
     fn classify<'a>(
         &'a self,
         token_bits: &'a [TokenBitWord],
-    ) -> impl Fn(&ryo_language::FileColumns, Position) -> FieldCode + 'a {
-        let pass = self.instruments.span(ryo_language::PointName::from(concat!(
+    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
+        let pass = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(FieldClassifier.classify)
@@ -545,13 +541,13 @@ where
         move |table, at| {
             // The tree owner drops this callback after the last field is written.
             let _scope = &pass;
-            let parent = ryo_language::Element::from((table, at)).parent;
+            let parent = Element::from((table, at)).parent;
             if parent == at {
                 return self.field_bits(Field::None);
             }
             let (parent_kind, element) = (
-                kind_of(ryo_language::Element::from((table, parent)).kind),
-                kind_of(ryo_language::Element::from((table, at)).kind),
+                syntax_types::kind_of(Element::from((table, parent)).kind),
+                syntax_types::kind_of(Element::from((table, at)).kind),
             );
             if is_token_bit(token_bits, at) == Leaf::Token {
                 return self.field_bits(self.labels.token_role(parent_kind, element));

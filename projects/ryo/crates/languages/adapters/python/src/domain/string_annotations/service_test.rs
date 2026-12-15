@@ -1,19 +1,19 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
-
 use super::interface::StringAnnotationsServicePort;
 use super::types::FormSource;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::types::FormImports;
-use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{Built, SemanticModel};
+use crate::domain::model_view::types::{Built, FormImports, QualifiedPath, SemanticModel};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-
 use crate::domain::node::types::{AnnotationSeed, StringSite};
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::Position;
+use ryo_language::{FileId, Position};
 
 /// A source, and where its strings stand by their syntax alone.
 type Input = (&'static str, AnnotationSeed);
@@ -66,15 +66,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(asked: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    with_file(asked.0, &mut |file| {
+    syntax_files::with_file(asked.0, &mut |file| {
         let aliases: Vec<Position> = NodeService
             .typed_nodes(file)
             .filter(|each| matches!(each.node, AnyNodeRef::Alias(_)))
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let lookups =
-            crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
+        let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
         let annotations = super::factory::new(
             crate::domain::model_view::factory::new(&lookups),
             ModelLexicalService,
@@ -86,9 +85,9 @@ fn subject(asked: Input) -> &'static str {
             crate::domain::semantic_syntax::factory::new(
                 crate::fixtures::contracts::spelling(),
                 NodeService,
-                crate::fixtures::contract::QuietKit,
+                QuietKit,
             ),
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
         );
         annotations.form_imports(file.tree, &aliases, &mut imports);
         let (mut model, mut built) = (SemanticModel::default(), Built::default());
@@ -120,13 +119,10 @@ fn subject(asked: Input) -> &'static str {
 }
 
 fn check(service: &impl StringAnnotationsServicePort) {
-    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture, module};
-    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let parsed = module("import typing\nx: 'T'\n", fixture.settings);
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
+    let parsed = model_view::module("import typing\nx: 'T'\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
-    let view = indexed.view(&mut fixture, ryo_language::FileId::from(0));
+    let view = indexed.view(&mut fixture, FileId::from(0));
     let site = StringSite {
         at: Position::from(
             u32::try_from(
@@ -170,7 +166,6 @@ fn check(service: &impl StringAnnotationsServicePort) {
 
 #[test]
 fn succeeds() {
-    use crate::fixtures::contract::QuietKit;
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     check(&super::factory::new(
         crate::domain::model_view::factory::new(&lookups),
@@ -187,5 +182,5 @@ fn succeeds() {
         ),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,14 +1,15 @@
 //! Bind composite name operations to the worker.
-
 use super::interface::WordAssemblyServicePort;
+use super::service::WordAssemblyService;
+use ryo_language::{Dictionaries, Instruments};
 
 /// Create the worker's name assembler.
 pub(crate) fn new<I>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
 ) -> impl WordAssemblyServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::service::WordAssemblyService::new(instruments, dictionaries)
+    WordAssemblyService::new(instruments, dictionaries)
 }

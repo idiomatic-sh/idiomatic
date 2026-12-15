@@ -1,12 +1,12 @@
 //! Local test support for the Rust language crate: typed fixture expectations, in-memory row
 //! collection over `ryo_language::RowWriter` and `TableFill`, and quiet measuring kit.
-
-use super::decode::{Cell, DecodeContext, Point, decode_word, offset_to_point};
+use super::decode;
+use super::decode::{Cell, DecodeContext, Point};
 use ryo_language::{
     Catalog as _, CatalogService, CellKind, CellWord, Dictionary, FileId, Instruments, Integer,
-    KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position, ProjectError,
-    ProjectRequest, Relation, RelationsItem, ReportText, Resolved, Rows, SourcePath, Symbols,
-    TableFill, UnknownName,
+    KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position, ProjectEngine,
+    ProjectError, ProjectFileRows, ProjectRequest, Relation, RelationsItem, ReportText, Resolved,
+    Rows, SourcePath, Symbols, TableFill, UnknownName,
 };
 use std::collections::BTreeMap;
 
@@ -561,9 +561,9 @@ pub(crate) fn read_project<P>(
     out: &mut Collect,
 ) -> Result<Resolved, ProjectError>
 where
-    P: ryo_language::ProjectEngine,
+    P: ProjectEngine,
 {
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let result = project.project(request, symbols, &mut rows);
     rows.drain_into(out);
     result
@@ -590,7 +590,7 @@ impl TableFill for ColumnSink {
 /// Converts a byte offset in `bytes` to one-based `(line, column)`.
 #[must_use = "converts a byte offset into its one-based line and column coordinate"]
 pub(crate) fn point_of(bytes: &[u8], offset: Offset) -> Point {
-    offset_to_point(bytes, offset)
+    decode::offset_to_point(bytes, offset)
 }
 
 /// Leaks decoded `Cell` rows into a `'static` `Wanted` slice for `CASES` comparison.
@@ -665,7 +665,7 @@ pub(crate) fn written(
             kinds
                 .iter()
                 .zip(words.iter())
-                .map(|(kind, word)| decode_word(*kind, CellWord::from(*word), &context))
+                .map(|(kind, word)| decode::decode_word(*kind, CellWord::from(*word), &context))
                 .collect()
         })
         .collect();
@@ -700,7 +700,7 @@ pub(crate) fn decode_columns(
         let mut row = Vec::with_capacity(kinds.len());
         for (col_idx, kind) in kinds.iter().enumerate() {
             if let Some(word) = sink.columns.get(col_idx).and_then(|col| col.get(row_idx)) {
-                row.push(decode_word(*kind, CellWord::from(*word), &context));
+                row.push(decode::decode_word(*kind, CellWord::from(*word), &context));
             }
         }
         rows.push(row);

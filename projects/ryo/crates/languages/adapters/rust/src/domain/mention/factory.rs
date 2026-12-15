@@ -1,6 +1,6 @@
 //! Bind Rust macro mention readers.
-
 use super::interface::MentionServicePort;
+use super::service::MentionService;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::{Cells, ElementReads, Instruments};
@@ -13,5 +13,5 @@ pub(crate) fn new(
     cells: impl Cells + Send + Sync,
     scopes: impl ScopesServicePort + Send + Sync,
 ) -> impl MentionServicePort + Send + Sync {
-    super::service::MentionService::new(view, elements, cells, scopes, instruments)
+    MentionService::new(view, elements, cells, scopes, instruments)
 }

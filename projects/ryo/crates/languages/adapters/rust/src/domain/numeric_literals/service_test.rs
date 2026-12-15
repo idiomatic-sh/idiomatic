@@ -1,12 +1,13 @@
 //! Numeric row extraction through the worker's selected decoder.
-
 use super::interface::NumericLiteralsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
-use crate::fixtures::{contract::QuietKit, decode::RewrittenNumber};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::decode::RewrittenNumber;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
-use crate::outbound::syntax::fixtures::script::table_of;
+use crate::outbound::syntax::fixtures::script;
 use ryo_language::{
     ByteSlice, CellsService, DecodedService, Dictionaries as _, ElementReadsService, FileId, Flag,
     FrozenDictionary, PointName, ReportText, TextId, Tree,
@@ -27,7 +28,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// The scripted tree stores no properties, so only the replacement can read the number.
 fn check(service: &impl NumericLiteralsServicePort) {
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber("1_0.5f64") } });
-    let (elements, mut symbols, text) = table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
         tree: Tree {
             elements: &elements,
@@ -68,7 +69,7 @@ fn subject(raw: Input) -> Value {
         RewrittenNumber::default(),
     );
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber(raw) } });
-    let (elements, mut symbols, text) = table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
         tree: Tree {
             elements: &elements,
@@ -116,5 +117,5 @@ fn succeeds() {
         CellsService,
         DecodedService,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

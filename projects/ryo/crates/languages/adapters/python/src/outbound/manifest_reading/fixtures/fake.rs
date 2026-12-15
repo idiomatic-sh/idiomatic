@@ -1,14 +1,12 @@
 //! The fake of the `manifest_reading` port: what the language's tests stand in for it with.
-
-const FAKE_MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];
-use crate::domain::packages::types::MetadataDemand;
-use crate::outbound::manifest_reading::types::ManifestRead;
-
 use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::Claim;
-use crate::domain::packages::types::{Declared, Naming, PackageName};
-use ryo_language::{FilePath, ManifestFile, ManifestName};
+use crate::domain::packages::types::{Declared, MetadataDemand, Naming, PackageName};
+use crate::outbound::manifest_reading::types::ManifestRead;
+use ryo_language::{FilePath, ManifestFile, ManifestName, ToolMessage};
+
+const FAKE_MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];
 
 /// What the language's tests stand in for `project` with: it claims `pyproject.toml`, a manifest declares a package named by its text,
 /// and text that opens a table it does not close, an unreadable manifest, is refused.
@@ -40,9 +38,7 @@ impl ManifestReadingOutboundPort for ManifestReadingFake {
                 let text = &manifest.text;
                 if text.as_ref().starts_with("[project\n") {
                     return Err(ManifestReadingError::Unreadable {
-                        reason: ryo_language::ToolMessage::from(
-                            "the fake was told to fail".to_owned(),
-                        ),
+                        reason: ToolMessage::from("the fake was told to fail".to_owned()),
                     });
                 }
                 let name = text

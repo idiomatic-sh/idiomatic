@@ -1,14 +1,11 @@
 //! The packages of a repository as extents of directories: which package holds a file, and which files belong to a package at all.
-
-use crate::domain::paths::interface::Paths;
-use std::collections::{BTreeMap, BTreeSet};
-
+use super::interface::PackageIndex;
 use super::types::{ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory};
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{Lying, RepoPath};
 use crate::domain::rust_targets::interface::Batch;
-
-use crate::domain::paths::types::Lying;
-use crate::domain::paths::types::RepoPath;
-use ryo_language::{Count, FilePath};
+use ryo_language::{Count, FilePath, Instruments, PointName};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How many directories deep a path is.
 fn depth(path: &RepoPath) -> Count {
@@ -26,7 +23,7 @@ pub(crate) struct PackageIndexService<I, P, T> {
     targets: T,
 }
 
-impl<I: ryo_language::Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
+impl<I: Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
     /// Bind both indexing passes to the provider's selections.
     pub(crate) const fn new(paths: P, targets: T, instruments: I) -> Self {
         Self {
@@ -36,9 +33,7 @@ impl<I: ryo_language::Instruments, P: Paths, T: Batch> PackageIndexService<I, P,
         }
     }
 }
-impl<I: ryo_language::Instruments, P: Paths, T: Batch> super::interface::PackageIndex
-    for PackageIndexService<I, P, T>
-{
+impl<I: Instruments, P: Paths, T: Batch> PackageIndex for PackageIndexService<I, P, T> {
     fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
         index
             .extents
@@ -55,13 +50,11 @@ impl<I: ryo_language::Instruments, P: Paths, T: Batch> super::interface::Package
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
     ) -> IndexedProject {
         // Retain the historical measurement identity of the index build.
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PackageIndexBuilder.build)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PackageIndexBuilder.build)
+        )));
         let kept = files
             .iter()
             .map(|file| RepoPath(file.as_ref().into()))

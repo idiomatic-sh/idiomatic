@@ -1,27 +1,29 @@
 //! Rust implementation headers and the shared index of unambiguous local type names.
-
 use super::constants::{MANY, OMITTED};
-use super::types::{Header, Opening};
+use super::interface::{Implementations, Index};
+use super::types::{Header, ImplementationNames, Opening};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, end, is_token, kind, name_text, push_token, start};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::{Gap, Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::Tree;
+use ryo_language::author::concepts::notes::service::NoteAssignmentService;
+use ryo_language::{
+    CellWord, ElementReads, ElementReadsService, Instruments, NameNote, Names, NamesService, Noted,
+    Notes, PointName, Position, Symbol, Symbols, Tree,
+};
 
 /// Pushes the header of the `impl` under `at` onto the name being made, token by token: what is written after the `impl` keyword up to
 /// its body, its attributes, generic parameter lists, generic argument lists and where clause left out, the white space and comments
 /// between two tokens one space.
 fn header(
     tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
+    symbols: &mut Symbols,
+    at: Position,
     opened: &mut Opening,
     gap: &mut Gap,
 ) {
-    for each in
-        ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, at)
-    {
-        let element = kind(tree, each);
+    for each in ElementReads::children(&ElementReadsService, tree.elements, at) {
+        let element = syntax::kind(tree, each);
         if element == Kind::Node(Node::AssocItemList) {
             *opened = Opening::Body;
             return;
@@ -32,7 +34,7 @@ fn header(
         if OMITTED.contains(&element) {
             continue;
         }
-        if is_token(tree, each) == Leaf::Node {
+        if syntax::is_token(tree, each) == Leaf::Node {
             header(tree, symbols, each, opened, gap);
             continue;
         }
@@ -42,31 +44,26 @@ fn header(
             }
             continue;
         }
-        push_token(tree, symbols, each, gap);
+        syntax::push_token(tree, symbols, each, gap);
     }
 }
 
 /// The header of the `impl` at `at`: its name (`Display for Point` of `impl<T: X> Display for Point<T> where T: Y`),
 /// from its `impl` keyword to its body.
-fn implemented(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> Option<Header> {
-    let begun = ryo_language::Names::begin_name(&ryo_language::NamesService, symbols);
+fn implemented(tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Header> {
+    let begun = Names::begin_name(&NamesService, symbols);
     let mut gap = Gap::Start;
     header(tree, symbols, at, &mut Opening::Before, &mut gap);
-    let name =
-        ryo_language::Names::end_name(&ryo_language::NamesService, symbols, tree.source, begun);
+    let name = Names::end_name(&NamesService, symbols, tree.source, begun);
     if gap == Gap::Start {
         return None;
     }
-    let keyword = child(tree, at, Kind::Token(Token::ImplKw))?;
+    let keyword = syntax::child(tree, at, Kind::Token(Token::ImplKw))?;
     Some(Header {
         name,
-        from: start(tree, keyword),
-        to: child(tree, at, Kind::Node(Node::AssocItemList))
-            .map_or_else(|| end(tree, at), |body| start(tree, body)),
+        from: syntax::start(tree, keyword),
+        to: syntax::child(tree, at, Kind::Node(Node::AssocItemList))
+            .map_or_else(|| syntax::end(tree, at), |body| syntax::start(tree, body)),
     })
 }
 
@@ -74,67 +71,56 @@ fn implemented(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ImplementationsService;
 
-impl super::interface::Implementations for ImplementationsService {
-    type Index<'i, I: ryo_language::Instruments + 'i> = super::types::ImplementationNames<'i, I>;
+impl Implementations for ImplementationsService {
+    type Index<'i, I: Instruments + 'i> = ImplementationNames<'i, I>;
     fn index<'i, I>(&self, instruments: &'i I) -> Self::Index<'i, I>
     where
-        I: ryo_language::Instruments,
+        I: Instruments,
     {
-        super::types::ImplementationNames { instruments }
+        ImplementationNames { instruments }
     }
 
-    fn implemented(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
-    ) -> Option<Header> {
+    fn implemented(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Header> {
         implemented(tree, symbols, at)
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Index
-    for super::types::ImplementationNames<'_, I>
-{
+impl<I: Instruments> Index for ImplementationNames<'_, I> {
     /// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
     /// once and the count of each name is noted. A name declared twice is declared by neither.
     fn declared_once(
         &self,
         tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        name: ryo_language::Symbol,
-    ) -> Option<ryo_language::Position> {
-        let notes = ryo_language::author::concepts::notes::service::NoteAssignmentService::new(
-            self.instruments,
-        );
-        if ryo_language::Notes::has_noted_words(&notes, symbols) == ryo_language::Noted::Nothing {
-            let mark = self
-                .instruments
-                .enter(ryo_language::PointName::from(concat!(
-                    module_path!(),
-                    stringify!(::),
-                    stringify!(ImplementationNames.index)
-                )));
-            ryo_language::Notes::note_word(&notes, symbols, ryo_language::CellWord::from(0));
-            for at in ryo_language::ElementReads::positions(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-            ) {
-                if !matches!(kind(tree, at), Kind::Node(Node::Struct | Node::Enum)) {
+        symbols: &mut Symbols,
+        name: Symbol,
+    ) -> Option<Position> {
+        let notes = NoteAssignmentService::new(self.instruments);
+        if Notes::has_noted_words(&notes, symbols) == Noted::Nothing {
+            let mark = self.instruments.enter(PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ImplementationNames.index)
+            )));
+            Notes::note_word(&notes, symbols, CellWord::from(0));
+            for at in ElementReads::positions(&ElementReadsService, tree.elements) {
+                if !matches!(
+                    syntax::kind(tree, at),
+                    Kind::Node(Node::Struct | Node::Enum)
+                ) {
                     continue;
                 }
-                let Some(declared) =
-                    child(tree, at, Kind::Node(Node::Name)).and_then(|each| name_text(tree, each))
+                let Some(declared) = syntax::child(tree, at, Kind::Node(Node::Name))
+                    .and_then(|each| syntax::name_text(tree, each))
                 else {
                     continue;
                 };
-                let before = ryo_language::Notes::note_of(&notes, symbols, declared);
-                ryo_language::Notes::set_note(
+                let before = Notes::note_of(&notes, symbols, declared);
+                Notes::set_note(
                     &notes,
                     symbols,
                     declared,
-                    if before == ryo_language::NameNote::from(0) {
-                        ryo_language::NameNote::from(u32::from(at) + 1)
+                    if before == NameNote::from(0) {
+                        NameNote::from(u32::from(at) + 1)
                     } else {
                         MANY
                     },
@@ -142,11 +128,11 @@ impl<I: ryo_language::Instruments> super::interface::Index
             }
             self.instruments.leave(mark, &[]);
         }
-        let recorded = ryo_language::Notes::note_of(&notes, symbols, name);
-        if recorded == ryo_language::NameNote::from(0) || recorded == MANY {
+        let recorded = Notes::note_of(&notes, symbols, name);
+        if recorded == NameNote::from(0) || recorded == MANY {
             None
         } else {
-            Some(ryo_language::Position::from(u32::from(recorded) - 1))
+            Some(Position::from(u32::from(recorded) - 1))
         }
     }
 }

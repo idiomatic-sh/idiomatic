@@ -1,9 +1,8 @@
 //! The `expression_types` concept's interface.
-
 use crate::domain::expression_types::types::Resolution;
-
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
+use ryo_language::{CellWord, Dictionary, ExpressionTypeRow, Position, Rows};
 
 /// Stream the requested facts in syntax order.
 pub(crate) trait ExpressionTypesServicePort {
@@ -12,22 +11,22 @@ pub(crate) trait ExpressionTypesServicePort {
     fn type_rows(
         &self,
         file: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        id: ryo_language::Position,
+        id: Position,
         found: &Resolution,
-        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+        rows: &mut impl Rows<ExpressionTypeRow>,
     );
 
     /// Resolve the key and emit its projection using one coordinate system.
     fn keyed_types(
         &self,
         file: &SyntaxFile<'_>,
-        key: ryo_language::CellWord,
+        key: CellWord,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+        rows: &mut impl Rows<ExpressionTypeRow>,
     );
 
     /// Emit the complete result of one file request.
@@ -35,8 +34,8 @@ pub(crate) trait ExpressionTypesServicePort {
         &self,
         syntax: &SyntaxFile<'_>,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+        rows: &mut impl Rows<ExpressionTypeRow>,
     );
 }

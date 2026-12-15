@@ -1,13 +1,15 @@
 //! Crate-level smoke tests for `ryo_rust::factory::new` and `RustPoint`.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::QuietKit;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::RustPoint;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
-    PointName, ProjectEngine, WalkFactoryServicePort,
+    BuildersService, CellsService, DecodedService, Dictionaries, ElementReadsService,
+    ExpansionMarksService, ExpansionRoles, FileTrees, FixedNamesError, Instruments, LanguageBuild,
+    LanguageName, LanguageRegistration, NamesService, NumberedWalk, PointName, ProjectDependencies,
+    ProjectEngine, ProjectInputsServicePort as _, RegistrationServicePort, ShapesService,
+    SymbolTableService, TextRoles, WalkFactoryServicePort, WalkSelection,
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
@@ -34,30 +36,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageName;
@@ -137,18 +139,12 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
         Scenario::Fixtures => {
             let fixtures = crate::fixtures::expected();
             let shape_ok = match fixtures.shape {
-                Some(crate::fixtures::contract::Shape::Walk(walk)) => {
-                    !walk("fn f() {}").children.is_empty()
-                }
+                Some(Shape::Walk(walk)) => !walk("fn f() {}").children.is_empty(),
                 None => false,
             };
-            let oracle_ok = fixtures.oracle.is_some_and(|oracle| {
-                !oracle(
-                    "fn f() {}",
-                    &crate::fixtures::contract::OracleRows(Vec::new()),
-                )
-                .is_empty()
-            });
+            let oracle_ok = fixtures
+                .oracle
+                .is_some_and(|oracle| !oracle("fn f() {}", &OracleRows(Vec::new())).is_empty());
             assert!(shape_ok, "library walk shape fixture must parse fn f()");
             assert!(oracle_ok, "oracle fixture must find fn f()");
             assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
@@ -177,7 +173,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// Register through a typed custom policy.
@@ -185,30 +181,30 @@ fn registered() -> Result<&'static str, FixedNamesError> {
     let mut registrar = CaptureRegistrar {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(QuietKit).files(),
         context: ryo_language::factory::new(QuietKit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
-                symbols: ryo_language::SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
+                symbols: SymbolTableService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },

@@ -1,14 +1,13 @@
 //! The `annotates` relation of the language: the type of each annotated parameter, the result of each annotated function and the
 //! type of each annotated assignment target, as written; a quoted annotation is its text with the quotes.
-
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::Numbered;
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
-
 use crate::domain::nodes::types::Node;
-
 use crate::domain::syntax::types::Kind;
 use crate::types::IndexedFile;
-
-use crate::domain::node::types::Numbered;
+use ryo_language::{Annotates, FillItem, Instruments};
 
 /// Reads the `annotates` rows of one Python file from its syntax tree.
 pub(super) struct AnnotatesItem<I, G, C, Voc> {
@@ -22,9 +21,7 @@ pub(super) struct AnnotatesItem<I, G, C, Voc> {
     children: C,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
-    AnnotatesItem<I, G, C, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G, C> AnnotatesItem<I, G, C, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, children: C) -> Self {
         Self {
@@ -36,16 +33,12 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    C: NodeCategoriesServicePort,
-> ryo_language::FillItem for AnnotatesItem<I, G, C, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort>
+    FillItem for AnnotatesItem<I, G, C, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Annotates;
+    type Relation = Annotates;
     ryo_language::fills! {
         method AnnotatesItem, self, kit = &self.instruments;
         fn fill(
@@ -54,7 +47,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Annotates as ryo_language::RelationsItem>::Row;
+            type Row = <Annotates as ryo_language::RelationsItem>::Row;
             let children = &self.children;
             for kind in [Node::Arg, Node::FunctionDef, Node::AsyncFunctionDef, Node::AnnAssign] {
                 for Numbered { id, .. } in self.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {

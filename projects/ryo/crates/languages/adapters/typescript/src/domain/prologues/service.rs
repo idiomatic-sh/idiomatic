@@ -1,5 +1,4 @@
 //! Implementation of `ProloguesServicePort`: reads ECMAScript directive prologues from a TypeScript tree.
-
 use super::constants::NO_ARGUMENT;
 use super::interface::ProloguesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -10,7 +9,9 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
-use ryo_language::{NameText, Position, Symbol};
+use ryo_language::{
+    Dictionary, DirectiveRow, Instruments, NameText, PointName, Position, Rows, Symbol,
+};
 
 /// Reads prologues with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -27,7 +28,7 @@ pub(super) struct ProloguesService<I, V, S, N> {
 
 impl<I, V, S, N> ProloguesService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
@@ -42,7 +43,7 @@ where
 
 impl<I, V, S, N> ProloguesService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -80,7 +81,7 @@ where
 }
 impl<I, V, S, N> ProloguesServicePort for ProloguesService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -90,16 +91,14 @@ where
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DirectiveRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProloguesService.directive_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ProloguesService.directive_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -110,7 +109,7 @@ where
                 let Some(word) = self.directive(file, &mut words, at) else {
                     continue;
                 };
-                rows.write(ryo_language::DirectiveRow {
+                rows.write(DirectiveRow {
                     file: file.file,
                     span: self.views.span_at(file, at),
                     kind: word,

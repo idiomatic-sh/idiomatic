@@ -1,18 +1,19 @@
 //! Construct the worker's `flow_edge` reader.
+use super::item::FlowEdgeItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::{FillItem, FlowEdge, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::FlowEdge,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = FlowEdge, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::FlowEdgeItem::new(instruments, syntax)
+    FlowEdgeItem::new(instruments, syntax)
 }

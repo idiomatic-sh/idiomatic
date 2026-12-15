@@ -1,9 +1,9 @@
 //! The numbered row of the language contract: the linked provider hands out a numbered visit, and
 //! a Python file read through it is lent as a numbered tree.
-
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
-    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, FileSummary, Instruments, LanguageNaming, MeasurementCount,
+    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
+    WordRequest,
 };
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
@@ -50,7 +50,7 @@ pub(crate) fn run() {
     };
     let outcome = reader.visit(request, &mut symbols, &mut |file, _symbols| {
         lent = lent.saturating_add(1_usize);
-        observed_elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+        observed_elements = usize::from(FileSummary::from(file.tree).elements);
         observed_syntax = Some(file.completeness.syntax);
     });
     assert!(

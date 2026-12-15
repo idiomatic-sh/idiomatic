@@ -1,4 +1,5 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
+use ryo_language::{ManifestName, ReasonName, SkippedDirectory, UnknownName, UnknownReason};
 
 /// The ending of the paths of the files the language reads: TypeScript's, and JavaScript's, which TypeScript reads as well.
 pub(crate) const EXTENSIONS: &[&str] = &[
@@ -13,8 +14,7 @@ pub(crate) const EXTENSIONS: &[&str] = &[
 ];
 
 /// The directories the language never reads: Node resolves installed packages from `node_modules` folders (Node.js docs, "Loading from `node_modules` folders").
-pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] =
-    &[ryo_language::SkippedDirectory::literal(b"node_modules")];
+pub(crate) const SKIPS: &[SkippedDirectory] = &[SkippedDirectory::literal(b"node_modules")];
 
 /// The ending of the paths of TypeScript files with JSX.
 pub(crate) const JSX_EXTENSION: &str = ".tsx";
@@ -43,16 +43,16 @@ pub(crate) const NAME: &str = "typescript";
 /// The compiler feature a file has when it is read as TypeScript, and lacks when it is read as JavaScript.
 pub(crate) const TYPESCRIPT_SYNTAX: &str = "typescript.syntax";
 /// Names requiring evaluation or an anonymous binding have no static name.
-pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[ryo_language::UnknownName {
-    reason: ryo_language::UnknownReason::declared::<0_u8>(),
-    text: ryo_language::ReasonName::literal("dynamic-or-anonymous"),
+pub(crate) const UNKNOWN_REASONS: &[UnknownName] = &[UnknownName {
+    reason: UnknownReason::declared::<0_u8>(),
+    text: ReasonName::literal("dynamic-or-anonymous"),
 }];
 
 /// All manifest basenames claimed across the four TypeScript manifest adapters (sorted).
-pub(crate) const TYPESCRIPT_MANIFESTS: &[ryo_language::ManifestName] = &[
-    ryo_language::ManifestName::literal(b"package.json"),
-    ryo_language::ManifestName::literal(b"pnpm-workspace.yaml"),
-    ryo_language::ManifestName::literal(b"tsconfig.json"),
+pub(crate) const TYPESCRIPT_MANIFESTS: &[ManifestName] = &[
+    ManifestName::literal(b"package.json"),
+    ManifestName::literal(b"pnpm-workspace.yaml"),
+    ManifestName::literal(b"tsconfig.json"),
 ];
 
 /// Measurement point name for syntax tree writing during a walk.

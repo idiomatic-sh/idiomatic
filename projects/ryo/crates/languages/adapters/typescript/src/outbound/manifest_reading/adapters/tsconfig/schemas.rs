@@ -1,16 +1,16 @@
 //! The project configuration's shape (JSONC) and its conversion to references between packages, the configurations it extends, and
 //! the paths its imports are found under.
-
-use std::collections::BTreeMap;
-
+use super::adapter::ManifestReadingTsconfigAdapter;
 use super::constants::{CONFIGURATION_EXTENSION, CURRENT, JSON_SUFFIX};
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     AliasPattern, Declared, Directory, PathAlias, RepositoryPath,
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use jsonc_parser::ParseOptions;
 use ryo_language::ManifestFile;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// A string value read from `tsconfig.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -88,10 +88,10 @@ impl From<TsconfigKeySchema> for AliasPattern {
     }
 }
 
-impl<I, P: ManifestPathsServicePort> super::adapter::ManifestReadingTsconfigAdapter<I, P> {
+impl<I, P: ManifestPathsServicePort> ManifestReadingTsconfigAdapter<I, P> {
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-        let options = jsonc_parser::ParseOptions {
+        let options = ParseOptions {
             allow_comments: true,
             allow_trailing_commas: true,
             allow_loose_object_property_names: false,

@@ -1,21 +1,21 @@
 //! The clauses of the lookup path, each from a source and the rows of one reference, rendered by source line: the rows (`paths`) and from the semantic model (`stepped`).
-
 use super::interface::LookupPathServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_flow::types::FlowContext;
+use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::types::FactWords;
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::node::service::NodeService;
-use crate::domain::{
-    model_flow::types::FlowContext,
-    model_lexical::constants::MODULE,
-    model_view::interface::SemanticsAccess as _,
-    model_view::types::{ModelPart, ModelRead},
-};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{Positions, REBIND, node};
-use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, Position};
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
+use ryo_language::{Dictionaries, FileId, FrozenDictionary, Position};
+
 /// A source, and the line and text of the reference whose rows are rendered.
 type Input = (&'static str, u32, &'static str);
 type Value = &'static str;
@@ -150,7 +150,7 @@ fn modelled_node(read: ModelRead<'_>, source: &str, at: Position) -> String {
 fn subject((source, line, text): Input) -> &'static str {
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
@@ -190,12 +190,12 @@ const MODELLED: &[Case<Input, Value, Failure>] = &[Case {
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl LookupPathServicePort) {
     let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
-    let parsed = module(REBIND, fixture.settings);
+    let parsed = model_view::module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
 
     assert_eq!(
@@ -204,7 +204,7 @@ fn check(service: &impl LookupPathServicePort) {
     );
     let read = file.semantics(ModelPart::Flow);
     let each = read.model.flow.reads.first().expect("one read");
-    let mut known = crate::domain::model_names::types::FactWords::default();
+    let mut known = FactWords::default();
     let mut steps = Vec::new();
     service.stepped(read, each, &mut |scope, depth| steps.push((scope, depth)));
     assert_eq!(steps, [(Position::from(0), ryo_language::Integer::from(0))]);
@@ -238,6 +238,6 @@ fn succeeds() {
         lookups.definitions,
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
 }

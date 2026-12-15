@@ -1,7 +1,7 @@
 //! Unit cases for `NumberedFieldsService`.
-
 use super::interface::NumberedFieldsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -140,7 +140,7 @@ fn succeeds() {
         holding.clone(),
     ));
     let service = super::factory::new(QuietKit, placing, holding);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Verify the worker's classification against explicit grammar roles.

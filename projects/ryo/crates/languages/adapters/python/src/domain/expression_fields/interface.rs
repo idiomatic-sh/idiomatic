@@ -1,8 +1,7 @@
 //! The `expression_fields` concept's interface.
-
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::ChildField;
-use ruff_python_ast::{AnyNodeRef, Expr};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprAttribute};
 
 /// The `expression_fields` concept interface.
 pub(crate) trait ExpressionFieldsServicePort {
@@ -21,11 +20,7 @@ pub(crate) trait ExpressionFieldsServicePort {
     fn maybe<'t>(&self, out: &mut Vec<ChildField<'t>>, field: Field, expression: Option<&'t Expr>);
 
     /// Place the receiver and the attribute name of a member expression.
-    fn attribute_fields<'t>(
-        &self,
-        expression: &'t ruff_python_ast::ExprAttribute,
-        out: &mut Vec<ChildField<'t>>,
-    );
+    fn attribute_fields<'t>(&self, expression: &'t ExprAttribute, out: &mut Vec<ChildField<'t>>);
 
     /// Adds the children of an expression, a string or a pattern to `out`, each with the field it fills.
     fn expression_child_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>);

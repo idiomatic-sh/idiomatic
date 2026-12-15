@@ -1,8 +1,7 @@
 //! The `model` service: the implementation of the concept's interface, with no IO and no ports.
-
-use super::interface::Model;
-use super::types::{KeyTable, KeyTableState};
-use ryo_language::Count;
+use super::interface::{Model, PrepareKeyTable};
+use super::types::{KeyTable, KeyTablePreparer, KeyTableState};
+use ryo_language::{Count, Instruments, PointName};
 
 /// The `model` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]
@@ -22,13 +21,13 @@ impl Model for ModelService {
         table.state
     }
 
-    type Preparer<'i, I: ryo_language::Instruments + 'i> = super::types::KeyTablePreparer<'i, I>;
+    type Preparer<'i, I: Instruments + 'i> = KeyTablePreparer<'i, I>;
 
     fn preparer<'i, I>(&self, instruments: &'i I) -> Self::Preparer<'i, I>
     where
-        I: ryo_language::Instruments,
+        I: Instruments,
     {
-        super::types::KeyTablePreparer { instruments }
+        KeyTablePreparer { instruments }
     }
 
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
@@ -42,21 +41,17 @@ impl Model for ModelService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::PrepareKeyTable
-    for super::types::KeyTablePreparer<'_, I>
-{
+impl<I: Instruments> PrepareKeyTable for KeyTablePreparer<'_, I> {
     fn prepare_key_table<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
         count: Count,
     ) -> KeyTableState {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyTablePreparer.prepare_key_table)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyTablePreparer.prepare_key_table)
+        )));
         ModelService.clear_key_table(table);
         #[cfg(test)]
         let count = table.reservations.class_count.unwrap_or(count);

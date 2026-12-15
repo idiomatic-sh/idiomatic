@@ -1,20 +1,25 @@
 //! The test view of the semantic model: a file parsed and walked by the `ruff_python_parser` adapter's fixtures, with the model
 //! built on the first ask, as the production per-file view builds it.
-
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::BuildModel as _;
-use crate::types::{PythonSemantics, SemanticProvider};
-
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::interface::{BuildModel as _, SemanticsAccess};
 use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};
+use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk;
+pub(crate) use crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::parsed as module;
 use crate::settings::Settings;
-use ryo_language::{Count, FileColumns, FileId, PropertyText};
+use crate::types::{PythonSemantics, SemanticProvider};
+use ruff_python_ast::{AnyNodeRef, Mod};
+use ruff_python_parser::Parsed;
+use ryo_language::{
+    Count, FileColumns, FileId, FileTrees, Position, PropertyText, SyntaxCompleteness, TreeRead,
+};
 
 /// The buffers a test keeps between files: the node table and the model.
 #[derive(Debug)]
@@ -26,9 +31,9 @@ pub(crate) struct ModelFixture<T> {
     /// The settings the files are parsed under.
     pub(crate) settings: Settings,
 }
-impl<T: ryo_language::TreeRead> ModelFixture<T> {
+impl<T: TreeRead> ModelFixture<T> {
     /// Open the syntax tree with the same quiet kit as this model fixture.
-    pub(crate) fn new(trees: &impl ryo_language::FileTrees<File = T>) -> Self {
+    pub(crate) fn new(trees: &impl FileTrees<File = T>) -> Self {
         Self {
             table: trees.empty(),
             model: SemanticModel::default(),
@@ -55,14 +60,13 @@ pub(crate) struct FixtureView<'f> {
 }
 
 impl SemanticsAccess for FixtureView<'_> {
-    type Builder =
-        <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder;
+    type Builder = <PythonSemantics as SemanticProvider<QuietKit>>::Builder;
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         Self::Builder::built(
             &crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                 ModelLexicalService,
-                crate::fixtures::contract::QuietKit,
+                QuietKit,
             )),
             self.model,
             &mut self.built,
@@ -74,46 +78,35 @@ impl SemanticsAccess for FixtureView<'_> {
             table: self.table,
             tree: self.tree,
             file: self.file,
-            syntax: ryo_language::SyntaxCompleteness::Complete,
+            syntax: SyntaxCompleteness::Complete,
         }
     }
 }
 
 /// Parses `source`, walks it into the fixture's table, and lends the file's view to `visit`.
 pub(crate) fn viewed(
-    fixture: &mut ModelFixture<impl ryo_language::TreeRead>,
+    fixture: &mut ModelFixture<impl TreeRead>,
     source: &str,
     file: FileId,
     visit: &mut dyn FnMut(&mut FixtureView<'_>),
 ) {
-    let parsed = module(source, fixture.settings);
+    let parsed = model_walk::parsed(source, fixture.settings);
     let indexed = IndexedModel::new(fixture, &parsed);
     visit(&mut indexed.view(fixture, file));
 }
 
-pub(crate) use crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::parsed as module;
-
 /// Borrow the parsed nodes while owning their traversal columns.
 pub(crate) struct IndexedModel<'a> {
-    nodes: Vec<ruff_python_ast::AnyNodeRef<'a>>,
-    parents: Vec<ryo_language::Position>,
-    ends: Vec<ryo_language::Position>,
+    nodes: Vec<AnyNodeRef<'a>>,
+    parents: Vec<Position>,
+    ends: Vec<Position>,
 }
 
 impl<'a> IndexedModel<'a> {
     /// Prepare one file without borrowing its model while testing individual operations.
-    pub(crate) fn new(
-        fixture: &mut ModelFixture<impl ryo_language::TreeRead>,
-        parsed: &'a ruff_python_parser::Parsed<ruff_python_ast::Mod>,
-    ) -> Self {
-        let nodes =
-            crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::walked(
-                &mut fixture.table,
-                parsed,
-            );
-        fixture.model.target = crate::domain::standard_library::types::TargetVersion::from(
-            fixture.settings.target_version(),
-        );
+    pub(crate) fn new(fixture: &mut ModelFixture<impl TreeRead>, parsed: &'a Parsed<Mod>) -> Self {
+        let nodes = model_walk::walked(&mut fixture.table, parsed);
+        fixture.model.target = TargetVersion::from(fixture.settings.target_version());
         let (parents, ends) = crate::fixtures::syntax_files::outline(fixture.table.as_ref());
         Self {
             nodes,
@@ -125,7 +118,7 @@ impl<'a> IndexedModel<'a> {
     /// Lend the same typed tree to contract tests and callback fixtures.
     pub(crate) fn view<'v>(
         &'v self,
-        fixture: &'v mut ModelFixture<impl ryo_language::TreeRead>,
+        fixture: &'v mut ModelFixture<impl TreeRead>,
         file: FileId,
     ) -> FixtureView<'v> {
         let table = fixture.table.as_ref();
@@ -138,9 +131,9 @@ impl<'a> IndexedModel<'a> {
         };
         let declarations = if matches!(fixture.table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
         {
-            crate::domain::model::types::AnnotatedDeclarations::Declared
+            AnnotatedDeclarations::Declared
         } else {
-            crate::domain::model::types::AnnotatedDeclarations::Unbound
+            AnnotatedDeclarations::Unbound
         };
         let tree = TypedTree {
             segments: &[],

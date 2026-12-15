@@ -1,24 +1,35 @@
 //! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
 //! demand handling (`Columns` and `Exists`), and unsupported named relations.
-
-use super::fixtures::{
-    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, declining_walk,
-    failing_walk, failing_walk_with,
-};
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use super::fixtures;
+use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::file_view::interface::{FileViewServicePort, RelationScopeServicePort};
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::mention::constants::MENTION;
-use crate::domain::syntax::types::{Kind, kind_bits, kinds};
+use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::scopes::types::Namelessness;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contracts::{walk, walk_with};
+use crate::fixtures::contract::{ColumnSink, QuietKit};
+use crate::fixtures::contracts;
+use crate::fixtures::contracts::RustLanguageInputs;
+use crate::fixtures::decode::{Cell, RewrittenNumber};
+use crate::inbound::use_cases::walk::use_case::RustScratch;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
-    SourcePath, TextCarriage, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, Catalog as _, CatalogService, CellsService, ColumnNumber, ColumnSet,
+    Comment, Count, Coverage, DeclaredColumn, DecodedService, Demand, Dictionary,
+    ElementReadsService, Elements, FactAnswer, FieldRequest, FileId, FileRelation, FileTrees,
+    FillExtent, Fillers, Flag, Function, IdentifierClassifier, KindBits, LanguageNaming, Lookup,
+    NameRef, NameText, NodeId, NoteRequest, NumberedFile, NumericLiteral, Position, Recognition,
+    Relation, RelationsItem as _, Scope, SourcePath, SourceWords, Spelling, StringLiteral, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, TextCarriage, TextId,
+    TextLookup, Tree, TreeRead, VisitRequest, WalkError, WalkRequest, WordForm, WordRequest,
 };
-use ryo_language::{Dictionary, Elements, Position, Symbol, Symbols};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -142,7 +153,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_failing_syntax_port_propagates_library_error"),
         word: Word::Refuses,
         input: || Given::LibraryError,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Library)))),
+        expect: Expect::Refusal(|err| cases::selects(Matched(matches!(err, WalkError::Library)))),
     },
     Case {
         name: CaseName("a_failing_syntax_port_still_closes_the_walk_syntax_span"),
@@ -159,9 +170,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `spells` for a concrete `Fillers` implementation.
-fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -169,7 +180,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
@@ -188,10 +199,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<
-            Instruments = crate::fixtures::contract::QuietKit,
-            Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
-        >,
+    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = RustScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.rs"),
@@ -199,11 +207,9 @@ where
         source: ByteSlice::from(b"fn f() {}".as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(
-        &ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit),
-    );
-    let tree = ryo_language::TreeRead::writer(&mut file_tree, Count(kinds().count()));
+    let mut scratch = RustScratch::default();
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, Count(syntax_types::kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
@@ -231,17 +237,15 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 
 /// Verifies that the linked walk wrapper accepts `LanguageNaming::Named` on Rust files.
 fn probe_accepts_named() -> Result<&'static str, WalkError> {
-    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (_file_tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         Symbols::default(),
     );
     let mut visited = false;
     reader.visit(
-        ryo_language::VisitRequest {
+        VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("sample.rs"),
                 file: FileId::from(0_u32),
@@ -250,7 +254,7 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
             },
             naming: LanguageNaming::Named,
             notes: NoteRequest::Unwanted,
-            words: ryo_language::WordRequest::Unwanted,
+            words: WordRequest::Unwanted,
         },
         &mut symbols,
         &mut |_, _| {
@@ -267,20 +271,18 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
 /// Verifies a failing syntax port still closes its `rust.walk.syntax` instrument span.
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
-    let bad = failing_walk_with(kit.clone());
+    let bad = fixtures::failing_walk_with(kit.clone());
     let storage = CountingKit::default();
     let result = FillProbe::new(
         &bad,
         storage.clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            storage.clone(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())),
     )
     .fill(
         SourcePath::from("sample.rs"),
         ByteSlice::from(b"fn f() {}".as_slice()),
         Relation::Function,
-        all_columns(Count::from(4_usize)),
+        fixtures::all_columns(Count::from(4_usize)),
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
@@ -312,17 +314,15 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
             ..CountingKit::default()
         };
         let summary = FillProbe::new(
-            &walk_with(kit.clone()),
+            &contracts::walk_with(kit.clone()),
             kit.clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                kit.clone(),
-            )),
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
         )
         .fill(
             SourcePath::from("sample.rs"),
             ByteSlice::from(b"fn alpha() {}".as_slice()),
             Relation::Function,
-            all_columns(Count::from(4_usize)),
+            fixtures::all_columns(Count::from(4_usize)),
         )?;
         assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
         assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
@@ -347,11 +347,9 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
             ..CountingKit::default()
         };
         let summary = FillProbe::new(
-            &walk_with(kit.clone()),
+            &contracts::walk_with(kit.clone()),
             kit.clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                kit.clone(),
-            )),
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
         )
         .fill(
             SourcePath::from("sample.rs"),
@@ -360,7 +358,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
                     .as_slice(),
             ),
             Relation::ExpressionShape,
-            all_columns(Count::from(4_usize)),
+            fixtures::all_columns(Count::from(4_usize)),
         )?;
         assert!(
             matches!(summary.answer, FactAnswer::Partial(_)),
@@ -374,7 +372,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
         point: Some("ryo_rust::domain::rust_shapes::service::RustShapesService.prepare".into()),
         ..CountingKit::default()
     };
-    let instance_with_probe = walk_with(kit.clone());
+    let instance_with_probe = contracts::walk_with(kit.clone());
     for (relation, calls, rows) in [
         (Relation::Function, 0_usize, 1_usize),
         (Relation::ExpressionShape, 1, 34),
@@ -382,9 +380,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
         let answer = FillProbe::new(
             &instance_with_probe,
             kit.clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                kit.clone(),
-            )),
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
         )
         .fill(
             SourcePath::from("sample.rs"),
@@ -393,7 +389,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
                     .as_slice(),
             ),
             relation,
-            all_columns(Count::from(4_usize)),
+            fixtures::all_columns(Count::from(4_usize)),
         )?;
         assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
         assert_eq!(usize::from(answer.rows), rows);
@@ -459,7 +455,7 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        text: ryo_language::NameText<'_>,
+        text: NameText<'_>,
     ) -> Symbol {
         let _previous = self.derived.fetch_add(1, Ordering::Relaxed);
         self.view.intern_derived(symbols, source, text)
@@ -471,9 +467,9 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         symbols: &'a Symbols,
         source: ByteSlice<'a>,
         value: Symbol,
-    ) -> ryo_language::SymbolText<'a> {
+    ) -> SymbolText<'a> {
         let spelling = self.view.text_of(symbols, source, value);
-        if matches!(spelling,ryo_language::SymbolText::Text(name) if <&str>::from(name) == "self") {
+        if matches!(spelling,SymbolText::Text(name) if <&str>::from(name) == "self") {
             let _previous = self.self_reads.fetch_add(1, Ordering::Relaxed);
         }
         spelling
@@ -502,40 +498,21 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
 #[derive(Clone, Copy)]
 struct WithoutFunctionNames;
 
-impl crate::domain::scopes::interface::ScopesServicePort for WithoutFunctionNames {
-    fn enclosing_function(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Option<Position> {
-        crate::domain::scopes::factory::new(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::CellsService,
-        )
-        .enclosing_function(tree, at)
+impl ScopesServicePort for WithoutFunctionNames {
+    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
+        crate::domain::scopes::factory::new(QuietKit, CellsService).enclosing_function(tree, at)
     }
 
-    fn enclosing_scope(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Position {
-        crate::domain::scopes::factory::new(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::CellsService,
-        )
-        .enclosing_scope(tree, at)
+    fn enclosing_scope(&self, tree: &Tree<'_>, at: Position) -> Position {
+        crate::domain::scopes::factory::new(QuietKit, CellsService).enclosing_scope(tree, at)
     }
 
-    fn owner(&self, tree: &ryo_language::Tree<'_>, at: Position) -> ryo_language::NodeId {
-        crate::domain::scopes::factory::new(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::CellsService,
-        )
-        .owner(tree, at)
+    fn owner(&self, tree: &Tree<'_>, at: Position) -> NodeId {
+        crate::domain::scopes::factory::new(QuietKit, CellsService).owner(tree, at)
     }
 
-    fn is_nameless_function(
-        &self,
-        tree: &ryo_language::Tree<'_>,
-        at: Position,
-    ) -> crate::domain::scopes::types::Namelessness {
-        use crate::domain::scopes::types::Namelessness;
-        if crate::domain::syntax::service::kind(tree, at)
-            == Kind::Node(crate::domain::nodes::types::Node::Fn)
-        {
+    fn is_nameless_function(&self, tree: &Tree<'_>, at: Position) -> Namelessness {
+        if crate::domain::syntax::service::kind(tree, at) == Kind::Node(Node::Fn) {
             Namelessness::Nameless
         } else {
             Namelessness::Named
@@ -545,43 +522,41 @@ impl crate::domain::scopes::interface::ScopesServicePort for WithoutFunctionName
 
 /// Exercise nested writers through the same worker.
 fn probe_selected_view() -> Result<&'static str, WalkError> {
-    use crate::fixtures::contract::QuietKit;
-    use ryo_language::{FileTrees as _, RelationsItem as _};
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
 
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let selected = ObservedView::from(crate::fixtures::contracts::file_view(
+    let selected = ObservedView::from(contracts::file_view(
         QuietKit,
         dictionaries,
-        ryo_language::ElementReadsService,
+        ElementReadsService,
     ));
-    let worker = crate::fixtures::contracts::build_worker(
+    let worker = contracts::build_worker(
         QuietKit,
-        crate::fixtures::contracts::RustLanguageInputs {
+        RustLanguageInputs {
             lookup: trees.lookup().clone(),
             language: crate::domain::language::factory::new(QuietKit),
         },
         selected.clone(),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
+        ElementReadsService,
+        CellsService,
         WithoutFunctionNames,
-        ryo_language::DecodedService,
+        DecodedService,
     );
-    let ordinary = walk();
+    let ordinary = contracts::walk();
     for (relation, columns, [own, expanded, cells, derived]) in [
         (
             Relation::Comment,
-            ryo_language::Comment::TYPED_COLUMNS.len(),
+            Comment::TYPED_COLUMNS.len(),
             [1, 0, 1, 1],
         ),
         (
             Relation::Function,
-            ryo_language::Function::TYPED_COLUMNS.len(),
+            Function::TYPED_COLUMNS.len(),
             [1, 0, 1, 0],
         ),
         (
             Relation::NumericLiteral,
-            ryo_language::NumericLiteral::TYPED_COLUMNS.len(),
+            NumericLiteral::TYPED_COLUMNS.len(),
             [0, 1, 2, 2],
         ),
     ] {
@@ -591,13 +566,13 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
             path,
             source,
             relation,
-            all_columns(Count::from(columns)),
+            fixtures::all_columns(Count::from(columns)),
         )?;
         let actual = FillProbe::new(&worker, QuietKit, trees.empty()).fill(
             path,
             source,
             relation,
-            all_columns(Count::from(columns)),
+            fixtures::all_columns(Count::from(columns)),
         )?;
         for answer in [expected, actual] {
             assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
@@ -622,18 +597,18 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     assert_eq!(selected.cells.load(Ordering::Relaxed), 12);
     assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
     let source = ByteSlice::from(b"fn sample() {}".as_slice());
-    let columns = Count::from(ryo_language::Scope::TYPED_COLUMNS.len());
+    let columns = Count::from(Scope::TYPED_COLUMNS.len());
     let expected = FillProbe::new(&ordinary, QuietKit, trees.empty()).fill(
         path,
         source,
         Relation::Scope,
-        all_columns(columns),
+        fixtures::all_columns(columns),
     )?;
     let actual = FillProbe::new(&worker, QuietKit, trees.empty()).fill(
         path,
         source,
         Relation::Scope,
-        all_columns(columns),
+        fixtures::all_columns(columns),
     )?;
     assert_eq!(actual.answer, FactAnswer::Answered(FillExtent::Asked));
     assert_eq!(usize::from(expected.rows), 2);
@@ -642,20 +617,18 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
 }
 
 fn probe_library_error() -> Result<&'static str, WalkError> {
-    let bad = failing_walk();
+    let bad = fixtures::failing_walk();
     drop(
         FillProbe::new(
             &bad,
-            crate::fixtures::contract::QuietKit,
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                crate::fixtures::contract::QuietKit,
-            )),
+            QuietKit,
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         )
         .fill(
             SourcePath::from("sample.rs"),
             ByteSlice::from(b"fn f() {}".as_slice()),
             Relation::Function,
-            all_columns(Count::from(4_usize)),
+            fixtures::all_columns(Count::from(4_usize)),
         )?,
     );
     Ok("unexpected")
@@ -663,18 +636,24 @@ fn probe_library_error() -> Result<&'static str, WalkError> {
 
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
-    let instance = walk();
+    let instance = contracts::walk();
     match given {
         Given::KindCount => {
-            if kind_count_of(&instance) == 326 && kinds().count() == 326 {
+            if kind_count_of(&instance) == 326 && syntax_types::kinds().count() == 326 {
                 Ok("326")
             } else {
                 Ok("mismatch")
             }
         }
         Given::Spells => {
-            let ident = spells_for(&instance, kind_bits(Kind::Token(Token::Ident)));
-            let err = spells_for(&instance, kind_bits(Kind::Token(Token::Error)));
+            let ident = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Token(Token::Ident)),
+            );
+            let err = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Token(Token::Error)),
+            );
             let label = match (ident, err) {
                 (TextCarriage::Carries, TextCarriage::Omitted) => "carries,omitted",
                 _ => "unexpected",
@@ -694,7 +673,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::SelectedRecognition => Ok(
-            match declining_walk().recognizes(SourcePath::from("src/lib.rs")) {
+            match fixtures::declining_walk().recognizes(SourcePath::from("src/lib.rs")) {
                 Recognition::Declines => "declines",
                 Recognition::Reads => "reads",
             },
@@ -717,10 +696,8 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(
                 &instance,
-                crate::fixtures::contract::QuietKit,
-                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                )),
+                QuietKit,
+                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
             )
             .fill(
                 SourcePath::from("sample.rs"),
@@ -733,7 +710,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::NameRef::literal("not-a-rust-relation"),
+                name: NameRef::literal("not-a-rust-relation"),
                 columns: &[],
             },
         ),
@@ -758,28 +735,21 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 fn succeeds() {
     check_path_readers();
     check_numeric_decoder();
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 fn verify_rust_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: ryo_language::IdentifierClassifier,
-    columns: &[ryo_language::DeclaredColumn],
+    identifier: IdentifierClassifier,
+    columns: &[DeclaredColumn],
 ) -> usize {
-    use crate::fixtures::contract::ColumnSink;
-    use ryo_language::{
-        Catalog as _, CatalogService, ColumnNumber, ColumnSet, NameText, Spelling,
-        SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup, WordForm,
-    };
-    use std::collections::HashSet;
-
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
@@ -820,13 +790,11 @@ fn verify_rust_declared_columns(
                 continue;
             };
             let id = TextId::from(id_u32);
-            let bytes: &[u8] = ryo_language::TextBytes::from(&file.fact_words[id]).into();
-            if ryo_language::Lookup::find(
-                &ryo_language::testing::dictionaries::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                ),
+            let bytes: &[u8] = TextBytes::from(&file.fact_words[id]).into();
+            if Lookup::find(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &*file.fact_words,
-                ryo_language::TextBytes::from(&file.fact_words[id]),
+                TextBytes::from(&file.fact_words[id]),
             ) != TextLookup::Found(id)
             {
                 continue;
@@ -854,9 +822,7 @@ fn verify_rust_declared_columns(
 }
 
 fn check_source_words_declared_columns() {
-    use ryo_language::{NameText, SourceWords, WordForm, WordRequest};
-
-    let linked = crate::fixtures::contracts::linked().expect("link rust");
+    let linked = contracts::linked().expect("link rust");
     let SourceWords::Declared {
         identifier,
         columns,
@@ -895,7 +861,7 @@ fn check_source_words_declared_columns() {
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader
         .visit(
-            ryo_language::VisitRequest {
+            VisitRequest {
                 request: WalkRequest {
                     path: SourcePath::from("contract.rs"),
                     file: FileId::from(0_u32),
@@ -925,25 +891,23 @@ fn check_path_readers() {
         point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
         ..CountingKit::default()
     };
-    let selected = ObservedView::from(crate::fixtures::contracts::file_view(
+    let selected = ObservedView::from(contracts::file_view(
         kit.clone(),
         ryo_language::testing::dictionaries::factory::new(kit.clone()),
-        ryo_language::ElementReadsService,
+        ElementReadsService,
     ));
-    let worker = crate::fixtures::contracts::build_worker(
+    let worker = contracts::build_worker(
         kit.clone(),
-        crate::fixtures::contracts::RustLanguageInputs {
-            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                kit.clone(),
-            ))
-            .clone(),
+        RustLanguageInputs {
+            lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit.clone()))
+                .clone(),
             language: crate::domain::language::factory::new(kit.clone()),
         },
         selected.clone(),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::factory::new(kit.clone(), ryo_language::CellsService),
-        ryo_language::DecodedService,
+        ElementReadsService,
+        CellsService,
+        crate::domain::scopes::factory::new(kit.clone(), CellsService),
+        DecodedService,
     );
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
     let expected = crate::fixtures::relation_fixture("reference").rows;
@@ -951,9 +915,7 @@ fn check_path_readers() {
         FillProbe::new(
             &worker,
             kit.clone().clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                kit.clone()
-            ))
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone()))
         )
         .read::<ryo_language::Reference>("reference/input.rs", source),
         expected
@@ -969,9 +931,7 @@ fn check_path_readers() {
         FillProbe::new(
             &worker,
             kit.clone().clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                kit.clone()
-            ))
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone()))
         )
         .read::<ryo_language::Inherits>("inherits/input.rs", inherits),
         bounds
@@ -987,7 +947,7 @@ fn check_path_readers() {
         FillProbe::new(
             &worker,
             kit.clone(),
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit))
+            FileTrees::empty(&ryo_language::testing::trees::factory::new(kit))
         )
         .read::<ryo_language::StaticImport>("static_import/input.rs", imports),
         bindings
@@ -1002,41 +962,35 @@ fn check_path_readers() {
 
 /// One worker choice controls both the parser's spelling and the reader's exactness.
 fn check_numeric_decoder() {
-    use crate::fixtures::contract::QuietKit;
-    use crate::fixtures::decode::{Cell, RewrittenNumber};
-    use ryo_language::NumericLiteral;
-
     let decoder = RewrittenNumber::default();
-    let worker = crate::fixtures::contracts::build_worker(
+    let worker = contracts::build_worker(
         QuietKit,
-        crate::fixtures::contracts::RustLanguageInputs {
-            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                QuietKit,
-            ))
-            .clone(),
+        RustLanguageInputs {
+            lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
             language: crate::domain::language::factory::new(QuietKit),
         },
-        crate::fixtures::contracts::file_view(
+        contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
+        ElementReadsService,
+        CellsService,
+        crate::domain::scopes::factory::new(QuietKit, CellsService),
         decoder.clone(),
     );
     let source = "fn f(){let n=(0xff_u16,1_0.5f64);}";
     let ordinary = FillProbe::new(
-        &walk(),
+        &contracts::walk(),
         QuietKit,
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     )
     .read::<NumericLiteral>("n.rs", source);
     let selected = FillProbe::new(
         &worker,
         QuietKit,
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     )
     .read::<NumericLiteral>("n.rs", source);
     assert_eq!(decoder.writes.load(Ordering::Relaxed), 1);
@@ -1068,9 +1022,9 @@ fn check_numeric_decoder() {
     let strings = FillProbe::new(
         &worker,
         QuietKit,
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     )
-    .read::<ryo_language::StringLiteral>("s.rs", text);
+    .read::<StringLiteral>("s.rs", text);
     assert_eq!(strings.len(), 1);
     assert_eq!(strings[0][2], Cell::Name("selected.rs".into()));
 }

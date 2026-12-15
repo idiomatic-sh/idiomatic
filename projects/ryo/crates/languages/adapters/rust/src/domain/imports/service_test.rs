@@ -1,14 +1,21 @@
 //! The `imports` service's cases, on trees written by hand: the leaves of a `use`, each by its text.
-
+use super::types::Import;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::FileParts;
 use crate::domain::imports::interface::ImportsServicePort;
+use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use ryo_language::{Position, Tree};
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{end, kind, start};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::{
+    ByteSlice, ByteSpan, CellsService, Dictionaries as _, ElementReads, ElementReadsService,
+    FileId, FrozenDictionary, Lookup, NameText, NamesService, NodeId, Offset, Position,
+    StaticImportRow, Symbol, SymbolTable as _, SymbolTableService, TextBytes, TextCount, TextId,
+    TextLookup, Tree,
+};
 
 /// The source of a `use`.
 type Input = &'static str;
@@ -19,8 +26,8 @@ type Failure = ();
 /// The text of the element at `at`.
 fn text(tree: &Tree<'_>, at: Position) -> &'static str {
     let (from, to) = (
-        usize::try_from(u32::from(start(tree, at))).unwrap_or(0),
-        usize::try_from(u32::from(end(tree, at))).unwrap_or(0),
+        usize::try_from(u32::from(syntax::start(tree, at))).unwrap_or(0),
+        usize::try_from(u32::from(syntax::end(tree, at))).unwrap_or(0),
     );
     let source: &[u8] = tree.source.into();
     Box::leak(
@@ -32,16 +39,15 @@ fn text(tree: &Tree<'_>, at: Position) -> &'static str {
 
 fn subject(service: &impl ImportsServicePort, source: Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
     };
-    let root =
-        ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| kind(&tree, *at) == Kind::Node(Node::UseTree))
-            .ok_or(())?;
+    let root = ElementReads::positions(&ElementReadsService, tree.elements)
+        .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::UseTree))
+        .ok_or(())?;
     let found: Vec<&'static str> = service
         .leaves(tree, root)
         .map(|leaf| text(&tree, leaf))
@@ -68,53 +74,37 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let service = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         crate::fixtures::contracts::file_view(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
-            ryo_language::ElementReadsService,
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::factory::new(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::CellsService,
-        ),
+        ElementReadsService,
+        CellsService,
+        crate::domain::scopes::factory::new(QuietKit, CellsService),
         crate::domain::references::factory::new(
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
             crate::fixtures::contracts::file_view(
-                crate::fixtures::contract::QuietKit,
-                ryo_language::testing::dictionaries::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                ),
-                ryo_language::ElementReadsService,
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ElementReadsService,
             ),
-            ryo_language::ElementReadsService,
-            ryo_language::CellsService,
-            ryo_language::NamesService,
-            crate::domain::scopes::factory::new(
-                crate::fixtures::contract::QuietKit,
-                ryo_language::CellsService,
-            ),
+            ElementReadsService,
+            CellsService,
+            NamesService,
+            crate::domain::scopes::factory::new(QuietKit, CellsService),
         ),
-        ryo_language::NamesService,
+        NamesService,
     );
     check(&service);
-    run(CASES, Word::Succeeds, |source| subject(&service, source));
+    cases::run(CASES, Word::Succeeds, |source| subject(&service, source));
 }
 
 /// Check the full name, local binding, order and source span for a qualified import.
 fn check(service: &impl ImportsServicePort) {
-    use super::types::Import;
-    use crate::domain::file_view::types::FileParts;
-    use crate::domain::model::types::ReadIndexes;
-    use crate::fixtures::contract::QuietKit;
-    use ryo_language::{
-        ByteSlice, ByteSpan, Dictionaries as _, FileId, FrozenDictionary, NameText, NodeId, Offset,
-        StaticImportRow, Symbol, SymbolTable as _, SymbolTableService, TextBytes, TextLookup,
-    };
     nested_imports(service);
-    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+    let (elements, mut symbols, source) = script::table_of(&crate::scripted_tree!(SourceFile {
         Use { UseKw("use"), Whitespace(" "), UseTree {
             Path { Path { PathSegment { NameRef { Ident("a") } } }, Colon2("::"), PathSegment { NameRef { Ident("b") } } }
         }, Semicolon(";") }
@@ -149,7 +139,7 @@ fn check(service: &impl ImportsServicePort) {
         .collect::<Vec<_>>();
     let [target, binding] = ["a::b", "b"].map(|text| {
         let TextLookup::Found(id) =
-            ryo_language::Lookup::find(&dictionaries, &words, TextBytes::from(text.as_bytes()))
+            Lookup::find(&dictionaries, &words, TextBytes::from(text.as_bytes()))
         else {
             panic!("missing import spelling {text}")
         };
@@ -177,14 +167,7 @@ fn check(service: &impl ImportsServicePort) {
 
 /// A leading root belongs to every nested target. Renames affect only the local binding.
 fn nested_imports(service: &impl ImportsServicePort) {
-    use crate::domain::file_view::types::FileParts;
-    use crate::domain::model::types::ReadIndexes;
-    use crate::fixtures::contract::QuietKit;
-    use ryo_language::{
-        ByteSlice, ByteSpan, Dictionaries as _, FileId, FrozenDictionary, NodeId, Offset, Symbol,
-        TextId,
-    };
-    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+    let (elements, mut symbols, source) = script::table_of(&crate::scripted_tree!(SourceFile {
         Use { UseKw("use"), Whitespace(" "), UseTree {
             Path { PathSegment { Colon2("::"), NameRef { Ident("pkg") } } },
             Colon2("::"), UseTreeList { LCurly("{"),
@@ -227,7 +210,7 @@ fn nested_imports(service: &impl ImportsServicePort) {
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
-    let before = u64::from(ryo_language::TextCount::from(&words));
+    let before = u64::from(TextCount::from(&words));
     let rows = service
         .static_import_rows((&mut input).into(), &mut words)
         .collect::<Vec<_>>();
@@ -239,12 +222,9 @@ fn nested_imports(service: &impl ImportsServicePort) {
     ];
     assert_eq!(rows.len(), expected.len());
     // Four distinct bindings and four distinct targets must be the only new entries.
-    assert_eq!(u64::from(ryo_language::TextCount::from(&words)), before + 8);
-    let spelling = |symbol: Symbol| {
-        <&[u8]>::from(ryo_language::TextBytes::from(
-            &words[TextId::from(u32::from(symbol))],
-        ))
-    };
+    assert_eq!(u64::from(TextCount::from(&words)), before + 8);
+    let spelling =
+        |symbol: Symbol| <&[u8]>::from(TextBytes::from(&words[TextId::from(u32::from(symbol))]));
     for (row, (leaf, binding, target, start, end)) in rows.iter().zip(expected) {
         assert_eq!(row.occurrence, NodeId::from(leaf));
         assert_eq!(row.owner, NodeId::from(0));
@@ -265,5 +245,5 @@ fn nested_imports(service: &impl ImportsServicePort) {
             .collect::<Vec<_>>(),
         rows
     );
-    assert_eq!(u64::from(ryo_language::TextCount::from(&words)), before + 8);
+    assert_eq!(u64::from(TextCount::from(&words)), before + 8);
 }

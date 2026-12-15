@@ -1,16 +1,14 @@
 //! The scopes the declaration checks walk: what each scope declares, and the state one walk keeps.
-
 use super::super::constants::{
     BARE_STARRED_TARGET, BARE_STARRED_TARGET_MESSAGE, DUPLICATE_KEYWORD_ARGUMENT,
     DUPLICATE_PARAMETER, DUPLICATE_TYPE_PARAMETER, DUPLICATE_TYPE_PARAMETER_MESSAGE,
     TYPE_PARAMETER_DEFAULT_ORDER,
 };
-use super::super::types::{BoundName, DiagnosticMessage, SemanticSyntaxDiagnostic};
-use ruff_python_ast::visitor::{Visitor, walk_stmt};
-use ruff_python_ast::{Arguments, Expr, Parameters, Stmt, TypeParams};
-use ruff_text_size::Ranged as _;
-use ruff_text_size::TextSize;
-use ryo_language::{DiagnosticCode, DiagnosticPhase, TreeImpact};
+use super::super::types::{BoundName, DiagnosticMessage, RuffPasses, SemanticSyntaxDiagnostic};
+use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::{Arguments, Expr, ModModule, Parameters, Stmt, TypeParams, visitor};
+use ruff_text_size::{Ranged as _, TextRange, TextSize};
+use ryo_language::{DiagnosticCode, DiagnosticPhase, Instruments, PointName, TreeImpact};
 use std::collections::{HashMap, HashSet};
 
 /// Mutable visitor state accumulated while validating Python scopes and declarations.
@@ -84,7 +82,7 @@ impl<'a> Visitor<'a> for GlobalDeclarationIndexer {
             | Stmt::Pass(_)
             | Stmt::Break(_)
             | Stmt::Continue(_)
-            | Stmt::IpyEscapeCommand(_) => walk_stmt(self, stmt),
+            | Stmt::IpyEscapeCommand(_) => visitor::walk_stmt(self, stmt),
         }
     }
 }
@@ -121,7 +119,7 @@ impl VisitorState {
         &mut self,
         code: DiagnosticCode,
         message: impl Into<DiagnosticMessage>,
-        range: ruff_text_size::TextRange,
+        range: TextRange,
     ) {
         self.errors.push(SemanticSyntaxDiagnostic {
             message: message.into(),
@@ -218,18 +216,16 @@ impl VisitorState {
 /// Indexes global declarations for the whole module.
 pub(in super::super) trait ModuleScope {
     /// Indexes global declarations for the whole module.
-    fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState;
+    fn module_scope(&self, module: &ModModule) -> ScopeState;
 }
 
-impl<I: ryo_language::Instruments, N, G> ModuleScope for super::super::types::RuffPasses<I, N, G> {
-    fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.module_scope)
-            )));
+impl<I: Instruments, N, G> ModuleScope for RuffPasses<I, N, G> {
+    fn module_scope(&self, module: &ModModule) -> ScopeState {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.module_scope)
+        )));
         let answer = ScopeState::indexed(ScopeKind::Module, None, &module.body);
         self.instruments.leave(mark, &[]);
         answer

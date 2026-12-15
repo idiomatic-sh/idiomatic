@@ -1,5 +1,4 @@
 //! Implementation of `FieldHoldingServicePort`: TypeScript-ESTree property roles split by grammatical category.
-
 use super::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::constants::{
@@ -8,6 +7,7 @@ use crate::domain::fields::constants::{
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Sharing};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use ryo_language::{Instruments, PointName};
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]
@@ -258,7 +258,7 @@ const fn positional_type_and_call_roles(holder: Node) -> Option<&'static [Field]
 
 impl<I, P> FieldHoldingService<I, P>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     P: FieldPlacingServicePort<Instruments = I>,
 {
     /// Bind the worker recorder and placement service.
@@ -570,20 +570,18 @@ where
 }
 impl<I, P> FieldHoldingServicePort for FieldHoldingService<I, P>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     P: FieldPlacingServicePort<Instruments = I>,
 {
     type Instruments = I;
 
     fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let placing = &self.placing;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FieldHoldingService.type_parameter)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FieldHoldingService.type_parameter)
+        )));
         let field = placing.by_marker(
             family,
             at,

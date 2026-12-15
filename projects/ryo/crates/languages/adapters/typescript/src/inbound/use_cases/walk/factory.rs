@@ -1,13 +1,18 @@
 //! Bind TypeScript's selected worker ports.
-
 use super::readers::fills::interface::FillsServicePort;
-use super::use_case::{EmbeddedReadersServicePort, WalkNotes, WalkPorts, WalkProviderService};
+use super::use_case::{
+    EmbeddedReadersServicePort, TypeScriptScratch, WalkNotes, WalkPorts, WalkProviderService,
+};
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::file_view::interface::ScriptParserServicePort;
+use crate::domain::file_view::interface::{FileViewServicePort, ScriptParserServicePort};
+use crate::domain::model::interface::ModelServicePort;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use ryo_language::Instruments;
-use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxServicePort, WalkProviderServicePort,
+};
+use ryo_language::{FieldNames, FlowRoles, Instruments, TextRoles, WalkParts};
 
 /// Construct the worker with its caller's ports and bound readers.
 pub(crate) fn new<
@@ -55,14 +60,9 @@ pub(crate) fn new<
     Policies,
 >(
     instruments: I,
-    parts: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Lookup, Cells, Source, Diagnostics, Policies>,
-        Constructors,
-    >,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
-> + EmbeddedReadersServicePort
+    parts: WalkParts<TextRoles<Words, Lookup, Cells, Source, Diagnostics, Policies>, Constructors>,
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = TypeScriptScratch<S::Projection>>
++ EmbeddedReadersServicePort
 where
     Constructors: Into<(
         ParserFactory,
@@ -83,8 +83,7 @@ where
     )>,
     ParserFactory: FnOnce(I, Numbered, Source, Flow) -> S,
     LanguageFactory: FnOnce(I) -> L,
-    VocabularyFactory:
-        FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> ryo_language::FieldNames) -> K,
+    VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
     VueFactory: FnOnce(I) -> E,
     SvelteFactory: FnOnce(I) -> H,
@@ -103,18 +102,18 @@ where
     Placing: Clone,
     Syntax: Clone,
     Fields: FieldsServicePort,
-    Policies: Into<ryo_language::FlowRoles<Keys, Flow>>,
+    Policies: Into<FlowRoles<Keys, Flow>>,
     Keys: Clone,
     L: LanguageServicePort + Send + Sync + 'static,
     S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
-    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
-    K: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    T: FileViewServicePort<Instruments = I>,
+    M: ModelServicePort<Instruments = I>,
+    K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     let (
@@ -135,7 +134,7 @@ where
         readers,
     ) = parts.constructors.into();
 
-    let ryo_language::TextRoles {
+    let TextRoles {
         dictionaries,
         lookup,
         cells,
@@ -143,7 +142,7 @@ where
         diagnostics,
         relations,
     } = parts.roles;
-    let ryo_language::FlowRoles { keys, flow_source } = relations.into();
+    let FlowRoles { keys, flow_source } = relations.into();
     let kit = || instruments.clone();
     let views = views(kit(), dictionaries.clone(), diagnostics);
     let syntax = syntax(kit(), dictionaries.clone(), lookup.clone(), views.clone());

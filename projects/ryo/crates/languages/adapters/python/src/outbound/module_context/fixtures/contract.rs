@@ -1,8 +1,7 @@
 //! What every `module_context` adapter must pass.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
-use crate::selects;
+use crate::{cases, selects};
 use ryo_language::{
     DependencyFingerprint, FilePath, GivenProjectInventory, ObservedEntries,
     ProjectDependencyState, ProjectError, ProjectInventoryCompleteness, ProjectRequest,
@@ -160,8 +159,8 @@ pub(crate) fn check(adapter: &impl ModuleContextOutboundPort) {
             },
         )
     };
-    run(CASES, Word::Succeeds, subject);
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Refuses, subject);
     let unreadable = request(Repository::Disk, &["mod.py"]);
     assert_eq!(
         adapter.directory_presence(&unreadable.as_request(), &FilePath::from("pkg".to_owned())),

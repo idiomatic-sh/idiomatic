@@ -1,14 +1,19 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
-
 use crate::domain::syntax::types::ParserScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
+use crate::fixtures::contracts::{RustLanguageInputs, RustSyntaxInputs};
+use crate::inbound::use_cases::walk::use_case::RustScratch;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort,
+    WalkUseCase as _,
+};
 use ryo_language::{
-    AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _,
-    FieldRequest, FileId, FileRelation, Flag, Instruments, MeasurementCount, NamedRequest,
-    OutcomeName, PointName, Relation, SourcePath, SourceWords, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, CellsService, ColumnNumber, ColumnSet, Count, DecodedService, Demand,
+    Dictionaries, Dictionary, ElementReadsService, FactAnswer, FactSource as _, FieldRequest,
+    FileId, FileRelation, FileTrees, Fillers, Flag, FrozenDictionary, Instruments,
+    MeasurementCount, NamedRequest, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
+    Recognition, Relation, SourcePath, SourceWords, TreeRead, WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,9 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// An application that excludes every source from native processing.
 struct DeclineFiles;
 
-impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
-    fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
+impl LanguageServicePort for DeclineFiles {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Declines
     }
 }
 
@@ -26,22 +31,20 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
     crate::fixtures::contracts::build_worker(
         QuietKit,
-        crate::fixtures::contracts::RustLanguageInputs {
-            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                QuietKit,
-            ))
-            .clone(),
+        RustLanguageInputs {
+            lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
             language: DeclineFiles,
         },
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
-        ryo_language::DecodedService,
+        ElementReadsService,
+        CellsService,
+        crate::domain::scopes::factory::new(QuietKit, CellsService),
+        DecodedService,
     )
 }
 
@@ -87,17 +90,14 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> impl WalkProviderServicePort<
-    Instruments = I,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
     I: Instruments,
 {
     crate::fixtures::contracts::worker_with_syntax(
         instruments.clone(),
-        crate::fixtures::contracts::RustLanguageInputs {
-            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        RustLanguageInputs {
+            lookup: FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 instruments.clone(),
             ))
             .clone(),
@@ -106,15 +106,15 @@ where
         crate::fixtures::contracts::file_view(
             instruments.clone(),
             ryo_language::testing::dictionaries::factory::new(instruments.clone()),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::factory::new(instruments, ryo_language::CellsService),
-        crate::fixtures::contracts::RustSyntaxInputs {
+        ElementReadsService,
+        CellsService,
+        crate::domain::scopes::factory::new(instruments, CellsService),
+        RustSyntaxInputs {
             syntax: FailingSyntax,
             source_words: SourceWords::Undeclared,
-            decoded: ryo_language::DecodedService,
+            decoded: DecodedService,
         },
     )
 }
@@ -124,12 +124,10 @@ pub(crate) struct FailingSyntax;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = FailingSyntax;
+    type Reader<'a, Tree: TreeRead> = FailingSyntax;
 }
 
-impl<Tree: ryo_language::TreeRead> From<(&FailingSyntax, &mut Tree, &mut ParserScratch)>
-    for FailingSyntax
-{
+impl<Tree: TreeRead> From<(&FailingSyntax, &mut Tree, &mut ParserScratch)> for FailingSyntax {
     fn from(_: (&FailingSyntax, &mut Tree, &mut ParserScratch)) -> Self {
         Self
     }
@@ -143,10 +141,8 @@ impl SyntaxReadServicePort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> impl WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
-> {
+pub(crate) fn failing_walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = RustScratch> {
     failing_walk_with(QuietKit)
 }
 
@@ -156,7 +152,7 @@ pub(crate) struct FillSummary {
     /// The actual written cells and the dictionary that resolves their symbols.
     pub(crate) sink: ColumnSink,
     /// Frozen worker words after the relation has filled its columns.
-    pub(crate) lookup: ryo_language::Dictionary,
+    pub(crate) lookup: Dictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -170,7 +166,7 @@ pub(crate) struct DemandVisitor<'a, W> {
     /// Same worker that owns the parsed model.
     pub(super) worker: &'a W,
     /// Worker words selected by the fixture.
-    words: ryo_language::Dictionary,
+    words: Dictionary,
     /// Relation to request during the visit.
     pub(crate) relation: Relation,
     /// Demand passed to `facts.fill`.
@@ -181,10 +177,10 @@ pub(crate) struct DemandVisitor<'a, W> {
     sink: ColumnSink,
 }
 
-impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
-    ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W>
+impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+    for DemandVisitor<'_, W>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -202,18 +198,18 @@ pub(crate) struct FillProbe<'a, W, T> {
     /// Tree storage for the worker.
     tree: T,
     /// Words for the fill.
-    words: ryo_language::Dictionary,
+    words: Dictionary,
 }
 
-impl<'a, W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'a, W, T> {
+impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
     /// Compose a single-file fixture with one selected kit.
     pub(crate) fn new(walk: &'a W, kit: W::Instruments, tree: T) -> Self {
         Self {
             walk,
             tree,
-            words: ryo_language::Dictionaries::layer(
+            words: Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(kit),
-                &ryo_language::FrozenDictionary::default(),
+                &FrozenDictionary::default(),
             ),
         }
     }
@@ -226,7 +222,7 @@ impl<'a, W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'a, W,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let mut scratch = W::Scratch::default();
-        let tree = ryo_language::TreeRead::writer(&mut self.tree, W::KIND_COUNT);
+        let tree = TreeRead::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: self.walk,
             words: self.words,
@@ -265,17 +261,17 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
     pub(crate) unsupported: Flag,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
         let results = facts.named(

@@ -5,33 +5,38 @@ use super::super::constants::{
     INVALID_UTF8, NOT_UTF8, PARSER_ERROR, RETAINED_WALK_NODE_CAP, UNSUPPORTED_SYNTAX,
 };
 use super::super::declaration::service::DeclarationCheck as _;
-use super::super::embedded::service::{EmbeddedWriter as _, finish_embedded};
+use super::super::embedded::service as embedded;
+use super::super::embedded::service::EmbeddedWriter as _;
 use super::super::future::service::FutureImportsCheck as _;
+use super::super::lexical::service as lexical;
 use super::super::lexical::service::LexicalRecovery as _;
-use super::super::lexical::service::{offset, readable};
-use super::super::options::service::{ModuleOptions as _, options};
+use super::super::options::service as options_service;
+use super::super::options::service::ModuleOptions as _;
 use super::super::scopes::service::ModuleScope as _;
 use super::super::types::{
-    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, FutureDirectives, Readable, TokenIndex,
-    Walker,
+    ByteIndex, DecodedSource, Depth, EmbeddedDone, FutureAnnotations, FutureDirectives,
+    ParserRefusal, Readable, RuffPasses, TokenIndex, Walker,
 };
 use super::super::writer::service::ModuleWriter as _;
 use crate::domain::language::types::PythonSourceKind;
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
+use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{StringSite, WalkBuffers, WalkedAst, WalkedTree, Wholeness};
+use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use ruff_python_ast::{Mod, ModExpression};
-use ruff_python_parser::parse_unchecked;
+use ruff_python_parser::Parsed;
 use ruff_text_size::TextRange;
 use ryo_language::{
-    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FieldRequest, NameText, Offset,
-    Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact,
+    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FieldRequest, Flag, Instruments,
+    NameText, Offset, PointName, Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact,
+    TreeRead,
 };
 use std::borrow::Cow;
 
 /// One thing said of the file, recorded in the table.
 fn report(
-    builder: &mut impl ryo_language::TreeRead,
+    builder: &mut impl TreeRead,
     metadata: DiagnosticMetadata,
     said: NameText<'_>,
     at: TextRange,
@@ -45,7 +50,7 @@ fn report(
 }
 
 /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
-fn report_invalid_utf8(builder: &mut impl ryo_language::TreeRead, source: ByteSlice<'_>) -> Count {
+fn report_invalid_utf8(builder: &mut impl TreeRead, source: ByteSlice<'_>) -> Count {
     let mut at = 0_usize;
     let mut found = 0_usize;
     for chunk in <&[u8]>::from(source).utf8_chunks() {
@@ -54,8 +59,8 @@ fn report_invalid_utf8(builder: &mut impl ryo_language::TreeRead, source: ByteSl
         if bad > 0 {
             found = found.saturating_add(1_usize);
             builder.diagnose_with_metadata(
-                offset(ByteIndex(at)),
-                offset(ByteIndex(at + bad)),
+                lexical::offset(ByteIndex(at)),
+                lexical::offset(ByteIndex(at + bad)),
                 NameText::from(NOT_UTF8),
                 DiagnosticMetadata {
                     phase: DiagnosticPhase::Parse,
@@ -112,7 +117,7 @@ struct ModuleWalkDone {
     /// Imported alias positions discovered in the module.
     imports: Vec<Position>,
     /// Embedded segment buffer carried through from `WalkBuffers`.
-    segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
+    segments: Vec<EmbeddedSite>,
     /// Open node end offsets carried through from `WalkBuffers`.
     open_ends: Vec<Offset>,
     /// Host position scratch buffer carried through from `WalkBuffers`.
@@ -120,7 +125,7 @@ struct ModuleWalkDone {
     /// Whether the module postpones annotation evaluation.
     annotations: BindingAnnotationTiming,
     /// Whether declarations without values bind names.
-    declarations: crate::domain::model::types::AnnotatedDeclarations,
+    declarations: AnnotatedDeclarations,
     /// Syntax and lexical completeness of the module.
     completeness: Wholeness,
 }
@@ -140,7 +145,7 @@ struct ModuleWalkSetup<'b, 't, Tree, N, G> {
     /// Configured AST walker for the module.
     walker: Walker<'b, 't, Tree, N, G>,
     /// Reusable embedded-site scratch buffer.
-    segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
+    segments: Vec<EmbeddedSite>,
     /// Reusable host-position scratch buffer.
     hosts: Vec<Position>,
 }
@@ -155,23 +160,18 @@ struct StringBuffers<'p> {
     texts: Vec<NameText<'p>>,
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
-    G: NodeServicePort,
-> super::super::types::RuffPasses<I, N, G>
-{
+impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort> RuffPasses<I, N, G> {
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
     fn module_walker<'b, 't, Tree>(
         &'b self,
         builder: &'b mut Tree,
-        parsed: &'t ruff_python_parser::Parsed<Mod>,
+        parsed: &'t Parsed<Mod>,
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
         mut buffers: WalkBuffers,
     ) -> ModuleWalkSetup<'b, 't, Tree, N, G>
     where
-        Tree: ryo_language::TreeRead,
+        Tree: TreeRead,
     {
         buffers.parents.clear();
         buffers.ends.clear();
@@ -202,7 +202,7 @@ impl<
                 input.source_kind,
             ),
             declarations: super::super::future::service::annotated_declarations(input.source_kind),
-            length: offset(ByteIndex(<&[u8]>::from(input.text).len())),
+            length: lexical::offset(ByteIndex(<&[u8]>::from(input.text).len())),
             parents: buffers.parents,
             subtree_ends: buffers.ends,
             open: Vec::with_capacity(32),
@@ -225,10 +225,10 @@ impl<
     fn emit_diagnostics(
         &self,
         source_kind: PythonSourceKind,
-        builder: &mut impl ryo_language::TreeRead,
-        parsed: &ruff_python_parser::Parsed<Mod>,
+        builder: &mut impl TreeRead,
+        parsed: &Parsed<Mod>,
         future: FutureDirectives,
-        refused: &[super::super::types::ParserRefusal],
+        refused: &[ParserRefusal],
         lexical: SyntaxCompleteness,
     ) {
         for error in parsed.errors() {
@@ -261,7 +261,7 @@ impl<
         if parsed.errors().is_empty()
             && let Mod::Module(module) = parsed.syntax()
         {
-            let target = options(source_kind, self.settings).target_version();
+            let target = options_service::options(source_kind, self.settings).target_version();
             let scope = self.module_scope(module);
             semantic = self.declarations(module, scope);
             semantic.extend(self.annotations(module, target, future.annotations));
@@ -304,7 +304,7 @@ impl<
     /// while nested annotations borrow from it.
     fn embedded<'p, F>(
         &self,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         mut tree: WalkedTree<'p>,
         buffers: StringBuffers<'p>,
         emit_fields: FieldRequest,
@@ -322,7 +322,7 @@ impl<
         read(&tree, &mut hosts);
         tree.strings.clear();
         if hosts.is_empty() {
-            return finish_embedded(tree, open_ends, hosts, Vec::new());
+            return embedded::finish_embedded(tree, open_ends, hosts, Vec::new());
         }
         let round_exprs = self.write_round(
             builder,
@@ -338,7 +338,7 @@ impl<
             } else {
                 vec![round_exprs]
             };
-            return finish_embedded(tree, open_ends, hosts, embedded_rounds);
+            return embedded::finish_embedded(tree, open_ends, hosts, embedded_rounds);
         }
         let mut tree: WalkedTree<'_> = tree;
         tree.nodes
@@ -360,19 +360,13 @@ impl<
     }
 
     /// Parses the complete module under the configured target version.
-    fn parse_module(
-        &self,
-        source: &super::super::types::DecodedSource<'_>,
-        kind: PythonSourceKind,
-    ) -> ruff_python_parser::Parsed<Mod> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.parse_module)
-            )));
-        let result = parse_unchecked(&source.0, self.module_options(kind));
+    fn parse_module(&self, source: &DecodedSource<'_>, kind: PythonSourceKind) -> Parsed<Mod> {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.parse_module)
+        )));
+        let result = ruff_python_parser::parse_unchecked(&source.0, self.module_options(kind));
         self.instruments.leave(mark, &[]);
         result
     }
@@ -383,15 +377,15 @@ impl<
     pub(crate) fn walked<F>(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         buffers: WalkBuffers,
         read: &mut F,
     ) -> (WalkedAst, WalkBuffers)
     where
         F: FnMut(&WalkedTree<'_>, &mut Vec<Position>),
     {
-        let Readable(source) = readable(input.text);
-        let decoded = super::super::types::DecodedSource(source);
+        let Readable(source) = lexical::readable(input.text);
+        let decoded = DecodedSource(source);
         let parsed = self.parse_module(&decoded, input.source_kind);
         let module_done = self.walk_module(input, builder, buffers, &decoded, &parsed);
         // Drop the module's token stream and parser diagnostics immediately, before string-annotation
@@ -478,17 +472,17 @@ impl<
     /// Computes syntax and lexical completeness after walking `parsed`.
     fn wholeness_of(
         &self,
-        parsed: &ruff_python_parser::Parsed<Mod>,
+        parsed: &Parsed<Mod>,
         text: ByteSlice<'_>,
-        utf8: ryo_language::Flag,
-        refused: &[super::super::types::ParserRefusal],
+        utf8: Flag,
+        refused: &[ParserRefusal],
         unreadable: Count,
     ) -> Wholeness {
         let has_impacting_refusal = refused
             .iter()
             .any(|refusal| refusal.metadata.impact != TreeImpact::Preserved);
         let lexical = if !parsed.errors().is_empty() || has_impacting_refusal {
-            if utf8 == ryo_language::Flag::Raised && self.complete(parsed, text).0 {
+            if utf8 == Flag::Raised && self.complete(parsed, text).0 {
                 SyntaxCompleteness::Complete
             } else {
                 SyntaxCompleteness::Incomplete
@@ -513,10 +507,10 @@ impl<
     fn walk_module(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut impl ryo_language::TreeRead,
+        builder: &mut impl TreeRead,
         buffers: WalkBuffers,
-        source: &super::super::types::DecodedSource<'_>,
-        parsed: &ruff_python_parser::Parsed<Mod>,
+        source: &DecodedSource<'_>,
+        parsed: &Parsed<Mod>,
     ) -> ModuleWalkDone {
         let source = &source.0;
         let WalkInput {
@@ -560,11 +554,7 @@ impl<
         } else {
             Count::from(0_usize)
         };
-        let utf8_flag = if utf8 {
-            ryo_language::Flag::Raised
-        } else {
-            ryo_language::Flag::Lowered
-        };
+        let utf8_flag = if utf8 { Flag::Raised } else { Flag::Lowered };
         let completeness = self.wholeness_of(parsed, text, utf8_flag, &refused, unreadable);
         self.emit_diagnostics(
             source_kind,
@@ -576,7 +566,7 @@ impl<
         );
         let annotations =
             if super::super::future::service::annotations_deferred(future_annotations, source_kind)
-                == ryo_language::Flag::Raised
+                == Flag::Raised
             {
                 BindingAnnotationTiming::Deferred
             } else {

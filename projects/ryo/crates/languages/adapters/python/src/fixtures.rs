@@ -1,4 +1,6 @@
 //! Private typed fixtures of the Python provider for unit tests.
+use contract::{Fixtures, Unfilled};
+use reading::Expected;
 
 pub(crate) mod configuration;
 pub(crate) mod contract;
@@ -16,9 +18,6 @@ pub(crate) mod relations;
 pub(crate) mod syntax_files;
 pub(crate) mod table_laws;
 pub(crate) mod walking;
-
-use contract::{Fixtures, Unfilled};
-use reading::Expected;
 
 /// The fixtures of the language.
 #[must_use = "caller inspects the language fixture bundle"]

@@ -1,15 +1,16 @@
 //! Project resolution preserves valid manifests, reports malformed manifests, and links the files only when a relation of the links
 //! is asked for.
-
-use super::fixtures::fake_resolve_counts;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{WORKSPACE, project, request};
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::projects;
+use crate::fixtures::projects::WORKSPACE;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextServicePort,
-    Relation,
+    ProjectError, ProjectInputsServicePort as _, Relation,
 };
 
 /// Whether the run asks for a relation of the links between the files.
@@ -25,7 +26,7 @@ enum Asked {
 type Input = (&'static [(&'static str, &'static str)], Asked);
 /// How many manifests it names, how many packages it declared, how many it refused and how many files it examined.
 type Value = (usize, usize, usize, usize);
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// Only the second path is claimed. Both the fake and real reader must refuse its contents.
 const BASENAMES: &[(&str, &str)] = &[("otherpackage.json", "{}"), ("app/package.json", "invalid")];
@@ -63,12 +64,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((files, asked): Input) -> Result<Value, Failure> {
-    let language = project();
+    let language = projects::project();
     let wanted = match asked {
         Asked::Links => vec![Relation::SourceDependency],
         Asked::PackagesOnly => vec![Relation::PackageDependency],
     };
-    let owned = request(files, wanted);
+    let owned = projects::request(files, wanted);
     let resolved = owned.with_request(|req| language.resolve(req))?;
     Ok((
         language.manifests().len(),
@@ -80,22 +81,23 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
-    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
+    cases::run(CASES, Word::Succeeds, subject);
+    let owned = projects::request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
+    let counts = owned
+        .with_request(|req| fixtures::fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(counts, Ok((1, 0)));
-    let mixed = request(BASENAMES, vec![Relation::PackageDependency]);
-    let mixed_counts =
-        mixed.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
+    let mixed = projects::request(BASENAMES, vec![Relation::PackageDependency]);
+    let mixed_counts = mixed
+        .with_request(|req| fixtures::fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(mixed_counts, Ok((0, 1)));
-    let custom = super::fixtures::fake_project(
+    let custom = fixtures::fake_project(
         ManifestReadingFake::default(),
         SelectedContext {
             replacement: [EntryObservation {
                 path: FilePath::from("selected".to_owned()),
                 state: ObservedEntryState::Directory,
             }],
-            context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     );
     let result = owned

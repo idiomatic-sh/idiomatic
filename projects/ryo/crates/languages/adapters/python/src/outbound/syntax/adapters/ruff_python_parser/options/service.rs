@@ -1,9 +1,10 @@
 //! The parser options a run's settings and a file's kind select.
-
+use super::super::types::RuffPasses;
 use crate::domain::language::types::PythonSourceKind;
 use crate::settings::{PythonTargetVersion, Settings};
 use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_parser::ParseOptions;
+use ryo_language::{Instruments, PointName};
 
 /// The parser options derived from Python-owned settings and the source path's kind.
 pub(crate) fn options(source_kind: PythonSourceKind, settings: Settings) -> ParseOptions {
@@ -37,17 +38,13 @@ pub(in super::super) trait ModuleOptions {
     fn module_options(&self, kind: PythonSourceKind) -> ParseOptions;
 }
 
-impl<I: ryo_language::Instruments, N, G> ModuleOptions
-    for super::super::types::RuffPasses<I, N, G>
-{
+impl<I: Instruments, N, G> ModuleOptions for RuffPasses<I, N, G> {
     fn module_options(&self, kind: PythonSourceKind) -> ParseOptions {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.module_options)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.module_options)
+        )));
         let selected = options(kind, self.settings);
         self.instruments.leave(mark, &[]);
         selected

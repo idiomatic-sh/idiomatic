@@ -1,4 +1,5 @@
 //! Parser-free values retained between literal-expression reads.
+use ryo_language::Position;
 
 /// The syntax requested for a reconstructed source carrier.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -26,7 +27,7 @@ pub(crate) enum LiteralParseOutcome {
 #[derive(Debug)]
 pub(crate) struct LiteralAnswer {
     /// Position of this occurrence in the file.
-    pub(crate) id: ryo_language::Position,
+    pub(crate) id: Position,
     /// Result of reading this literal as an annotation.
     pub(crate) outcome: LiteralParseOutcome,
 }

@@ -1,11 +1,17 @@
 //! Check the fills contract and its dispatch through the linked worker.
-
 use super::interface::FillsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::literal_facts::service::LiteralWriter;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
+use crate::domain::node::service::NodeService;
+use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
+use ryo_language::{
+    AbsenceCause, Comment, Coverage, DiagnosticRowsService, FileTrees, Instruments, Relation,
+};
+use ryo_replay::PointProbe;
 
 type Input = Relation;
 type Value = Coverage;
@@ -34,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn check<I>(service: &impl FillsServicePort<I>)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Check the entire provider catalog against the dispatch implementation.
     macro_rules! supported {
@@ -45,7 +51,7 @@ where
         };
     }
     each_reader!(supported);
-    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }
 
@@ -57,18 +63,13 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let nodes = crate::domain::node::service::NodeService;
-    let literals = crate::domain::literal_facts::service::LiteralWriter::new(
-        crate::fixtures::contracts::spelling(),
-        nodes,
-        QuietKit,
-    );
+    let nodes = NodeService;
+    let literals = LiteralWriter::new(crate::fixtures::contracts::spelling(), nodes, QuietKit);
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let readers = crate::factory::build_readers(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         crate::fixtures::contracts::spelling(),
-        ryo_language::DiagnosticRowsService::new(
+        DiagnosticRowsService::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
@@ -78,12 +79,12 @@ fn succeeds() {
         crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
     );
     check(&super::factory::new(QuietKit, readers));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 #[test]
 fn measured_dispatch() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));

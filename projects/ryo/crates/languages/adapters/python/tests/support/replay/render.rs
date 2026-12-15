@@ -1,7 +1,9 @@
 //! Verify one public render request using the linked Python walk.
+use crate::support::contract::FixtureLanguage;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, Offset, Position, RenderContext,
-    RenderOutcome, RenderRequest, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Element, FieldRequest, FileId, FileSummary, LanguageNaming, NoteRequest, Offset,
+    Position, RenderContext, RenderOutcome, RenderRequest, SourcePath, Symbols, TextBytes,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -12,7 +14,7 @@ pub(super) struct Receiver;
 
 impl ReplayCase<RecordingKit> for Receiver {
     const OPERATION: OperationId = OperationId::new("render.receiver");
-    type Prepared = (crate::support::contract::FixtureLanguage, Vec<u8>);
+    type Prepared = (FixtureLanguage, Vec<u8>);
     type Expected = String;
     type Output<'a> = Result<String, ReplayError>;
 
@@ -20,7 +22,7 @@ impl ReplayCase<RecordingKit> for Receiver {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let language = crate::support::contract::FixtureLanguage::linked(
+        let language = FixtureLanguage::linked(
             kit.at_point("ryo_python::domain::rendering::service::RenderingService.render"),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -50,12 +52,12 @@ impl ReplayCase<RecordingKit> for Receiver {
             .open()
             .visit(request, &mut Symbols::default(), &mut |file, _| {
                 // The tuple occupies bytes 9..29, excluding the assignment and newline.
-                let count = usize::from(ryo_language::FileSummary::from(file.tree).nodes);
+                let count = usize::from(FileSummary::from(file.tree).nodes);
                 let Some(node) = (0..count)
                     .filter_map(|n| u32::try_from(n).ok())
                     .map(Position::from)
                     .find(|&position| {
-                        let span = ryo_language::Element::from((file.tree, position)).span;
+                        let span = Element::from((file.tree, position)).span;
                         span.start == Offset::from(9_u32) && span.end == Offset::from(29_u32)
                     })
                 else {
@@ -69,7 +71,7 @@ impl ReplayCase<RecordingKit> for Receiver {
                     file.fact_words,
                 ) {
                     Ok(RenderOutcome::Rendered(id)) => String::from_utf8(
-                        <&[u8]>::from(ryo_language::TextBytes::from(&file.fact_words[id])).to_vec(),
+                        <&[u8]>::from(TextBytes::from(&file.fact_words[id])).to_vec(),
                     )
                     .map_err(|error| ReplayError::new(error.to_string())),
                     other => Err(ReplayError::new(format!("tuple render returned {other:?}"))),

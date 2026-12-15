@@ -1,8 +1,8 @@
 //! Source coordinates for every element in the walked Python file.
-
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
+use crate::domain::node::interface::NodeServicePort;
 use crate::types::IndexedFile;
-use ryo_language::{Integer, Position};
+use ryo_language::{FillItem, Instruments, Integer, Position, SourceLocation};
 
 /// Reads the `source-location` rows of one Python file from its syntax tree.
 pub(super) struct SourceLocationItem<I, G, A> {
@@ -25,15 +25,12 @@ impl<I, G, A> SourceLocationItem<I, G, A> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    A: LayoutFactsServicePort,
-> ryo_language::FillItem for SourceLocationItem<I, G, A>
+impl<I: Instruments, G: NodeServicePort, A: LayoutFactsServicePort> FillItem
+    for SourceLocationItem<I, G, A>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::SourceLocation;
+    type Relation = SourceLocation;
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;
         fn fill(
@@ -42,7 +39,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
+            type Row = <SourceLocation as ryo_language::RelationsItem>::Row;
             let lines = &mut file.buffers.lines;
             self.layout.line_starts(&file.syntax, lines);
             let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.syntax.table).elements)).unwrap_or(u32::MAX);

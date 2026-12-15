@@ -1,19 +1,16 @@
 //! Pure project namespace policy over imported roots and one engine-observed entry batch.
-
 use super::constants::{
     DIRECTORY_SUFFIX, INIT_SUFFIX, MODULE_SUFFIX, STUB_INIT_SUFFIX, STUB_SUFFIX,
 };
 use super::interface::ProjectNamespaceServicePort;
-use std::collections::{BTreeMap, BTreeSet};
-
-use ryo_language::{FileId, FilePath, NameText};
-
 use super::types::{
     EntryKind, EntryPresence, EntryShape, FilesystemPath, ImportPath, ImportedRoot,
     MembershipState, NamespaceMembership, NamespaceMemberships, Prefix, PrefixProbeOutcome,
     ProbeBuffer,
 };
 use crate::domain::fact_notes::types::Note;
+use ryo_language::{FileId, FilePath, Instruments, NameText, PointName};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Dotted prefixes and their filesystem spellings, from the first component onward.
 fn prefixes(path: &ImportPath) -> Vec<Prefix> {
@@ -166,7 +163,7 @@ pub(super) struct ProjectNamespaceService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ProjectNamespaceService<I> {
+impl<I: Instruments> ProjectNamespaceService<I> {
     /// Bind the project kit before either file or project resolution.
     #[must_use = "returns the namespace resolver"]
     pub(super) const fn new(instruments: I) -> Self {
@@ -174,7 +171,7 @@ impl<I: ryo_language::Instruments> ProjectNamespaceService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> {
+impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> {
     fn imported_roots(&self, notes: &[Option<Note>]) -> Vec<ImportedRoot> {
         let mut roots = BTreeSet::new();
         for (number, note) in notes.iter().enumerate() {
@@ -282,13 +279,11 @@ impl<I: ryo_language::Instruments> ProjectNamespaceServicePort for ProjectNamesp
         incomplete_notes: Vec<FileId>,
         candidate: impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
     ) -> NamespaceMemberships {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectNamespaceService.memberships)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ProjectNamespaceService.memberships)
+        )));
         let ordered = sorted_prefixes(roots);
 
         let mut classified: BTreeMap<ImportPath, Vec<EntryKind>> = BTreeMap::new();

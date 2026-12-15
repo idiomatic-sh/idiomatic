@@ -1,11 +1,10 @@
 //! Match workspace globs against relative directories. Within one path component, `*` matches
 //! any run of characters and `?` matches one character. A `**` component matches zero or more components.
-
 use super::interface::PatternsServicePort;
-
 use super::types::{PackageMembership, WorkspaceEntry};
 use crate::domain::patterns::constants::{ANY_ONE, ANY_PARTS, ANY_RUN, HERE, SEPARATOR};
 use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
+use ryo_language::{Instruments, PointName};
 
 /// Whether the parts of a pattern name the parts of a directory one by one.
 fn parts_match(wanted: &[PatternPart<'_>], found: &[PatternPart<'_>]) -> Matching {
@@ -74,14 +73,14 @@ pub(super) struct PatternsService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> PatternsService<I> {
+impl<I: Instruments> PatternsService<I> {
     /// Bind the inputs selected at project construction.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> PatternsServicePort for PatternsService<I> {
+impl<I: Instruments> PatternsServicePort for PatternsService<I> {
     fn matches_directory(&self, pattern: &Pattern, directory: Directory<'_>) -> Matching {
         let wanted: Vec<PatternPart<'_>> = pattern
             .0
@@ -106,13 +105,11 @@ impl<I: ryo_language::Instruments> PatternsServicePort for PatternsService<I> {
         M: Eq + Clone + 'a,
     {
         // Preserve the original reader point used by manifest replays.
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WorkspaceMatcher.members_of)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WorkspaceMatcher.members_of)
+        )));
         let mut found = Vec::new();
         for workspace in packages.clone() {
             if workspace.members.is_empty() {

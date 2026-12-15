@@ -1,9 +1,9 @@
 //! The provider recognizes Python files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
-
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegionServicePort;
@@ -12,12 +12,11 @@ use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsi
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::ParsedModuleServicePort;
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::interface::{BuildModel, ParsedModuleServicePort, SemanticsAccess};
 use crate::domain::model_view::types::{
-    Analysed, Built, FillBuffers, ModelPart, ModelRead, SemanticModel,
+    Analysed, Built, FillBuffers, ModelPart, ModelRead, ParsedModule, PythonScratch, SemanticModel,
 };
-use crate::domain::model_view::types::{ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::nodes::types::Node;
@@ -31,7 +30,8 @@ use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{
     ModulePath, StandardLibraryMembership, TargetVersion,
 };
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFormatReader;
 use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
@@ -43,36 +43,36 @@ use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::settings::Settings;
-use crate::types::{IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider};
-use ryo_language::walk::interface::SyntaxReadServicePort as _;
-
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
-    FillExtent, Fillers, KindBits, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    WalkVocabulary,
+use crate::types::{
+    FixedCatalog, IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider,
+};
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxReadServicePort as _, SyntaxServicePort, WalkProviderServicePort,
+    WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    Count, CountName, Expansions, FieldRequest, FileRelation, FixedNames, IdentifierTest,
-    Instruments, MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity,
-    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WordForm,
+    AbsenceCause, BraceFormatField, BraceFormatParse, Count, CountName, Coverage, Demand,
+    Dictionary, Expansions, FieldRequest, FileCompleteness, FileNotes, FileRelation, FileSummary,
+    Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Flag, FormatField, FormatParse,
+    FormatSpecification, IdentifierTest, Instruments, KindBits, LiteralExpressionParse,
+    MeasurementCount, NameText, NamedFills, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, RawFormatField, RawFormatSegment,
+    Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, SyntaxRenderer, SyntaxWriter, TableFill, TextCarriage, TreeRead,
+    UnknownName, WalkError, WalkRequest, WalkVocabulary, WordForm,
 };
-
+use std::cell::OnceCell;
+use std::ops::{Deref, DerefMut};
 use strum::EnumCount as _;
 
 /// Whether `text` is a valid Python identifier (`XID_Start` or `_`, then `XID_Continue`).
-pub(crate) fn is_identifier(text: NameText<'_>) -> ryo_language::Flag {
+pub(crate) fn is_identifier(text: NameText<'_>) -> Flag {
     let mut chars = <&str>::from(text).chars();
     let valid = chars
         .next()
         .is_some_and(|ch| ch == '_' || unicode_ident::is_xid_start(ch))
         && chars.all(unicode_ident::is_xid_continue);
-    if valid {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
-    }
+    if valid { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Unit identifier classifier exposed through `WalkProviderServicePort::source_words`.
@@ -81,7 +81,7 @@ struct PythonIdentifierTest;
 impl IdentifierTest for PythonIdentifierTest {
     fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
         for (text, slot) in texts.iter().zip(out.iter_mut()) {
-            *slot = if is_identifier(*text) == ryo_language::Flag::Raised {
+            *slot = if is_identifier(*text) == Flag::Raised {
                 WordForm::Identifier
             } else {
                 WordForm::NotIdentifier
@@ -127,8 +127,8 @@ pub(crate) struct WalkPorts<
     P,
     T,
     U,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Voc: NameBatchServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
 > {
@@ -297,17 +297,17 @@ impl<
         + Send
         + Sync
         + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > WalkProviderServicePort
     for WalkProviderService<
         WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
     >
 where
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -316,7 +316,7 @@ where
     L: LiteralExpressionOutboundPort,
 {
     type Scratch = PythonWalkScratch;
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
@@ -445,7 +445,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -456,7 +456,7 @@ pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProvi
     visit: &'a mut V,
 }
 
-impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
@@ -494,12 +494,12 @@ impl<
         + Send
         + Sync
         + 'static,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > WalkUseCase
     for WalkUseCaseImpl<
         '_,
@@ -510,8 +510,8 @@ impl<
         V,
     >
 where
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -547,10 +547,8 @@ where
                 model,
                 built: file_built,
             } = S::parsed(&mut reader)?;
-            elements_written = u64::try_from(usize::from(
-                ryo_language::FileSummary::from(finalized).elements,
-            ))
-            .unwrap_or(u64::MAX);
+            elements_written = u64::try_from(usize::from(FileSummary::from(finalized).elements))
+                .unwrap_or(u64::MAX);
             let target = model.target;
             let text = match walked_ast.recovered.as_deref() {
                 Some(text) => text,
@@ -568,7 +566,7 @@ where
                 analysed: Analysed::default(),
                 buffers: &mut scratch.buffers,
                 nodes: &provider.ports.direct.nodes,
-                typed: std::cell::OnceCell::new(),
+                typed: OnceCell::new(),
                 builder: &provider.ports.builder,
 
                 notes: &provider.ports.notes,
@@ -603,7 +601,7 @@ const PROVENANCE: &[NameText<'static>] = &[
 ];
 
 /// The texts Python's fillers write that are the same in every file: the fixed names of the run.
-pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
+pub(crate) const fn fixed_names() -> FixedCatalog {
     let concepts: &[&[NameText<'static>]] = &[
         crate::domain::token_links::constants::FIXED_NAMES,
         crate::domain::relations::collections::relations::expression_type::constants::FIXED_NAMES,
@@ -625,7 +623,7 @@ pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
         PROVENANCE,
         crate::domain::lexical_facts::constants::FIXED_NAMES,
     ];
-    crate::types::FixedCatalog {
+    FixedCatalog {
         concepts,
         builtins: BUILTINS,
         catalogs: &[BUILTIN_ATTRIBUTES, MODULE_GLOBALS],
@@ -657,7 +655,7 @@ pub(crate) struct IndexedGuard<'a, I: Instruments> {
     analysed: &'a mut Analysed,
 }
 
-impl<'a, I: Instruments> std::ops::Deref for IndexedGuard<'a, I> {
+impl<'a, I: Instruments> Deref for IndexedGuard<'a, I> {
     type Target = IndexedFile<'a, I>;
 
     fn deref(&self) -> &Self::Target {
@@ -665,7 +663,7 @@ impl<'a, I: Instruments> std::ops::Deref for IndexedGuard<'a, I> {
     }
 }
 
-impl<I: Instruments> std::ops::DerefMut for IndexedGuard<'_, I> {
+impl<I: Instruments> DerefMut for IndexedGuard<'_, I> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.file
     }
@@ -851,7 +849,7 @@ pub(super) fn fills_are_complete_of(
 
 /// Shared token spelling carriage rule.
 fn spells_of(kind: KindBits) -> TextCarriage {
-    match kind_of(kind) {
+    match syntax_types::kind_of(kind) {
         Kind::Token(_) | Kind::Extra(Extra::Whitespace) => TextCarriage::Carries,
         Kind::Node(_)
         | Kind::Extra(
@@ -888,9 +886,9 @@ impl<
     I: Instruments,
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > PythonWalk<I, R, U, Voc, Y, Render>
 {
     /// Direct readers also serve already indexed views.
@@ -912,10 +910,10 @@ impl<
     P,
     T,
     U,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>>
 {
     /// Readers shared by lazy and direct views.
@@ -928,27 +926,25 @@ impl<
     I: Instruments,
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc, Y, Render>>
-    for PythonWalk<I, R, U, Voc, Y, Render>
+    Y: SyntaxServicePort + Send + Sync + 'static,
+> SyntaxRenderer<PythonWalk<I, R, U, Voc, Y, Render>> for PythonWalk<I, R, U, Voc, Y, Render>
 {
-    const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
-        Some(|worker, file, request, words| {
-            Ok(worker
-                .renderer
-                .render_file(&file.indexed.syntax, &request, words))
-        });
+    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
+        Ok(worker
+            .renderer
+            .render_file(&file.indexed.syntax, &request, words))
+    });
 }
 
 impl<
     I: Instruments,
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > Fillers for PythonWalk<I, R, U, Voc, Y, Render>
 {
     type Instruments = I;
@@ -1002,11 +998,11 @@ impl<
         fills_are_complete_of(file.indexed.syntax.completeness, file.indexed.target)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {
                 if **relation == INDENT_REGION {
@@ -1029,8 +1025,8 @@ impl<
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -1065,12 +1061,12 @@ impl<
         + Send
         + Sync
         + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 >
-    ryo_language::SyntaxRenderer<
+    SyntaxRenderer<
         WalkProviderService<
             WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
         >,
@@ -1079,8 +1075,8 @@ impl<
         WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
     >
 where
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -1088,12 +1084,11 @@ where
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
 {
-    const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
-        Some(|worker, file, request, words| {
-            let renderer = &worker.direct().renderer;
-            let target = IndexedGuard::from(file);
-            Ok(renderer.render_file(&target.syntax, &request, words))
-        });
+    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
+        let renderer = &worker.direct().renderer;
+        let target = IndexedGuard::from(file);
+        Ok(renderer.render_file(&target.syntax, &request, words))
+    });
 }
 
 impl<
@@ -1119,17 +1114,17 @@ impl<
         + Send
         + Sync
         + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Voc: NameBatchServicePort,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
 > Fillers
     for WalkProviderService<
         WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
     >
 where
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
     N: NotesOutboundPort + 'static,
     I: Instruments,
@@ -1164,7 +1159,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::BraceFormatParse as RelationsItem>::Row>,
+        rows: &mut impl Rows<<BraceFormatParse as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         BraceFormatReader {
@@ -1181,7 +1176,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::BraceFormatField as RelationsItem>::Row>,
+        rows: &mut impl Rows<<BraceFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         BraceFormatReader {
@@ -1198,7 +1193,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
+        rows: &mut impl Rows<<FormatParse as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
@@ -1214,7 +1209,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
+        rows: &mut impl Rows<<FormatField as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
@@ -1230,7 +1225,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
+        rows: &mut impl Rows<<FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         FormatSpecificationReader {
@@ -1248,7 +1243,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
+        rows: &mut impl Rows<<LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
         let reader = LiteralExpressionReader::new(
             file.literal_expression,
@@ -1265,7 +1260,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::RawFormatSegment as RelationsItem>::Row>,
+        rows: &mut impl Rows<<RawFormatSegment as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
         RawFormatReader {
@@ -1283,7 +1278,7 @@ where
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
-        rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
+        rows: &mut impl Rows<<RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
         RawFormatReader {
@@ -1309,11 +1304,11 @@ where
         fills_are_complete_of(file.ast.completeness, file.target)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
                 return request
                     .relations
@@ -1345,8 +1340,8 @@ where
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromSource(|file, tree, bytes, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromSource(|file, tree, bytes, out| {
             let notes = file.notes;
             let target = IndexedGuard::from(file);
             let note = notes.facts.noted_walk(&target.syntax, tree, bytes);

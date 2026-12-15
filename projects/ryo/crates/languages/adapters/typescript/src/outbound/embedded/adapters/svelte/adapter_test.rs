@@ -1,9 +1,8 @@
 //! The svelte adapter's cases, and the `embedded` port's contract it runs.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Written;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::embedded::fixtures::contract::check;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
 use crate::outbound::embedded::types::Markup;
 
@@ -118,6 +117,6 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit), ".svelte");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::outbound::embedded::fixtures::contract::check(&super::factory::new(QuietKit), ".svelte");
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

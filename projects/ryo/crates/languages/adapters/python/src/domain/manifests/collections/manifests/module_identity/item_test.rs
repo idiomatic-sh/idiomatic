@@ -1,9 +1,11 @@
 //! The `module_identity` item's cases, every row in full: the module path, the module, its package and its package root of each
 //! source file the project context places.
-
 use super::item::ModuleIdentityItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, MONOREPO, Reading, Show, Shown, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{IMPORTS, MONOREPO, Reading, Show, Shown};
+use ryo_language::{ModuleIdentityRow, Relation};
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -40,7 +42,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-impl Show for ryo_language::ModuleIdentityRow {
+impl Show for ModuleIdentityRow {
     /// The file, then its module path, module, package and package root.
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
@@ -55,15 +57,11 @@ impl Show for ryo_language::ModuleIdentityRow {
 }
 
 fn subject(files: Input) -> Value {
-    reading::<ModuleIdentityItem>(files)
+    projects::reading::<ModuleIdentityItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(
-        &ModuleIdentityItem,
-        ryo_language::Relation::ModuleIdentity,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&ModuleIdentityItem, Relation::ModuleIdentity, CASES);
 }

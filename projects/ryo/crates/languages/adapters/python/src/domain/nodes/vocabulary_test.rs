@@ -1,10 +1,11 @@
 //! The `nodes` vocabulary cases: every constructor of the pinned standard is a node, named in kebab case, and each node is in the
 //! category its ASDL type says.
-
 use super::constants::STANDARD;
 use super::types::{Category, Node};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Kind, kind_name};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use strum::IntoEnumIterator as _;
 
 /// The standard, pinned: the ASDL of `CPython`'s `ast`.
@@ -89,7 +90,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Standard(asdl) => {
             let named: Vec<&str> = Node::iter()
-                .map(|node| <&str>::from(kind_name(Kind::Node(node))))
+                .map(|node| <&str>::from(syntax_types::kind_name(Kind::Node(node))))
                 .collect();
             let missing: Vec<&'static str> = constructors(asdl)
                 .into_iter()
@@ -102,7 +103,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Ok(Seen::Missing(Box::leak(missing.into_boxed_slice())))
         }
         Given::Node(node) => Ok(Seen::Named(
-            <&str>::from(kind_name(Kind::Node(node))),
+            <&str>::from(syntax_types::kind_name(Kind::Node(node))),
             Category::from(node),
         )),
     }
@@ -110,5 +111,5 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

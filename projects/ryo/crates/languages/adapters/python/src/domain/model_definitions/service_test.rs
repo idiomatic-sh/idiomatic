@@ -1,19 +1,22 @@
 //! The `definitions` service's cases: the definitions a parsed source makes of a name in its module, in source order.
-
 use super::interface::ModelDefinitionsServicePort;
-use super::types::DefinitionWord;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{DefinitionCode, DefinitionWord, NameDefinition};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_declarations::interface::BuildDeclarations as _;
+use crate::domain::model_definitions::interface::BuildDefinitions as _;
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::interface::{BuildLexical as _, ModelLexical as _};
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::fixtures::contract::QuietKit;
-
 use crate::domain::model_view::interface::SemanticsAccess as _;
-use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, NameText};
+use crate::domain::model_view::types::{ModelPart, SemanticModel};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
+use ryo_language::{ByteSpan, DeclarationKind, FileId, NameText, Offset, Position};
+use ryo_replay::PointProbe;
 
 /// The source and the name asked about.
 type Input = (&'static str, &'static str);
@@ -63,7 +66,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((source, name): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut words = Vec::new();
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
@@ -91,31 +94,27 @@ fn subject((source, name): Input) -> Value {
 
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelDefinitionsServicePort) {
-    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
     let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
-    let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
+    let parsed = model_view::module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let read = file.semantics(ModelPart::Lexical);
     let model = read.model;
-    let at = ryo_language::Position::from(5);
+    let at = Position::from(5);
     let name = ModelLexicalService.name_of(&model.lexical, at);
     let word = DefinitionWord::Variable;
-    let expected = super::types::NameDefinition {
+    let expected = NameDefinition {
         at,
         name,
         owner: MODULE,
-        kind: ryo_language::DeclarationKind::Variable,
+        kind: DeclarationKind::Variable,
         word,
-        named: ryo_language::ByteSpan {
-            start: ryo_language::Offset::from(6),
-            end: ryo_language::Offset::from(7),
+        named: ByteSpan {
+            start: Offset::from(6),
+            end: Offset::from(7),
         },
     };
-    let codes = [
-        super::types::DefinitionCode(0),
-        super::types::DefinitionCode(1),
-    ];
+    let codes = [DefinitionCode(0), DefinitionCode(1)];
     assert_eq!(
         service.definition_of(&model.definitions, at),
         Some(&expected)
@@ -124,10 +123,7 @@ fn check(service: &impl ModelDefinitionsServicePort) {
         service.definitions_of(&model.definitions, MODULE, name),
         codes
     );
-    assert_eq!(
-        service.place_of(&model.definitions, super::types::DefinitionCode(1)),
-        at
-    );
+    assert_eq!(service.place_of(&model.definitions, DefinitionCode(1)), at);
     let mut lexical = model.lexical.clone();
     assert_eq!(
         service.routed(&mut lexical, &model.definitions, read.tree),
@@ -144,8 +140,8 @@ fn succeeds() {
         declarations,
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(REDIRECTS, Word::Succeeds, |source| {
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(REDIRECTS, Word::Succeeds, |source| {
         Ok(routed_deletion(source))
     });
 }
@@ -160,18 +156,12 @@ const REDIRECTS: &[Case<&'static str, Option<u32>, Failure>] = &[Case {
 
 /// Observe the routing pass and its nested lookup with separate selected recorders.
 fn routed_deletion(source: &str) -> Option<u32> {
-    use crate::domain::model_declarations::interface::BuildDeclarations as _;
-    use crate::domain::model_definitions::interface::BuildDefinitions as _;
-    use crate::domain::model_lexical::interface::BuildLexical as _;
-    use crate::domain::model_view::types::SemanticModel;
-    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
-    use ryo_language::Position;
     const ROUTE: &str =
         "ryo_python::domain::model_definitions::service::ModelDefinitionsService.routed";
     const BIND: &str =
         "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope";
     let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
-    let parsed = module(source, fixture.settings);
+    let parsed = model_view::module(source, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let file = indexed.view(&mut fixture, FileId::from(0));
     let tree = file.tree;
@@ -192,8 +182,8 @@ fn routed_deletion(source: &str) -> Option<u32> {
         panic!("one deletion");
     };
     assert_ne!(initial.scope, outer);
-    let route = ryo_replay::PointProbe::new(ROUTE);
-    let bind = ryo_replay::PointProbe::new(BIND);
+    let route = PointProbe::new(ROUTE);
+    let bind = PointProbe::new(BIND);
     let declarations = crate::domain::model_declarations::factory::new(
         ModelLexicalService,
         bind.worker().at_point(BIND),

@@ -1,13 +1,15 @@
 //! The `file_package` reader's decoded rows and partial reports.
-
 use super::item::FilePackageItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{Reading, want_file};
-use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::project::{RepositoryCase, Wrote};
+use crate::fixtures::{contract, project};
+use ryo_language::{ProjectError, Relation};
 
 type Input = RepositoryCase;
 type Value = Wrote;
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -16,15 +18,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::Linked,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::FilePackage,
+            relation: Relation::FilePackage,
             reading: Reading {
                 rows: &[
-                    &[want_file("Cargo.toml"), want_file("Cargo.toml")],
-                    &[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/b.rs"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/c.rs"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/lib.rs"), want_file("a/Cargo.toml")],
-                    &[want_file("b/Cargo.toml"), want_file("b/Cargo.toml")],
+                    &[
+                        contract::want_file("Cargo.toml"),
+                        contract::want_file("Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/Cargo.toml"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/b.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/c.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/lib.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("b/Cargo.toml"),
+                        contract::want_file("b/Cargo.toml"),
+                    ],
                 ],
                 causes: &[],
             },
@@ -35,7 +55,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::Broken,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::FilePackage,
+            relation: Relation::FilePackage,
             reading: Reading {
                 rows: &[],
                 causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
@@ -47,14 +67,29 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::MissingChild,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::FilePackage,
+            relation: Relation::FilePackage,
             reading: Reading {
                 rows: &[
-                    &[want_file("Cargo.toml"), want_file("Cargo.toml")],
-                    &[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/c.rs"), want_file("a/Cargo.toml")],
-                    &[want_file("a/src/lib.rs"), want_file("a/Cargo.toml")],
-                    &[want_file("b/Cargo.toml"), want_file("b/Cargo.toml")],
+                    &[
+                        contract::want_file("Cargo.toml"),
+                        contract::want_file("Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/Cargo.toml"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/c.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("a/src/lib.rs"),
+                        contract::want_file("a/Cargo.toml"),
+                    ],
+                    &[
+                        contract::want_file("b/Cargo.toml"),
+                        contract::want_file("b/Cargo.toml"),
+                    ],
                 ],
                 causes: &[],
             },
@@ -63,11 +98,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<FilePackageItem>(input)
+    project::read_item::<FilePackageItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    crate::fixtures::project::check_links(&FilePackageItem, CASES);
+    cases::run(CASES, Word::Succeeds, subject);
+    project::check_links(&FilePackageItem, CASES);
 }

@@ -1,9 +1,9 @@
 //! Unit tests for the `model` concept service.
-
 use super::interface::{Model as _, PrepareKeyTable as _};
 use super::service::ModelService;
 use super::types::{KeyTable, KeyTableState, KeyWord, LiteralKind};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -91,5 +91,5 @@ fn subject(input: Input) -> usize {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

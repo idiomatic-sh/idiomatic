@@ -1,19 +1,21 @@
 //! Construct the worker's `flow_step` reader.
+use super::item::FlowStepItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::{FillItem, FlowStep, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::FlowStep,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    views: impl FileViewServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = FlowStep, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::FlowStepItem::new(instruments, views, syntax)
+    FlowStepItem::new(instruments, views, syntax)
 }

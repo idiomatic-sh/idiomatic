@@ -1,17 +1,16 @@
 //! Contract for TypeScript cross-file module link resolution.
-
 use super::types::{
     Candidate, Cause, FilePlace, ImportOutcome, Linked, TypeScriptImportLink, Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{Directory, PackageSet, RepositoryPath};
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput};
 
 /// Operations resolving module specifiers to repository files and building `Linked` models.
 pub(crate) trait Links {
     /// The project operation bound to its root-selected collaborators.
-    type Resolver<I: ryo_language::Instruments, P: PackageLocationsServicePort>: ResolveLinks;
+    type Resolver<I: Instruments, P: PackageLocationsServicePort>: ResolveLinks;
 
     /// Converts `place` to its `FileId`.
     fn file_id(&self, place: FilePlace) -> FileId;

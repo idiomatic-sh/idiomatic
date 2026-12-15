@@ -1,6 +1,5 @@
 //! The types of the `name_facts` concept: what an import binds and names, and what a decorator names and is handed.
-
-use ryo_language::NameText;
+use ryo_language::{Integer, NameText, ParameterKind, Position};
 
 /// What one alias of an import binds and what it imports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,11 +27,11 @@ pub(crate) struct Refinement(pub &'static str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ParameterPlace {
     /// How it takes its argument.
-    pub kind: ryo_language::ParameterKind,
+    pub kind: ParameterKind,
     /// The same in Python's own words.
     pub word: Refinement,
     /// Its place among the parameters, from zero, the markers `/` and `*` not counted.
-    pub ordinal: ryo_language::Integer,
+    pub ordinal: Integer,
     /// The function or lambda whose parameter it is.
-    pub callable: ryo_language::Position,
+    pub callable: Position,
 }

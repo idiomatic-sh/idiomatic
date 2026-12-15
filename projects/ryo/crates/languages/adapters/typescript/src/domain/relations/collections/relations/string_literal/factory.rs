@@ -1,21 +1,25 @@
 //! Construct the worker's `string_literal` reader.
+use super::item::StringLiteralItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::{FillItem, Instruments, StringLiteral};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-    names: impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = I>,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::StringLiteral,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    views: impl FileViewServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+    names: impl NameFactsServicePort<Instruments = I>,
+    scopes: impl ScopesServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = StringLiteral, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::StringLiteralItem::new(instruments, views, syntax, names, scopes)
+    StringLiteralItem::new(instruments, views, syntax, names, scopes)
 }

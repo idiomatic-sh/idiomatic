@@ -3,9 +3,7 @@ use super::constants;
 use super::interface::TokenLinksServicePort;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::Position;
-
-use ryo_language::NameText;
+use ryo_language::{Instruments, NameText, PointName, Position};
 
 /// The `token_links` concept's implementation.
 #[derive(Clone, Debug)]
@@ -14,7 +12,7 @@ pub(super) struct TokenLinksService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> TokenLinksService<I> {
+impl<I: Instruments> TokenLinksService<I> {
     /// Bind the recorder once.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -34,7 +32,7 @@ const fn closing(open: Token) -> Option<Token> {
     }
 }
 
-impl<I: ryo_language::Instruments> TokenLinksServicePort for TokenLinksService<I> {
+impl<I: Instruments> TokenLinksServicePort for TokenLinksService<I> {
     fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
         match kind {
             LinkKind::Next => NameText::from(constants::NEXT_TOKEN),
@@ -52,13 +50,11 @@ impl<I: ryo_language::Instruments> TokenLinksServicePort for TokenLinksService<I
     where
         F: FnMut(TokenLink),
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TokenScanner.scan)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TokenScanner.scan)
+        )));
         stack.clear();
         let mut pairing = Pairing::Whole;
         let mut previous: Option<Position> = None;

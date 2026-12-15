@@ -1,15 +1,20 @@
 //! Unit cases for `ResolutionsService`.
-
 use super::interface::ResolutionsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, PatternNode, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use ryo_language::{
+    ByteSlice, Count, FieldCode, FileId, FileTrees, Offset, Position, ResolvesRow, TreeRead,
+    TreeWrite as _,
+};
 use strum::EnumCount as _;
 
 type Input = ();
@@ -24,29 +29,28 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let builder = ryo_language::TreeRead::writer(&mut tree, kind_count);
+    let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
-        kind_bits(Kind::Node(Node::Program)),
+        syntax_types::kind_bits(Kind::Node(Node::Program)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     builder.enter_node(
-        kind_bits(Kind::Node(Node::TSTypeReference)),
+        syntax_types::kind_bits(Kind::Node(Node::TSTypeReference)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     builder.enter_node(
-        kind_bits(Kind::Node(Node::Identifier)),
+        syntax_types::kind_bits(Kind::Node(Node::Identifier)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     builder.leave_node(Offset::from(1_u32));
     builder.leave_node(Offset::from(1_u32));
     builder.leave_node(Offset::from(1_u32));
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let mut model = ReadIndexes::default();
     let decoded = TokenSpellings::default();
     let file = TypeScriptFile {
@@ -79,30 +83,28 @@ fn succeeds() {
         bindings.clone(),
     ));
     let service = super::factory::new(QuietKit, views, syntax, names, bindings);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Resolve a class through a distinct type alias holder.
 fn check(service: &impl ResolutionsServicePort) {
-    use crate::fixtures::contracts::{dictionary, rows, span};
-
     let (mut tree, semantics) = fixture::linked_type();
     let mut input = tree.file();
     input.semantics = Some(&semantics);
-    let mut words = dictionary(QuietKit, &["X"]);
+    let mut words = fixture::dictionary(QuietKit, &["X"]);
     assert_eq!(
         service.plain_type_name(&input, 5_u32.into()),
         Some(6_u32.into())
     );
     assert_eq!(service.holder(&input, 5_u32.into()), 3_u64.into());
-    let mut resolves_out = rows([]);
-    let resolves_expected = rows([ryo_language::ResolvesRow {
+    let mut resolves_out = fixture::rows([]);
+    let resolves_expected = fixture::rows([ResolvesRow {
         file: 0_u32.into(),
         occurrence: 5_u64.into(),
         owner: 3_u64.into(),
         name: 0_u32.into(),
         definition: 1_u64.into(),
-        span: span(20, 21),
+        span: fixture::span(20, 21),
     }]);
     assert_ne!(resolves_out, resolves_expected);
     service.resolves_rows(&input, &mut words, &mut resolves_out);

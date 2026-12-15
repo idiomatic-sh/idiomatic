@@ -1,5 +1,4 @@
 //! Implementation of `ExpressionShapesServicePort`: emits TypeScript structural shape words into a `ShapeKeyBuffer`.
-
 use super::interface::ExpressionShapesServicePort;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::fields::constants::PARENTHESES;
@@ -7,16 +6,16 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
-use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE, SHAPES_INCOMPLETE};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, ReportText,
+    Count, Dictionary, ExpressionShapeRow, FieldCode, FileSummary, Instruments, KeyBatch,
+    KeyBatchService, KeyBatches as _, KeyStep, KeyWordPush, Keys, Missing, NameText, PointName,
+    Position, ReportText, Rows, ShapeWord, StructuralKeySlot,
 };
-use ryo_language::{KeyWordPush, Keys, NameText, Position, ShapeWord};
 
 /// Reads expression shapes with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -37,7 +36,7 @@ pub(super) struct ExpressionShapesService<I, V, S, N, M, K> {
 
 impl<I, V, S, N, M, K> ExpressionShapesService<I, V, S, N, M, K>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(
@@ -65,14 +64,14 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
         return None;
     };
     match key.classes.get(slot)? {
-        ryo_language::StructuralKeySlot::Class(pos) => Some(*pos),
-        ryo_language::StructuralKeySlot::Skipped => None,
+        StructuralKeySlot::Class(pos) => Some(*pos),
+        StructuralKeySlot::Skipped => None,
     }
 }
 
 impl<I, V, S, N, M, K> ExpressionShapesService<I, V, S, N, M, K>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     K: Keys + Clone + Send + Sync + 'static,
     M: ModelServicePort<Instruments = I>,
     V: FileViewServicePort<Instruments = I>,
@@ -119,7 +118,7 @@ where
 }
 impl<I, V, S, N, M, K> ExpressionShapesServicePort for ExpressionShapesService<I, V, S, N, M, K>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     K: Keys + Clone + Send + Sync + 'static,
     M: ModelServicePort<Instruments = I>,
     V: FileViewServicePort<Instruments = I>,
@@ -131,18 +130,16 @@ where
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ExpressionShapeRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ExpressionShapesService.expression_shape_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ExpressionShapesService.expression_shape_rows)
+        )));
         'projection: {
-            if usize::from(ryo_language::FileSummary::from(file.table).errors) != 0 {
+            if usize::from(FileSummary::from(file.table).errors) != 0 {
                 rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 break 'projection;
             }
@@ -154,16 +151,14 @@ where
             // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
             // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
             // carries embedded segments (`own_end < element_count`), fall back to `element_count()`.
-            let element_count = usize::from(ryo_language::FileSummary::from(file.table).elements);
-            let has_embedded = usize::try_from(u32::from(
-                ryo_language::FileSummary::from(file.table).own_end,
-            ))
-            .unwrap_or(usize::MAX)
+            let element_count = usize::from(FileSummary::from(file.table).elements);
+            let has_embedded = usize::try_from(u32::from(FileSummary::from(file.table).own_end))
+                .unwrap_or(usize::MAX)
                 != element_count;
             let count = if has_embedded {
                 element_count
             } else {
-                usize::from(ryo_language::FileSummary::from(file.table).nodes)
+                usize::from(FileSummary::from(file.table).nodes)
             };
             let result = KeyBatchService::new(&self.instruments).classify(
                 &mut shapes.index,
@@ -197,12 +192,10 @@ where
                 if self.syntax.is_token(file, expression) == Leaf::Token || expression == root {
                     continue;
                 }
-                let Some(ryo_language::StructuralKeySlot::Class(shape)) =
-                    shapes.classes.get(raw).copied()
-                else {
+                let Some(StructuralKeySlot::Class(shape)) = shapes.classes.get(raw).copied() else {
                     continue;
                 };
-                rows.write(ryo_language::ExpressionShapeRow {
+                rows.write(ExpressionShapeRow {
                     id: self.views.node_cell(file, expression),
                     shape: self.views.node_cell(file, shape),
                     file: file.file,
@@ -232,7 +225,7 @@ where
         for child in self.syntax.children(tree, at) {
             let word = match self.syntax.is_token(tree, child) {
                 Leaf::Node => ShapeWord::Child {
-                    field: ryo_language::FieldCode::NO_FIELD,
+                    field: FieldCode::NO_FIELD,
                     child: class_of(key, child)?,
                 },
                 Leaf::Token => match self.token_word(tree, child, symbols, numeric) {

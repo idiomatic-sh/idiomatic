@@ -1,8 +1,9 @@
 //! Optional decoded bytes; source spelling is never parsed by this reader.
-
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
 use crate::domain::model_view::interface::BuildModel as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::types::IndexedFile;
+use ryo_language::{BytesLiteral, FillItem, Instruments};
 
 /// Optional reader for original byte-string occurrences.
 pub(super) struct BytesLiteralItem<I, W> {
@@ -22,12 +23,10 @@ impl<I, W> BytesLiteralItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::WriteLiteralFacts>
-    ryo_language::FillItem for BytesLiteralItem<I, W>
-{
+impl<I: Instruments, W: WriteLiteralFacts> FillItem for BytesLiteralItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::BytesLiteral;
+    type Relation = BytesLiteral;
     ryo_language::fills! {
         method BytesLiteralItem, self, kit = &self.instruments;
         fn fill(

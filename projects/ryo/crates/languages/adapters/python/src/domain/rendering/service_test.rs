@@ -1,16 +1,17 @@
 //! Unit tests for the `rendering` service.
-
 use super::interface::RenderingServicePort;
+use super::types::{RenderRole, RenderedText};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::{AnyNodeRef, PySourceType};
+use ruff_python_parser::ParseOptions;
 use ryo_language::{
-    Dictionaries as _, Flag, Position, RenderContext, RenderOutcome, RenderRequest, TextBytes,
+    Dictionaries, FileTrees, Flag, FrozenDictionary, NameText, Position, RenderContext,
+    RenderOutcome, RenderRequest, TextBytes,
 };
-
-use super::types::RenderRole;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::syntax_files::with_file;
-use ruff_python_ast::AnyNodeRef;
-use ryo_language::NameText;
 
 type Input = (&'static str, RenderRole);
 type Value = Option<&'static str>;
@@ -41,7 +42,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Renders the first expression node of `source` in `role` via `RenderingService`.
 fn subject((source, role): Input) -> Value {
     let mut rendered: Option<String> = None;
-    with_file(source, &mut |syntax| {
+    syntax_files::with_file(source, &mut |syntax| {
         let expr = syntax.nodes.iter().find_map(|node| {
             if let AnyNodeRef::StmtExpr(stmt) = *node {
                 Some(stmt.value.as_ref().into())
@@ -65,13 +66,10 @@ fn subject((source, role): Input) -> Value {
 /// Check the same parsed expression and its independently interned spelling.
 fn check(service: &impl RenderingServicePort) {
     let source = "value\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let at = Position::from(2_u32);
     let expr = file
@@ -79,17 +77,14 @@ fn check(service: &impl RenderingServicePort) {
         .iter()
         .find_map(|node| node.as_expr_ref())
         .expect("expression");
-    let expected = Some(super::types::RenderedText("value".to_owned()));
+    let expected = Some(RenderedText("value".to_owned()));
     assert_eq!(service.target(expr), Flag::Lowered);
     assert_eq!(
         service.render(expr, RenderRole::AttributeReceiver, file.text),
         expected
     );
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let mut words = ryo_language::Dictionaries::layer(
-        &dictionaries,
-        &ryo_language::FrozenDictionary::default(),
-    );
+    let mut words = Dictionaries::layer(&dictionaries, &FrozenDictionary::default());
     let text = dictionaries.intern(&mut words, TextBytes::from(b"value".as_slice()));
     let expected_rendering = RenderOutcome::Rendered(text);
     let request = RenderRequest {
@@ -107,5 +102,5 @@ fn succeeds() {
         crate::fixtures::contracts::spelling(),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

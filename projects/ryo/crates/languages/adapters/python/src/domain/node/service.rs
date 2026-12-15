@@ -1,22 +1,25 @@
 //! The `node` service: implementation of `NodeServicePort` over a walked file.
-
-use super::interface::{NodeIndexServicePort, NodeServicePort};
-use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
+use super::interface::{NodeIndexServicePort, NodeServicePort, WriteNode};
+use super::types::{IdentifierWriter, NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
-use ruff_python_ast::visitor::source_order::{
-    SourceOrderVisitor, TraversalSignal, walk_interpolated_string_element,
+use ruff_python_ast::visitor::source_order;
+use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
+use ruff_python_ast::{
+    AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, Mod, ModExpression,
 };
-use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::{
-    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId, NameText,
-    NodeId, Offset, Position,
+    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, Element, FieldCode, FileId,
+    FileSummary, Identifier, IdentifierRow, Instruments, Missing, NameText, NodeId, Offset,
+    PointName, Position, RelationsItem, ReportText, Rows, SyntaxCompleteness,
 };
 
 /// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
@@ -114,10 +117,8 @@ impl NodeServicePort for NodeService {
         file.tree.segments.first().map_or_else(
             || {
                 Position::from(
-                    u32::try_from(usize::from(
-                        ryo_language::FileSummary::from(file.table).elements,
-                    ))
-                    .unwrap_or(u32::MAX),
+                    u32::try_from(usize::from(FileSummary::from(file.table).elements))
+                        .unwrap_or(u32::MAX),
                 )
             },
             |segment| segment.root,
@@ -146,14 +147,16 @@ impl NodeServicePort for NodeService {
     ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
         let nodes = file.nodes;
         let reader = *self;
-        file.table[kind_bits(kind)].iter().filter_map(move |id| {
-            nodes
-                .get(usize::from(reader.index_of(*id)))
-                .map(|node| Numbered {
-                    id: *id,
-                    node: *node,
-                })
-        })
+        file.table[syntax_types::kind_bits(kind)]
+            .iter()
+            .filter_map(move |id| {
+                nodes
+                    .get(usize::from(reader.index_of(*id)))
+                    .map(|node| Numbered {
+                        id: *id,
+                        node: *node,
+                    })
+            })
     }
 
     fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
@@ -171,15 +174,17 @@ impl NodeServicePort for NodeService {
     ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
         let syntax = *file;
         let reader = *self;
-        syntax.table[kind_bits(kind)].iter().filter_map(move |&id| {
-            reader
-                .semantic_node(&syntax, id)
-                .map(|node| Numbered { id, node })
-        })
+        syntax.table[syntax_types::kind_bits(kind)]
+            .iter()
+            .filter_map(move |&id| {
+                reader
+                    .semantic_node(&syntax, id)
+                    .map(|node| Numbered { id, node })
+            })
     }
 
     fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan {
-        let span = ryo_language::Element::from((file.table, id)).span;
+        let span = Element::from((file.table, id)).span;
         ByteSpan {
             start: span.start,
             end: span.end,
@@ -197,7 +202,7 @@ impl NodeServicePort for NodeService {
     }
 
     fn written<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> NameText<'f> {
-        let span = ryo_language::Element::from((file.table, id)).span;
+        let span = Element::from((file.table, id)).span;
         self.text_between(file, span.start, span.end)
     }
 
@@ -258,20 +263,12 @@ impl NodeServicePort for NodeService {
         visit_element_inner(visitor, element);
     }
 
-    fn collect_mod_nodes<'t>(
-        &self,
-        module: &'t ruff_python_ast::Mod,
-        nodes: &mut Vec<AnyNodeRef<'t>>,
-    ) {
+    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>) {
         let mut collector = NodeCollector { nodes };
         collector.visit_mod(module);
     }
 
-    fn collect_expr_nodes<'t>(
-        &self,
-        exprs: &'t [ruff_python_ast::ModExpression],
-        nodes: &mut Vec<AnyNodeRef<'t>>,
-    ) {
+    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>) {
         let mut collector = NodeCollector { nodes };
         for expr in exprs {
             collector.visit_expr(&expr.body);
@@ -317,7 +314,7 @@ where
     V: SourceOrderVisitor<'a>,
 {
     let InterpolatedStringElement::Interpolation(interpolation) = element else {
-        walk_interpolated_string_element(visitor, element);
+        source_order::walk_interpolated_string_element(visitor, element);
         return;
     };
     let node = AnyNodeRef::from(element);
@@ -336,32 +333,24 @@ where
     visitor.leave_node(node);
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> super::interface::WriteNode for super::types::IdentifierWriter<I, N, Voc>
+impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
+    for IdentifierWriter<I, N, Voc>
 {
     fn identifier_rows(
         &self,
         syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
+        rows: &mut impl Rows<IdentifierRow>,
     ) {
         /// One row of the relation.
-        type Row = <ryo_language::Identifier as ryo_language::RelationsItem>::Row;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(IdentifierWriter.identifier_rows)
-            )));
-        if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(IDENTIFIERS_INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
+        type Row = <Identifier as RelationsItem>::Row;
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(IdentifierWriter.identifier_rows)
+        )));
+        if syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+            rows.partial(ReportText::from(IDENTIFIERS_INCOMPLETE), Missing::Any);
         } else {
             for kind in [
                 Kind::Node(TypedNode::Name),

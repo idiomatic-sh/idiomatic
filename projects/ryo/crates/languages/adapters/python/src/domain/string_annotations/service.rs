@@ -3,29 +3,23 @@
 //! argument of `cast`, `NewType` or `TypeVar`, or as the value of a `TypeAlias`; never as an operand of `Literal`, as metadata of
 //! `Annotated`, in a slice, or as an argument of any other call. Which form a name is comes from the model's static resolution;
 //! a name no import of the file brings from a module with such forms is none, and is not resolved at all.
-
 use super::constants::{GENERIC_BUILTINS, GENERIC_MODULES, TYPING_MODULES};
 use super::interface::StringAnnotationsServicePort;
 use super::types::{FormNaming, FormSource, FormUse};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_view::interface::BuildModel;
-use crate::domain::model_view::types::FormImports;
-use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
-use std::sync::Arc;
-
 use crate::domain::lexical_facts::types::NameProvenance;
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::TypedTree;
-
-use crate::domain::model_view::types::ModelPart;
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::model_view::types::{FormImports, ModelPart};
 use crate::domain::node::types::{AnnotationSeed, StringSite};
 use crate::domain::nodes::types::Category;
 use crate::domain::semantic_syntax::constants::{BOUND, DEFAULT, NEW_TYPE_KEYWORD, TYPE_KEYWORD};
-
+use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
 use crate::domain::semantic_syntax::types::{TypeContext, TypingForm};
-use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript};
-use ryo_language::{NameText, Position};
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript, Identifier};
+use ryo_language::{Instruments, NameText, PointName, Position};
+use std::sync::Arc;
 
 /// Worker-bound string annotations.
 pub(super) struct StringAnnotationsService<I, M, L, P, S> {
@@ -42,7 +36,7 @@ pub(super) struct StringAnnotationsService<I, M, L, P, S> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     M: BuildModel,
     L: ModelLexical,
     P: LexicalFactsServicePort,
@@ -181,10 +175,7 @@ impl<
         form: TypingForm,
     ) -> TypeContext {
         if let Some(AnyNodeRef::Keyword(keyword)) = self.lexical.node_at(tree, argument) {
-            let name = keyword
-                .arg
-                .as_ref()
-                .map(ruff_python_ast::Identifier::as_str);
+            let name = keyword.arg.as_ref().map(Identifier::as_str);
             return if matches!(
                 (form, name),
                 (TypingForm::Cast, Some(TYPE_KEYWORD))
@@ -255,7 +246,7 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     M: BuildModel,
     L: ModelLexical,
     P: LexicalFactsServicePort,
@@ -374,13 +365,11 @@ impl<
         sites: &[StringSite],
         hosts: &mut Vec<Position>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(StringAnnotationsService.type_strings)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(StringAnnotationsService.type_strings)
+        )));
         hosts.clear();
         for site in sites {
             if self.type_position(source, *site) == TypeContext::Type {

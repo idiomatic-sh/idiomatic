@@ -1,21 +1,17 @@
 //! Resolve Python dependencies from the supplied manifest data.
-
 use super::interface::DependenciesServicePort;
 use crate::domain::packages::constants::{
     ALTERNATIVES, ARBITRARY_EQUAL, AUTHORITY, CLAUSES, DIRECT, EQUAL, GIT_SCHEME, MARKER, WILDCARD,
 };
 use crate::domain::packages::interface::PackagesServicePort;
-use crate::domain::packages::types::Specifier;
-use crate::domain::patterns::constants::SEPARATOR;
-use crate::domain::patterns::types::Directory;
-use crate::domain::patterns::types::PackageMembership;
-use crate::domain::patterns::types::PatternPart;
-
 use crate::domain::packages::types::{
     Checkout, Declared, Dependency, DependencyName, ManifestPath, Marker, Naming, Normalized,
     Package, PackageLocation, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
-    Requirement, Revision, Wired, Wiring, Written,
+    Requirement, Revision, Specifier, Wired, Wiring, Written,
 };
+use crate::domain::patterns::constants::SEPARATOR;
+use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
+use ryo_language::{DependencyOrigin, FileId, FilePath, Flag, Instruments, PointName, Symbol};
 
 /// The condition of a requirement whose source carries one too: both must hold.
 fn conditioned(requirement: &Marker, source: Option<&Marker>) -> Marker {
@@ -42,14 +38,14 @@ pub(super) struct DependenciesService<P, I> {
     /// Selected packages implementation.
     packages: P,
     /// Unknown term selected for requirements with no distribution name.
-    unnamed: ryo_language::Symbol,
+    unnamed: Symbol,
     /// Kit selected by the provider.
     instruments: I,
 }
 
-impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesService<P, I> {
+impl<P: PackagesServicePort, I: Instruments> DependenciesService<P, I> {
     /// Bind the inputs selected at project construction.
-    pub(super) const fn new(packages: P, unnamed: ryo_language::Symbol, instruments: I) -> Self {
+    pub(super) const fn new(packages: P, unnamed: Symbol, instruments: I) -> Self {
         Self {
             packages,
             unnamed,
@@ -111,7 +107,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesService<P
                 sent.into_iter()
                     .map(|redirect| PackageTarget {
                         package: match (&redirect.location, redirect.origin) {
-                            (_, ryo_language::DependencyOrigin::Workspace) => by_name(),
+                            (_, DependencyOrigin::Workspace) => by_name(),
                             (Some(location), _) => in_directory(location),
                             (None, _) => None,
                         },
@@ -153,9 +149,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesService<P
     }
 }
 
-impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePort
-    for DependenciesService<P, I>
-{
+impl<P: PackagesServicePort, I: Instruments> DependenciesServicePort for DependenciesService<P, I> {
     fn url_revision(&self, url: PatternPart<'_>) -> Revision {
         let url = url.0.trim();
         let Some(rest) = url.strip_prefix(GIT_SCHEME) else {
@@ -187,7 +181,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
         }
     }
 
-    fn pep440_exactness(&self, specifier: &Specifier) -> ryo_language::Flag {
+    fn pep440_exactness(&self, specifier: &Specifier) -> Flag {
         let pinned = specifier.0.split(CLAUSES).any(|clause| {
             let clause = clause.trim();
             clause.starts_with(ARBITRARY_EQUAL)
@@ -195,16 +189,12 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                     !version.trim().is_empty() && !version.trim_end().ends_with(WILDCARD)
                 })
         });
-        if pinned {
-            ryo_language::Flag::Raised
-        } else {
-            ryo_language::Flag::Lowered
-        }
+        if pinned { Flag::Raised } else { Flag::Lowered }
     }
 
-    fn poetry_exactness(&self, specifier: &Specifier) -> ryo_language::Flag {
+    fn poetry_exactness(&self, specifier: &Specifier) -> Flag {
         if specifier.0.contains(ALTERNATIVES) {
-            return ryo_language::Flag::Lowered;
+            return Flag::Lowered;
         }
         let bare = specifier.0.split(CLAUSES).any(|clause| {
             let clause = clause.trim();
@@ -214,10 +204,10 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                 .is_some_and(|each| each.is_ascii_digit())
                 && !clause.contains(WILDCARD)
         });
-        if bare || self.pep440_exactness(specifier) == ryo_language::Flag::Raised {
-            ryo_language::Flag::Raised
+        if bare || self.pep440_exactness(specifier) == Flag::Raised {
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         }
     }
 
@@ -272,15 +262,13 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
         found
     }
 
-    fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring> {
+    fn wirings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<Wiring> {
         // Preserve the original reader point used by manifest replays.
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DependencyReader.wirings_in)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DependencyReader.wirings_in)
+        )));
         let rows = self
             .dependencies_of(packages)
             .into_iter()
@@ -289,7 +277,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                     source: self.packages.file_of(files, &dependency.source)?,
                     target: match &dependency.target {
                         Some(target) => self.packages.file_of(files, target)?,
-                        None => ryo_language::FileId::NO_FILE,
+                        None => FileId::NO_FILE,
                     },
                     dependency,
                 })

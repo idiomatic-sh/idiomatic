@@ -1,6 +1,7 @@
 //! The `fact_notes` service: the facts of one file as the notes the parse leaves for the project to read, and the facts a note holds. The
 //! bytes the notes are written as are the port `notes`'s.
-
+use super::interface::FactNotes;
+use super::types::{Naming, Note, NoteName, NotePath};
 use crate::domain::module_tree::constants::{CRATE, SELF, SUPER};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, Exposure, ModDeclaration, ModuleFacts, ModuleSegment,
@@ -8,13 +9,14 @@ use crate::domain::module_tree::types::{
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
-use ryo_language::Offset;
+use ryo_language::{Instruments, Offset, PointName};
+use std::collections::BTreeSet;
+
 #[cfg(test)]
 use std::borrow::Cow;
 
 #[cfg(test)]
 use super::types::{DeclaredNote, NoteFlag, NoteOffset, StepNote, WrittenNote};
-use super::types::{Naming, Note, NoteName, NotePath};
 
 /// The facts of a file as notes.
 #[cfg(test)]
@@ -114,7 +116,7 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
         })
         .collect();
     // A name a `use` of the file binds names what that `use` names: a path that starts with it is kept to be resolved through it.
-    let bound: std::collections::BTreeSet<&NoteName<'_>> = note
+    let bound: BTreeSet<&NoteName<'_>> = note
         .written
         .iter()
         .filter_map(|each| each.bound.as_ref())
@@ -166,20 +168,18 @@ impl<I> FactNotesService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::FactNotes for FactNotesService<I> {
+impl<I: Instruments> FactNotes for FactNotesService<I> {
     #[cfg(test)]
     fn note_of<'a>(&self, facts: &'a ModuleFacts) -> Note<'a> {
         note_of(facts)
     }
 
     fn facts_of(&self, note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FactNotesService.facts_of)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FactNotesService.facts_of)
+        )));
         let facts = facts_of(note, names);
         self.instruments.leave(mark, &[]);
         facts

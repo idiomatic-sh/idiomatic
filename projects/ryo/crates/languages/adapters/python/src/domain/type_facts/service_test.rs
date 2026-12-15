@@ -1,13 +1,17 @@
 //! The `type_facts` service's cases: the basic type of each expression statement of a source.
-
 use super::interface::TypeFactsServicePort;
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::expression_types::types::{BasicType, Resolution};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-
-use crate::fixtures::syntax_files::with_file;
-use ruff_python_ast::AnyNodeRef;
+use crate::domain::nodes::types::Node;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::{AnyNodeRef, PySourceType};
+use ruff_python_parser::ParseOptions;
+use ryo_language::FileTrees;
 
 /// A source.
 type Input = &'static str;
@@ -45,10 +49,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let mut types = Vec::new();
-        super::factory::new(NodeService, crate::fixtures::contract::QuietKit)
-            .resolutions(file, &mut types);
+        super::factory::new(NodeService, QuietKit).resolutions(file, &mut types);
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
                 && let Some(found) = NodeService
@@ -64,17 +67,11 @@ fn subject(source: Input) -> &'static str {
 
 /// Statements have no value, while the expression nested in the statement does.
 fn check(service: &impl TypeFactsServicePort) {
-    use crate::domain::expression_types::types::{BasicType, Resolution};
-    use crate::domain::nodes::types::Node;
-    use crate::fixtures::contract::QuietKit;
     let source = "1\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let integer = Resolution::Atom(BasicType::Integer);
     let float = Resolution::Atom(BasicType::Float);
@@ -97,7 +94,7 @@ fn check(service: &impl TypeFactsServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

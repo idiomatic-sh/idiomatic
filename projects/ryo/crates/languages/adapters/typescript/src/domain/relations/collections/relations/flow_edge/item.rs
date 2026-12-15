@@ -1,10 +1,10 @@
 //! TypeScript `flow_edge` rows: the edges between the basic blocks of the file's control flow graphs, as the read kept them from `oxc_semantic`'s graph.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Flow as _, Integer};
+use ryo_language::{
+    Dictionary, FillItem, Flow as _, FlowEdge, Instruments, Integer, RelationsItem, Rows,
+};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
 pub(super) struct FlowEdgeItem<I, S> {
@@ -31,7 +31,7 @@ where
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::FlowEdge;
+    type Relation = FlowEdge;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -42,7 +42,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::FlowEdge as RelationsItem>::Row;
+            type Row = <FlowEdge as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);

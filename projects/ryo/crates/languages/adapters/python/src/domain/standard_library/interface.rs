@@ -1,8 +1,8 @@
 //! The `standard_library` concept's interface.
-
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::types::SyntaxFile;
+use ryo_language::{Dictionary, Rows, StandardLibraryImportRow};
 
 /// The `standard_library` concept interface.
 pub(crate) trait StandardLibrary {
@@ -25,7 +25,7 @@ pub(crate) trait WriteStandardLibrary {
         syntax: &SyntaxFile<'_>,
         target: TargetVersion,
         names: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StandardLibraryImportRow>,
     );
 }

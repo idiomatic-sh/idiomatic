@@ -1,5 +1,4 @@
 //! Low-level flat-arena operations: handle decoding, intrusive child/property lists, and pooled text slicing.
-
 use super::super::constants::{
     ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, LEAF_TAG, NO_INDEX,
 };
@@ -15,7 +14,7 @@ use oxc_allocator::Allocator;
 use oxc_ast_visit::Visit as _;
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
-use ryo_language::{Count, NameText, PropertyId};
+use ryo_language::{Count, Instruments, NameText, PointName, PropertyId, WalkScratch};
 
 /// Converts an AST `NodeIndex` into a `PieceHandle`.
 pub(in super::super) const fn node_handle(index: NodeIndex) -> PieceHandle {
@@ -395,7 +394,7 @@ pub(in super::super) fn clear_and_shrink_lazy_scratch(scratch: &mut OxcWalkScrat
     shrink_vec(&mut scratch.flow_positions.0, items_cap);
 }
 
-impl ryo_language::WalkScratch for OxcWalkScratch {
+impl WalkScratch for OxcWalkScratch {
     fn reset_after_file(&mut self) {
         if self.allocator.capacity() > ALLOCATOR_RETAIN_BYTES {
             self.allocator = Allocator::default();
@@ -466,7 +465,7 @@ pub(in super::super) trait SyntaxArena {
         handles: &mut ScratchHandles<'_>,
     ) -> NodeIndex;
 }
-impl<I: ryo_language::Instruments, R> SyntaxArena for OxcPasses<I, R> {
+impl<I: Instruments, R> SyntaxArena for OxcPasses<I, R> {
     fn build_arena(
         &self,
         parsed: &ParserReturn<'_>,
@@ -474,13 +473,11 @@ impl<I: ryo_language::Instruments, R> SyntaxArena for OxcPasses<I, R> {
         scratch: &mut OxcWalkScratch,
         handles: &mut ScratchHandles<'_>,
     ) -> NodeIndex {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OxcPasses.build_arena)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OxcPasses.build_arena)
+        )));
         let source_str = <&str>::from(source);
         let root = {
             let token_count = parsed.tokens.len();

@@ -1,19 +1,24 @@
 //! The `key_facts` service's cases: which expression statements of a source are constants of one value.
-
 use super::interface::KeyFactsServicePort;
 use super::types::KeyBuild;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
-use crate::domain::model::types::{KeyTableState, TextBuffer};
+use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, TextBuffer};
+use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
-
-use crate::fixtures::syntax_files::with_file;
-use ruff_python_ast::AnyNodeRef;
+use crate::fixtures::key_storage::KeyObservation;
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::{AnyNodeRef, PySourceType};
+use ruff_python_parser::ParseOptions;
+use ryo_language::{Count, Dictionaries, FileTrees, FrozenDictionary, PointName, Position};
+use std::cell::Cell;
 
 /// A source.
 #[derive(Clone, Copy)]
@@ -70,11 +75,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
         return Err(refused_pending());
     };
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
-        let mut index = crate::domain::model::types::KeyTable::default();
-        let mut words = ryo_language::Dictionaries::layer(
+    syntax_files::with_file(source, &mut |file| {
+        let mut index = KeyTable::default();
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
@@ -115,20 +120,20 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 /// A refused pending word must invalidate the entire class table.
 fn refused_pending() -> Failure {
-    let mut index = crate::domain::model::types::KeyTable::default();
+    let mut index = KeyTable::default();
     index.reservations.refuse_after = Some(1);
-    let probe = crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+    let probe = KeyObservation::new(PointName::from(
         "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
     ));
-    with_file("1\n2\n3\n", &mut |file| {
-        let mut words = ryo_language::Dictionaries::layer(
+    syntax_files::with_file("1\n2\n3\n", &mut |file| {
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
             crate::domain::model_names::factory::new(
-                crate::domain::model_names::service::ModelNamesService,
+                ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(probe.clone()),
                 probe.clone(),
             ),
@@ -148,11 +153,11 @@ fn refused_pending() -> Failure {
     });
     probe.check();
     // Only the last literal may reach interning. Two names keep all node positions unchanged.
-    let mut one = crate::domain::model::types::KeyTable::default();
-    with_file("x\ny\n3\n", &mut |file| {
-        let mut words = ryo_language::Dictionaries::layer(
+    let mut one = KeyTable::default();
+    syntax_files::with_file("x\ny\n3\n", &mut |file| {
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
@@ -183,7 +188,7 @@ fn refused_pending() -> Failure {
 /// Count the literal normalizations requested by the selected key pass.
 struct ObservedNumbers<'a, N> {
     inner: N,
-    calls: &'a std::cell::Cell<usize>,
+    calls: &'a Cell<usize>,
 }
 
 impl<N: ConstantNumbersServicePort> ConstantNumbersServicePort for ObservedNumbers<'_, N> {
@@ -203,16 +208,13 @@ impl<N: ConstantNumbersServicePort> ConstantNumbersServicePort for ObservedNumbe
 
 /// The integer and float have one class represented by the last expression.
 fn check(service: &impl KeyFactsServicePort) {
-    use crate::domain::model::types::{KeyClass, KeyTable};
     let source = "1\n1.0\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
     let mut index = KeyTable::default();
@@ -225,7 +227,7 @@ fn check(service: &impl KeyFactsServicePort) {
     };
     assert_eq!(service.keyed(&file, &mut build), KeyTableState::Whole);
     let expected = KeyClass {
-        representative: ryo_language::Position::from(4),
+        representative: Position::from(4),
         number: Some(NumericState::Number(NumberKey {
             real: RealKey::Integer(ExactInteger(1)),
             imaginary: RealKey::Integer(ExactInteger(0)),
@@ -235,7 +237,7 @@ fn check(service: &impl KeyFactsServicePort) {
         build.index.classes,
         [None, None, Some(expected), None, Some(expected)]
     );
-    build.index.reservations.class_count = Some(ryo_language::Count::from(usize::MAX));
+    build.index.reservations.class_count = Some(Count::from(usize::MAX));
     assert_eq!(service.keyed(&file, &mut build), KeyTableState::Partial);
     assert_eq!(build.index.classes, Vec::<Option<KeyClass>>::new());
 }
@@ -248,7 +250,7 @@ fn succeeds() {
         crate::domain::constant_numbers::factory::new(QuietKit),
         QuietKit,
     ));
-    let calls = std::cell::Cell::new(0);
+    let calls = Cell::new(0);
     check(&super::factory::new(
         crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
@@ -259,30 +261,30 @@ fn succeeds() {
         QuietKit,
     ));
     assert_eq!(calls.get(), 1);
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// A complete parse with a refused class vector must exit before any structural key is interned.
 fn preflight() -> Failure {
-    let mut index = crate::domain::model::types::KeyTable::default();
-    index.reservations.class_count = Some(ryo_language::Count::from(usize::MAX));
-    let probe = crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+    let mut index = KeyTable::default();
+    index.reservations.class_count = Some(Count::from(usize::MAX));
+    let probe = KeyObservation::new(PointName::from(
         "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
     ));
-    with_file("1\n2\n", &mut |file| {
-        let mut words = ryo_language::Dictionaries::layer(
+    syntax_files::with_file("1\n2\n", &mut |file| {
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
             crate::domain::model_names::factory::new(
-                crate::domain::model_names::service::ModelNamesService,
+                ModelNamesService,
                 ryo_language::testing::dictionaries::factory::new(probe.clone()),
                 probe.clone(),
             ),

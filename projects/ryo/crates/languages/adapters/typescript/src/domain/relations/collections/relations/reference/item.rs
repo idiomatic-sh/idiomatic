@@ -1,5 +1,4 @@
 //! TypeScript reference rows.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -8,7 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, Reference, RelationsItem, Rows};
 
 /// Reads the `reference` rows of one TypeScript file from its syntax tree.
 pub(super) struct ReferenceItem<I, V, S, N, L> {
@@ -47,7 +46,7 @@ where
     L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Reference;
+    type Relation = Reference;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -58,7 +57,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Reference as RelationsItem>::Row;
+            type Row = <Reference as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);

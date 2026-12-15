@@ -1,6 +1,7 @@
 //! Emit the versioned names of the builtin catalog.
 use super::interface::QualificationServicePort;
 use super::types::Builtin;
+use ryo_language::{Instruments, PointName};
 
 /// The worker's measured projection of the qualification vocabulary.
 pub(super) struct QualificationService<I> {
@@ -10,7 +11,7 @@ pub(super) struct QualificationService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> QualificationService<I> {
+impl<I: Instruments> QualificationService<I> {
     /// Bind the selected recorder for this worker.
     pub(super) const fn new(builtins: &'static [Builtin], instruments: I) -> Self {
         Self {
@@ -20,15 +21,13 @@ impl<I: ryo_language::Instruments> QualificationService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> QualificationServicePort for QualificationService<I> {
+impl<I: Instruments> QualificationServicePort for QualificationService<I> {
     fn builtin_rows(&self, rows: &mut impl Extend<Builtin>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BuiltinWriter.builtin_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BuiltinWriter.builtin_rows)
+        )));
         rows.extend(self.builtins.iter().copied());
         self.instruments.leave(mark, &[]);
     }

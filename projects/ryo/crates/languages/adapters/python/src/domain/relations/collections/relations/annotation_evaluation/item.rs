@@ -1,13 +1,11 @@
 //! Write when Python evaluates each element of an annotation, from the walked file.
-
 use super::constants::INCOMPLETE;
 use crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort;
-
-use crate::types::IndexedFile;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::relations::collections::relations::compiler_feature::feature_flag;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
-use ryo_language::Position;
+use crate::types::IndexedFile;
+use ryo_language::{AnnotationEvaluation, FillItem, Instruments, Position, TreeLookup};
 
 /// Reads when each element of an annotation is evaluated.
 pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q> {
@@ -21,13 +19,7 @@ pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q> {
     evaluations: E,
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I,
-    E,
-> AnnotationEvaluationItem<I, E, Voc, Q>
-{
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I, E> AnnotationEvaluationItem<I, E, Voc, Q> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I, evaluations: E) -> Self {
         Self {
@@ -40,16 +32,12 @@ impl<
 }
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    E: AnnotationEvaluationServicePort,
-> ryo_language::FillItem for AnnotationEvaluationItem<I, E, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, E: AnnotationEvaluationServicePort>
+    FillItem for AnnotationEvaluationItem<I, E, Voc, Q>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::AnnotationEvaluation;
+    type Relation = AnnotationEvaluation;
 
     ryo_language::fills! {
         method AnnotationEvaluationItem, self, kit = &self.instruments;
@@ -59,7 +47,7 @@ impl<
             rows_out: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
+            type Out = <AnnotationEvaluation as ryo_language::RelationsItem>::Row;
             if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
                 rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
             } else if self.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {

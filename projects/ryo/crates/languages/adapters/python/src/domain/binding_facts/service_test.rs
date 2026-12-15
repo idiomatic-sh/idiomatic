@@ -1,21 +1,24 @@
 //! Unit tests for the `binding_facts` service.
-
 use super::constants::{BIND, READ, UNIQUE_DECLARATION};
 use super::interface::BindingFactsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::lookup_path::constants::VALUE;
 use crate::domain::lookup_path::interface::LookupPathServicePort as _;
 use crate::domain::model_flow::types::{FlowContext, FlowEventKind};
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{Positions, REBIND, node};
-use crate::outbound::syntax::fixtures::model_view::ModelFixture;
-use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
+use ryo_language::{Dictionaries, FileId, FrozenDictionary};
+use std::sync::Arc;
 
 /// Input query for fixed binding vocabulary words.
 #[derive(Clone, Copy, Debug)]
@@ -94,12 +97,12 @@ fn subject(ask: Input) -> &'static str {
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl BindingFactsServicePort) {
     let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
-    let parsed = module(REBIND, fixture.settings);
+    let parsed = model_view::module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
-    let mut file = indexed.view(&mut fixture, ryo_language::FileId::from(0));
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
 
     let expected_binding_event = Positions(vec![node(2), node(5), node(8)]);
@@ -147,7 +150,7 @@ fn check(service: &impl BindingFactsServicePort) {
         ryo_language::NameText::from("unique-declaration")
     );
     let read = file.semantics(ModelPart::Flow);
-    let mut known = crate::domain::model_names::types::FactWords::default();
+    let mut known = FactWords::default();
     assert_eq!(
         service
             .read_row(
@@ -184,14 +187,14 @@ fn succeeds() {
         NodeService,
         &lookups,
     );
-    let lookup = std::sync::Arc::new(crate::domain::lookup_path::factory::new(
+    let lookup = Arc::new(crate::domain::lookup_path::factory::new(
         crate::domain::model_names::factory::new(
             ModelNamesService,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             QuietKit,
         ),
         ModelLexicalService,
-        std::sync::Arc::clone(&facts),
+        Arc::clone(&facts),
         lookups.declarations,
         lookups.definitions,
         QuietKit,
@@ -207,5 +210,5 @@ fn succeeds() {
         lookup,
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

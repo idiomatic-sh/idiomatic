@@ -1,6 +1,7 @@
 //! The types of the `labels` concept: the roles of the children of a Python tree, by the field names of `CPython`'s `ast` (its ASDL,
 //! pinned in `tests/fixtures/standard/Python.asdl`), in kebab case: `decorator_list` is `decorator-list`. A child is in the field of the
 //! nearest node of the standard above it that holds it; an edge the standard gives no field has none.
+use ryo_language::{FieldCode, NameText};
 
 /// The role of an element under its parent.
 #[derive(
@@ -165,7 +166,7 @@ pub(crate) enum Field {
 }
 
 /// Maps each `Field` variant to its stable numeric code without `as` casts.
-impl From<Field> for ryo_language::FieldCode {
+impl From<Field> for FieldCode {
     fn from(field: Field) -> Self {
         let raw: u16 = match field {
             Field::None => 0_u16,
@@ -242,7 +243,7 @@ impl From<Field> for ryo_language::FieldCode {
         Self(raw)
     }
 }
-impl From<Field> for ryo_language::NameText<'static> {
+impl From<Field> for NameText<'static> {
     fn from(field: Field) -> Self {
         let text: &'static str = field.into();
         Self::from(text)

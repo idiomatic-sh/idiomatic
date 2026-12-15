@@ -1,18 +1,17 @@
 //! The `declarations` service's cases: where the innermost function of a parsed source binds a name.
-
 use super::interface::ModelDeclarationsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
 use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::fixtures::contract::QuietKit;
-
-use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
-
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
 use ryo_language::{FileId, NameText, Position};
 
 /// The source and the name asked about in its last function.
@@ -62,7 +61,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((source, name): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = None;
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
@@ -129,7 +128,7 @@ const NAMESPACES: &[Case<Input, Where, Failure>] = &[
 fn bound_in((source, name): Input) -> Where {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = "";
-    viewed(
+    model_view::viewed(
         &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
@@ -165,9 +164,8 @@ fn bound_in((source, name): Input) -> Where {
 
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelDeclarationsServicePort) {
-    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
     let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
-    let parsed = module("def f():\n    global x\n    x = 1\n", fixture.settings);
+    let parsed = model_view::module("def f():\n    global x\n    x = 1\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let read = file.semantics(ModelPart::Lexical);
@@ -205,6 +203,6 @@ fn check(service: &impl ModelDeclarationsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(ModelLexicalService, QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(NAMESPACES, Word::Succeeds, |input| Ok(bound_in(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(NAMESPACES, Word::Succeeds, |input| Ok(bound_in(input)));
 }

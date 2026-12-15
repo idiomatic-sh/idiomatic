@@ -1,19 +1,21 @@
 //! Construct the worker's `source_location` reader.
+use super::item::SourceLocationItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::model::interface::ModelServicePort;
+use ryo_language::{FillItem, Instruments, SourceLocation};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    model: impl crate::domain::model::interface::ModelServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::SourceLocation,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    views: impl FileViewServicePort<Instruments = I>,
+    model: impl ModelServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = SourceLocation, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::SourceLocationItem::new(instruments, views, model)
+    SourceLocationItem::new(instruments, views, model)
 }

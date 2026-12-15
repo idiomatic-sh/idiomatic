@@ -1,14 +1,16 @@
 //! Contract for extracting names, bindings, parameters, comments, and bases from TypeScript trees.
-
 use super::types::{Assignment, NameReference, TokenSpelling};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{DeclarationKind, NameText, Position, Symbol};
+use ryo_language::{
+    AnnotatesRow, DeclarationKind, Dictionary, InheritsRow, Instruments as InstrumentsPort,
+    NameText, ParameterRow, Position, Rows, Symbol,
+};
 
 /// Operations extracting static names and syntactic roles from a TypeScript tree.
 pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Direct AST node children of `at`, excluding tokens and extras.
     fn nodes<'a>(
@@ -102,21 +104,21 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn parameter_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ParameterRow>,
     );
     /// Write the annotates rows of one TypeScript file.
     fn annotates_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<AnnotatesRow>,
     );
     /// Write the inherits rows of one TypeScript file.
     fn inherits_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InheritsRow>,
     );
 }

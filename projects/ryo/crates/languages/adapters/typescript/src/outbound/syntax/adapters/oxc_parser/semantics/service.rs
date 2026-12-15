@@ -1,31 +1,29 @@
 //! Lazy `oxc_semantic` binding facts and semantic early-error collection mapped onto finalized
 //! `FileColumns` positions.
-
-use super::super::arena::service::{
-    clear_and_shrink_sorted_idents, return_allocator, take_allocator,
-};
-use super::super::projection::service::declaration_start;
-use super::super::schemas::{parse_options, source_type_of};
-use super::super::types::OxcPasses;
+use super::super::arena::service as arena;
+use super::super::projection::service as projection;
+use super::super::schemas;
 use super::super::types::{
-    DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,
+    DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcPasses, OxcWalkScratch,
 };
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
-use crate::domain::file_view::types::ScriptInput;
 use crate::domain::file_view::types::{
-    DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
+    DiagnosticMessage, RedeclarationFact, ReferenceFact, ScriptInput, SemanticDiagnostic,
+    SemanticFacts,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
-use oxc_semantic::{Scoping, SemanticBuilderReturn};
+use oxc_semantic::{Scoping, SemanticBuilder, SemanticBuilderReturn};
 use oxc_span::Span;
 use ryo_language::{
-    ByteSpan, FileColumns, LosslessTreesService, NameText, Offset, Position, Trees as _,
+    ByteSpan, Element, FileColumns, Instruments, LosslessTreesService, NameText, Offset, PointName,
+    Position, Trees as _,
 };
 
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileColumns`
@@ -45,10 +43,8 @@ fn resolve_ident_position(
         return rest.first().map(|entry| entry.at);
     }
     let first_pos = rest.first()?.at;
-    let parent_kind = kind_of(
-        ryo_language::Element::from((tree, ryo_language::Element::from((tree, first_pos)).parent))
-            .kind,
-    );
+    let parent_kind =
+        syntax_types::kind_of(Element::from((tree, Element::from((tree, first_pos)).parent)).kind);
     if parent_kind == Kind::Node(Node::ExportSpecifier) {
         Some(first_pos)
     } else {
@@ -87,7 +83,7 @@ impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
             });
             self.out.references.push(ReferenceFact {
                 at,
-                declaration: declaration_start(self.scoping, id),
+                declaration: projection::declaration_start(self.scoping, id),
                 flags,
             });
         }
@@ -150,7 +146,7 @@ pub(in super::super) fn draft_semantics_from_nodes(
                 });
                 draft.references.push(DraftReference {
                     node: node.id(),
-                    declaration: declaration_start(scoping, id),
+                    declaration: projection::declaration_start(scoping, id),
                     flags,
                 });
             }
@@ -199,15 +195,15 @@ pub(in super::super) fn populate_semantics_from_return(
         });
     }
     sorted_idents.clear();
-    let id_positions = &tree[kind_bits(Kind::Node(Node::Identifier))];
-    let jsx_positions = &tree[kind_bits(Kind::Node(Node::JSXIdentifier))];
+    let id_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::Identifier))];
+    let jsx_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::JSXIdentifier))];
     let needed = id_positions.len().saturating_add(jsx_positions.len());
     if sorted_idents.capacity() < needed {
         sorted_idents.reserve(needed);
     }
     for &at in id_positions.iter().chain(jsx_positions.iter()) {
         sorted_idents.push(IdentPlace {
-            start: ryo_language::Element::from((tree, at)).span.start,
+            start: Element::from((tree, at)).span.start,
             at,
         });
     }
@@ -235,11 +231,11 @@ pub(in super::super) fn collect_semantics(
 ) {
     let readable = LosslessTreesService.readable_text(script.text).0;
     let source_str = <&str>::from(readable);
-    let source_type = source_type_of(script.dialect);
+    let source_type = schemas::source_type_of(script.dialect);
     let parsed = Parser::new(allocator, source_str, source_type)
-        .with_options(parse_options())
+        .with_options(schemas::parse_options())
         .parse();
-    let semantic = oxc_semantic::SemanticBuilder::new()
+    let semantic = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_build_nodes(false)
         .with_cfg(false)
@@ -266,7 +262,7 @@ pub(in super::super) trait SemanticAnalysis {
     );
 }
 
-impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
+impl<I: Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
     fn semantic_facts(
         &self,
         script: ScriptInput<'_>,
@@ -274,17 +270,15 @@ impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OxcPasses.semantic_facts)
-            )));
-        let allocator = take_allocator(scratch);
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OxcPasses.semantic_facts)
+        )));
+        let allocator = arena::take_allocator(scratch);
         collect_semantics(script, tree, &allocator, &mut scratch.sorted_idents, out);
-        return_allocator(scratch, allocator);
-        clear_and_shrink_sorted_idents(scratch);
+        arena::return_allocator(scratch, allocator);
+        arena::clear_and_shrink_sorted_idents(scratch);
         self.instruments.leave(mark, &[]);
     }
 }

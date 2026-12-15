@@ -1,40 +1,31 @@
 //! The `packages` service: the manifests of a repository read as Cargo reads them, with no IO and no ports: which workspace holds
 //! each package, the source file of each target, the dependencies between packages by path, and where the outputs go.
-
-use crate::domain::dependencies::types::Dependency;
-use crate::domain::rust_targets::types::Library;
-use crate::domain::workspaces::types::Exclusion;
-use std::collections::BTreeSet;
-
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
+use super::interface::Packages as PackagesPort;
+use super::interface::ReadPackages;
 use super::types::{
     Analysis, Cause, Diagnosed, PackageReader, PackageRefusal, Packages, Stage,
     WorkspacePackageMembership,
 };
-
-use crate::domain::dependencies::types::{DeclaredDependency, Shared};
+use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::types::{DeclaredDependency, Dependency, Shared};
 use crate::domain::paths::constants::{MANIFEST, SEPARATOR};
-
-use crate::domain::paths::types::Section;
-use crate::domain::paths::types::{Placement, Relative, RepoPath};
-
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::Manifest;
-
-use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
+use crate::domain::paths::interface::Paths;
+use crate::domain::paths::types::{Placement, Relative, RepoPath, Section, Settlement};
+use crate::domain::rust_targets::interface::DiscoverTargets;
+use crate::domain::rust_targets::types::{Inheritance, Library, Manifest};
+use crate::domain::workspaces::interface::Workspaces;
+use crate::domain::workspaces::types::{Exclusion, Looking, Reason, WorkspaceConfiguration};
+use ryo_language::{
+    ByteSlice, FileId, FilePath, Instruments, ManifestFile, NameText, PointName, Symbol,
+    SymbolTable, SymbolTableService, Symbols,
+};
+use std::collections::BTreeSet;
 
 /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-fn named(
-    symbols: &mut ryo_language::Symbols,
-    text: ryo_language::NameText<'_>,
-) -> ryo_language::Symbol {
-    ryo_language::SymbolTable::intern_derived(
-        &ryo_language::SymbolTableService,
-        symbols,
-        ryo_language::ByteSlice::from(&[][..]),
-        text,
-    )
+fn named(symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
+    SymbolTable::intern_derived(&SymbolTableService, symbols, ByteSlice::from(&[][..]), text)
 }
 
 /// Why a manifest Cargo refused leaves the rows of a relation partly read.
@@ -61,7 +52,7 @@ fn refused_membership(refusal: &PackageRefusal) -> Analysis {
 /// refused at and what the reader said: a refusal of the workspace not holding the package, or of a value taken from a workspace the
 /// package is not in, is of the validation; any other is of the reading.
 #[must_use = "discarding the returned value drops computed data"]
-fn diagnoses_in(files: &[ryo_language::FilePath], packages: &Packages) -> Vec<Diagnosed> {
+fn diagnoses_in(files: &[FilePath], packages: &Packages) -> Vec<Diagnosed> {
     let validated = [
         PackagesError::NotAMember.to_string(),
         PackagesError::NoWorkspaceToInheritFrom.to_string(),
@@ -75,7 +66,7 @@ fn diagnoses_in(files: &[ryo_language::FilePath], packages: &Packages) -> Vec<Di
                 return None;
             };
             Some(Diagnosed {
-                file: ryo_language::FileId::from(u32::try_from(at).unwrap_or(u32::MAX)),
+                file: FileId::from(u32::try_from(at).unwrap_or(u32::MAX)),
                 stage: if validated.iter().any(|said| **said == *refusal.reason.0) {
                     Stage::Validation
                 } else {
@@ -106,19 +97,10 @@ fn is_unanalyzed(packages: &Packages, dependency: &Dependency) -> Analysis {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PackagesService;
 
-impl super::interface::Packages for PackagesService {
-    type Reader<
-        I: ryo_language::Instruments,
-        P: crate::domain::paths::interface::Paths,
-        W: crate::domain::workspaces::interface::Workspaces,
-        T: crate::domain::rust_targets::interface::DiscoverTargets,
-        D: crate::domain::dependencies::interface::ReadDeclarations,
-    > = PackageReader<I, P, W, T, D>;
-    fn named(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol {
+impl PackagesPort for PackagesService {
+    type Reader<I: Instruments, P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations> =
+        PackageReader<I, P, W, T, D>;
+    fn named(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
         named(symbols, text)
     }
 
@@ -130,11 +112,7 @@ impl super::interface::Packages for PackagesService {
         refused_membership(refusal)
     }
 
-    fn diagnoses_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &Packages,
-    ) -> Vec<Diagnosed> {
+    fn diagnoses_in(&self, files: &[FilePath], packages: &Packages) -> Vec<Diagnosed> {
         diagnoses_in(files, packages)
     }
 
@@ -150,13 +128,8 @@ impl super::interface::Packages for PackagesService {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    P: crate::domain::paths::interface::Paths,
-    W: crate::domain::workspaces::interface::Workspaces,
-    T: crate::domain::rust_targets::interface::DiscoverTargets,
-    D: crate::domain::dependencies::interface::ReadDeclarations,
-> super::interface::ReadPackages for PackageReader<I, P, W, T, D>
+impl<I: Instruments, P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations> ReadPackages
+    for PackageReader<I, P, W, T, D>
 {
     type Instruments = I;
     type Paths = P;
@@ -227,21 +200,19 @@ impl<
         members.chain(dependencies).chain(directories).collect()
     }
 
-    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath> {
         self.workspaces.candidates(supplied)
     }
-    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement {
+    fn settled(&self, looking: &Looking) -> Settlement {
         self.workspaces.settled(looking)
     }
 
     fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PackageReader.read)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PackageReader.read)
+        )));
         let mut candidates: Vec<&RepoPath> = manifests
             .iter()
             .filter(|path| *self.paths.name_of(path).0 == *MANIFEST)

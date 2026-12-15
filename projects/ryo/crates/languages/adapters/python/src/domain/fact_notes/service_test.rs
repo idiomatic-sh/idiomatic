@@ -1,9 +1,11 @@
 //! Unit tests for the `fact_notes` service.
-
 use super::interface::FactNotesServicePort;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::syntax_files::with_file;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::node::service::NodeService;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
 use ryo_language::ByteSlice;
 
 type Input = &'static str;
@@ -29,12 +31,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Parses `source` and extracts import notes via `FactNotesService::noted_walk`.
 fn subject(source: Input) -> usize {
     let mut count = 0_usize;
-    with_file(source, &mut |syntax| {
-        let note = super::factory::new(
-            crate::domain::node::service::NodeService,
-            crate::fixtures::contract::QuietKit,
-        )
-        .noted_walk(syntax, syntax.table, ByteSlice::from(source.as_bytes()));
+    syntax_files::with_file(source, &mut |syntax| {
+        let note = super::factory::new(NodeService, QuietKit).noted_walk(
+            syntax,
+            syntax.table,
+            ByteSlice::from(source.as_bytes()),
+        );
         let valid_forms = note
             .imports
             .iter()
@@ -51,7 +53,7 @@ fn subject(source: Input) -> usize {
 /// Check the complete alias and its source coordinates.
 fn check(service: &impl FactNotesServicePort) {
     let source = "import pkg.mod\n";
-    with_file(source, &mut |syntax| {
+    syntax_files::with_file(source, &mut |syntax| {
         assert_eq!(
             service.noted_walk(syntax, syntax.table, ByteSlice::from(source.as_bytes())),
             Note {
@@ -70,9 +72,6 @@ fn check(service: &impl FactNotesServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        crate::domain::node::service::NodeService,
-        crate::fixtures::contract::QuietKit,
-    ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(NodeService, QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

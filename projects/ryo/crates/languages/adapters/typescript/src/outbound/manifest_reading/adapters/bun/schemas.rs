@@ -1,5 +1,5 @@
 //! The catalogs Bun writes in the root package manifest: at the top level, or beside the workspace packages.
-
+use super::adapter::ManifestReadingBunAdapter;
 use crate::domain::catalogs::interface::CatalogEntries;
 use crate::domain::packages::types::{CatalogName, CatalogTable, Declared};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
@@ -60,7 +60,7 @@ struct BunPackageSchema {
     catalogs: BTreeMap<BunKeySchema, BTreeMap<BunKeySchema, BunTextSchema>>,
 }
 
-impl<I, C: CatalogEntries> super::adapter::ManifestReadingBunAdapter<I, C> {
+impl<I, C: CatalogEntries> ManifestReadingBunAdapter<I, C> {
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
         let package: BunPackageSchema = serde_json::from_str(manifest.text.as_ref())

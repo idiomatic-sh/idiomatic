@@ -1,8 +1,7 @@
 //! TypeScript visibility rows.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, Visibility};
 
 /// Reads the `visibility` rows of one TypeScript file from its syntax tree.
 pub(super) struct VisibilityItem<I, H> {
@@ -29,7 +28,7 @@ where
     H: VisibilitiesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Visibility;
+    type Relation = Visibility;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

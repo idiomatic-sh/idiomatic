@@ -1,4 +1,6 @@
 //! Independent retained raw-token parse results and source occurrences.
+use crate::domain::format_syntax::types::{FormatCharacter, FormatFieldOrdinal, FormatParseResult};
+use ryo_language::Position;
 
 /// Whether every original segment was observed completely.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +19,6 @@ impl From<RawCompleteness> for bool {
         value == RawCompleteness::Complete
     }
 }
-
-use crate::domain::format_syntax::types::{FormatCharacter, FormatFieldOrdinal};
 
 /// Stable categories reported by the brace field parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,11 +159,11 @@ pub(crate) struct SegmentOrdinal(pub(crate) usize);
 #[derive(Debug)]
 pub(crate) struct RawSegment {
     /// Constant owning this token.
-    pub(crate) id: ryo_language::Position,
+    pub(crate) id: Position,
     /// String token in the source file.
-    pub(crate) token: ryo_language::Position,
+    pub(crate) token: Position,
     /// Token position within its literal, starting at zero.
     pub(crate) ordinal: SegmentOrdinal,
     /// Grammar answer for the original token spelling.
-    pub(crate) result: crate::domain::format_syntax::types::FormatParseResult,
+    pub(crate) result: FormatParseResult,
 }

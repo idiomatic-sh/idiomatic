@@ -1,18 +1,23 @@
 //! Construct the worker's expression shapes service.
-
 use super::interface::ExpressionShapesServicePort;
+use super::service::ExpressionShapesService;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::model::interface::ModelServicePort;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::{Instruments, Keys};
 
 /// Bind the worker recorder and selected inputs.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-    names: impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = I>,
-    model: impl crate::domain::model::interface::ModelServicePort<Instruments = I>,
-    keys: impl ryo_language::Keys + Clone + Send + Sync + 'static,
+    views: impl FileViewServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+    names: impl NameFactsServicePort<Instruments = I>,
+    model: impl ModelServicePort<Instruments = I>,
+    keys: impl Keys + Clone + Send + Sync + 'static,
 ) -> impl ExpressionShapesServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::service::ExpressionShapesService::new(instruments, views, syntax, names, model, keys)
+    ExpressionShapesService::new(instruments, views, syntax, names, model, keys)
 }

@@ -1,13 +1,13 @@
 //! The `pip` adapter of the manifest reading port: the port's contract rows run through it, and the shapes of path it claims.
-
 use super::factory;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
+use crate::outbound::manifest_reading::fixtures::contract::Sample;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
-use crate::outbound::manifest_reading::types::AvailableManifests;
-use crate::outbound::manifest_reading::types::Claim;
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim};
 use ryo_language::FilePath;
 
 /// The path of a file.
@@ -53,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(path: Input) -> Value {
     factory::new(
         contract::requirement_ports(),
-        contract::QuietKit,
+        QuietKit,
         AvailableManifests(Vec::new()),
     )
     .claims(&FilePath::from(String::from(path)))
@@ -61,11 +61,11 @@ fn subject(path: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(
+    crate::outbound::manifest_reading::fixtures::contract::check(
         |available| {
             factory::new(
                 contract::requirement_ports(),
-                contract::QuietKit,
+                QuietKit,
                 AvailableManifests(available),
             )
         },
@@ -76,5 +76,5 @@ fn succeeds() {
             others: &[],
         },
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

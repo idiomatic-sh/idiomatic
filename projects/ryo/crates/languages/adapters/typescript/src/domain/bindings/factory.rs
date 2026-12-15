@@ -1,16 +1,20 @@
 //! Construct the worker's bindings service.
-
 use super::interface::BindingsServicePort;
+use super::service::BindingsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::Instruments;
 
 /// Bind the worker recorder and selected inputs.
 pub(crate) fn new<I>(
     instruments: I,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-    names: impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = I>,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+    names: impl NameFactsServicePort<Instruments = I>,
+    scopes: impl ScopesServicePort<Instruments = I>,
 ) -> impl BindingsServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::service::BindingsService::new(instruments, syntax, names, scopes)
+    BindingsService::new(instruments, syntax, names, scopes)
 }

@@ -6,22 +6,18 @@
 //! the set of definitions that can reach the read: `if c: import a as m / else: import b as m / m.f()` answers the second
 //! import alone. The reaching definitions are the flow part's (`binding-read`, `binding-use`). The two relations keep this
 //! meaning; whether they become the reaching set, with the selection in the rule pack, is the product owner's open decision.
-
-use super::interface::{ModelResolutionServicePort, ResolveName};
-use super::types::{Bound, OriginProof, ResolutionModel};
+use super::interface::{BuildResolution, ModelResolutionServicePort, ResolveName};
+use super::types::{Bound, OriginProof, ResolutionBuilder, ResolutionModel};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::ModelNames;
-
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE};
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, NameUse, NodeClass, ScopeForm, TypedTree};
 use crate::domain::model_names::constants::NO_NAME;
-
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use ryo_language::Position;
+use ryo_language::{Instruments, PointName, Position};
 
 /// Worker-bound resolution operations.
 #[derive(Clone, Debug)]
@@ -39,7 +35,7 @@ pub(crate) struct ModelResolutionService<I, L, C, D, N> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
@@ -105,15 +101,14 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
     N: ModelNames,
 > ModelResolutionServicePort for ModelResolutionService<I, L, C, D, N>
 {
-    type Builder<K: ryo_language::Instruments, X: ModelLexical, T: ResolveName> =
-        super::types::ResolutionBuilder<K, X, T>;
+    type Builder<K: Instruments, X: ModelLexical, T: ResolveName> = ResolutionBuilder<K, X, T>;
 
     fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
         model
@@ -177,8 +172,8 @@ impl<
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName>
-    super::interface::BuildResolution for super::types::ResolutionBuilder<I, L, R>
+impl<I: Instruments, L: ModelLexical, R: ResolveName> BuildResolution
+    for ResolutionBuilder<I, L, R>
 {
     fn build(
         &self,
@@ -187,13 +182,11 @@ impl<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName>
         lexical: &LexicalModel,
         tree: TypedTree<'_, '_>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ResolutionBuilder.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ResolutionBuilder.build)
+        )));
         model.resolved.clear();
         let count = lexical.class.len();
         model.resolved.resize(count, NO_NODE);
@@ -222,7 +215,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName>
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
@@ -238,7 +231,7 @@ impl<
         name: NameCode,
     ) -> Option<Position> {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ModelResolutionService.resolve)

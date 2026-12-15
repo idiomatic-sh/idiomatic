@@ -1,44 +1,40 @@
 //! The `links` service: free functions named by verb that link the files of a repository: the module tree of a package is drawn, and
 //! the paths each file writes are resolved against the trees, with no IO and no ports. How the work spreads over the machine is the use
 //! case's: each function here works on one package, one file or one note.
-
-use crate::domain::dependencies::interface::Batch;
-use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
-use crate::domain::package_index::interface::PackageIndex;
-use crate::domain::paths::interface::Paths;
-use std::collections::{BTreeMap, BTreeSet};
-
+use super::interface::{Links, MergeLinks};
 use super::types::{
     BindingKey, Drawn, Examination, ExternCrate, Externs, LinkMerger, LinkRun, Linked, Placed,
     SourceDependencyLink, TargetRole, UnplacedLink,
 };
-
+use crate::domain::dependencies::interface::Batch;
+use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::fact_notes::types::{Naming, Note};
 use crate::domain::module_tree::constants::{CRATE, SOURCE};
-
+use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::module_tree::types::{
     Cleanliness, ModuleFacts, ModulePath, ModuleSegment, ModuleTree, Unfollowed, WrittenPathRef,
 };
-use crate::domain::package_index::types::{Index, ListIndex, Package};
+use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, Package};
 use crate::domain::packages::types::Packages;
 use crate::domain::paths::constants::SEPARATOR;
-
+use crate::domain::paths::interface::Paths;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::constants::{BENCHES, BUILD, EXAMPLES, TESTS};
-
-use ryo_language::FilePath;
+use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput, PointName};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The place of a file among the repository's, as the number the rows hold it by.
 #[must_use = "discarding the returned value drops computed data"]
-fn file_id(place: ListIndex) -> ryo_language::FileId {
-    ryo_language::FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+fn file_id(place: ListIndex) -> FileId {
+    FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
 }
 
 /// Where the path of a link is written.
 #[must_use = "discarding the returned value drops computed data"]
-fn link_span(link: &SourceDependencyLink) -> ryo_language::ByteSpan {
-    ryo_language::ByteSpan {
+fn link_span(link: &SourceDependencyLink) -> ByteSpan {
+    ByteSpan {
         start: link.start,
         end: link.end,
     }
@@ -138,9 +134,9 @@ fn use_bindings(known: &ModuleFacts) -> UseBindings<'_> {
 fn through_uses<'w>(
     bindings: &UseBindings<'w>,
     written: &'w WrittenPathRef,
-) -> std::borrow::Cow<'w, [ModuleSegment]> {
+) -> Cow<'w, [ModuleSegment]> {
     let Some(first) = written.segments.first() else {
-        return std::borrow::Cow::Borrowed(&written.segments);
+        return Cow::Borrowed(&written.segments);
     };
     let binding = bindings
         .get(&BindingKey {
@@ -162,7 +158,7 @@ fn through_uses<'w>(
             })
         });
     match binding {
-        Some(binding) => std::borrow::Cow::Owned(
+        Some(binding) => Cow::Owned(
             binding
                 .segments
                 .iter()
@@ -170,7 +166,7 @@ fn through_uses<'w>(
                 .cloned()
                 .collect(),
         ),
-        None => std::borrow::Cow::Borrowed(&written.segments),
+        None => Cow::Borrowed(&written.segments),
     }
 }
 
@@ -185,15 +181,15 @@ fn declared_in(note: &Note<'_>) -> Vec<ModuleSegment> {
 
 /// The file a gap is about, among the `files` of the run, or none of them when the file that declares the module is not listed.
 #[must_use = "discarding the returned value drops computed data"]
-fn gap_file(files: &[FilePath], gap: &Unfollowed) -> ryo_language::FileId {
+fn gap_file(files: &[FilePath], gap: &Unfollowed) -> FileId {
     let (Unfollowed::Files { file, .. } | Unfollowed::Loading { file, .. }) = gap;
-    place_of(files, file).map_or(ryo_language::FileId::from(u32::MAX), file_id)
+    place_of(files, file).map_or(FileId::from(u32::MAX), file_id)
 }
 
 /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests: nothing
 /// is linked when the project has no manifest of the language or no relation of the links was asked for.
 #[must_use = "discarding the returned value drops computed data"]
-fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
+fn linked_in(input: &ManifestInput<'_, Linked>) -> Linked {
     input.derived.clone()
 }
 
@@ -201,20 +197,20 @@ fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LinksService;
 
-impl super::interface::Links for LinksService {
+impl Links for LinksService {
     type Merger<
-        I: ryo_language::Instruments,
+        I: Instruments,
         N: FactNotes,
         P: Paths,
         D: Batch,
         X: PackageIndex,
         M: ResolveModules,
     > = LinkMerger<I, N, P, D, X, M>;
-    fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
+    fn file_id(&self, place: ListIndex) -> FileId {
         file_id(place)
     }
 
-    fn link_span(&self, link: &SourceDependencyLink) -> ryo_language::ByteSpan {
+    fn link_span(&self, link: &SourceDependencyLink) -> ByteSpan {
         link_span(link)
     }
 
@@ -226,19 +222,13 @@ impl super::interface::Links for LinksService {
         declared_in(note)
     }
 
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
+    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
         linked_in(input)
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: FactNotes,
-    P: Paths,
-    D: Batch,
-    X: PackageIndex,
-    M: ResolveModules,
-> super::interface::MergeLinks for LinkMerger<I, N, P, D, X, M>
+impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: ResolveModules>
+    MergeLinks for LinkMerger<I, N, P, D, X, M>
 {
     type Paths = P;
     type Dependencies = D;
@@ -259,12 +249,8 @@ impl<
     }
 
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-    fn packaged_in(
-        &self,
-        files: &[FilePath],
-        indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Vec<Placed> {
-        let crate::domain::package_index::types::IndexedProject {
+    fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> Vec<Placed> {
+        let IndexedProject {
             kept,
             owners: index,
         } = indexed;
@@ -448,13 +434,11 @@ impl<
         gaps: Vec<Unfollowed>,
         examined: Vec<Examination>,
     ) -> Linked {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LinkMerger.merged)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LinkMerger.merged)
+        )));
         let linked = merged(run, gaps, examined);
         self.instruments.leave(start, &[]);
         linked

@@ -5,27 +5,27 @@
 //! `RegExp(...)` constructor calls, this module scans the finalized `FileColumns` for carriers and
 //! parses them with `oxc_regular_expression`, assigning synthetic pattern node positions in the
 //! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
-
 use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_ELEMENT_BASE, UNKNOWN_FLAGS};
-use super::super::types::OxcPasses;
-use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, PatternReach};
+use super::super::types::{
+    Carrier, OxcPasses, PatternFlags, PatternForm, PatternOrigin, PatternReach,
+};
 use crate::domain::file_view::types::{
     CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
     PatternNesting, PatternParentKind, PatternRefusal, SemanticFacts, TokenOrdinal, TokenSpellings,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
-use crate::domain::syntax::types::{Kind, PatternNode, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
-use oxc_regular_expression::{
-    ConstructorParser, LiteralParser, Options,
-    visit::{RegExpAstKind, Visit},
-};
+use oxc_regular_expression::ast::Pattern;
+use oxc_regular_expression::visit::{RegExpAstKind, Visit};
+use oxc_regular_expression::{ConstructorParser, LiteralParser, Options};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, Integer, LosslessTreesService, NameText,
-    Offset, Position, ToolMessage, Trees as _,
+    ByteSlice, ByteSpan, ChildOrdinal, Element, FileColumns, FileSummary, Instruments, Integer,
+    LosslessTreesService, NameText, Offset, PointName, Position, ToolMessage, Trees as _,
 };
 
 /// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
@@ -62,7 +62,7 @@ fn decoded_token<'a>(
     let Ok(index) = usize::try_from(u32::from(token_pos)) else {
         return None;
     };
-    let ordinal = index.checked_sub(usize::from(ryo_language::FileSummary::from(tree).nodes))?;
+    let ordinal = index.checked_sub(usize::from(FileSummary::from(tree).nodes))?;
     let Ok(ordinal_u32) = u32::try_from(ordinal) else {
         return None;
     };
@@ -88,15 +88,15 @@ fn string_literal_value<'a>(
     decoded: &'a TokenSpellings,
     at: Position,
 ) -> Option<NameText<'a>> {
-    if kind_of(ryo_language::Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
+    if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
         return None;
     }
-    let token = ryo_language::Element::from((tree, at))
+    let token = Element::from((tree, at))
         .children
         .iter()
         .copied()
         .find(|&child| {
-            kind_of(ryo_language::Element::from((tree, child)).kind) == Kind::Token(Token::String)
+            syntax_types::kind_of(Element::from((tree, child)).kind) == Kind::Token(Token::String)
         })?;
     decoded_token(tree, decoded, token)
 }
@@ -108,16 +108,16 @@ fn identifier_name<'a>(
     decoded: &'a TokenSpellings,
     at: Position,
 ) -> Option<NameText<'a>> {
-    if kind_of(ryo_language::Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
+    if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
         return None;
     }
-    if let Some(tok) = ryo_language::Element::from((tree, at))
+    if let Some(tok) = Element::from((tree, at))
         .children
         .iter()
         .copied()
         .find(|&child| {
             matches!(
-                kind_of(ryo_language::Element::from((tree, child)).kind),
+                syntax_types::kind_of(Element::from((tree, child)).kind),
                 Kind::Token(Token::Identifier | Token::Keyword)
             )
         })
@@ -125,7 +125,7 @@ fn identifier_name<'a>(
     {
         return Some(text);
     }
-    let span = ryo_language::Element::from((tree, at)).span;
+    let span = Element::from((tree, at)).span;
     let Ok(from) = usize::try_from(u32::from(span.start)) else {
         return None;
     };
@@ -137,7 +137,7 @@ fn identifier_name<'a>(
 
 /// Converts a `FileColumns` `ByteSpan` into an Oxc `Span`.
 fn oxc_span_of(tree: &FileColumns, at: Position) -> Span {
-    let span = ryo_language::Element::from((tree, at)).span;
+    let span = Element::from((tree, at)).span;
     Span::new(u32::from(span.start), u32::from(span.end))
 }
 
@@ -148,7 +148,7 @@ fn collect_literal_carriers<'a>(
     out: &mut Vec<Carrier<'a>>,
 ) {
     let text = <&str>::from(source);
-    for &host in &tree[kind_bits(Kind::Node(Node::Literal))] {
+    for &host in &tree[syntax_types::kind_bits(Kind::Node(Node::Literal))] {
         let span = oxc_span_of(tree, host);
         let from = usize::try_from(span.start).unwrap_or(usize::MAX);
         let to = usize::try_from(span.end).unwrap_or(usize::MAX);
@@ -186,19 +186,20 @@ fn collect_constructor_carriers<'a>(
     semantics: Option<&SemanticFacts>,
     out: &mut Vec<Carrier<'a>>,
 ) {
-    let call_ids = &tree[kind_bits(Kind::Node(Node::CallExpression))];
-    let new_ids = &tree[kind_bits(Kind::Node(Node::NewExpression))];
+    let call_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
+    let new_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::NewExpression))];
     for &call in call_ids.iter().chain(new_ids.iter()) {
-        let mut ast_children = ryo_language::Element::from((tree, call))
-            .children
-            .iter()
-            .copied()
-            .filter(|&child| {
-                matches!(
-                    kind_of(ryo_language::Element::from((tree, child)).kind),
-                    Kind::Node(_)
-                )
-            });
+        let mut ast_children =
+            Element::from((tree, call))
+                .children
+                .iter()
+                .copied()
+                .filter(|&child| {
+                    matches!(
+                        syntax_types::kind_of(Element::from((tree, child)).kind),
+                        Kind::Node(_)
+                    )
+                });
         let Some(callee) = ast_children.next() else {
             continue;
         };
@@ -208,7 +209,7 @@ fn collect_constructor_carriers<'a>(
             continue;
         }
         let mut args = ast_children.filter(|&child| {
-            kind_of(ryo_language::Element::from((tree, child)).kind)
+            syntax_types::kind_of(Element::from((tree, child)).kind)
                 != Kind::Node(Node::TSTypeParameterInstantiation)
         });
         let Some(first_arg) = args.next() else {
@@ -262,7 +263,7 @@ fn collect_constructor_carriers<'a>(
 /// What the library made of the pattern a carrier gives it.
 enum PatternOutcome<'a> {
     /// The pattern, parsed.
-    Parsed(oxc_regular_expression::ast::Pattern<'a>),
+    Parsed(Pattern<'a>),
     /// What the library refused: its message and where it points.
     Refused {
         /// The library's message.
@@ -546,7 +547,7 @@ pub(in super::super) trait PatternCollection {
     );
 }
 
-impl<I: ryo_language::Instruments, R> PatternCollection for OxcPasses<I, R> {
+impl<I: Instruments, R> PatternCollection for OxcPasses<I, R> {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
@@ -555,13 +556,11 @@ impl<I: ryo_language::Instruments, R> PatternCollection for OxcPasses<I, R> {
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OxcPasses.pattern_facts)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OxcPasses.pattern_facts)
+        )));
         collect_patterns(bytes, tree, decoded, semantics, out);
         self.instruments.leave(mark, &[]);
     }

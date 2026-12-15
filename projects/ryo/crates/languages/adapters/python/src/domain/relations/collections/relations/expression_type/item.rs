@@ -1,12 +1,17 @@
 //! Read one classification row per original expression and union member.
+/// The reason incomplete parser payloads cannot establish basic types.
+use super::constants::INCOMPLETE;
+use crate::domain::expression_types::interface::ExpressionTypesServicePort;
+use crate::domain::model_view::interface::BuildModel;
+use crate::domain::model_view::types::PartState;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{
+    ExpressionType, ExpressionTypeRow, FillItem, Instruments, KeyedFillItem, Missing, ReportText,
+    Rows, SyntaxCompleteness,
+};
 
-use crate::domain::model_view::types::PartState;
-
-/// The reason incomplete parser payloads cannot establish basic types.
-use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
 pub(super) struct ExpressionTypeItem<I, W, T> {
     /// Recorder selected by the worker.
@@ -30,24 +35,18 @@ impl<I, W, T> ExpressionTypeItem<I, W, T> {
 
 /// Says the relation is read only in part when the parser did not read the whole file: a type may be missing.
 fn told_incomplete(
-    file: &PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-    rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+    file: &PythonFile<'_, impl BuildModel>,
+    rows: &mut impl Rows<ExpressionTypeRow>,
 ) {
-    if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-        rows.partial(
-            ryo_language::ReportText::from(INCOMPLETE),
-            ryo_language::Missing::Any,
-        );
+    if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+        rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
     }
 }
 
 impl<I, W, T: TypeFactsServicePort> ExpressionTypeItem<I, W, T> {
     /// Finds the basic type of the file's nodes, when no fill of the file has yet: an operation's type is read from its operands',
     /// so the types are found whole, once, by the first fill that asks, whole or by key.
-    fn typed(
-        &self,
-        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
-    ) {
+    fn typed(&self, file: &mut PythonFile<'_, impl BuildModel>) {
         if file.analysed.types == PartState::Pending {
             self.types
                 .resolutions(&file.syntax, &mut file.buffers.types);
@@ -57,22 +56,19 @@ impl<I, W, T: TypeFactsServicePort> ExpressionTypeItem<I, W, T> {
 }
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
-impl<
-    T: TypeFactsServicePort,
-    I: ryo_language::Instruments,
-    W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
-> ryo_language::FillItem for ExpressionTypeItem<I, W, T>
+impl<T: TypeFactsServicePort, I: Instruments, W: ExpressionTypesServicePort> FillItem
+    for ExpressionTypeItem<I, W, T>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::ExpressionType;
+    type Relation = ExpressionType;
 
     ryo_language::fills! {
         method ExpressionTypeItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+            rows: &mut impl Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             told_incomplete(file, rows);
             self.typed(file);
@@ -81,15 +77,12 @@ impl<
     }
 }
 
-impl<
-    T: TypeFactsServicePort,
-    I: ryo_language::Instruments,
-    W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
-> ryo_language::KeyedFillItem for ExpressionTypeItem<I, W, T>
+impl<T: TypeFactsServicePort, I: Instruments, W: ExpressionTypesServicePort> KeyedFillItem
+    for ExpressionTypeItem<I, W, T>
 {
     ryo_language::fills! {
         method ExpressionTypeItem, self, kit = &self.instruments;
-        keys(ryo_language::ExpressionType);
+        keys(ExpressionType);
         key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
             told_incomplete(file, rows);
             self.typed(file);

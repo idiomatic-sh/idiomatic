@@ -1,7 +1,6 @@
 //! The shape of the tables of a `pyproject.toml` that the standards define, which the language does not control, and their conversion
 //! into the port's own types: PEP 621 for the package and its requirements, PEP 735 for the groups of requirements, PEP 518 for what
 //! building needs.
-
 use super::adapter::ManifestReadingPep621Adapter;
 use super::constants::NO_VALID_SOURCE_MAPPING;
 use crate::domain::dependencies::interface::DependenciesServicePort;
@@ -12,9 +11,13 @@ use crate::domain::packages::types::{
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::types::ManifestRead;
+use pep508_rs::{Requirement as Pep508RsRequirement, VerbatimUrl};
+use pyproject_toml::PyProjectToml;
 use ryo_language::{ByteSpan, DependencyKind, NameText, Offset, Optionality, ToolMessage};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use toml::Table;
+use toml::de::{DeTable, Deserializer, Error as DeError};
 
 /// A string value read from a PEP 621 / PEP 735 / PEP 518 table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -60,7 +63,7 @@ enum GroupEntrySchema {
     /// A requirement, as PEP 508 writes it.
     Requirement(TextSchema),
     /// An `{include-group = "..."}` table, which brings in another group's requirements.
-    Inclusion(toml::Table),
+    Inclusion(Table),
 }
 
 /// A `[build-system]`.
@@ -149,7 +152,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
     /// Parse once, retaining borrowed spelling and source ranges across the two deserializer views.
     pub(super) fn decode(&self, text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
         let raw = <&str>::from(text);
-        let document = match toml::de::DeTable::parse(raw) {
+        let document = match DeTable::parse(raw) {
             Ok(document) => document,
             Err(error) => {
                 let validation = (demand != MetadataDemand::Projection)
@@ -169,9 +172,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
             None
         } else {
             Some(
-                match pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(
-                    document.clone(),
-                )) {
+                match PyProjectToml::deserialize(Deserializer::from(document.clone())) {
                     Ok(_) => Validation::default(),
                     Err(error) => validation_error(text, Phase::Validation, &error),
                 },
@@ -181,7 +182,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
             None
         } else {
             Some(
-                PyprojectSchema::deserialize(toml::de::Deserializer::from(document))
+                PyprojectSchema::deserialize(Deserializer::from(document))
                     .map_err(|error| ManifestReadingError::Unreadable {
                         reason: ToolMessage::from(error.message().to_owned()),
                     })
@@ -219,7 +220,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
         for text in normal.chain(optional).chain(build).chain(groups) {
             drop(
                 text.0
-                    .parse::<pep508_rs::Requirement<pep508_rs::VerbatimUrl>>()
+                    .parse::<Pep508RsRequirement<VerbatimUrl>>()
                     .map_err(|error| ManifestReadingError::Unreadable {
                         reason: ToolMessage::from(error.to_string()),
                     })?,
@@ -230,7 +231,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
 }
 
 /// Builds a `Validation` record from a TOML parse or schema error.
-fn validation_error(text: NameText<'_>, phase: Phase, error: &toml::de::Error) -> Validation {
+fn validation_error(text: NameText<'_>, phase: Phase, error: &DeError) -> Validation {
     let raw = <&str>::from(text);
     let location = match error.span() {
         None => Location::FileOrigin,

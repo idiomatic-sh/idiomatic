@@ -3,7 +3,6 @@
 //! The field and brace grammar is adapted from `crates/ruff_python_literal/src/format.rs`
 //! (MIT license, Astral Software Inc. and contributors). This parser keeps only field roots,
 //! nesting, summary counts and generic parser categories needed by Python brace-format readers.
-
 use super::constants::PARSE_POINT;
 use super::interface::BraceGrammarServicePort;
 use super::types::{FieldType, Part};
@@ -12,6 +11,7 @@ use crate::domain::raw_format::types::{
     BraceArgumentIndex, BraceFieldContext, BraceFieldCount, BraceFormatError, BraceFormatField,
     BraceSelector, BraceSelectorText, BraceSpecText, ParsedBraceFormat,
 };
+use ryo_language::{Instruments, PointName};
 
 /// Validate selector syntax and classify its root.
 fn parse_field_name(name: FormatInput<'_>) -> Result<FieldType, BraceFormatError> {
@@ -231,17 +231,17 @@ pub(super) struct BraceGrammarService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> BraceGrammarService<I> {
+impl<I: Instruments> BraceGrammarService<I> {
     /// Bind the recorder for the lifetime of this worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> BraceGrammarServicePort for BraceGrammarService<I> {
+impl<I: Instruments> BraceGrammarServicePort for BraceGrammarService<I> {
     fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
         self.instruments
-            .measure_leaf(ryo_language::PointName::from(PARSE_POINT), || {
+            .measure_leaf(PointName::from(PARSE_POINT), || {
                 let parts = parse_parts(input)?;
                 let mut parsed = ParsedBraceFormat::default();
                 for part in parts {

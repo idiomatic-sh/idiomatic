@@ -1,21 +1,20 @@
 //! Frozen-routes verification for `ryo_python`: compares every catalog relation, `indent-region`,
 //! completeness verdict, node-table projection, token word, language metadata line, and spelled-kind
 //! coverage against the frozen records in `tests/frozen/` and `tests/fixtures/unreachable_kinds.tsv`.
-
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,
-    FileColumns, FileId, FileRelation, FileRows, Flag, Instruments, LanguageNaming,
-    MeasurementCount, NamedRequest, NoteRequest, OutcomeName, PointName, Position, Recognition,
-    Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols, TableFill,
-    Terms as _, TermsService, TextCarriage, TextId, UnknownName, Value, VisitRequest, WalkEngine,
-    WalkRequest, WordRequest,
-};
-
 use super::table_fill::ColumnSink;
+use ryo_language::{
+    ByteSlice, ByteSpan, Catalog as _, CatalogService, CellKind, CellWord, Cells as _,
+    CellsService, ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Element, Expansions,
+    FactAnswer, FieldNames, FieldRequest, FileColumns, FileId, FileRelation, FileRows, FileSummary,
+    Flag, Instruments, KindBits, LanguageNaming, MeasurementCount, NameRef, NameText, NamedRequest,
+    NoteRequest, NumberedFile, OutcomeName, PointName, Position, Recognition, Relation, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableFill, Terms as _,
+    TermsService, TextBytes, TextCarriage, TextId, UnknownName, Value, VisitRequest, WalkEngine,
+    WalkError, WalkRequest, WordRequest,
+};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write as _;
+use std::fmt::{Result as FmtResult, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Silent `Instruments` kit for route verification.
@@ -103,7 +102,7 @@ fn digest(mut rows: Vec<String>, causes: &[String]) -> (usize, String) {
     let bytes = hasher.finalize();
     let mut hex = String::with_capacity(32_usize);
     for byte in bytes.iter().take(16_usize) {
-        let _written: std::fmt::Result = write!(hex, "{byte:02x}");
+        let _written: FmtResult = write!(hex, "{byte:02x}");
     }
     (count, hex)
 }
@@ -145,7 +144,7 @@ fn decode_dict_symbol(
             return Want::Unknown(<&str>::from(entry.text).to_owned());
         }
     }
-    let bytes = ryo_language::TextBytes::from(&words[TextId::from(raw)]);
+    let bytes = TextBytes::from(&words[TextId::from(raw)]);
     let text = std::str::from_utf8(<&[u8]>::from(bytes)).unwrap_or_default();
     Want::Name(text.to_owned())
 }
@@ -166,9 +165,7 @@ fn decode_cell(
         Value::File(file) if file == FileId::NO_FILE => Want::File(String::new()),
         Value::File(_) => Want::File(shown.to_owned()),
         Value::Span(span) => {
-            if span.start == ryo_language::ByteSpan::NO_SPAN.start
-                && span.end == ryo_language::ByteSpan::NO_SPAN.end
-            {
+            if span.start == ByteSpan::NO_SPAN.start && span.end == ByteSpan::NO_SPAN.end {
                 Want::Unlocated
             } else {
                 Want::Span(
@@ -493,9 +490,9 @@ struct TreeProjectionContext<'a> {
     /// Per-element spelled word symbols.
     file_words: &'a [Symbol],
     /// Field name vocabulary.
-    fields: &'a ryo_language::FieldNames,
+    fields: &'a FieldNames,
     /// Syntax kind name vocabulary.
-    kind_names: &'a [ryo_language::NameText<'static>],
+    kind_names: &'a [NameText<'static>],
     /// Shared symbol table.
     symbols: &'a Symbols,
     /// Logical file path shown in `File` cells.
@@ -509,13 +506,13 @@ fn tree_and_child_rows(
     ctx: &TreeProjectionContext<'_>,
     limit: usize,
 ) -> (Vec<String>, Vec<String>) {
-    let codes = ryo_language::FileSummary::from(ctx.tree).kinds;
+    let codes = FileSummary::from(ctx.tree).kinds;
     let key = |at: u32| -> (u32, u32, u16) {
         let slot = usize::try_from(at).unwrap_or(usize::MAX);
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = ryo_language::Element::from((ctx.tree, Position::from(at))).span;
+        let span = Element::from((ctx.tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
     let mut tree_rows = Vec::with_capacity(limit);
@@ -534,22 +531,21 @@ fn tree_and_child_rows(
             .filter(|&sym| sym != Symbol::NO_SYMBOL)
             .and_then(|sym| {
                 match SymbolTableService.text_of(ctx.symbols, ByteSlice::from(ctx.source), sym) {
-                    ryo_language::SymbolText::Text(text) => Some(<&str>::from(text).to_owned()),
-                    ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => None,
+                    SymbolText::Text(text) => Some(<&str>::from(text).to_owned()),
+                    SymbolText::NoBytes | SymbolText::NotUtf8 => None,
                 }
             })
             .unwrap_or_default();
-        let span = ryo_language::Element::from((ctx.tree, pos)).span;
-        let span_want = if span.start == ryo_language::ByteSpan::NO_SPAN.start
-            && span.end == ryo_language::ByteSpan::NO_SPAN.end
-        {
-            Want::Unlocated
-        } else {
-            Want::Span(
-                point_of(ctx.source, u32::from(span.start)),
-                point_of(ctx.source, u32::from(span.end)),
-            )
-        };
+        let span = Element::from((ctx.tree, pos)).span;
+        let span_want =
+            if span.start == ByteSpan::NO_SPAN.start && span.end == ByteSpan::NO_SPAN.end {
+                Want::Unlocated
+            } else {
+                Want::Span(
+                    point_of(ctx.source, u32::from(span.start)),
+                    point_of(ctx.source, u32::from(span.end)),
+                )
+            };
         let id = key_hash(key(u32::from(pos)));
         let row = vec![
             Want::Node(id),
@@ -560,22 +556,18 @@ fn tree_and_child_rows(
         ];
         tree_rows.push(format!("{row:?}"));
 
-        let parent = ryo_language::Element::from((ctx.tree, pos)).parent;
+        let parent = Element::from((ctx.tree, pos)).parent;
         if parent != pos {
             let field_name = ctx
                 .fields
                 .0
-                .get(usize::from(u16::from(
-                    ryo_language::Element::from((ctx.tree, pos)).field,
-                )))
+                .get(usize::from(u16::from(Element::from((ctx.tree, pos)).field)))
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
             let child_row = vec![
                 Want::Node(key_hash(key(u32::from(parent)))),
                 Want::Node(id),
-                Want::Number(i64::from(u32::from(
-                    ryo_language::Element::from((ctx.tree, pos)).ordinal,
-                ))),
+                Want::Number(i64::from(u32::from(Element::from((ctx.tree, pos)).ordinal))),
                 Want::Name(field_name),
                 Want::File(ctx.shown.to_owned()),
             ];
@@ -591,15 +583,15 @@ fn adapter_digests(
     walk: &dyn WalkEngine,
     tree: &FileColumns,
     file_words: &[Symbol],
-    fields: &ryo_language::FieldNames,
+    fields: &FieldNames,
     symbols: &Symbols,
     shown: &str,
     source: &[u8],
 ) -> Vec<(String, usize, String)> {
     let kind_names = walk.vocabulary().kinds;
-    let codes = ryo_language::FileSummary::from(tree).kinds;
+    let codes = FileSummary::from(tree).kinds;
     let count = codes.len();
-    let own = usize::try_from(u32::from(ryo_language::FileSummary::from(tree).own_end))
+    let own = usize::try_from(u32::from(FileSummary::from(tree).own_end))
         .unwrap_or(count)
         .min(count);
 
@@ -608,7 +600,7 @@ fn adapter_digests(
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = ryo_language::Element::from((tree, Position::from(at))).span;
+        let span = Element::from((tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
 
@@ -616,7 +608,7 @@ fn adapter_digests(
     for at in 0..count {
         if let Some(&sym) = file_words.get(at)
             && sym != Symbol::NO_SYMBOL
-            && let ryo_language::SymbolText::Text(text) =
+            && let SymbolText::Text(text) =
                 SymbolTableService.text_of(symbols, ByteSlice::from(source), sym)
         {
             let pos = u32::try_from(at).unwrap_or(u32::MAX);
@@ -678,7 +670,7 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
     let mut spelled: BTreeSet<String> = BTreeSet::new();
     for code in 0..names.0.len() {
         let code_u16 = u16::try_from(code).unwrap_or(u16::MAX);
-        if walk.spells(ryo_language::KindBits::from(code_u16)) == TextCarriage::Carries {
+        if walk.spells(KindBits::from(code_u16)) == TextCarriage::Carries {
             let _inserted: bool = spelled.insert(name_of(code_u16));
         }
     }
@@ -698,13 +690,9 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let _visit_result: Result<(), ryo_language::WalkError> =
+        let _visit_result: Result<(), WalkError> =
             reader.visit(request, &mut symbols, &mut |file, _symbols| {
-                for (at, &code) in ryo_language::FileSummary::from(file.tree)
-                    .kinds
-                    .iter()
-                    .enumerate()
-                {
+                for (at, &code) in FileSummary::from(file.tree).kinds.iter().enumerate() {
                     if file
                         .words
                         .get(at)
@@ -875,7 +863,7 @@ struct SampleRowConfig<'a> {
 
 /// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
 fn collect_indent_region_row(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
     key_of: &impl Fn(u32) -> (u32, u32, u16),
@@ -934,19 +922,19 @@ fn collect_indent_region_row(
 
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
 fn collect_sample_rows(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
 ) -> Vec<(String, usize, String)> {
     let mut sample_rows = Vec::new();
     let tree = file.tree;
-    let codes = ryo_language::FileSummary::from(tree).kinds;
+    let codes = FileSummary::from(tree).kinds;
     let key_of = |at: u32| -> (u32, u32, u16) {
         let slot = usize::try_from(at).unwrap_or(usize::MAX);
         let Some(&code) = codes.get(slot) else {
             return (u32::MAX, u32::MAX, u16::MAX);
         };
-        let span = ryo_language::Element::from((tree, Position::from(at))).span;
+        let span = Element::from((tree, Position::from(at))).span;
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
 
@@ -1003,7 +991,7 @@ fn walk_route_samples(
     let named_decls: &[FileRelation] = walk.named_declarations();
     let indent_region_decl = named_decls
         .iter()
-        .find(|decl| decl.name == ryo_language::NameRef::literal("indent-region"));
+        .find(|decl| decl.name == NameRef::literal("indent-region"));
     let indent_region_kinds: Vec<CellKind> = indent_region_decl
         .map(|decl| decl.columns.iter().map(|col| col.kind).collect())
         .unwrap_or_default();

@@ -1,13 +1,15 @@
 //! The `schedule` service's cases: the steps of a parsed source, in the language's evaluation order.
-
 use super::interface::ModelSchedule as _;
 use super::types::ScheduleSource;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::{BindingAction, BindingAnnotationTiming, BindingSchedule};
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::model_view;
+use crate::outbound::syntax::fixtures::model_view::ModelFixture;
 use ryo_language::FileId;
 
 /// The source and when its annotations are evaluated.
@@ -122,10 +124,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject((source, timing): Input) -> Value {
     let mut schedule = BindingSchedule::default();
-    viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+    model_view::viewed(
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -133,7 +133,7 @@ fn subject((source, timing): Input) -> Value {
             let model = view.semantics(ModelPart::Lexical).model;
             crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                 ModelLexicalService,
-                crate::fixtures::contract::QuietKit,
+                QuietKit,
             ))
             .schedule
             .build(
@@ -152,5 +152,5 @@ fn subject((source, timing): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

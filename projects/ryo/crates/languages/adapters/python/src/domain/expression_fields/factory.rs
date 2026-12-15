@@ -1,8 +1,11 @@
 //! Construct the Python expression field writer.
+use super::interface::ExpressionFieldsServicePort;
+use super::service::ExpressionFieldsService;
+use ryo_language::Instruments;
 
 /// Keep one expression projection on the parser worker.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-) -> impl super::interface::ExpressionFieldsServicePort + Send + Sync + 'static {
-    super::service::ExpressionFieldsService::new(instruments)
+    instruments: impl Instruments,
+) -> impl ExpressionFieldsServicePort + Send + Sync + 'static {
+    ExpressionFieldsService::new(instruments)
 }

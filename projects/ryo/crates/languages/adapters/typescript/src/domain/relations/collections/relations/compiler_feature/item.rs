@@ -1,6 +1,5 @@
 //! Whether a file is read as TypeScript or as JavaScript, from the syntax flag its `Program` holds: Oxc's source type, which
 //! oxlint's JavaScript-only rules test (`is_typescript`).
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
@@ -9,8 +8,9 @@ use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
 use crate::domain::syntax::service::syntax_flag;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::NameText;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{
+    CompilerFeature, Dictionary, FillItem, Instruments, NameText, RelationsItem, Rows,
+};
 
 /// Reads the `compiler-feature` row of one TypeScript or JavaScript file: `typescript.syntax`, raised for TypeScript.
 pub(super) struct CompilerFeatureItem<I, V, S> {
@@ -41,7 +41,7 @@ where
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::CompilerFeature;
+    type Relation = CompilerFeature;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -52,7 +52,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::CompilerFeature as RelationsItem>::Row;
+            type Row = <CompilerFeature as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);

@@ -1,16 +1,15 @@
 //! Implementation of `CallArgumentReaderServicePort`: reads call arguments from a TypeScript syntax tree.
-
 use super::interface::CallArgumentReaderServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use ryo_language::Integer;
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Position, Symbol};
+use ryo_language::{
+    CallArgumentRow, Dictionary, Instruments, Integer, PointName, Position, Rows, Symbol,
+};
 
 /// Reads call argument reader with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -27,7 +26,7 @@ pub(super) struct CallArgumentReaderService<I, V, S, N> {
 
 impl<I, V, S, N> CallArgumentReaderService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
@@ -42,7 +41,7 @@ where
 
 impl<I, V, S, N> CallArgumentReaderServicePort for CallArgumentReaderService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -52,16 +51,14 @@ where
     fn call_argument_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(CallArgumentReaderService.call_argument_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CallArgumentReaderService.call_argument_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -73,7 +70,7 @@ where
                 ],
             ) {
                 for (position, argument) in self.arguments_of(file, at).enumerate() {
-                    rows.write(ryo_language::CallArgumentRow {
+                    rows.write(CallArgumentRow {
                         call: self.views.node_cell(file, at),
                         position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
                         expression: self.views.node_cell(file, argument),

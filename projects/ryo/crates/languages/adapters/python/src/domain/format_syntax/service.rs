@@ -1,28 +1,32 @@
 //! Grammar vocabulary and whole-file projection of decoded percent-format outcomes.
-use super::constants::INCOMPLETE;
 use super::constants::{
-    DECODED_PERCENT_STRING, DOT_QUANTITY, FIXED_QUANTITY, INCOMPLETE_FORMAT, MAPPING, NO_CHARACTER,
-    NO_ERROR_CATEGORY, NO_KEY, NO_QUANTITY, PERCENT_MALFORMED, PERCENT_PARSED, PERCENT_STRING,
-    PERCENT_UNAVAILABLE, PERCENT_UNKNOWN_INPUT, POSITIONAL, STAR_QUANTITY,
+    DECODED_PERCENT_STRING, DOT_QUANTITY, FIXED_QUANTITY, INCOMPLETE, INCOMPLETE_FORMAT, MAPPING,
+    NO_CHARACTER, NO_ERROR_CATEGORY, NO_KEY, NO_QUANTITY, PERCENT_MALFORMED, PERCENT_PARSED,
+    PERCENT_STRING, PERCENT_UNAVAILABLE, PERCENT_UNKNOWN_INPUT, POSITIONAL, STAR_QUANTITY,
     UNMATCHED_KEY_PARENTHESES, UNSUPPORTED_FORMAT_CHARACTER, WIDTH_OR_PRECISION_TOO_LARGE,
 };
-
-use super::types::{ArgumentSelection, FlagSpelling, FormatFlag, FormatFlags, FormatProperty};
+use super::interface::FormatSyntaxServicePort;
 use super::types::{
-    DynamicInput, ErrorParts, FormatArgument, FormatParseResult, FormatQuantityMode,
-    PercentOutcome, Summarized,
+    ArgumentSelection, DynamicInput, ErrorParts, FlagSpelling, FormatArgument, FormatErrorKind,
+    FormatFlag, FormatFlags, FormatParseResult, FormatProperty, FormatQuantityMode, FormatSummary,
+    PercentOutcome, PositionalConsumption, Summarized,
 };
-use super::types::{FormatErrorKind, FormatSummary};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
+use ryo_language::{
+    Dictionary, Flag, FormatFieldRow, FormatParseRow, Instruments, Integer, Missing, NameText,
+    PointName, ReportText, Rows, SyntaxCompleteness,
+};
+use std::ops::AddAssign;
 
 /// Returns the parse summary and its stable outcome label.
 impl From<(Option<&FormatParseResult>, DynamicInput)> for Summarized {
     fn from((result, unknown): (Option<&FormatParseResult>, DynamicInput)) -> Self {
         let summarized = |summary, outcome| Summarized {
             summary,
-            outcome: ryo_language::NameText::from(outcome),
+            outcome: NameText::from(outcome),
         };
         match result {
             Some(FormatParseResult::Parsed(parsed)) => summarized(parsed.summary, PERCENT_PARSED),
@@ -44,9 +48,9 @@ impl From<Option<&FormatParseResult>> for ErrorParts {
     fn from(result: Option<&FormatParseResult>) -> Self {
         let Some(FormatParseResult::Malformed(error)) = result else {
             return ErrorParts {
-                category: ryo_language::NameText::from(NO_ERROR_CATEGORY),
+                category: NameText::from(NO_ERROR_CATEGORY),
                 character: None,
-                index: ryo_language::Integer::from(0),
+                index: Integer::from(0),
             };
         };
         let category = match error.kind {
@@ -56,28 +60,28 @@ impl From<Option<&FormatParseResult>> for ErrorParts {
             FormatErrorKind::WidthOrPrecisionTooLarge => WIDTH_OR_PRECISION_TOO_LARGE,
         };
         ErrorParts {
-            category: ryo_language::NameText::from(category),
+            category: NameText::from(category),
             character: error.character,
-            index: ryo_language::Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
+            index: Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
         }
     }
 }
 
 /// Converts a format property to the relation's typed flag.
-impl From<FormatProperty> for ryo_language::Flag {
+impl From<FormatProperty> for Flag {
     fn from(property: FormatProperty) -> Self {
         if bool::from(property) {
-            ryo_language::Flag::Raised
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         }
     }
 }
 
 /// Names how a field obtains its width or precision.
-impl From<FormatQuantityMode> for ryo_language::NameText<'static> {
+impl From<FormatQuantityMode> for NameText<'static> {
     fn from(value: FormatQuantityMode) -> Self {
-        ryo_language::NameText::from(match value {
+        NameText::from(match value {
             FormatQuantityMode::None => NO_QUANTITY,
             FormatQuantityMode::Fixed => FIXED_QUANTITY,
             FormatQuantityMode::Star => STAR_QUANTITY,
@@ -93,8 +97,8 @@ impl<'a> From<&'a FormatArgument> for ArgumentSelection<'a> {
             FormatArgument::Mapping(key) => (MAPPING, key.0.as_str()),
         };
         Self {
-            kind: ryo_language::NameText::from(kind),
-            key: ryo_language::NameText::from(key),
+            kind: NameText::from(kind),
+            key: NameText::from(key),
         }
     }
 }
@@ -136,16 +140,16 @@ impl From<FormatFlags> for FlagSpelling {
     }
 }
 
-impl std::ops::AddAssign<usize> for super::types::PositionalConsumption {
+impl AddAssign<usize> for PositionalConsumption {
     fn add_assign(&mut self, rhs: usize) {
         self.0 += rhs;
     }
 }
 
 /// Whether the file was read whole: a percent-format reading of a file the parser or the lexer refused a part of is partial.
-fn read_whole(file: &SyntaxFile<'_>) -> ryo_language::SyntaxCompleteness {
-    if file.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-        ryo_language::SyntaxCompleteness::Incomplete
+fn read_whole(file: &SyntaxFile<'_>) -> SyntaxCompleteness {
+    if file.completeness.syntax == SyntaxCompleteness::Incomplete {
+        SyntaxCompleteness::Incomplete
     } else {
         file.completeness.lexical
     }
@@ -161,12 +165,7 @@ pub(super) struct FormatSyntaxService<I, N, Voc> {
     nodes: N,
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> FormatSyntaxService<I, N, Voc>
-{
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntaxService<I, N, Voc> {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
         Self {
@@ -177,11 +176,8 @@ impl<
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    N: NodeServicePort,
-> super::interface::FormatSyntaxServicePort for FormatSyntaxService<I, N, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntaxServicePort
+    for FormatSyntaxService<I, N, Voc>
 {
     type Nodes = N;
 
@@ -189,17 +185,15 @@ impl<
         &self,
         syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
+        rows: &mut impl Rows<FormatParseRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PercentWriter.parse_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PercentWriter.parse_rows)
+        )));
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();
@@ -211,41 +205,34 @@ impl<
                 None => NO_CHARACTER,
             };
             if matches!(parsed, Some(FormatParseResult::Unavailable)) {
-                whole = ryo_language::SyntaxCompleteness::Incomplete;
+                whole = SyntaxCompleteness::Incomplete;
             }
-            rows.write(ryo_language::FormatParseRow {
+            rows.write(FormatParseRow {
                 id: self.nodes.node_cell(syntax, id),
-                dialect: self.spelling.fixed_word(
-                    words,
-                    memo,
-                    ryo_language::NameText::from(PERCENT_STRING),
-                ),
+                dialect: self
+                    .spelling
+                    .fixed_word(words, memo, NameText::from(PERCENT_STRING)),
                 representation: self.spelling.fixed_word(
                     words,
                     memo,
-                    ryo_language::NameText::from(DECODED_PERCENT_STRING),
+                    NameText::from(DECODED_PERCENT_STRING),
                 ),
                 outcome: self.spelling.fixed_word(words, memo, summary.outcome),
                 error_category: self.spelling.fixed_word(words, memo, error.category),
-                error_character: self
-                    .spelling
-                    .word(words, ryo_language::NameText::from(character)),
+                error_character: self.spelling.word(words, NameText::from(character)),
                 error_index: error.index,
-                positional_consumption: ryo_language::Integer::from(
+                positional_consumption: Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: ryo_language::Flag::from(summary.summary.mapping_present),
-                dynamic_width: ryo_language::Flag::from(summary.summary.dynamic_width),
-                dynamic_precision: ryo_language::Flag::from(summary.summary.dynamic_precision),
+                mapping_present: Flag::from(summary.summary.mapping_present),
+                dynamic_width: Flag::from(summary.summary.dynamic_width),
+                dynamic_precision: Flag::from(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, id),
             });
         }
-        if whole == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
+        if whole == SyntaxCompleteness::Incomplete {
+            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
         self.instruments.leave(mark, &[]);
     }
@@ -253,22 +240,20 @@ impl<
         &self,
         syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
+        rows: &mut impl Rows<FormatFieldRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PercentWriter.field_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PercentWriter.field_rows)
+        )));
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();
             if matches!(parsed, Some(FormatParseResult::Unavailable)) {
-                whole = ryo_language::SyntaxCompleteness::Incomplete;
+                whole = SyntaxCompleteness::Incomplete;
             }
             let Some(FormatParseResult::Parsed(parsed)) = parsed else {
                 continue;
@@ -277,36 +262,27 @@ impl<
                 let mut buffer = [0_u8; 4];
                 let selection = ArgumentSelection::from(&field.argument);
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
-                rows.write(ryo_language::FormatFieldRow {
+                rows.write(FormatFieldRow {
                     id: self.nodes.node_cell(syntax, id),
-                    ordinal: ryo_language::Integer::from(
-                        i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
-                    ),
+                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
                     argument_kind: self.spelling.fixed_word(words, memo, selection.kind),
                     mapping_key: self.spelling.word(words, selection.key),
-                    conversion: self
+                    conversion: self.spelling.word(words, NameText::from(conversion)),
+                    width_mode: self
                         .spelling
-                        .word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        ryo_language::NameText::from(field.width),
-                    ),
+                        .fixed_word(words, memo, NameText::from(field.width)),
                     precision_mode: self.spelling.fixed_word(
                         words,
                         memo,
-                        ryo_language::NameText::from(field.precision),
+                        NameText::from(field.precision),
                     ),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),
                 });
             }
         }
-        if whole == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
+        if whole == SyntaxCompleteness::Incomplete {
+            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
         self.instruments.leave(mark, &[]);
     }

@@ -1,11 +1,11 @@
 //! Unit tests for the `attribute_paths` domain service.
-
 use super::interface::AttributePathsServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::scripted_tree;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use crate::{cases, scripted_tree};
 use ryo_language::{
-    ByteSlice, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
-    SymbolTableService, SymbolText, Tree,
+    ByteSlice, CellsService, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, Tree,
 };
 
 /// Scenarios exercising `AttributePathsService`.
@@ -31,16 +31,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Extracts attribute meta path names from `tree`.
-fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> Vec<String> {
+fn collect_attr_names(tree: &Tree<'_>, symbols: &mut Symbols) -> Vec<String> {
     let paths = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         crate::fixtures::contracts::file_view(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             ElementReadsService,
         ),
         ElementReadsService,
-        ryo_language::CellsService,
+        CellsService,
     );
     let mut names = Vec::new();
     for pos in ElementReadsService.positions(tree.elements) {
@@ -108,5 +108,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

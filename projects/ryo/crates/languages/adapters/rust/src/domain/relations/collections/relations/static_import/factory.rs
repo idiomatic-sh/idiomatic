@@ -1,20 +1,19 @@
 //! Construct this worker's `static_import` reader.
-
+use super::item::StaticImportItem;
+use crate::domain::file_view::types::FileParts;
 use crate::domain::imports::interface::ImportsServicePort;
+use ryo_language::{FillItem, Instruments, StaticImport};
 
 /// Bind the reader to the worker's instruments and collaborators.
 pub(crate) fn new<I>(
     instruments: I,
     writer: impl ImportsServicePort + Send + Sync + 'static,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::StaticImport,
-    File<'a> = crate::domain::file_view::types::FileParts<'a>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = StaticImport, File<'a> = FileParts<'a>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::StaticImportItem::new(instruments, writer)
+    StaticImportItem::new(instruments, writer)
 }

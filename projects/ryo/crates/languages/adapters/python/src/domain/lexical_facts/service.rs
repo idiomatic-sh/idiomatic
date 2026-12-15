@@ -3,42 +3,35 @@
 //! `resolves` and `qualified-name` keep their present meaning: one static answer per name that is read (the last definition
 //! before it in source order, else the first in a function-like scope; `name_facts::service` states the rule). Whether they
 //! become the reaching set with the selection in the rule pack is an open decision of the product's owner.
-
-use super::interface::LexicalFactsServicePort;
-use super::types::{ImplicitBuiltins, ResolutionSource};
-use super::types::{NameProvenance, ProvenanceWords};
+use super::constants as implicit;
+use super::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
+use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
+use super::types::{ImplicitBuiltins, NameProvenance, ProvenanceWords, ResolutionSource};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::ModelNames;
-use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::model_resolution::interface::ModelResolutionServicePort;
-use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::name_facts::constants as refinements;
-use crate::domain::node::interface::NodeServicePort;
-use crate::domain::qualification::interface::QualificationServicePort;
-use crate::domain::qualification::types::Builtin;
-use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
-
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_resolution::types::OriginProof;
-use crate::domain::syntax::constants::DOT;
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{
     ImportOrigin, ImportRename, NameUse, NodeClass, ScopeForm,
 };
-
+use crate::domain::model_names::interface::{ModelNames, NameBatchServicePort};
 use crate::domain::model_names::types::{FactWords, NameTable};
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
+use crate::domain::model_resolution::types::OriginProof;
 use crate::domain::model_view::interface::SemanticsAccess;
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
-
+use crate::domain::model_view::types::{ModelPart, ModelRead, QualifiedPath, SemanticModel};
+use crate::domain::name_facts::constants as refinements;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_MODULE, LOCAL, NOT_APPLICABLE, UNRESOLVED,
 };
-
-use super::constants::{self as implicit, BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
+use crate::domain::qualification::interface::QualificationServicePort;
+use crate::domain::qualification::types::Builtin;
+use crate::domain::syntax::constants::DOT;
+use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
 use ryo_language::{
-    ByteSpan, Cells, DefinesRow, Dictionary, ImplicitSymbolRow, NameText, NodeId, Position,
-    QualifiedNameRow, ReferenceRow, ResolvesRow, Rows, ScopeRow,
+    ByteSpan, Cells, DefinesRow, Dictionary, Element, ImplicitSymbolRow, Instruments, Missing,
+    NameText, NodeId, PointName, Position, QualifiedNameRow, ReferenceRow, ReportText, ResolvesRow,
+    Rows, ScopeRow, SyntaxCompleteness,
 };
 
 /// The positions of the file's nodes, in id order.
@@ -94,7 +87,7 @@ pub(super) struct LexicalFactsService<I, L, N, G, C, R, W, U, Q> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     N: ModelNames,
     G: NodeServicePort,
@@ -112,10 +105,10 @@ impl<
         nodes: G,
         cells: C,
         resolution: R,
-        vocabulary: super::interface::LexicalVocabulary<W, U, Q>,
+        vocabulary: LexicalVocabulary<W, U, Q>,
         instruments: I,
     ) -> Self {
-        let super::interface::LexicalVocabulary {
+        let LexicalVocabulary {
             batch,
             origins,
             builtins,
@@ -210,7 +203,7 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     N: ModelNames,
     G: NodeServicePort,
@@ -222,7 +215,7 @@ impl<
 > LexicalFactsServicePort for LexicalFactsService<I, L, N, G, C, R, W, U, Q>
 {
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
-        ryo_language::Element::from((read.table, self.nodes.table_id(read.tree.segments, at))).span
+        Element::from((read.table, self.nodes.table_id(read.tree.segments, at))).span
     }
 
     fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId {
@@ -395,13 +388,11 @@ impl<
     where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.scope_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.scope_rows)
+        )));
         let read = file.semantics(ModelPart::Lexical);
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.scope_row(read, at) {
@@ -418,13 +409,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.defines_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.defines_rows)
+        )));
         let read = file.semantics(ModelPart::Lexical);
         let mut known = read.model.words.borrow_mut();
         for definition in &read.model.definitions.all {
@@ -440,13 +429,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.reference_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.reference_rows)
+        )));
         let read = file.semantics(ModelPart::Lexical);
         let mut path = read.model.qualified_path.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
@@ -464,13 +451,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.resolves_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.resolves_rows)
+        )));
         let read = file.semantics(ModelPart::Resolution);
         let mut known = read.model.words.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
@@ -535,18 +520,16 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.qualified_name_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.qualified_name_rows)
+        )));
         let read = file.semantics(ModelPart::Resolution);
-        if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
+        if read.syntax == SyntaxCompleteness::Incomplete {
             rows.partial(
-                ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
-                ryo_language::Missing::Any,
+                ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
+                Missing::Any,
             );
         } else {
             let mut path = read.model.qualified_path.borrow_mut();
@@ -587,13 +570,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LexicalWriter.implicit_symbol_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.implicit_symbol_rows)
+        )));
         let read = file.semantics(ModelPart::Nothing);
         let scope = self.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;

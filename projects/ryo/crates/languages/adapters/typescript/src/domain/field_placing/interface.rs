@@ -1,16 +1,16 @@
 //! Contract for child placement and marker-based sibling queries during numbered field classification.
-
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Marker, MarkerRole, Ordinal, Precedence, Returning,
     Setting, Sharing, Standing,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use ryo_language::Instruments as InstrumentsPort;
 
 /// Placement and sibling-marker helpers over `ChildFamily`.
 pub(crate) trait FieldPlacingServicePort: Clone + Send + Sync + 'static {
     /// Recorder supplied by the worker.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Whether `child` is held aside (`Aside`) or ordered among siblings (`Placed`).
     fn setting(&self, child: Kind) -> Setting;

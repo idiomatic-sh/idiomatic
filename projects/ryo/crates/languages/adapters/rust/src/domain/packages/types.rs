@@ -1,10 +1,11 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use crate::domain::dependencies::types::Dependency;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::types::Library;
 use crate::domain::workspaces::types::Reason;
+use ryo_language::FileId;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// A package that belongs to a workspace, each by its manifest, relative to the repository root.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,7 +38,7 @@ pub(crate) enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Diagnosed {
     /// The manifest, by its place among the files of the run.
-    pub file: ryo_language::FileId,
+    pub file: FileId,
     /// The stage.
     pub stage: Stage,
     /// What the reader said.
@@ -80,8 +81,8 @@ pub(crate) enum Cause {
     },
 }
 
-impl std::fmt::Display for Cause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Cause {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Refused { manifest, reason } => {
                 write!(f, "`{manifest}` was refused: {reason}")
@@ -102,7 +103,7 @@ pub(crate) struct Located {
     /// What the manifests declared.
     pub packages: Packages,
     /// Manifest numbers when the request needs membership, dependencies or placement.
-    pub listed: Option<BTreeMap<RepoPath, ryo_language::FileId>>,
+    pub listed: Option<BTreeMap<RepoPath, FileId>>,
 }
 
 /// Whether the package a dependency is on was read by some workspace.

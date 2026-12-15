@@ -1,10 +1,11 @@
 //! Unit tests for the `manifests` domain service.
-
 use super::interface::ManifestsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{FilesServicePort, ManifestName, PrimaryFileRole, SourcePath};
+use ryo_language::{
+    FilesServicePort, ManifestName, PrimaryFileRole, ProjectInputsServicePort as _, SourcePath,
+};
 
 /// Treat even Cargo manifests as source to prove the caller chooses classification.
 struct SourceOnly;
@@ -68,5 +69,5 @@ fn succeeds() {
         &super::factory::new(QuietKit, SourceOnly),
         PrimaryFileRole::Source,
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

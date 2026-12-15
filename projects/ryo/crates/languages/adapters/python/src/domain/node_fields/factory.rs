@@ -1,12 +1,13 @@
 //! Assemble the selected expression writer into the node projection.
+use super::interface::NodeFieldsServicePort;
+use super::service::NodeFieldsService;
+use crate::domain::expression_fields::interface::ExpressionFieldsServicePort;
+use ryo_language::Instruments;
 
 /// Share one typed projection between module and embedded annotation walks.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-    expressions: impl crate::domain::expression_fields::interface::ExpressionFieldsServicePort
-    + Send
-    + Sync
-    + 'static,
-) -> impl super::interface::NodeFieldsServicePort + Send + Sync + 'static {
-    super::service::NodeFieldsService::new(instruments, expressions)
+    instruments: impl Instruments,
+    expressions: impl ExpressionFieldsServicePort + Send + Sync + 'static,
+) -> impl NodeFieldsServicePort + Send + Sync + 'static {
+    NodeFieldsService::new(instruments, expressions)
 }

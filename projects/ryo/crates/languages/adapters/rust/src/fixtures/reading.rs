@@ -1,14 +1,14 @@
 //! Reading a source with the language's own walk, for tests of relation items.
-
 use super::decode::Cell;
-use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
+use crate::inbound::use_cases::walk::fixtures;
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{CatalogMembership, Count, RelationsItem, SourcePath};
+use ryo_language::{ByteSlice, CatalogMembership, Count, RelationsItem, SourcePath, TreeRead};
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.rs";
 
-impl<W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'_, W, T> {
+impl<W: WalkProviderServicePort, T: TreeRead> FillProbe<'_, W, T> {
     /// Walk one file through the bound worker and check its complete answer.
     pub(crate) fn read<Item>(self, shown: &str, source: &str) -> Vec<Vec<Cell>>
     where
@@ -19,9 +19,9 @@ impl<W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'_, W, T> 
         let result = self
             .fill(
                 SourcePath::from(shown),
-                ryo_language::ByteSlice::from(source.as_bytes()),
+                ByteSlice::from(source.as_bytes()),
                 Item::relation(),
-                all_columns(count),
+                fixtures::all_columns(count),
             )
             .expect("relation fixture walk");
         reading::<Item>(&result, shown, source)

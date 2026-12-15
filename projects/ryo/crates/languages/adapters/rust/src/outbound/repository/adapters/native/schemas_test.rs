@@ -1,22 +1,20 @@
 //! The accepted and the refused inputs of the `native` adapter's schemas.
-
 use super::{EntrySchema, FileSchema};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::Entry;
-use crate::domain::paths::types::EntryKind;
-use crate::domain::paths::types::FileText;
-use crate::domain::paths::types::Section;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::paths::types::{Entry, EntryKind, FileText, Section};
 use crate::outbound::repository::errors::RepositoryError;
+use std::path::Path;
 
 /// Creates a symlink to `target` at `link` on Unix platforms.
 #[cfg(unix)]
-fn create_dir_link(target: &std::path::Path, link: &std::path::Path) {
+fn create_dir_link(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).expect("create symlink");
 }
 
 /// Creates a plain directory at `link` on non-Unix platforms where Unix symlinks are unavailable.
 #[cfg(not(unix))]
-fn create_dir_link(_target: &std::path::Path, link: &std::path::Path) {
+fn create_dir_link(_target: &Path, link: &Path) {
     std::fs::create_dir_all(link).expect("create dir");
 }
 
@@ -125,10 +123,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

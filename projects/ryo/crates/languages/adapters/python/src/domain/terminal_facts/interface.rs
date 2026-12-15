@@ -1,9 +1,10 @@
 //! The `terminal_facts` concept's interface.
-
 use super::types::{AlternativeCoverage, Ending};
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::types::SyntaxFile;
 use crate::domain::terminal_flow::types::TerminalOutcome;
 use ruff_python_ast::{Stmt, StmtFunctionDef, StmtTry};
-use ryo_language::NameText;
+use ryo_language::{Dictionary, FunctionTerminalRow, NameText, Rows};
 
 /// The `terminal_facts` concept interface.
 pub(crate) trait TerminalFacts {
@@ -23,10 +24,10 @@ pub(crate) trait TerminalFacts {
     /// Write the outcomes of all visible functions in declaration-kind order.
     fn rows(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        memo: &mut crate::domain::model_names::types::FixedWords,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,
+        file: &SyntaxFile<'_>,
+        words: &mut Dictionary,
+        memo: &mut FixedWords,
+        rows: &mut impl Rows<FunctionTerminalRow>,
     );
 }
 

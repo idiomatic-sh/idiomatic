@@ -1,11 +1,17 @@
 //! Check the fills contract and its dispatch through the linked worker.
-
 use super::interface::FillsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
+use crate::inbound::use_cases::walk::fixtures::FillProbe;
+use crate::types::RustReaderInputs;
+use ryo_language::{
+    AbsenceCause, CellsService, Comment, Coverage, DecodedService, ElementReadsService, FileTrees,
+    Instruments, NamesService, ProjectInputsServicePort as _, Relation, ShapesService,
+};
+use ryo_replay::PointProbe;
 
 type Input = Relation;
 type Value = Coverage;
@@ -34,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn check<I>(service: &impl FillsServicePort<I>)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Check the entire provider catalog against the dispatch implementation.
     macro_rules! supported {
@@ -45,7 +51,7 @@ where
         };
     }
     each_reader!(supported);
-    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }
 
@@ -61,38 +67,36 @@ fn succeeds() {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::ElementReadsService,
+            ElementReadsService,
         ),
-        crate::types::RustReaderInputs {
-            elements: ryo_language::ElementReadsService,
-            cells: ryo_language::CellsService,
-            scopes: crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
-            decoded: ryo_language::DecodedService,
+        RustReaderInputs {
+            elements: ElementReadsService,
+            cells: CellsService,
+            scopes: crate::domain::scopes::factory::new(QuietKit, CellsService),
+            decoded: DecodedService,
             refinements: crate::domain::refinements::factory::new(QuietKit),
-            names: ryo_language::NamesService,
+            names: NamesService,
             index: ryo_language::factory::new(QuietKit).shapes(),
-            model: crate::domain::model::factory::new(QuietKit, ryo_language::ShapesService),
+            model: crate::domain::model::factory::new(QuietKit, ShapesService),
         },
     );
     check(&super::factory::new(QuietKit, readers));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 #[test]
 fn measured_dispatch() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+    let reader = FillProbe::new(
         &worker,
         point.storage(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            point.storage(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
     );
-    let source = contract::Source::Fixture(
+    let source = Source::Fixture(
         "comment",
         include_str!("../../../../../../tests/fixtures/relations/comment/input.rs"),
     );

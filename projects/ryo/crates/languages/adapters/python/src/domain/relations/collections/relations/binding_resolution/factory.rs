@@ -1,19 +1,21 @@
 //! Construct the worker's `binding_resolution` reader.
+use super::item::BindingResolutionItem;
+use crate::domain::binding_facts::interface::BindingFactsServicePort;
+use crate::types::IndexedFile;
+use ryo_language::{BindingResolution, FillItem, Instruments};
+use std::sync::Arc;
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
-    bindings: std::sync::Arc<W>,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::BindingResolution,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+    bindings: Arc<W>,
+) -> impl for<'a> FillItem<Instruments = I, Relation = BindingResolution, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::binding_facts::interface::BindingFactsServicePort + Send + Sync + 'static,
+    I: Instruments,
+    W: BindingFactsServicePort + Send + Sync + 'static,
 {
-    super::item::BindingResolutionItem::new(instruments, bindings)
+    BindingResolutionItem::new(instruments, bindings)
 }

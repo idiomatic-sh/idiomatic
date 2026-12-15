@@ -1,10 +1,9 @@
 //! The `dependencies` concept's interface.
-
-use crate::domain::packages::types::Specifier;
 use crate::domain::packages::types::{
-    Checkout, Dependency, PackageSet, Revision, Wired, Wiring, Written,
+    Checkout, Dependency, PackageSet, Revision, Specifier, Wired, Wiring, Written,
 };
 use crate::domain::patterns::types::PatternPart;
+use ryo_language::{FilePath, Flag};
 
 /// The `dependencies` concept interface.
 pub(crate) trait DependenciesServicePort {
@@ -20,12 +19,12 @@ pub(crate) trait DependenciesServicePort {
     /// Whether a PEP 440 version specifier admits one version only: one of its clauses is `===` or `==` with no wildcard. A conjunction
     /// with such a clause admits at most that version.
     #[must_use = "returns a value that should be used by the caller"]
-    fn pep440_exactness(&self, specifier: &Specifier) -> ryo_language::Flag;
+    fn pep440_exactness(&self, specifier: &Specifier) -> Flag;
 
     /// Whether a Poetry constraint admits one version only: with no alternative, one of its clauses is a bare version (`1.2.3`, which
     /// Poetry reads as `==1.2.3`) or a PEP 440 pin. A caret, a tilde, a wildcard and a range admit more.
     #[must_use = "returns a value that should be used by the caller"]
-    fn poetry_exactness(&self, specifier: &Specifier) -> ryo_language::Flag;
+    fn poetry_exactness(&self, specifier: &Specifier) -> Flag;
 
     /// The requirements of the packages, each on the package of the repository found by the normalized name or by the directory the
     /// manifest names, or on none when the repository holds no such package.
@@ -34,5 +33,5 @@ pub(crate) trait DependenciesServicePort {
 
     /// The requirements between the manifests of the run, as the rows of `package_dependency`.
     #[must_use = "returns a value that should be used by the caller"]
-    fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring>;
+    fn wirings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<Wiring>;
 }

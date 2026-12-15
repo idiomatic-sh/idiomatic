@@ -1,9 +1,9 @@
 //! Concrete file views of the Python relation catalog.
-
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
 use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileColumns, FileId};
+use ryo_language::{FileColumns, FileId, NameText};
+use std::cell::OnceCell;
 
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
@@ -35,7 +35,7 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, M, G> {
     /// Stripped syntax AST lent for the duration of the visit.
     pub(crate) ast: &'f WalkedAst,
     /// Valid request text or the recovered parser text.
-    pub(crate) text: ryo_language::NameText<'f>,
+    pub(crate) text: NameText<'f>,
     /// File identifier for the run.
     pub(crate) file_id: FileId,
     /// Language version the file is read under.
@@ -51,7 +51,7 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, M, G> {
     /// Syntax operations selected for this worker.
     pub(crate) nodes: &'f G,
     /// Pre-order typed node index materialized lazily on the first filler that reads typed AST.
-    pub(crate) typed: std::cell::OnceCell<TypedIndex<'f>>,
+    pub(crate) typed: OnceCell<TypedIndex<'f>>,
     /// Borrowed per-file notes codec from the walk's ports.
     pub(crate) notes: &'f N,
     /// Borrowed brace-format parser adapter.

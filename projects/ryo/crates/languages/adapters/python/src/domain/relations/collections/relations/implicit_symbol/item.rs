@@ -1,19 +1,20 @@
 //! Emit the enumerated potential implicit-name catalog once per physical module.
-
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, ImplicitSymbol, Instruments};
+use std::sync::Arc;
 
 /// Enumerated Python implicit-name providers; entries are potential origins, not live values.
 pub(super) struct ImplicitSymbolItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    lexical: std::sync::Arc<W>,
+    lexical: Arc<W>,
 }
 
 impl<I, W> ImplicitSymbolItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, lexical: std::sync::Arc<W>) -> Self {
+    pub(super) const fn new(instruments: I, lexical: Arc<W>) -> Self {
         Self {
             instruments,
             lexical,
@@ -21,12 +22,10 @@ impl<I, W> ImplicitSymbolItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: LexicalFactsServicePort> ryo_language::FillItem
-    for ImplicitSymbolItem<I, W>
-{
+impl<I: Instruments, W: LexicalFactsServicePort> FillItem for ImplicitSymbolItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::ImplicitSymbol;
+    type Relation = ImplicitSymbol;
 
     ryo_language::fills! {
         method ImplicitSymbolItem, self, kit = &self.instruments;

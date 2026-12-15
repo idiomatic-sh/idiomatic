@@ -1,11 +1,10 @@
 //! Resolve package ownership and read Python requirements.
 //! PEP 503 normalization lowercases names and collapses each run of `-`, `_` and `.` to one `-`.
 //! In a PEP 508 requirement such as `name[extras] (>=1) ; marker`, keep the original name and marker alongside the normalized name.
-
 use super::constants::{
-    CAUSE_SEPARATOR, DIRECT, FILE_SCHEME, GIT_SCHEME, JOINER, MARKER, NO_MARKER, PARTS, ROOT, UP,
+    CAUSE_SEPARATOR, DIRECT, EXTRAS, EXTRAS_END, FILE_SCHEME, GIT_SCHEME, JOINER, MARKER,
+    NO_MARKER, PARENTHESES, PARTS, ROOT, UP,
 };
-use super::constants::{EXTRAS, EXTRAS_END, PARENTHESES};
 use super::interface::PackagesServicePort;
 use super::types::{
     Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageName,
@@ -13,9 +12,8 @@ use super::types::{
 };
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
 use crate::domain::patterns::interface::PatternsServicePort;
-
-use crate::domain::patterns::types::PackageMembership;
-use crate::domain::patterns::types::{Directory, PatternPart, WorkspaceEntry};
+use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart, WorkspaceEntry};
+use ryo_language::{DependencyOrigin, FileId, FilePath, Instruments, PointName};
 
 /// The directory above `directory`; the root above the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {
@@ -36,7 +34,7 @@ pub(super) struct PackagesService<P, I> {
     instruments: I,
 }
 
-impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesService<P, I> {
+impl<P: PatternsServicePort, I: Instruments> PackagesService<P, I> {
     /// Bind the inputs selected at project construction.
     pub(super) const fn new(patterns: P, instruments: I) -> Self {
         Self {
@@ -46,9 +44,7 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesService<P, I>
     }
 }
 
-impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
-    for PackagesService<P, I>
-{
+impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesService<P, I> {
     fn normalized(&self, name: &PackageName) -> Normalized {
         let mut text = String::with_capacity(name.0.len());
         let mut joined = false;
@@ -69,24 +65,24 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
         Normalized(text.into())
     }
 
-    fn url_origin(&self, url: PatternPart<'_>) -> ryo_language::DependencyOrigin {
+    fn url_origin(&self, url: PatternPart<'_>) -> DependencyOrigin {
         let url = url.0.trim();
         if url.starts_with(GIT_SCHEME) {
-            ryo_language::DependencyOrigin::Git
+            DependencyOrigin::Git
         } else if url.starts_with(FILE_SCHEME) {
-            ryo_language::DependencyOrigin::Path
+            DependencyOrigin::Path
         } else {
-            ryo_language::DependencyOrigin::Url
+            DependencyOrigin::Url
         }
     }
 
-    fn origin_of(&self, requirement: &Written) -> ryo_language::DependencyOrigin {
+    fn origin_of(&self, requirement: &Written) -> DependencyOrigin {
         requirement
             .0
             .split(MARKER)
             .next()
             .and_then(|head| head.split_once(DIRECT))
-            .map_or(ryo_language::DependencyOrigin::Registry, |(_, url)| {
+            .map_or(DependencyOrigin::Registry, |(_, url)| {
                 self.url_origin(PatternPart(url))
             })
     }
@@ -161,15 +157,9 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
         Reference::Located(PackageLocation(location.into()))
     }
 
-    fn file_of(
-        &self,
-        files: &[ryo_language::FilePath],
-        manifest: &ManifestPath,
-    ) -> Option<ryo_language::FileId> {
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
         match files.binary_search_by(|each| each.as_ref().cmp(&manifest.0)) {
-            Ok(place) => Some(ryo_language::FileId::from(
-                u32::try_from(place).unwrap_or(u32::MAX),
-            )),
+            Ok(place) => Some(FileId::from(u32::try_from(place).unwrap_or(u32::MAX))),
             // The search answers where the manifest would go: the run does not list it.
             Err(_) => None,
         }
@@ -201,19 +191,13 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
             }))
     }
 
-    fn holdings_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &PackageSet,
-    ) -> Wired<WorkspaceMembership> {
+    fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership> {
         // Preserve the original reader point used by manifest replays.
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PackageReader.holdings_in)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PackageReader.holdings_in)
+        )));
         let rows = self
             .members_of(packages)
             .into_iter()
@@ -232,19 +216,13 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
         result
     }
 
-    fn placed_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &PackageSet,
-    ) -> Wired<FilePlacement> {
+    fn placed_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<FilePlacement> {
         // Preserve the original reader point used by manifest replays.
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PackageReader.placed_in)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PackageReader.placed_in)
+        )));
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
@@ -266,7 +244,7 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
                 && let Some(manifest) = self.file_of(files, &package.manifest)
             {
                 rows.push(FilePlacement {
-                    path: ryo_language::FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                    path: FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
                     package: manifest,
                 });
             }

@@ -1,8 +1,7 @@
 //! The `annotates` relation of the language: the type each named parameter, function result and single-name `let`, `const` and `static` is annotated with, as written.
-
 use crate::domain::bindings::interface::WriteBindings;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Annotates, AnnotatesRow, Dictionary, FillItem, Rows};
+use ryo_language::{Annotates, AnnotatesRow, Dictionary, FillItem, Instruments, Rows};
 
 /// The reader implementing the `annotates` relation's rows.
 pub(super) struct AnnotatesItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> AnnotatesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for AnnotatesItem<I, W> {
+impl<I: Instruments, W: WriteBindings> FillItem for AnnotatesItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Annotates;

@@ -1,8 +1,7 @@
 //! TypeScript parameter rows.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, Parameter, RelationsItem, Rows};
 
 /// Reads the `parameter` rows of one TypeScript file from its syntax tree.
 pub(super) struct ParameterItem<I, N> {
@@ -26,7 +25,7 @@ where
     N: NameFactsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Parameter;
+    type Relation = Parameter;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

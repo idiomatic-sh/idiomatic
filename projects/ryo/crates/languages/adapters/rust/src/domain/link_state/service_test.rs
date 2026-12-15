@@ -1,20 +1,17 @@
 //! The `link_state` service's cases, on values alone.
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::dependencies::types::Dependency;
 use crate::domain::link_state::interface::LinkState as _;
 use crate::domain::link_state::service::LinkStateService;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::{Checkout, Inheritance};
-use std::collections::BTreeSet;
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::packages::interface::ReadPackages as _;
-use crate::domain::packages::types::{Packages, WorkspacePackageMembership};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::PackageName;
+use crate::domain::packages::types::{Located, Packages, WorkspacePackageMembership};
+use crate::domain::paths::types::{RepoPath, Section};
+use crate::domain::rust_targets::types::{BindingName, Checkout, Inheritance, PackageName};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{FilePath, Optionality};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: what is asked of what the manifests declared, shown.
 type Input = fn() -> String;
@@ -42,11 +39,11 @@ fn declared() -> Packages {
             inheritance: Inheritance::Own,
             replacement: Section::Absent,
         }],
-        roots: std::collections::BTreeMap::from([(
+        roots: BTreeMap::from([(
             RepoPath("a".into()),
             BTreeSet::from([RepoPath("a/src/lib.rs".into())]),
         )]),
-        libraries: std::collections::BTreeMap::new(),
+        libraries: BTreeMap::new(),
         outputs: vec![RepoPath("target".into())],
         refused: Vec::new(),
     }
@@ -59,10 +56,9 @@ fn files() -> Vec<FilePath> {
         .collect()
 }
 
-fn located(files: &[FilePath]) -> crate::domain::packages::types::Located {
-    let names = crate::factory::package_reader(crate::fixtures::contract::QuietKit)
-        .named_manifests(&declared());
-    LinkStateService::new(crate::fixtures::contract::QuietKit).located_of(files, names, declared())
+fn located(files: &[FilePath]) -> Located {
+    let names = crate::factory::package_reader(QuietKit).named_manifests(&declared());
+    LinkStateService::new(QuietKit).located_of(files, names, declared())
 }
 
 fn listed() -> String {
@@ -123,5 +119,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

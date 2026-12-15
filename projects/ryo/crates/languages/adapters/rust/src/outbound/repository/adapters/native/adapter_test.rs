@@ -1,16 +1,18 @@
 //! The `native` adapter of the repository port: the port's contract rows run through it, over files written for the purpose, then the
 //! cases specific to it.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-
 use crate::domain::paths::types::{Height, Placement, RepoPath};
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::fixtures::contract::{FILES, check};
+use crate::outbound::repository::fixtures::contract::FILES;
 use crate::outbound::repository::interface::RepositoryOutboundPort as _;
 use ryo_language::RootPath;
+use ryo_replay::PointProbe;
+use tempfile::TempDir;
 
 /// What a row of the cases asks of the files.
 #[derive(Clone, Copy)]
@@ -43,7 +45,7 @@ type Value = Answer;
 type Failure = RepositoryError;
 
 /// A directory holding the contract's files and a file that is not text.
-fn written() -> tempfile::TempDir {
+fn written() -> TempDir {
     let root = tempfile::tempdir().expect("a directory");
     for (path, text) in FILES {
         let place = root.path().join(path);
@@ -57,7 +59,7 @@ fn written() -> tempfile::TempDir {
 fn subject(scenario: Input) -> Value {
     let root = written();
     let adapter = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         RootPath::from(root.path().to_string_lossy().into_owned()),
     );
     match scenario {
@@ -135,27 +137,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let root = written();
-    check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
+    crate::outbound::repository::fixtures::contract::check(&super::factory::new(
+        QuietKit,
         RootPath::from(root.path().to_string_lossy().into_owned()),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     let wiring = [Case {
         name: CaseName("factory_uses_the_callers_recorder"),
         word: Word::Succeeds,
         input: || {
-            ryo_replay::PointProbe::new(
+            PointProbe::new(
                 "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text",
             )
         },
         expect: Expect::Value("app".into()),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
     });
 }
 
-fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Box<str> {
+fn factory_uses_the_callers_recorder(point: &PointProbe) -> Box<str> {
     let root = written();
     let adapter = super::factory::new(
         point.worker(),

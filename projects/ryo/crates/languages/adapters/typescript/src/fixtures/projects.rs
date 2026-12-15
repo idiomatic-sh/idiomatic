@@ -1,14 +1,16 @@
 //! Small npm repositories and a manifest reader harness for unit tests.
-
 use super::contract::QuietKit;
-use super::contracts::{self, Written};
+use super::contracts;
+use super::contracts::Written;
 use crate::domain::links::types::Linked;
+use ryo_language::declared::Manifest;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,
-    ManifestFile, ManifestInput, ManifestItem, ManifestText, NoteRequest, ObservedEntries,
-    ProjectRequest, ProjectSearchScope, Relation, RelationsItem, Repository, RootPath, SourcePath,
-    Symbol, SymbolTable as _, SymbolTableService, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Bytes, CatalogMembership, FieldRequest, FileId, FilePath, GivenProjectInventory,
+    LanguageNaming, ManifestFile, ManifestInput, ManifestItem, ManifestSink, ManifestText,
+    NoteRequest, ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, RelationsItem,
+    Repository, RootPath, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 
 /// A workspace of npm, pnpm and TypeScript manifests, by path and text, that the project contract reads whole.
@@ -169,8 +171,7 @@ pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedPro
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-type ItemSink<Item> =
-    Written<<<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row>;
+type ItemSink<Item> = Written<<<Item as Manifest>::Relation as RelationsItem>::Row>;
 
 /// What the item writes for the repository whose files are `files`, the run asking for the links between them.
 #[must_use = "returns the rows and symbols produced by the manifest item"]
@@ -179,7 +180,7 @@ pub(crate) fn read<Item>(
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     read_requested::<Item>(
         files,
@@ -194,7 +195,7 @@ pub(crate) fn read_requested<Item>(
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     let owned = request(files, wanted);
     owned.with_request(|request| {
@@ -215,7 +216,7 @@ where
                 derived: &resolved.derived,
             },
             &mut symbols,
-            ryo_language::ManifestSink::from(&mut rows),
+            ManifestSink::from(&mut rows),
         );
         (rows, symbols)
     })
@@ -225,7 +226,7 @@ where
 #[must_use = "returns the decoded symbol spelling"]
 pub(crate) fn shown(symbols: &Symbols, symbol: Symbol) -> String {
     match SymbolTableService.text_of(symbols, ByteSlice::from(&[][..]), symbol) {
-        ryo_language::SymbolText::Text(text) => <&str>::from(text).to_owned(),
-        ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => String::new(),
+        SymbolText::Text(text) => <&str>::from(text).to_owned(),
+        SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
     }
 }

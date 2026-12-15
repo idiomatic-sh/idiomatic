@@ -1,17 +1,17 @@
 //! The `literal_facts` service's cases: what the literals of a source are and hold.
-
 use super::interface::{LiteralFacts as _, WriteLiteralFacts as _};
-use super::service::LiteralFactsService;
+use super::service::{LiteralFactsService, LiteralWriter};
 use super::types::StringValue;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::node::types::Numbered;
 use crate::domain::numeric_literals::interface::WriteNumericLiterals as _;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
-
-use crate::domain::node::types::Numbered;
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
 use ryo_language::Flag;
 
 /// A source.
@@ -42,17 +42,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
         let numbers = NumericLiteralWriter::new(
             crate::fixtures::contracts::spelling(),
             NodeService,
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
         );
-        let literals = super::service::LiteralWriter::new(
+        let literals = LiteralWriter::new(
             crate::fixtures::contracts::spelling(),
             NodeService,
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
         );
         for Numbered { id, node } in NodeService.typed_nodes(file) {
             if let Some(found) = numbers.number(file, id, &mut buffer) {
@@ -93,5 +93,5 @@ fn subject(source: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

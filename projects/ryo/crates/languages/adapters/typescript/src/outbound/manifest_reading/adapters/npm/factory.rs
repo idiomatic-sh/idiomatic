@@ -1,4 +1,9 @@
 //! Bind the `npm` adapter to the worker.
+use super::adapter::ManifestReadingNpmAdapter;
+use crate::domain::catalogs::interface::{CatalogEntries, ReadRequirements};
+use crate::domain::packages::interface::ManifestPathsServicePort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
 
 /// Bind the npm reader to the linked provider.
 #[must_use = "constructs the npm manifest reader"]
@@ -7,12 +12,12 @@ pub(crate) fn new<I, P, C, R>(
     packages: P,
     catalogs: C,
     requirements: R,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
+) -> impl ManifestReadingOutboundPort
 where
-    I: ryo_language::Instruments,
-    R: crate::domain::catalogs::interface::ReadRequirements + Send + Sync,
-    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
-    C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
+    I: Instruments,
+    R: ReadRequirements + Send + Sync,
+    P: ManifestPathsServicePort + Send + Sync,
+    C: CatalogEntries + Send + Sync,
 {
-    super::adapter::ManifestReadingNpmAdapter::new(instruments, packages, catalogs, requirements)
+    ManifestReadingNpmAdapter::new(instruments, packages, catalogs, requirements)
 }

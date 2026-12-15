@@ -1,8 +1,9 @@
 //! The `qualification` service's cases: the builtin catalog answers for builtins only.
-
 use super::interface::QualificationServicePort;
-use super::types::Builtin;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Builtin, Version};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::NameText;
 
 /// A name.
@@ -30,11 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(name: Input) -> bool {
     let mut entries = Vec::<Builtin>::new();
-    super::factory::new(
-        super::constants::BUILTINS,
-        crate::fixtures::contract::QuietKit,
-    )
-    .builtin_rows(&mut entries);
+    super::factory::new(super::constants::BUILTINS, QuietKit).builtin_rows(&mut entries);
     entries
         .iter()
         .any(|entry| entry.name == NameText::from(name))
@@ -67,7 +64,7 @@ fn check(service: &impl QualificationServicePort) {
     let mut builtins = Vec::<Builtin>::new();
     service.builtin_rows(&mut builtins);
     for (name, minor) in [("exec", 0_i64), ("breakpoint", 7), ("aiter", 10)] {
-        let version = super::types::Version {
+        let version = Version {
             major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
             minor: ryo_language::integer_from_le_bytes(minor.to_le_bytes()),
         };
@@ -83,9 +80,6 @@ fn check(service: &impl QualificationServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        super::constants::BUILTINS,
-        crate::fixtures::contract::QuietKit,
-    ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(super::constants::BUILTINS, QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

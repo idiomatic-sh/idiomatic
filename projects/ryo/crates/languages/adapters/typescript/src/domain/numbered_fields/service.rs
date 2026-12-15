@@ -1,11 +1,11 @@
 //! Implementation of `NumberedFieldsServicePort`: delegates operator/returning/holding rules over sibling slices.
-
 use super::interface::NumberedFieldsServicePort;
 use crate::domain::field_holding::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use ryo_language::{Instruments, PointName};
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]
@@ -19,7 +19,7 @@ pub(super) struct NumberedFieldsService<I, P, H> {
 }
 impl<I, P, H> NumberedFieldsService<I, P, H>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     P: FieldPlacingServicePort<Instruments = I>,
     H: FieldHoldingServicePort<Instruments = I>,
 {
@@ -34,19 +34,17 @@ where
 }
 impl<I, P, H> NumberedFieldsServicePort for NumberedFieldsService<I, P, H>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     P: FieldPlacingServicePort<Instruments = I>,
     H: FieldHoldingServicePort<Instruments = I>,
 {
     type Instruments = I;
     fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NumberedFieldsService.invocation)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NumberedFieldsService.invocation)
+        )));
         let field = self
             .placing
             .placed_nth(family, at, &[Field::Callee, Field::Arguments]);

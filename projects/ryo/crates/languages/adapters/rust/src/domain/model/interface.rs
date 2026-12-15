@@ -1,6 +1,6 @@
 //! Contract for reusing demand-driven indexes across file reads.
-
 use super::types::ReadIndexes;
+use ryo_language::{ByteSlice, Offset};
 
 /// Maintains per-file indexes while retaining buffer capacity.
 pub(crate) trait ModelServicePort {
@@ -8,9 +8,5 @@ pub(crate) trait ModelServicePort {
     fn clear(&self, indexes: &mut ReadIndexes);
 
     /// Build the index once, treating CR, LF and CRLF as single line breaks.
-    fn line_starts<'a>(
-        &self,
-        source: ryo_language::ByteSlice<'_>,
-        indexes: &'a mut ReadIndexes,
-    ) -> &'a [ryo_language::Offset];
+    fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset];
 }

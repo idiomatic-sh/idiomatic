@@ -1,9 +1,10 @@
 //! The parser accepts string annotations and declines other carriers.
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
-use crate::outbound::literal_expression::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort as _;
 
 type Input = &'static str;
@@ -27,9 +28,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let adapter = super::factory::new(crate::fixtures::contract::QuietKit);
-    check(&adapter);
-    run(CASES, Word::Succeeds, |source| {
+    let adapter = super::factory::new(QuietKit);
+    crate::outbound::literal_expression::fixtures::contract::check(&adapter);
+    cases::run(CASES, Word::Succeeds, |source| {
         Ok(adapter.parse(CarrierInput(source), LiteralDialect::PythonStringAnnotation))
     });
 }

@@ -1,6 +1,5 @@
 //! Contract for the `module_tree` domain concept.
-
-use super::types::{ModuleFacts, ModuleSegment};
+use super::types::{ModuleFacts, ModuleSegment, ModuleTree as ModuleTreeData};
 use crate::domain::paths::types::RepoPath;
 use std::collections::BTreeSet;
 
@@ -9,7 +8,7 @@ pub(crate) trait ModuleTree {
     /// The files that own the longest module prefix of `written`, seen from `module`.
     fn resolve<'a>(
         &self,
-        tree: &'a super::types::ModuleTree,
+        tree: &'a ModuleTreeData,
         module: &[ModuleSegment],
         written: &[ModuleSegment],
     ) -> Option<&'a [RepoPath]>;
@@ -17,7 +16,7 @@ pub(crate) trait ModuleTree {
     /// The leading segments of `written`, a path from the crate root of `tree`, another crate may name.
     fn exported<'w>(
         &self,
-        tree: &super::types::ModuleTree,
+        tree: &ModuleTreeData,
         written: &'w [ModuleSegment],
     ) -> &'w [ModuleSegment];
 
@@ -28,5 +27,5 @@ pub(crate) trait ModuleTree {
         package: &RepoPath,
         root: &RepoPath,
         facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-    ) -> super::types::ModuleTree;
+    ) -> ModuleTreeData;
 }

@@ -1,6 +1,5 @@
 //! The `expression_shape` relation of the language: each node under the file's root and the class of nodes structurally equal to
 //! it, from the file's shapes. The root is the file, which no other node equals.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
@@ -9,7 +8,7 @@ use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::types::{Kind, Leaf, kind_bits};
 use ryo_language::{
     ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, FillItem,
-    Missing, PreparedShapes, ReportText, Rows, ShapeClass,
+    Instruments, Missing, PreparedShapes, ReportText, Rows, ShapeClass,
 };
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
@@ -39,13 +38,8 @@ impl<I, V, H, E, C> ExpressionShapeItem<I, V, H, E, C> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    H: RustShapesServicePort,
-    E: ElementReads,
-    C: Cells,
-> FillItem for ExpressionShapeItem<I, V, H, E, C>
+impl<I: Instruments, V: FileViewServicePort, H: RustShapesServicePort, E: ElementReads, C: Cells>
+    FillItem for ExpressionShapeItem<I, V, H, E, C>
 {
     type Instruments = I;
     type File<'a> = FileParts<'a>;

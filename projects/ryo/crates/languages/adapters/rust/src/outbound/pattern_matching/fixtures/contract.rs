@@ -1,10 +1,9 @@
 //! What every `pattern_matching` adapter must pass.
-
 use super::super::errors::PatternMatchingError;
 use super::super::interface::PatternMatchingOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::Matching;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 
 /// What a row of the contract is given: a pattern and a path.
@@ -39,7 +38,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || ("crates/[", "crates/core"),
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, PatternMatchingError::Invalid { pattern, reason }
                 if &*pattern.0 == "crates/[" && !reason.is_empty()),
             ))
@@ -53,10 +52,10 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl PatternMatchingOutboundPort) {
-    run(CASES, Word::Succeeds, |(pattern, text)| {
+    cases::run(CASES, Word::Succeeds, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });
-    run(CASES, Word::Refuses, |(pattern, text)| {
+    cases::run(CASES, Word::Refuses, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });
     let alpha = EntryName("crates/core".into());

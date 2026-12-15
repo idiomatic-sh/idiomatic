@@ -1,7 +1,9 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl. What the
 //! language works out of a file once, before its readers run.
-
-use ryo_language::Position;
+use crate::domain::constant_numbers::types::{NumberKey, NumericState};
+#[cfg(test)]
+use crate::fixtures::key_storage::KeyReservations;
+use ryo_language::{Position, RetainedKeyIndex, Symbol};
 
 /// One language operation or structured-control delimiter in a static evaluation schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,8 +97,6 @@ pub(crate) struct BindingSchedule {
     pub region: Vec<Position>,
 }
 
-use ryo_language::RetainedKeyIndex;
-
 /// Whether the entire current table is safe to publish.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum KeyTableState {
@@ -112,7 +112,7 @@ pub(crate) enum KeyTableState {
 pub(crate) struct KeyTable<Class, Word> {
     /// Instance-local reservation script for deterministic failure tests.
     #[cfg(test)]
-    pub(crate) reservations: crate::fixtures::key_storage::KeyReservations,
+    pub(crate) reservations: KeyReservations,
     /// Remains partial until this table is cleared for a new file.
     pub(crate) state: KeyTableState,
     /// Interned structural keys retained across files.
@@ -127,7 +127,7 @@ impl<Class, Word> Default for KeyTable<Class, Word> {
     fn default() -> Self {
         Self {
             #[cfg(test)]
-            reservations: crate::fixtures::key_storage::KeyReservations::default(),
+            reservations: KeyReservations::default(),
             state: KeyTableState::Whole,
             index: RetainedKeyIndex::default(),
             classes: Vec::new(),
@@ -135,9 +135,6 @@ impl<Class, Word> Default for KeyTable<Class, Word> {
         }
     }
 }
-
-use crate::domain::constant_numbers::types::{NumberKey, NumericState};
-use ryo_language::Symbol;
 
 /// A literal category whose equality remains structural in this relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

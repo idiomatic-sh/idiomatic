@@ -1,8 +1,10 @@
 //! Unit tests for `numeric_literals` canonical decimal normalization.
-
 use super::interface::NumericLiterals as _;
 use super::service::NumericLiteralsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model::types::TextBuffer;
+use ruff_python_ast::{Expr, Number};
 
 /// Python integer literal text.
 type Input = &'static str;
@@ -29,14 +31,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Parses `source` as an integer literal and checks `integer_text`.
 fn subject(source: Input) -> Value {
-    let mut out = crate::domain::model::types::TextBuffer::default();
+    let mut out = TextBuffer::default();
     let Ok(parsed) = ruff_python_parser::parse_expression(source) else {
         return format!("failed to parse {source}");
     };
-    let ruff_python_ast::Expr::NumberLiteral(number) = parsed.expr() else {
+    let Expr::NumberLiteral(number) = parsed.expr() else {
         return format!("expected NumberLiteral for {source}");
     };
-    let ruff_python_ast::Number::Int(int) = &number.value else {
+    let Number::Int(int) = &number.value else {
         return format!("expected Int for {source}");
     };
     if NumericLiteralsService.integer_text(int, &mut out).is_none() {
@@ -55,5 +57,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

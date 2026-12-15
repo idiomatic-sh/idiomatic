@@ -1,12 +1,14 @@
 //! The package manifest's shape as npm and Yarn write it, with the overrides pnpm writes in it, and its conversion to a package
 //! declaration.
-
-use crate::domain::catalogs::interface::CatalogEntries;
+use super::adapter::ManifestReadingNpmAdapter;
+use crate::domain::catalogs::interface::{CatalogEntries, ReadRequirements};
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
-    Binding, Declared, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec, Version,
+    Binding, Declared, Directory, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec,
+    Version,
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use globset::GlobBuilder;
 use ryo_language::{DependencyKind, FilePath, ManifestFile, Optionality};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,12 +112,8 @@ impl From<NpmTextSchema> for PackageName {
     }
 }
 
-impl<
-    I,
-    P: ManifestPathsServicePort,
-    C: CatalogEntries,
-    R: crate::domain::catalogs::interface::ReadRequirements,
-> super::adapter::ManifestReadingNpmAdapter<I, P, C, R>
+impl<I, P: ManifestPathsServicePort, C: CatalogEntries, R: ReadRequirements>
+    ManifestReadingNpmAdapter<I, P, C, R>
 {
     /// The specs the manifest puts in the place of every dependency on a package, by its name: npm's `overrides`, then Yarn's
     /// `resolutions`, then pnpm's `overrides`, the first that names a package kept. A key that selects only some of a package's
@@ -146,7 +144,7 @@ impl<
     /// Selects workspace member manifests matching `workspaces` globs from `candidates`.
     fn workspace_members(
         &self,
-        base: crate::domain::packages::types::Directory<'_>,
+        base: Directory<'_>,
         manifest_path: &FilePath,
         candidates: &[FilePath],
         workspaces: Option<NpmWorkspacesSchema>,
@@ -167,7 +165,7 @@ impl<
                 .strip_prefix('!')
                 .map_or((false, pattern.0.as_str()), |pattern| (true, pattern));
             let pattern = self.packages.relative(base, RepositoryPath(pattern));
-            let matcher = globset::GlobBuilder::new(&pattern.0)
+            let matcher = GlobBuilder::new(&pattern.0)
                 .literal_separator(true)
                 .build()
                 .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?

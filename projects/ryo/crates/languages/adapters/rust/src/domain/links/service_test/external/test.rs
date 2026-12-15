@@ -1,15 +1,21 @@
 //! Paths that leave their package: an external crate names nothing of the repository, an external target with parent segments, and a path into a library the package depends on.
-use super::super::{Repository, declares, facts, package, writes};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::{Failure as CaseFailure, Value as CaseValue};
+use super::super::{Fixture, Repository, facts};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_tree::types::{Exposure, ModDeclaration};
 
 fn a_path_to_an_external_crate_names_nothing_of_the_repository() -> Repository {
-    package(
+    super::super::package(
         vec!["p/Cargo.toml", "p/src/lib.rs"],
         vec![(
             "p/src/lib.rs",
             facts(
                 Vec::new(),
-                vec![writes(&["std", "mem", "swap"]), writes(&["Self", "new"])],
+                vec![
+                    super::super::writes(&["std", "mem", "swap"]),
+                    super::super::writes(&["Self", "new"]),
+                ],
             ),
         )],
     )
@@ -28,7 +34,10 @@ fn an_external_target_with_parent_segments() -> Repository {
         facts: vec![
             (
                 "distribution/main.rs",
-                facts(declares(&["child"]), vec![writes(&["child"])]),
+                facts(
+                    super::super::declares(&["child"]),
+                    vec![super::super::writes(&["child"])],
+                ),
             ),
             ("distribution/child.rs", facts(Vec::new(), Vec::new())),
         ],
@@ -39,7 +48,7 @@ fn an_external_target_with_parent_segments() -> Repository {
 /// Two crates: `a` depends on `b` and writes `bee` for it. Its path resolves from `b`'s crate root; `b` depends on nothing, so the
 /// same path written in `b` names nothing.
 fn a_path_into_a_library_the_package_depends_on() -> Repository {
-    let path = || writes(&["bee", "inner", "f"]);
+    let path = || super::super::writes(&["bee", "inner", "f"]);
     Repository {
         files: vec![
             "a/Cargo.toml",
@@ -53,7 +62,10 @@ fn a_path_into_a_library_the_package_depends_on() -> Repository {
         facts: vec![
             ("a/src/lib.rs", facts(Vec::new(), vec![path()])),
             ("b/src/inner.rs", facts(Vec::new(), Vec::new())),
-            ("b/src/lib.rs", facts(declares(&["inner"]), vec![path()])),
+            (
+                "b/src/lib.rs",
+                facts(super::super::declares(&["inner"]), vec![path()]),
+            ),
         ],
         externs: vec![("a", "bee", "b", "b/src/lib.rs")],
     }
@@ -62,10 +74,10 @@ fn a_path_into_a_library_the_package_depends_on() -> Repository {
 /// `b` declares `mod inner;` without `pub` and writes `pub fn inner` beside it, as a proc-macro crate does: `a` names the function
 /// in `b`'s crate root, never the private module, which another crate cannot name.
 fn a_path_through_a_private_module_of_a_library() -> Repository {
-    let private = declares(&["inner"])
+    let private = super::super::declares(&["inner"])
         .into_iter()
-        .map(|each| crate::domain::module_tree::types::ModDeclaration {
-            reach: crate::domain::module_tree::types::Exposure::Crate,
+        .map(|each| ModDeclaration {
+            reach: Exposure::Crate,
             ..each
         })
         .collect();
@@ -82,7 +94,7 @@ fn a_path_through_a_private_module_of_a_library() -> Repository {
         facts: vec![
             (
                 "a/src/lib.rs",
-                facts(Vec::new(), vec![writes(&["bee", "inner"])]),
+                facts(Vec::new(), vec![super::super::writes(&["bee", "inner"])]),
             ),
             ("b/src/inner.rs", facts(Vec::new(), Vec::new())),
             ("b/src/lib.rs", facts(private, Vec::new())),
@@ -92,11 +104,11 @@ fn a_path_through_a_private_module_of_a_library() -> Repository {
 }
 
 /// What a row is given: the parent table's input.
-type Input = super::super::Fixture;
+type Input = Fixture;
 /// What a row expects: the parent table's value.
-type Value = super::super::Value;
+type Value = CaseValue;
 /// What a refused row expects: the parent table's failure.
-type Failure = super::super::Failure;
+type Failure = CaseFailure;
 
 /// Runs one row through the parent table's subject.
 fn subject(input: Input) -> Value {
@@ -138,5 +150,5 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,12 +1,11 @@
 //! TypeScript assigns rows.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Assigns, Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `assigns` rows of one TypeScript file from its syntax tree.
 pub(super) struct AssignsItem<I, V, N, L> {
@@ -41,7 +40,7 @@ where
     L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Assigns;
+    type Relation = Assigns;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -52,7 +51,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Assigns as RelationsItem>::Row;
+            type Row = <Assigns as RelationsItem>::Row;
             let file = &*file;
             for at in self.views.of_kinds(
                 file,

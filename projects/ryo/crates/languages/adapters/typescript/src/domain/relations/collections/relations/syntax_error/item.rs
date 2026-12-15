@@ -1,9 +1,8 @@
 //! The parser's diagnostics, including malformed UTF-8, recovered syntax, and lazily computed
 //! `oxc_semantic` early errors.
-
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError};
 
 /// Reads the `syntax-error` rows of one TypeScript file from its syntax tree and lazy semantics.
 pub(super) struct SyntaxErrorItem<I, V> {
@@ -27,7 +26,7 @@ where
     V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::SyntaxError;
+    type Relation = SyntaxError;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

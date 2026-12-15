@@ -1,30 +1,28 @@
 //! Read Rust names and stream references, calls, arguments and attributes in syntax order.
 //! A path name joins its segments with `::` and omits generic arguments.
-
 use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR};
 use super::interface::ReferencesServicePort;
 use super::types::{Called, Usage};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::{
-    child, end, first_body, first_node, is_inside, is_token, kind, name_text, node_after, parent,
-    start,
-};
-use crate::domain::syntax::types::{Containment, Kind, Leaf, kind_bits};
+use crate::domain::syntax::types::{Containment, Kind, Leaf};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, CallArgumentRow, DecoratesRow, Dictionary, Integer, NameText, Position, ReferenceRow,
-    StaticCallRow, Symbol, Symbols, Tree,
+    ByteSpan, CallArgumentRow, Cells, DecoratesRow, Dictionary, ElementReads, FirstToken,
+    Instruments, Integer, NameText, Names, PointName, Position, ReferenceRow, StaticCallRow,
+    Symbol, Symbols, Tree,
 };
 
 /// Whether the path at `at` is a use of a name: `a::b::c` parses as nested qualifier paths, and only the outermost is a reference, and
 /// the paths of a `use` are imports.
 #[must_use = "discarding the returned value drops computed data"]
 fn is_written_use(tree: &Tree<'_>, at: Position) -> Usage {
-    if kind(tree, parent(tree, at)) != Kind::Node(Node::Path)
-        && is_inside(tree, at, Kind::Node(Node::UseTree)) == Containment::Outside
+    if syntax::kind(tree, syntax::parent(tree, at)) != Kind::Node(Node::Path)
+        && syntax::is_inside(tree, at, Kind::Node(Node::UseTree)) == Containment::Outside
     {
         Usage::Written
     } else {
@@ -49,7 +47,7 @@ pub(super) struct ReferencesService<I, V, E, C, T, S> {
     scopes: S,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, T, S> ReferencesService<I, V, E, C, T, S> {
+impl<I: Instruments, V, E, C, T, S> ReferencesService<I, V, E, C, T, S> {
     /// Bind the recorder and file view once per worker.
     pub(super) const fn new(
         instruments: I,
@@ -71,12 +69,12 @@ impl<I: ryo_language::Instruments, V, E, C, T, S> ReferencesService<I, V, E, C, 
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort,
-    E: ryo_language::ElementReads,
-    C: ryo_language::Cells,
-    T: ryo_language::Names,
-    S: crate::domain::scopes::interface::ScopesServicePort,
+    E: ElementReads,
+    C: Cells,
+    T: Names,
+    S: ScopesServicePort,
 > ReferencesServicePort for ReferencesService<I, V, E, C, T, S>
 {
     fn segments(&self, tree: &Tree<'_>, path: Position) -> impl Iterator<Item = Symbol> {
@@ -84,7 +82,8 @@ impl<
         // requested path so long names need neither recursion nor a temporary Vec.
         let find = move |at, node| {
             self.elements.children(tree.elements, at).find(|each| {
-                self.elements.kind_at(tree.elements, *each) == kind_bits(Kind::Node(node))
+                self.elements.kind_at(tree.elements, *each)
+                    == syntax_types::kind_bits(Kind::Node(node))
             })
         };
         let mut first = path;
@@ -98,8 +97,8 @@ impl<
             let segment = find(at, Node::PathSegment)?;
             let name = find(segment, Node::NameRef)?;
             match self.elements.first_token_text(tree.elements, name) {
-                ryo_language::FirstToken::Text(symbol) => Some(symbol),
-                ryo_language::FirstToken::NoToken => None,
+                FirstToken::Text(symbol) => Some(symbol),
+                FirstToken::NoToken => None,
             }
         })
     }
@@ -124,17 +123,17 @@ impl<
     }
 
     fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Called> {
-        if kind(tree, at) == Kind::Node(Node::CallExpr) {
-            let callee = first_body(tree, at)
-                .filter(|each| kind(tree, *each) == Kind::Node(Node::PathExpr))?;
-            let target = child(tree, callee, Kind::Node(Node::Path))
+        if syntax::kind(tree, at) == Kind::Node(Node::CallExpr) {
+            let callee = syntax::first_body(tree, at)
+                .filter(|each| syntax::kind(tree, *each) == Kind::Node(Node::PathExpr))?;
+            let target = syntax::child(tree, callee, Kind::Node(Node::Path))
                 .and_then(|path| self.name(tree, symbols, path))?;
             Some(Called { callee, target })
         } else {
-            let callee = child(tree, at, Kind::Node(Node::NameRef))?;
+            let callee = syntax::child(tree, at, Kind::Node(Node::NameRef))?;
             Some(Called {
                 callee,
-                target: name_text(tree, callee)?,
+                target: syntax::name_text(tree, callee)?,
             })
         }
     }
@@ -146,8 +145,8 @@ impl<
         symbols: &mut Symbols,
         attribute: Position,
     ) -> Option<Symbol> {
-        let meta = first_node(tree, attribute)?;
-        match kind(tree, meta) {
+        let meta = syntax::first_node(tree, attribute)?;
+        match syntax::kind(tree, meta) {
             Kind::Node(Node::CfgMeta) => Some(self.view.intern_derived(
                 symbols,
                 tree.source,
@@ -159,7 +158,7 @@ impl<
                 NameText::from(CFG_ATTR),
             )),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
-                let path = child(tree, meta, Kind::Node(Node::Path))?;
+                let path = syntax::child(tree, meta, Kind::Node(Node::Path))?;
                 self.name(tree, symbols, path)
             }
         }
@@ -173,21 +172,21 @@ impl<
         symbols: &mut Symbols,
         attribute: Position,
     ) -> Symbol {
-        let arguments = first_node(tree, attribute).and_then(|meta| {
-            if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
-                let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
-                return Some((start(tree, value), end(tree, value)));
+        let arguments = syntax::first_node(tree, attribute).and_then(|meta| {
+            if syntax::kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
+                let value = syntax::node_after(tree, meta, Kind::Token(Token::Eq))?;
+                return Some((syntax::start(tree, value), syntax::end(tree, value)));
             }
-            let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
+            let delimited = syntax::child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
             let mut tokens = self
                 .elements
                 .children(tree.elements, delimited)
-                .filter(|each| is_token(tree, *each) == Leaf::Token);
-            let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
+                .filter(|each| syntax::is_token(tree, *each) == Leaf::Token);
+            let open = tokens.find(|each| OPENERS.contains(&syntax::kind(tree, *each)))?;
             let close = tokens
-                .filter(|each| CLOSERS.contains(&kind(tree, *each)))
+                .filter(|each| CLOSERS.contains(&syntax::kind(tree, *each)))
                 .last()?;
-            Some((end(tree, open), start(tree, close)))
+            Some((syntax::end(tree, open), syntax::start(tree, close)))
         });
         match arguments {
             Some((from, to)) => {
@@ -204,9 +203,9 @@ impl<
     fn passed(&self, tree: &Tree<'_>, argument: Position) -> Symbol {
         let mut current = argument;
         loop {
-            match kind(tree, current) {
+            match syntax::kind(tree, current) {
                 Kind::Node(Node::PathExpr) => {
-                    let Some(path) = child(tree, current, Kind::Node(Node::Path)) else {
+                    let Some(path) = syntax::child(tree, current, Kind::Node(Node::Path)) else {
                         return Symbol::NO_SYMBOL;
                     };
                     let mut parts = self.segments(tree, path);
@@ -217,12 +216,12 @@ impl<
                 }
                 Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
                 Kind::Node(Node::PrefixExpr)
-                    if child(tree, current, Kind::Token(Token::Star)).is_some() => {}
+                    if syntax::child(tree, current, Kind::Token(Token::Star)).is_some() => {}
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
                     return Symbol::NO_SYMBOL;
                 }
             }
-            match first_body(tree, current) {
+            match syntax::first_body(tree, current) {
                 Some(inner) => current = inner,
                 None => return Symbol::NO_SYMBOL,
             }
@@ -234,13 +233,13 @@ impl<
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = ReferenceRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ReferenceWriter.reference_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let path_kind = kind_bits(Kind::Node(Node::Path));
+        let path_kind = syntax_types::kind_bits(Kind::Node(Node::Path));
         self.view
             .visited(tree.elements, VisitScope::WithExpansions)
             .filter_map(move |at| {
@@ -259,8 +258,8 @@ impl<
                     target: self.view.cell(target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
+                        start: syntax::start(&tree, at),
+                        end: syntax::end(&tree, at),
                     },
                 })
             })
@@ -270,15 +269,15 @@ impl<
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = StaticCallRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ReferenceWriter.static_call_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
+            syntax_types::kind_bits(Kind::Node(Node::CallExpr)),
+            syntax_types::kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
         self.view
             .visited(tree.elements, VisitScope::OwnOnly)
@@ -295,8 +294,8 @@ impl<
                     target: self.view.cell(call.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, call.callee),
-                        end: end(&tree, call.callee),
+                        start: syntax::start(&tree, call.callee),
+                        end: syntax::end(&tree, call.callee),
                     },
                 })
             })
@@ -306,15 +305,15 @@ impl<
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = CallArgumentRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ReferenceWriter.call_argument_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
+            syntax_types::kind_bits(Kind::Node(Node::CallExpr)),
+            syntax_types::kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
 
         let mut calls = self
@@ -338,8 +337,8 @@ impl<
                         passes: self.view.cell(passed, symbols, tree.source, words),
                         file: tree.file,
                         span: ByteSpan {
-                            start: start(&tree, argument),
-                            end: end(&tree, argument),
+                            start: syntax::start(&tree, argument),
+                            end: syntax::end(&tree, argument),
                         },
                     });
                 }
@@ -347,14 +346,14 @@ impl<
                 let Some(call) = self.called(&tree, symbols, at) else {
                     continue;
                 };
-                let receiver = first_body(&tree, at)
-                    .filter(|_| kind(&tree, at) == Kind::Node(Node::MethodCallExpr));
-                let arguments = child(&tree, at, Kind::Node(Node::ArgList))
+                let receiver = syntax::first_body(&tree, at)
+                    .filter(|_| syntax::kind(&tree, at) == Kind::Node(Node::MethodCallExpr));
+                let arguments = syntax::child(&tree, at, Kind::Node(Node::ArgList))
                     .into_iter()
                     .flat_map(move |list| self.elements.children(tree.elements, list))
                     .filter(move |each| {
-                        is_token(&tree, *each) == Leaf::Node
-                            && kind(&tree, *each) != Kind::Node(Node::Attr)
+                        syntax::is_token(&tree, *each) == Leaf::Node
+                            && syntax::kind(&tree, *each) != Kind::Node(Node::Attr)
                     });
                 pending = Some(
                     receiver
@@ -371,13 +370,13 @@ impl<
         file: FileParts<'_>,
         words: &mut Dictionary,
     ) -> impl Iterator<Item = DecoratesRow> {
-        let scope = self.instruments.span(ryo_language::PointName::from(concat!(
+        let scope = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ReferenceWriter.decorates_rows)
         )));
         let FileParts { tree, symbols, .. } = file;
-        let attr_kind = kind_bits(Kind::Node(Node::Attr));
+        let attr_kind = syntax_types::kind_bits(Kind::Node(Node::Attr));
         self.view
             .visited(tree.elements, VisitScope::OwnOnly)
             .filter_map(move |at| {
@@ -385,7 +384,7 @@ impl<
                 if self.elements.kind_at(tree.elements, at) != attr_kind {
                     return None;
                 }
-                let declaration = parent(&tree, at);
+                let declaration = syntax::parent(&tree, at);
                 if self.scopes.is_nameless_function(&tree, declaration) != Namelessness::Named {
                     return None;
                 }
@@ -394,7 +393,7 @@ impl<
                     .elements
                     .children(tree.elements, declaration)
                     .take_while(|each| *each != at)
-                    .filter(|each| kind(&tree, *each) == Kind::Node(Node::Attr))
+                    .filter(|each| syntax::kind(&tree, *each) == Kind::Node(Node::Attr))
                     .count();
                 let ordinal = Integer::from(i64::from(u32::try_from(before).unwrap_or(u32::MAX)));
                 let arguments = self.attribute_arguments(&tree, symbols, at);
@@ -406,8 +405,8 @@ impl<
                     arguments: self.view.cell(arguments, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
+                        start: syntax::start(&tree, at),
+                        end: syntax::end(&tree, at),
                     },
                 })
             })

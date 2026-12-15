@@ -1,8 +1,9 @@
 //! The `constant_numbers` service's cases: the exact key a float normalizes to, its negation, and the floats that become integers.
-
 use super::interface::ConstantNumbersServicePort;
-use super::types::{Binary64, RealKey};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Binary64, ExactInteger, FloatPayload, RealKey};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -60,7 +61,7 @@ fn shown(key: RealKey) -> String {
 
 /// Reads the keys the row asks for.
 fn subject(given: Input) -> &'static str {
-    let numbers = super::factory::new(crate::fixtures::contract::QuietKit);
+    let numbers = super::factory::new(QuietKit);
     let texts: Vec<String> = match given {
         Given::Floats(floats) => floats
             .iter()
@@ -83,7 +84,6 @@ fn subject(given: Input) -> &'static str {
 
 /// Normalization, negation and conversion preserve representable keys exactly.
 fn check(service: &impl ConstantNumbersServicePort) {
-    use super::types::{ExactInteger, FloatPayload};
     let integer = RealKey::Integer(ExactInteger(4));
     let half = RealKey::Float(FloatPayload(0.5_f64.to_bits()));
     assert_eq!(service.float_key(Binary64(4.0)), integer);
@@ -101,6 +101,6 @@ fn check(service: &impl ConstantNumbersServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

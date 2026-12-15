@@ -1,19 +1,20 @@
 //! Construct the worker's `embedded_expression` reader.
+use super::item::EmbeddedExpressionItem;
+use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
+use crate::types::IndexedFile;
+use ryo_language::{EmbeddedExpression, FillItem, Instruments};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::EmbeddedExpression,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = EmbeddedExpression, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort + Send + Sync + 'static,
+    I: Instruments,
+    W: SemanticSyntaxServicePort + Send + Sync + 'static,
 {
-    super::item::EmbeddedExpressionItem::new(instruments, writer)
+    EmbeddedExpressionItem::new(instruments, writer)
 }

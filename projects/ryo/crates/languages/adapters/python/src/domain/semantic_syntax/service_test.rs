@@ -1,11 +1,20 @@
 //! Unit tests for the `semantic_syntax` service.
-
 use super::interface::SemanticSyntaxServicePort;
-
 use super::types::TypingForm;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::Projected;
-use ryo_language::NameText;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_lexical::types::EmbeddedSite;
+use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Projected, symbol};
+use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::{contracts, syntax_files};
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, EmbeddedExpression, EmbeddedExpressionRow, EmbeddedMapping, FileId, FileTrees,
+    FillExtent, NameText, Offset, Position,
+};
 
 type Input = &'static str;
 type Value = TypingForm;
@@ -42,28 +51,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classifies `path` via `SemanticSyntaxService::typing_form`.
 fn subject(path: Input) -> Value {
     super::factory::new(
-        crate::fixtures::contracts::spelling(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     )
     .typing_form(NameText::from(path))
 }
 
 /// A module and expression statement precede the string, then its token follows.
-fn expected_projection() -> Projected<ryo_language::EmbeddedExpressionRow> {
-    use crate::fixtures::contracts::{node, symbol};
-    use ryo_language::{ByteSpan, FileId, Offset};
-    let occurrence = node(2);
+fn expected_projection() -> Projected<EmbeddedExpressionRow> {
+    let occurrence = contracts::node(2);
     let span = ByteSpan {
         start: Offset::from(0),
         end: Offset::from(4),
     };
     let file_id = FileId::from(0);
-    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    let mut vocabulary = contracts::projection_words();
     Projected {
-        rows: vec![ryo_language::EmbeddedExpressionRow {
+        rows: vec![EmbeddedExpressionRow {
             root: occurrence,
-            host: node(1),
+            host: contracts::node(1),
             context: symbol(&mut vocabulary, "deferred-type-expression"),
             mapping: symbol(&mut vocabulary, "whole-host"),
             file: file_id,
@@ -75,25 +82,20 @@ fn expected_projection() -> Projected<ryo_language::EmbeddedExpressionRow> {
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl SemanticSyntaxServicePort) {
-    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let source = syntax_files::PERCENT_LITERAL;
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
-    let id = literal_id(&file);
+    let id = syntax_files::literal_id(&file);
 
-    let mut words = crate::fixtures::contracts::projection_words();
-    let mut memo = crate::domain::model_names::types::FixedWords::default();
+    let mut words = contracts::projection_words();
+    let mut memo = FixedWords::default();
 
     assert_eq!(
         service.typing_form(NameText::from("typing.cast")),
@@ -106,11 +108,11 @@ fn check(service: &impl SemanticSyntaxServicePort) {
         super::types::TypeContext::Type
     );
     let mut view = file;
-    let sites = [crate::domain::model_lexical::types::EmbeddedSite {
-        host: ryo_language::Position::from(1),
+    let sites = [EmbeddedSite {
+        host: Position::from(1),
         first: id,
         root: id,
-        mapping: ryo_language::EmbeddedMapping::WholeHost,
+        mapping: EmbeddedMapping::WholeHost,
     }];
     view.tree.segments = &sites;
 
@@ -123,9 +125,9 @@ fn check(service: &impl SemanticSyntaxServicePort) {
 
 /// Keep the original boundary checks alongside the complete row comparison.
 fn check_boundaries(service: &impl SemanticSyntaxServicePort) {
-    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
-        let mut words = crate::fixtures::contracts::projection_words();
-        let mut memo = crate::domain::model_names::types::FixedWords::default();
+    syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = contracts::projection_words();
+        let mut memo = FixedWords::default();
 
         let mut rows = Projected::default();
         service.embedded_rows(file, &mut memo, &mut words, &mut rows);
@@ -136,19 +138,19 @@ fn check_boundaries(service: &impl SemanticSyntaxServicePort) {
 
 #[test]
 fn succeeds() {
-    crate::fixtures::contracts::projection_point::<ryo_language::EmbeddedExpression>(
+    contracts::projection_point::<EmbeddedExpression>(
         "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
         "embedded_expression",
-        ryo_language::FillExtent::Asked,
+        FillExtent::Asked,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/embedded_expression/input.py"),
         )],
     );
     check(&super::factory::new(
-        crate::fixtures::contracts::spelling(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

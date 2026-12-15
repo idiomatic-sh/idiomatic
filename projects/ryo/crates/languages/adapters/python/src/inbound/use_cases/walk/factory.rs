@@ -1,11 +1,32 @@
 //! Bind Python parsing and catalog readers to one semantic model.
-use super::use_case::{WalkNotes, WalkPorts, WalkProviderService, fixed_names};
-
+use super::readers::fills::interface::{FillsServicePort, RelationReadersServicePort};
+use super::use_case;
+use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use crate::domain::fact_notes::interface::FactNotesServicePort;
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::indent_region::interface::IndentRegionServicePort;
+use crate::domain::lexical_facts::interface::{LexicalFactsServicePort, LexicalVocabulary};
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::qualification::types::Builtin;
+use crate::domain::raw_format::interface::RawFormatServicePort;
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::settings::Settings;
-use crate::types::ModelLookups;
-use crate::types::{PythonSemantics, PythonWalk, SemanticProvider};
+use crate::types::{FixedCatalog, ModelLookups, PythonSemantics, PythonWalk, SemanticProvider};
+use ryo_language::walk::interface::{LanguageServicePort, SyntaxServicePort};
+use ryo_language::{
+    Cells, DiagnosticRows, Dictionaries, Instruments, TextRoles, TreeLookup, WalkParts,
+};
 use std::sync::Arc;
 
 /// Keep the reader and parser graphs on the same worker and dictionary.
@@ -87,9 +108,9 @@ pub(crate) fn new<
     ReadersFactory,
 >(
     instruments: I,
-    ryo_language::WalkParts {
+    WalkParts {
         roles:
-            ryo_language::TextRoles {
+            TextRoles {
                 dictionaries,
                 lookup,
                 cells,
@@ -98,53 +119,34 @@ pub(crate) fn new<
                 relations: settings,
             },
         constructors,
-    }: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Q, C, (), Diag, Settings>,
-        Constructors,
-    >,
+    }: WalkParts<TextRoles<Words, Q, C, (), Diag, Settings>, Constructors>,
 ) -> WalkProviderService<
     WalkPorts<
-        impl crate::domain::model_view::interface::ParsedModuleServicePort<I>,
-        impl crate::outbound::notes::interface::NotesOutboundPort,
+        impl ParsedModuleServicePort<I>,
+        impl NotesOutboundPort,
         I,
-        impl crate::outbound::brace_format::interface::BraceFormatOutboundPort,
-        impl crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort,
-        impl crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-        impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl super::readers::fills::interface::FillsServicePort<I>,
-        impl crate::domain::format_syntax::interface::FormatSyntaxServicePort<Nodes = G>
-        + Send
-        + Sync
-        + 'static,
-        impl crate::domain::raw_format::interface::RawFormatServicePort<Nodes = G>
-        + Send
-        + Sync
-        + 'static,
-        impl crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort<
-            Nodes = G,
-        > + Send
-        + Sync
-        + 'static,
-        impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
-        impl crate::domain::model_names::interface::NameBatchServicePort,
-        impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-        impl crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
-        + Send
-        + Sync
-        + 'static,
-        impl crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
-        + Send
-        + Sync
-        + 'static,
+        impl BraceFormatOutboundPort,
+        impl FormatSyntaxOutboundPort,
+        impl LiteralExpressionOutboundPort,
+        impl LanguageServicePort + Send + Sync + 'static,
+        impl FactNotesServicePort,
+        impl FillsServicePort<I>,
+        impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+        impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+        impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+        impl IndentRegionServicePort + Send + Sync + 'static,
+        impl NameBatchServicePort,
+        impl SyntaxServicePort + Send + Sync + 'static,
+        impl RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+        impl StandardFormatSpecServicePort + Send + Sync + 'static,
     >,
 >
 where
-    I: ryo_language::Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
-    Q: ryo_language::TreeLookup,
-    Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
+    I: Instruments,
+    Words: Dictionaries<Instruments = I>,
+    C: Cells + Clone + Send + Sync + 'static,
+    Q: TreeLookup,
+    Diag: DiagnosticRows + Send + Sync + 'static,
     PythonSemantics: SemanticProvider<I, Nodes = G>,
     Constructors: Into<(
         ParserFactory,
@@ -187,7 +189,7 @@ where
     )>,
     ParserFactory: FnOnce(Settings, I, Fields, G, Ann) -> S,
     LanguageFactory: FnOnce(I) -> A,
-    SyntaxFactory: FnOnce(I, C, Q, Labels, crate::types::FixedCatalog) -> Y,
+    SyntaxFactory: FnOnce(I, C, Q, Labels, FixedCatalog) -> Y,
     FillsFactory: FnOnce(I, Readers) -> R,
     CodecFactory: FnOnce(I) -> N,
     BraceFactory: FnOnce(Brace, I) -> B,
@@ -206,24 +208,20 @@ where
     BuilderFactory:
         FnOnce(&ModelLookups<I, Scope>) -> <PythonSemantics as SemanticProvider<I>>::Builder,
     BatchFactory: FnOnce(<PythonSemantics as SemanticProvider<I>>::Names, Words, I) -> Voc,
-    OriginsFactory:
-        FnOnce(crate::domain::unresolved_names::service::UnresolvedNamesService, I) -> Origins,
-    BuiltinsFactory: FnOnce(&'static [crate::domain::qualification::types::Builtin], I) -> Builtins,
+    OriginsFactory: FnOnce(UnresolvedNamesService, I) -> Origins,
+    BuiltinsFactory: FnOnce(&'static [Builtin], I) -> Builtins,
     LexicalFactory: FnOnce(
         Scope,
         <PythonSemantics as SemanticProvider<I>>::Names,
         G,
         C,
         <PythonSemantics as SemanticProvider<I>>::ModelResolution<Scope>,
-        crate::domain::lexical_facts::interface::LexicalVocabulary<Voc, Origins, Builtins>,
+        LexicalVocabulary<Voc, Origins, Builtins>,
         I,
     ) -> Lexical,
     LiteralsFactory: FnOnce(Voc, G, I) -> <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
     RendererFactory: FnOnce(Voc, I) -> Render,
-    Render: crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
-        + Send
-        + Sync
-        + 'static,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     LinksFactory: FnOnce(I) -> Links,
     LayoutFactory: FnOnce(G, Links, I) -> Layout,
     IndentFactory: FnOnce(Voc, G, Layout, C, I) -> U,
@@ -232,10 +230,7 @@ where
     ParseFactory: FnOnce(Q, Voc, G, I) -> T,
     SpecFactsFactory: FnOnce(G, I) -> SpecFacts,
     FstringsFactory: FnOnce(Voc, G, SpecFacts, I) -> Writer,
-    Writer: crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
-        + Send
-        + Sync
-        + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     ChildFactory: FnOnce(I) -> Children,
     FieldsFactory: FnOnce(I, Children) -> Fields,
     AnnotationsFactory: FnOnce(
@@ -258,34 +253,23 @@ where
         <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
         Arc<Lexical>,
     ) -> Readers,
-    S: crate::domain::model_view::interface::ParsedModuleServicePort<I>,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-    R: super::readers::fills::interface::FillsServicePort<I>,
-    N: crate::outbound::notes::interface::NotesOutboundPort,
-    B: crate::outbound::brace_format::interface::BraceFormatOutboundPort,
-    F: crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort,
-    L: crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort,
-    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    Lexical:
-        crate::domain::lexical_facts::interface::LexicalFactsServicePort + Send + Sync + 'static,
-    U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
-    D: crate::domain::format_syntax::interface::FormatSyntaxServicePort<Nodes = G>
-        + Send
-        + Sync
-        + 'static,
-    P: crate::domain::raw_format::interface::RawFormatServicePort<Nodes = G>
-        + Send
-        + Sync
-        + 'static,
-    T: crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort<
-            Nodes = G,
-        > + Send
-        + Sync
-        + 'static,
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    Readers: super::readers::fills::interface::RelationReadersServicePort<I>,
+    S: ParsedModuleServicePort<I>,
+    A: LanguageServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    N: NotesOutboundPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
+    G: NodeServicePort + Copy + Send + Sync + 'static,
+    Voc: NameBatchServicePort,
+    Lexical: LexicalFactsServicePort + Send + Sync + 'static,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    E: FactNotesServicePort,
+    Readers: RelationReadersServicePort<I>,
 {
     let (
         parser,
@@ -331,9 +315,9 @@ where
     let model = lookups(ModelLexicalService, kit(), declare, define, resolve);
     let builder = builder(&model);
     let spelling = names_batch(model.names, dictionaries, kit());
-    let origin = crate::domain::unresolved_names::service::UnresolvedNamesService;
+    let origin = UnresolvedNamesService;
 
-    let vocabulary = crate::domain::lexical_facts::interface::LexicalVocabulary {
+    let vocabulary = LexicalVocabulary {
         batch: spelling.clone(),
         origins: origins(origin, kit()),
         builtins: builtins(crate::domain::qualification::constants::BUILTINS, kit()),
@@ -347,7 +331,7 @@ where
     let literals = literals(words(), nodes, kit());
     let tree = lookup.clone();
     let shared = Arc::clone(&lexical);
-    let fixed = fixed_names();
+    let fixed = use_case::fixed_names();
     let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(kit()), fixed);
     let layout = layout(nodes, links(kit()), kit());
     let text = literals.clone();

@@ -1,8 +1,7 @@
 //! The `comment` relation of the language: every comment's content without its delimiters, and whether rustdoc reads it.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::syntax_rows::interface::SyntaxRowsServicePort;
-use ryo_language::{Comment, CommentRow, Dictionary, FillItem, Rows};
+use ryo_language::{Comment, CommentRow, Dictionary, FillItem, Instruments, Rows};
 
 /// The reader implementing the `comment` relation's rows.
 pub(super) struct CommentItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> CommentItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: SyntaxRowsServicePort> FillItem for CommentItem<I, W> {
+impl<I: Instruments, W: SyntaxRowsServicePort> FillItem for CommentItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Comment;

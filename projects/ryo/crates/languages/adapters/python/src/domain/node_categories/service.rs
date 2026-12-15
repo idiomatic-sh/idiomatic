@@ -3,7 +3,7 @@ use super::interface::NodeCategoriesServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
 use crate::domain::syntax::types::{Kind, kind_of};
-use ryo_language::Position;
+use ryo_language::{Element, Instruments, PointName, Position};
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {
@@ -133,16 +133,16 @@ pub(super) struct NodeCategoriesService<I> {
     /// The requesting worker.
     instruments: I,
 }
-impl<I: ryo_language::Instruments> NodeCategoriesService<I> {
+impl<I: Instruments> NodeCategoriesService<I> {
     /// Bind the worker before reading any children.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> NodeCategoriesServicePort for NodeCategoriesService<I> {
+impl<I: Instruments> NodeCategoriesServicePort for NodeCategoriesService<I> {
     fn category(&self, node: Node) -> Category {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(NodeCategoriesService.category)
@@ -156,8 +156,8 @@ impl<I: ryo_language::Instruments> NodeCategoriesServicePort for NodeCategoriesS
         id: Position,
     ) -> impl Iterator<Item = Position> {
         let table = file.table;
-        ryo_language::Element::from((table,id)).children.iter().copied().filter(move |&child| {
-            matches!(kind_of(ryo_language::Element::from((table,child)).kind), Kind::Node(node) if self.category(node) == Category::Expression)
+        Element::from((table,id)).children.iter().copied().filter(move |&child| {
+            matches!(kind_of(Element::from((table,child)).kind), Kind::Node(node) if self.category(node) == Category::Expression)
         })
     }
 }

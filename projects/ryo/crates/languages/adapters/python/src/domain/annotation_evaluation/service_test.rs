@@ -1,21 +1,24 @@
 //! Unit tests for the `annotation_evaluation` service.
-
 use super::interface::AnnotationEvaluationServicePort;
-use super::types::{EvaluationRow, PostponeFuture, Target, TargetTiming};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{AnnotationScratch, EvaluationRow, PostponeFuture, Target, TargetTiming};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::node::service::NodeService;
 use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files::with_file;
-use ryo_language::{Count, FieldCode, Flag, Position};
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::cell::RefCell;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    Count, FieldCode, FileTrees, Flag, Instruments, MeasurementCount, NameText, OutcomeName,
+    PointName, Position,
 };
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Input = Scenario;
 
@@ -95,14 +98,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             EvaluationRow {
                 id: Position(3_u32),
                 root: Position(3_u32),
-                evaluation: ryo_language::NameText("eager"),
-                mode: ryo_language::NameText("eager"),
+                evaluation: NameText("eager"),
+                mode: NameText("eager"),
             },
             EvaluationRow {
                 id: Position(7_u32),
                 root: Position(3_u32),
-                evaluation: ryo_language::NameText("eager"),
-                mode: ryo_language::NameText("eager"),
+                evaluation: NameText("eager"),
+                mode: NameText("eager"),
             },
         ])),
     },
@@ -123,20 +126,18 @@ fn succeeds() {
         crate::domain::node::factory::new(),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// One eager annotation emits the root and its child in file order.
 fn check(service: &impl AnnotationEvaluationServicePort) {
     let source = "value: int\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
     let eager = Target {
@@ -157,10 +158,10 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     let expected = [3, 7].map(|id| EvaluationRow {
         id: Position::from(id),
         root: Position::from(3),
-        evaluation: ryo_language::NameText("eager"),
-        mode: ryo_language::NameText("eager"),
+        evaluation: NameText("eager"),
+        mode: NameText("eager"),
     });
-    let mut scratch = super::types::AnnotationScratch::default();
+    let mut scratch = AnnotationScratch::default();
     assert_eq!(
         service
             .rows(file.table, eager, [], &mut scratch)
@@ -244,7 +245,7 @@ impl NodeIndexServicePort for MeasuredIndex<'_> {
 /// A variable annotation uses the linked index for detection and for its root.
 fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
     let mut actual = None;
-    with_file("value: int\n", &mut |file| {
+    syntax_files::with_file("value: int\n", &mut |file| {
         let fields = RefCell::new(Vec::new());
         let reads = RefCell::new(Vec::new());
         let measured = MeasuredIndex {
@@ -263,7 +264,7 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
             future: PostponeFuture::Disabled,
             timing: TargetTiming::Immediate,
         };
-        let mut scratch = super::types::AnnotationScratch::default();
+        let mut scratch = AnnotationScratch::default();
         let mut linked_rows = linked.rows(file.table, eager, [], &mut scratch);
         let [Some(root), Some(child), None] = std::array::from_fn(|_| linked_rows.next()) else {
             return;

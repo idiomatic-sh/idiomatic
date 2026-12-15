@@ -1,12 +1,14 @@
 //! The `labels` service's cases, on values alone: what an element is, and the role its kind alone gives it.
-
 use super::interface::LabelsServicePort;
 use super::types::{Category, Field};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::{FieldNames, NameText};
+use strum::EnumCount as _;
 
 /// What a row of the cases asks of the service.
 #[derive(Clone, Copy)]
@@ -99,7 +101,6 @@ fn subject(given: Input) -> Value {
     let labels = super::factory::new(QuietKit);
     match given {
         Scenario::Vocabulary => {
-            use strum::EnumCount as _;
             let names = labels.names();
             if names.0.len() == Field::COUNT
                 && names.0.iter().enumerate().all(|(index, name)| {
@@ -122,16 +123,16 @@ fn subject(given: Input) -> Value {
 }
 
 fn check(service: &impl LabelsServicePort) {
-    let expected = ryo_language::FieldNames(
+    let expected = FieldNames(
         include_str!("../../../tests/fixtures/field_names/expected.txt")
             .lines()
-            .map(ryo_language::NameText::from)
+            .map(NameText::from)
             .collect(),
     );
     assert_eq!(service.names(), expected);
     assert_eq!(
         service.field_name(Field::NameRef),
-        ryo_language::NameText::from("name-ref")
+        NameText::from("name-ref")
     );
     assert_eq!(service.category(Kind::Node(Node::Fn)), Category::Item);
     assert_eq!(
@@ -144,5 +145,5 @@ fn check(service: &impl LabelsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

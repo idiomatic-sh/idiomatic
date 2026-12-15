@@ -1,8 +1,7 @@
 //! TypeScript inherits rows.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Inherits, Instruments, RelationsItem, Rows};
 
 /// Reads the `inherits` rows of one TypeScript file from its syntax tree.
 pub(super) struct InheritsItem<I, N> {
@@ -26,7 +25,7 @@ where
     N: NameFactsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::Inherits;
+    type Relation = Inherits;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

@@ -1,8 +1,7 @@
 //! The `assigns` relation of the language: the string literal a single-name `let` binds, linked to the binding and the literal.
-
 use crate::domain::bindings::interface::WriteBindings;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Assigns, AssignsRow, Dictionary, FillItem, Rows};
+use ryo_language::{Assigns, AssignsRow, Dictionary, FillItem, Instruments, Rows};
 
 /// The reader implementing the `assigns` relation's rows.
 pub(super) struct AssignsItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> AssignsItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for AssignsItem<I, W> {
+impl<I: Instruments, W: WriteBindings> FillItem for AssignsItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Assigns;

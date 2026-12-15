@@ -1,15 +1,16 @@
 //! The `links` service's cases: where an import leads as Python's import system finds it, the module before a name, the package's own
 //! directories before the others', and a namespace package or a module outside the repository is no file and no doubt.
-
 use super::interface::LinksServicePort;
-use super::types::ImportOutcome;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{ImportOutcome, Link, Linked, UnlinkedImport, WrittenImport};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::domain::packages::types::{
     Declared, ManifestPath, Naming, Package, PackageName, PackageSet,
 };
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{FileId, FilePath, Offset};
 
 /// The files of the repository the cases import in, in the order of their paths, and the directories of its packages.
@@ -164,7 +165,7 @@ fn subject((path, form, level, dotted): Input) -> Value {
             text: ImportSpelling(dotted.into()),
         }],
     });
-    let service = super::factory::new(crate::fixtures::contract::QuietKit);
+    let service = super::factory::new(QuietKit);
     let linked = service.linked(&files, &notes, packages);
     let [decision] = linked.outcomes.as_slice() else {
         panic!("expected one decision for the single import");
@@ -174,15 +175,15 @@ fn subject((path, form, level, dotted): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
     // Only the file with a decoded note counts as analyzed, even when it has no imports.
     let files = [
         FilePath::from("missing.py".to_owned()),
         FilePath::from("empty.py".to_owned()),
     ];
-    let resolver = super::factory::new(crate::fixtures::contract::QuietKit);
+    let resolver = super::factory::new(QuietKit);
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],
@@ -195,7 +196,6 @@ fn succeeds() {
 
 /// Keep alias spans and report only missing imports that belong to this project.
 fn check(service: &impl LinksServicePort) {
-    use super::types::{Link, Linked, UnlinkedImport, WrittenImport};
     let files = ["app.py", "lib.py"].map(|path| FilePath::from(path.to_owned()));
     let notes = [
         Some(Note {

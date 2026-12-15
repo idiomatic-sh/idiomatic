@@ -1,23 +1,25 @@
 //! Construct the worker's `expression_shape` reader.
+use super::item::ExpressionShapeItem;
+use crate::domain::expression_shapes::interface::ExpressionShapesServicePort;
+use crate::domain::shape_facts::interface::ShapeFacts;
+use crate::types::IndexedFile;
+use ryo_language::{ExpressionShape, Instruments, KeyedFillItem};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
-    facts: impl crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static,
+    facts: impl ShapeFacts + Send + Sync + 'static,
     instruments: I,
     writer: W,
-) -> impl for<'a> ryo_language::KeyedFillItem<
+) -> impl for<'a> KeyedFillItem<
     Instruments = I,
-    Relation = ryo_language::ExpressionShape,
-    File<'a> = crate::types::IndexedFile<'a, I>,
+    Relation = ExpressionShape,
+    File<'a> = IndexedFile<'a, I>,
 > + Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    W: crate::domain::expression_shapes::interface::ExpressionShapesServicePort
-        + Send
-        + Sync
-        + 'static,
+    I: Instruments,
+    W: ExpressionShapesServicePort + Send + Sync + 'static,
 {
-    super::item::ExpressionShapeItem::new(facts, instruments, writer)
+    ExpressionShapeItem::new(facts, instruments, writer)
 }

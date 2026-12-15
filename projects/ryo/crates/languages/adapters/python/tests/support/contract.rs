@@ -1,10 +1,9 @@
 //! Shared typed expectation and cell-decoding helpers for Python conformance tests.
-use ryo_language::Instruments;
-
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    ByteSlice, LanguageConnection, NameText, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols,
+    ByteSlice, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments, LanguageConnection,
+    MeasurementCount, NameText, OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
+    ProjectInputsServicePort as _, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    TextRoles, WalkSelection,
 };
 use ryo_python::settings::Settings;
 
@@ -46,12 +45,10 @@ pub(crate) enum TreeRelation {
 /// Projects one of the four native tree relations into decoded `Cell` rows.
 #[must_use = "projects tree relation rows"]
 pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
-    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
-    let own = usize::try_from(u32::from(
-        ryo_language::FileSummary::from(view.tree).own_end,
-    ))
-    .unwrap_or(total)
-    .min(total);
+    let total = usize::from(FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
+        .unwrap_or(total)
+        .min(total);
     let (limit, is_tree) = match relation {
         TreeRelation::SyntaxTree => (own, true),
         TreeRelation::SyntaxChild => (own, false),
@@ -62,9 +59,7 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).kind,
-            ));
+            let kind_idx = usize::from(u16::from(Element::from((view.tree, pos)).kind));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
@@ -79,7 +74,7 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = ryo_language::Element::from((view.tree, pos)).span;
+            let span = Element::from((view.tree, pos)).span;
             let id = view.dfs_map.get(raw).copied().unwrap_or_default();
             rows.push(vec![
                 Cell::Node(id),
@@ -95,7 +90,7 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = ryo_language::Element::from((view.tree, pos)).parent;
+            let parent = Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -106,11 +101,9 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
             let parent_id = view.dfs_map.get(parent_raw).copied().unwrap_or_default();
             let child_id = view.dfs_map.get(raw).copied().unwrap_or_default();
             let ordinal = Integer::from(i64::from(u32::from(
-                ryo_language::Element::from((view.tree, pos)).ordinal,
+                Element::from((view.tree, pos)).ordinal,
             )));
-            let field_idx = usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).field,
-            ));
+            let field_idx = usize::from(u16::from(Element::from((view.tree, pos)).field));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -129,7 +122,7 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
@@ -140,27 +133,27 @@ where
 pub(crate) fn configured_provider<I>(
     kit: I,
     settings: Settings,
-) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let lookup = FileTrees::lookup(&trees).clone();
     let project = kit.clone();
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+    let dependencies = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
-        project: move || ryo_language::ProjectDependencies {
+        project: move || ProjectDependencies {
             files: ryo_language::factory::new(project.clone()).files(),
             context: ryo_language::factory::new(project.clone()).context(),
         },
-        worker: move |observer| ryo_language::TextRoles {
+        worker: move |observer| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: CellsService,
             source: (),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
             relations: settings,
         },
     })
@@ -169,7 +162,7 @@ where
         kit,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
@@ -182,9 +175,9 @@ pub(crate) struct QuietKit;
 impl Instruments for QuietKit {
     type Start = ();
 
-    fn enter(&self, _point: ryo_language::PointName) -> Self::Start {}
+    fn enter(&self, _point: PointName) -> Self::Start {}
 
-    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }

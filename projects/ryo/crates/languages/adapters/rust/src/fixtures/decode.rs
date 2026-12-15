@@ -1,10 +1,17 @@
 //! Cell decoding helpers shared by `crate::fixtures::contract`.
-
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileId, Flag, Integer,
-    Offset, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _,
-    TermsService, TextId, UnknownName, Value,
+    ByteSlice, ByteSpan, CellKind, CellWord, Cells as _, CellsService, Decoded, DecodedService,
+    DecodedText, Dictionary, ElementReads as _, ElementReadsService, Elements, FileId, Flag,
+    FloatBits, FloatBuffer, Integer, NameText, Offset, Position, PropertyId, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes,
+    TextId, UnknownName, Value,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One-based line and column coordinate in source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -102,7 +109,7 @@ pub(super) fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContex
             }
         }
         Value::Span(span_val) => {
-            if span_val == ryo_language::ByteSpan::NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -139,9 +146,7 @@ fn decode_symbol(
         }
     }
     if let Some(table) = lookup {
-        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
-            &table[TextId::from(u32::from(symbol))],
-        ));
+        let raw = <&[u8]>::from(TextBytes::from(&table[TextId::from(u32::from(symbol))]));
         let text = String::from_utf8_lossy(raw).into_owned();
         Cell::Name(text)
     } else if let Some(table) = symbols {
@@ -155,38 +160,26 @@ fn decode_symbol(
 }
 
 /// Token decoder for observing the effect of a substituted syntax reader.
-pub(crate) struct RewrittenText<'a>(pub(crate) &'a std::sync::atomic::AtomicUsize);
+pub(crate) struct RewrittenText<'a>(pub(crate) &'a AtomicUsize);
 
-impl ryo_language::Decoded for RewrittenText<'_> {
-    fn decoded_at<'e>(
-        &self,
-        _: &'e ryo_language::Elements,
-        _: ryo_language::Position,
-    ) -> ryo_language::DecodedText<'e> {
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ryo_language::DecodedText::Text("selected.rs".into())
+impl Decoded for RewrittenText<'_> {
+    fn decoded_at<'e>(&self, _: &'e Elements, _: Position) -> DecodedText<'e> {
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        DecodedText::Text("selected.rs".into())
     }
-    fn binary64_text<'b>(
-        &self,
-        bits: ryo_language::FloatBits,
-        buffer: &'b mut ryo_language::FloatBuffer,
-    ) -> ryo_language::NameText<'b> {
-        ryo_language::DecodedService.binary64_text(bits, buffer)
+    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
+        DecodedService.binary64_text(bits, buffer)
     }
-    fn exact_digits(
-        &self,
-        written: ryo_language::NameText<'_>,
-        bits: ryo_language::FloatBits,
-    ) -> Flag {
-        ryo_language::DecodedService.exact_digits(written, bits)
+    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
+        DecodedService.exact_digits(written, bits)
     }
     fn property_at<'e>(
         &self,
-        elements: &'e ryo_language::Elements,
-        at: ryo_language::Position,
-        property: ryo_language::PropertyId,
-    ) -> ryo_language::DecodedText<'e> {
-        ryo_language::DecodedService.property_at(elements, at, property)
+        elements: &'e Elements,
+        at: Position,
+        property: PropertyId,
+    ) -> DecodedText<'e> {
+        DecodedService.property_at(elements, at, property)
     }
 }
 
@@ -194,49 +187,30 @@ impl ryo_language::Decoded for RewrittenText<'_> {
 #[derive(Clone, Default)]
 pub(crate) struct RewrittenNumber {
     /// Floats formatted into the syntax tree by this worker.
-    pub(crate) writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) writes: Arc<AtomicUsize>,
     /// Exactness checks performed during row extraction.
-    pub(crate) checks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) checks: Arc<AtomicUsize>,
 }
 
-impl ryo_language::Decoded for RewrittenNumber {
-    fn decoded_at<'e>(
-        &self,
-        elements: &'e ryo_language::Elements,
-        at: ryo_language::Position,
-    ) -> ryo_language::DecodedText<'e> {
-        match ryo_language::DecodedService.decoded_at(elements, at) {
-            ryo_language::DecodedText::Text(_) => {
-                ryo_language::DecodedText::Text("selected.rs".into())
-            }
-            other
-            @ (ryo_language::DecodedText::Unrecorded | ryo_language::DecodedText::NotUtf8) => other,
+impl Decoded for RewrittenNumber {
+    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
+        match DecodedService.decoded_at(elements, at) {
+            DecodedText::Text(_) => DecodedText::Text("selected.rs".into()),
+            other @ (DecodedText::Unrecorded | DecodedText::NotUtf8) => other,
         }
     }
 
-    fn binary64_text<'b>(
-        &self,
-        bits: ryo_language::FloatBits,
-        buffer: &'b mut ryo_language::FloatBuffer,
-    ) -> ryo_language::NameText<'b> {
+    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         assert_eq!(
-            <&str>::from(ryo_language::DecodedService.binary64_text(bits, buffer)),
+            <&str>::from(DecodedService.binary64_text(bits, buffer)),
             "10.5"
         );
-        let _previous = self
-            .writes
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = self.writes.fetch_add(1, Ordering::Relaxed);
         "10.500".into()
     }
 
-    fn exact_digits(
-        &self,
-        written: ryo_language::NameText<'_>,
-        bits: ryo_language::FloatBits,
-    ) -> Flag {
-        let _previous = self
-            .checks
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
+        let _previous = self.checks.fetch_add(1, Ordering::Relaxed);
         assert_eq!(<&str>::from(written), "10.5");
         assert_eq!(u64::from(bits), 10.5_f64.to_bits());
         Flag::Lowered
@@ -244,20 +218,16 @@ impl ryo_language::Decoded for RewrittenNumber {
 
     fn property_at<'e>(
         &self,
-        elements: &'e ryo_language::Elements,
-        at: ryo_language::Position,
-        property: ryo_language::PropertyId,
-    ) -> ryo_language::DecodedText<'e> {
-        use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
-        use crate::domain::syntax::types::{Kind, kind_bits};
-        use crate::domain::tokens::types::Token;
-        use ryo_language::{DecodedText, ElementReads as _, ElementReadsService};
+        elements: &'e Elements,
+        at: Position,
+        property: PropertyId,
+    ) -> DecodedText<'e> {
         // Preserve actual parser output. Only scripted floats lack their numeric properties.
-        let stored = ryo_language::DecodedService.property_at(elements, at, property);
+        let stored = DecodedService.property_at(elements, at, property);
         if stored != DecodedText::Unrecorded
             || !ElementReadsService.children(elements, at).any(|child| {
                 ElementReadsService.kind_at(elements, child)
-                    == kind_bits(Kind::Token(Token::FloatNumber))
+                    == syntax_types::kind_bits(Kind::Token(Token::FloatNumber))
             })
         {
             return stored;

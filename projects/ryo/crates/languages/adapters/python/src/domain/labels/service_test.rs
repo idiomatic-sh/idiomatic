@@ -1,8 +1,10 @@
 //! The `labels` service's cases: the number and the name the element table holds for a role, and the whole vocabulary.
-
 use super::interface::LabelsServicePort;
 use super::types::Field;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FieldCode, FieldNames, NameText};
 use strum::IntoEnumIterator as _;
 
 /// What a row asks of the vocabulary.
@@ -46,16 +48,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> (u16, &'static str) {
     match given {
         Given::Role(field) => (
-            u16::from(ryo_language::FieldCode::from(field)),
-            <&str>::from(ryo_language::NameText::from(field)),
+            u16::from(FieldCode::from(field)),
+            <&str>::from(NameText::from(field)),
         ),
         Given::Vocabulary => {
-            let names = super::factory::new(crate::fixtures::contract::QuietKit).names();
+            let names = super::factory::new(QuietKit).names();
             let count = u16::try_from(names.0.len()).unwrap_or(u16::MAX);
             let numbered = names.0.len() == Field::iter().count()
                 && Field::iter().enumerate().all(|(at, field)| {
-                    usize::from(u16::from(ryo_language::FieldCode::from(field))) == at
-                        && names.0.get(at) == Some(&ryo_language::NameText::from(field))
+                    usize::from(u16::from(FieldCode::from(field))) == at
+                        && names.0.get(at) == Some(&NameText::from(field))
                 });
             let last = names.0.last().map_or("", |name| <&str>::from(*name));
             (if numbered { count } else { 0 }, last)
@@ -65,10 +67,10 @@ fn subject(given: Input) -> (u16, &'static str) {
 
 /// Every published field must agree with the language fixture.
 fn check(service: &impl LabelsServicePort) {
-    let expected = ryo_language::FieldNames(
+    let expected = FieldNames(
         include_str!("../../../tests/fixtures/field_names/expected.txt")
             .lines()
-            .map(ryo_language::NameText::from)
+            .map(NameText::from)
             .collect(),
     );
     assert_eq!(service.names(), expected);
@@ -76,6 +78,6 @@ fn check(service: &impl LabelsServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

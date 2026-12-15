@@ -1,8 +1,7 @@
 //! TypeScript `call_argument` rows: each argument of a call or `new`, by its place among the arguments.
-
 use crate::domain::call_argument_reader::interface::CallArgumentReaderServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{CallArgument, Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `call-argument` rows of one TypeScript file from its syntax tree.
 pub(super) struct CallArgumentItem<I, A> {
@@ -29,7 +28,7 @@ where
     A: CallArgumentReaderServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::CallArgument;
+    type Relation = CallArgument;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

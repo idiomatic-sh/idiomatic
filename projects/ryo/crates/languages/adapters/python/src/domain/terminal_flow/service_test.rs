@@ -1,11 +1,11 @@
 //! Unit tests for `terminal_flow` outcome algebra and fixed names.
-
 use super::constants::{CONDITIONAL_RETURN, FIXED_NAMES, IMPLICIT, RAISE, RETURN_OR_RAISE};
 use super::interface::TerminalFlow as _;
 use super::service::TerminalFlowService;
-
 use super::types::{Returns, TerminalOutcome};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 
 /// Pair of outcomes folded sequentially and across branches.
 type Input = (TerminalOutcome, TerminalOutcome);
@@ -32,7 +32,7 @@ fn subject((left, right): Input) -> Value {
         FIXED_NAMES,
         &[IMPLICIT, RAISE, RETURN_OR_RAISE, CONDITIONAL_RETURN].map(ryo_language::NameText::from)
     );
-    let flow = TerminalFlowService::new(&crate::fixtures::contract::QuietKit);
+    let flow = TerminalFlowService::new(&QuietKit);
     let seq = flow.and_then(left, right);
     let br = flow.branch(left, right);
     (seq, br, flow.has_return(seq))
@@ -40,5 +40,5 @@ fn subject((left, right): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

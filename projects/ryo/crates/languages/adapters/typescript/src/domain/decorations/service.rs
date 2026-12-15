@@ -1,9 +1,6 @@
 //! Implementation of `DecorationsServicePort`: reads arguments passed by a TypeScript decorator.
-
 use super::interface::DecorationsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use ryo_language::Integer;
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, LINE_COMMENT, OPEN_PARAMETERS,
@@ -14,7 +11,10 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
-use ryo_language::{ByteSlice, Offset, Position, Symbol};
+use ryo_language::{
+    ByteSlice, DecoratesRow, Dictionary, Instruments, Integer, Offset, PointName, Position, Rows,
+    Symbol,
+};
 
 /// Reads decorations with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -33,7 +33,7 @@ pub(super) struct DecorationsService<I, V, S, N, A> {
 
 impl<I, V, S, N, A> DecorationsService<I, V, S, N, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, assembly: A) -> Self {
@@ -49,7 +49,7 @@ where
 
 impl<I, V, S, N, A> DecorationsServicePort for DecorationsService<I, V, S, N, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
@@ -60,22 +60,20 @@ where
     fn decorates_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DecoratesRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DecorationsService.decorates_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DecorationsService.decorates_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
             for at in self.views.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
                 let declaration = self.syntax.parent(file, at);
-                rows.write(ryo_language::DecoratesRow {
+                rows.write(DecoratesRow {
                     occurrence: self.views.node_cell(file, at),
                     declaration: self.views.node_cell(file, declaration),
                     ordinal: Integer::from(

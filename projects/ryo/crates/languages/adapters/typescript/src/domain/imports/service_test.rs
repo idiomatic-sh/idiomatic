@@ -1,17 +1,21 @@
 //! Unit cases for `ImportsService`.
-
 use super::interface::ImportsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal, TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, PatternNode, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::{contract::QuietKit, contracts as fixture};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use fixture::Element::{Branch, Leaf};
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
+    ByteSlice, Count, Dictionaries, FieldCode, FileId, FileTrees, FrozenDictionary, Offset,
+    Position, StaticImportRow, TreeRead, TreeWrite as _,
 };
 use strum::EnumCount as _;
 
@@ -27,17 +31,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl ImportsServicePort, (): ()) -> bool {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let builder = ryo_language::TreeRead::writer(&mut tree, kind_count);
+    let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
-        kind_bits(Kind::Node(Node::Program)),
+        syntax_types::kind_bits(Kind::Node(Node::Program)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     builder.leave_node(Offset::from(0_u32));
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let mut model = ReadIndexes::default();
     let decoded = TokenSpellings::default();
     let file = TypeScriptFile {
@@ -50,7 +53,7 @@ fn subject(service: &impl ImportsServicePort, (): ()) -> bool {
         patterns: None,
         decoded: &decoded,
     };
-    let mut dict = ryo_language::Dictionaries::layer(
+    let mut dict = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
@@ -58,8 +61,7 @@ fn subject(service: &impl ImportsServicePort, (): ()) -> bool {
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     service
@@ -80,14 +82,11 @@ fn succeeds() {
         scopes.clone(),
     ));
     let service = super::factory::new(QuietKit, views, syntax, names, scopes);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Read the decoded module specifier and default binding in source order.
 fn check(service: &impl ImportsServicePort) {
-    use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
-    use crate::fixtures::contracts::{dictionary, rows, span};
-    use fixture::Element::{Branch, Leaf};
     let mut sample = fixture::sample(
         b"import A from 'm';",
         &[Branch(
@@ -113,7 +112,7 @@ fn check(service: &impl ImportsServicePort) {
         end: 1_u32.into(),
     });
     let input = sample.file();
-    let mut words = dictionary(QuietKit, &["A", "m"]);
+    let mut words = fixture::dictionary(QuietKit, &["A", "m"]);
     let mut buf = WordBuffer::default();
     let mut sink = fixture::sink(&mut words, &mut buf);
 
@@ -129,14 +128,14 @@ fn check(service: &impl ImportsServicePort) {
         service.import_source(&input, &mut sink, 1_u32.into()),
         Some(1_u32.into())
     );
-    let mut static_import_out = rows([]);
-    let static_import_expected = rows([ryo_language::StaticImportRow {
+    let mut static_import_out = fixture::rows([]);
+    let static_import_expected = fixture::rows([StaticImportRow {
         file: 0_u32.into(),
         occurrence: 1_u64.into(),
         owner: 0_u64.into(),
         binding: 0_u32.into(),
         target: 1_u32.into(),
-        span: span(0, 18),
+        span: fixture::span(0, 18),
     }]);
     assert_ne!(static_import_out, static_import_expected);
     service.static_import_rows(&input, &mut words, &mut static_import_out);

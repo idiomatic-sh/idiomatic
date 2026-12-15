@@ -2,7 +2,6 @@
 //! port's own types: `[tool.poetry]` for the package, `dependencies`, `group.<name>.dependencies` and the legacy `dev-dependencies` for
 //! its requirements. A requirement is a version, a table (`version`, `optional`, `path`, `git` with `branch`, `tag` or `rev`, `url`,
 //! `markers`, `platform`, `python`, `extras`), or a list of tables.
-
 use super::adapter::ManifestReadingPoetryAdapter;
 use super::constants::{INTERPRETER, MAIN};
 use crate::domain::dependencies::interface::DependenciesServicePort;
@@ -17,6 +16,8 @@ use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use ryo_language::{DependencyKind, DependencyOrigin, NameText, Optionality, ToolMessage};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use toml::de::Error as DeError;
+use toml::{Table, Value};
 
 /// A string value read from a Poetry table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -50,7 +51,7 @@ struct ManifestSchema {
 #[derive(Debug, Default, Deserialize)]
 struct ToolSchema {
     /// The `[tool.poetry]` table.
-    poetry: Option<toml::Value>,
+    poetry: Option<Value>,
 }
 
 /// A `[tool.poetry]`.
@@ -60,10 +61,10 @@ struct PoetrySchema {
     name: Option<PoetryTextSchema>,
     /// The packages it runs with, by name.
     #[serde(default)]
-    dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dependencies: BTreeMap<PoetryKeySchema, Value>,
     /// The packages it is developed with, in Poetry's older form.
     #[serde(default, rename = "dev-dependencies")]
-    dev_dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dev_dependencies: BTreeMap<PoetryKeySchema, Value>,
     /// The groups of dependencies, by name.
     #[serde(default)]
     group: BTreeMap<PoetryKeySchema, GroupSchema>,
@@ -74,7 +75,7 @@ struct PoetrySchema {
 struct GroupSchema {
     /// The packages the group holds, by name.
     #[serde(default)]
-    dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dependencies: BTreeMap<PoetryKeySchema, Value>,
 }
 
 /// A dependency written as a table.
@@ -116,31 +117,28 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPoetr
     fn requirements(
         &self,
         name: NameText<'_>,
-        dependency: toml::Value,
+        dependency: Value,
         kind: DependencyKind,
         directory: Directory<'_>,
     ) -> Result<Vec<Requirement>, ManifestReadingError> {
         let raw_name = <&str>::from(name);
-        let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+        let unreadable = |error: DeError| ManifestReadingError::Unreadable {
             reason: ToolMessage::from(format!(
                 "invalid Poetry dependency {raw_name:?}: {}",
                 error.message()
             )),
         };
         let tables: Vec<DependencyTableSchema> = match dependency {
-            toml::Value::Table(table) => vec![table.try_into().map_err(unreadable)?],
-            toml::Value::Array(each) => each
+            Value::Table(table) => vec![table.try_into().map_err(unreadable)?],
+            Value::Array(each) => each
                 .into_iter()
                 .map(|table| table.try_into().map_err(unreadable))
                 .collect::<Result<Vec<_>, _>>()?,
-            toml::Value::String(version) => vec![DependencyTableSchema {
+            Value::String(version) => vec![DependencyTableSchema {
                 version: Some(PoetryTextSchema(version)),
                 ..DependencyTableSchema::default()
             }],
-            toml::Value::Integer(_)
-            | toml::Value::Float(_)
-            | toml::Value::Boolean(_)
-            | toml::Value::Datetime(_) => {
+            Value::Integer(_) | Value::Float(_) | Value::Boolean(_) | Value::Datetime(_) => {
                 return Err(ManifestReadingError::Unreadable {
                     reason: ToolMessage::from(format!(
                         "Poetry dependency {raw_name:?} must be a version string, table, or array of tables"
@@ -214,7 +212,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPoetr
         let poetry = schema.poetry;
         let directory = Directory(&schema.directory.0);
         let mut all = Vec::new();
-        let mut table = |dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+        let mut table = |dependencies: BTreeMap<PoetryKeySchema, Value>,
                          kind: DependencyKind|
          -> Result<(), ManifestReadingError> {
             for (name, dependency) in dependencies {
@@ -261,10 +259,10 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPoetr
         manifest: &ManifestPath,
         text: NameText<'_>,
     ) -> Result<Declared, ManifestReadingError> {
-        let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+        let unreadable = |error: DeError| ManifestReadingError::Unreadable {
             reason: ToolMessage::from(error.message().to_owned()),
         };
-        let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
+        let pyproject: Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
         let tool = match pyproject.get(TOOL_TABLE) {
             Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
             None => ToolSchema::default(),

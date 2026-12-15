@@ -1,8 +1,7 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::syntax_rows::interface::SyntaxRowsServicePort;
-use ryo_language::{Dictionary, FillItem, Rows, SyntaxError, SyntaxErrorRow};
+use ryo_language::{Dictionary, FillItem, Instruments, Rows, SyntaxError, SyntaxErrorRow};
 
 /// The reader implementing the `syntax_error` relation's rows.
 pub(super) struct SyntaxErrorItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> SyntaxErrorItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: SyntaxRowsServicePort> FillItem for SyntaxErrorItem<I, W> {
+impl<I: Instruments, W: SyntaxRowsServicePort> FillItem for SyntaxErrorItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = SyntaxError;

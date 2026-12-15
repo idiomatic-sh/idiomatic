@@ -1,8 +1,10 @@
 //! Bind the worker to the ports selected at the provider edge.
-
 use super::use_case::{RustScratch, WalkNotes, WalkPorts, WalkProviderService};
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::syntax::types::OpaqueMacros;
+use crate::types::{RustParser, RustReaderInputs};
 use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{ExpansionRoles, FieldNames, Instruments, TextRoles, WalkParts};
 
 /// Keep the selected ports for the lifetime of this worker.
 pub(crate) fn new<
@@ -50,13 +52,10 @@ pub(crate) fn new<
     Policies,
 >(
     instruments: I,
-    parts: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Lookup, Cells, (), (), Policies>,
-        Constructors,
-    >,
+    parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     Constructors: Into<(
         ParserFactory,
         LanguageFactory,
@@ -73,14 +72,9 @@ where
         FactsFactory,
         ReadersFactory,
     )>,
-    ParserFactory: FnOnce(
-        crate::domain::syntax::types::OpaqueMacros<'static>,
-        I,
-        Decoded,
-    ) -> crate::types::RustParser<S>,
+    ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> RustParser<S>,
     LanguageFactory: FnOnce(I) -> L,
-    VocabularyFactory:
-        FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> ryo_language::FieldNames) -> Y,
+    VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> H,
     CodecFactory: FnOnce(I) -> N,
     ViewFactory: FnOnce(I, Words, Elements, Symbols) -> V,
@@ -94,16 +88,7 @@ where
     ReadersFactory: FnOnce(
         I,
         V,
-        crate::types::RustReaderInputs<
-            Elements,
-            Cells,
-            ScopeReader,
-            Decoded,
-            Refinements,
-            Names,
-            Index,
-            D,
-        >,
+        RustReaderInputs<Elements, Cells, ScopeReader, Decoded, Refinements, Names, Index, D>,
     ) -> Items,
     Lookup: Clone,
     V: Clone,
@@ -113,18 +98,8 @@ where
     ScopeReader: Clone,
     D: Clone,
     Fields: FieldsServicePort<Instruments = I> + Clone,
-    Policies: Into<
-        ryo_language::ExpansionRoles<
-            Elements,
-            Decoded,
-            Symbols,
-            Names,
-            Builders,
-            Marks,
-            Shapes,
-            Index,
-        >,
-    >,
+    Policies:
+        Into<ExpansionRoles<Elements, Decoded, Symbols, Names, Builders, Marks, Shapes, Index>>,
     WalkProviderService<WalkPorts<S, N, I, F, H, M, Builders, Marks, V, D, L, Fields, Lookup, Y>>:
         WalkProviderServicePort<Instruments = I, Scratch = RustScratch>,
 {
@@ -145,7 +120,7 @@ where
         readers,
     ) = parts.constructors.into();
 
-    let ryo_language::TextRoles {
+    let TextRoles {
         dictionaries,
         lookup,
         cells,
@@ -153,7 +128,7 @@ where
         diagnostics: (),
         relations,
     } = parts.roles;
-    let ryo_language::ExpansionRoles {
+    let ExpansionRoles {
         elements,
         decoded,
         symbols,
@@ -175,20 +150,18 @@ where
     );
     let model = model(kit(), shapes);
     let scopes = scopes(kit(), cells);
-    let crate::types::RustParser {
+    let RustParser {
         syntax,
         source_words,
     } = parser(
-        crate::domain::syntax::types::OpaqueMacros(
-            &crate::domain::syntax::constants::OPAQUE_MACROS,
-        ),
+        OpaqueMacros(&crate::domain::syntax::constants::OPAQUE_MACROS),
         kit(),
         decoded.clone(),
     );
     let items = readers(
         kit(),
         files.clone(),
-        crate::types::RustReaderInputs {
+        RustReaderInputs {
             elements,
             cells,
             scopes: scopes.clone(),

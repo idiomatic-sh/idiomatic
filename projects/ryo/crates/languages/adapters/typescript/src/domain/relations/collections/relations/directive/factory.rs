@@ -1,18 +1,19 @@
 //! Construct the worker's `directive` reader.
+use super::item::DirectiveItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::prologues::interface::ProloguesServicePort;
+use ryo_language::{Directive, FillItem, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    prologues: impl crate::domain::prologues::interface::ProloguesServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Directive,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    prologues: impl ProloguesServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Directive, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::DirectiveItem::new(instruments, prologues)
+    DirectiveItem::new(instruments, prologues)
 }

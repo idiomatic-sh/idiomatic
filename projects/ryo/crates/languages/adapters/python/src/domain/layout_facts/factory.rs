@@ -1,10 +1,15 @@
 //! Construct a layout reader for a Python worker.
+use super::interface::LayoutFactsServicePort;
+use super::service::LayoutFactsService;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::token_links::interface::TokenLinksServicePort;
+use ryo_language::Instruments;
 
 /// Bind the node and link projections chosen by the provider.
 pub(crate) fn new(
-    nodes: impl crate::domain::node::interface::NodeServicePort,
-    links: impl crate::domain::token_links::interface::TokenLinksServicePort,
-    instruments: impl ryo_language::Instruments,
-) -> impl super::interface::LayoutFactsServicePort {
-    super::service::LayoutFactsService::new(nodes, links, instruments)
+    nodes: impl NodeServicePort,
+    links: impl TokenLinksServicePort,
+    instruments: impl Instruments,
+) -> impl LayoutFactsServicePort {
+    LayoutFactsService::new(nodes, links, instruments)
 }

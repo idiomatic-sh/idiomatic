@@ -1,9 +1,8 @@
 //! TypeScript `expression_shape` rows: each node under the file's root and the class of nodes structurally equal to it, from the
 //! file's shapes. The root is the file, which no other node equals.
-
 use crate::domain::expression_shapes::interface::ExpressionShapesServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, ExpressionShape, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `expression-shape` rows of one TypeScript file; a tree the parser could not read completely gives none.
 pub(super) struct ExpressionShapeItem<I, E> {
@@ -30,7 +29,7 @@ where
     E: ExpressionShapesServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::ExpressionShape;
+    type Relation = ExpressionShape;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {

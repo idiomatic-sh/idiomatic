@@ -1,8 +1,7 @@
 //! Publish the names of TypeScript-ESTree property roles through `FieldsServicePort`.
-
 use super::interface::FieldsServicePort;
 use super::types::Field;
-use ryo_language::{FieldCode, Instruments, NameText};
+use ryo_language::{FieldCode, FieldNames, Instruments, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 /// Generates an exhaustive `Field -> FieldCode` mapping using typed `u16` literals.
@@ -130,16 +129,14 @@ impl<I> FieldsServicePort for FieldsService<I>
 where
     I: Instruments,
 {
-    fn names(&self) -> ryo_language::FieldNames {
+    fn names(&self) -> FieldNames {
         // Keep the stable replay point used by saved field-name captures.
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OrderedFields.names)
-            )));
-        let names = ryo_language::FieldNames(
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OrderedFields.names)
+        )));
+        let names = FieldNames(
             Field::iter()
                 .map(|field| NameText::from(<&'static str>::from(field)))
                 .collect(),

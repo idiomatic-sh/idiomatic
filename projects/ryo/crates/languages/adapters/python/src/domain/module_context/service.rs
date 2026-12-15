@@ -1,14 +1,12 @@
 //! Module identity preserves raw package directories and strips only the source extension.
 use super::constants;
-use super::interface::ModuleContextServicePort;
+use super::interface::{InventoryContextServicePort, ModuleContextServicePort};
 use super::types::{
     Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
 };
-use ryo_language::{NameText, ProjectInventoryCompleteness};
-use std::{
-    collections::BTreeSet,
-    path::{Component, Path, PathBuf},
-};
+use ryo_language::{Instruments, NameText, PointName, ProjectInventoryCompleteness};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 /// Derive a dotted identity only within a fully observed package ancestry.
 fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
@@ -71,7 +69,7 @@ fn basenames(file: &Path) -> Option<Basenames<'_>> {
     })
 }
 
-impl<I: ryo_language::Instruments> ModuleContextServicePort for ModuleContextService<I> {
+impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>> {
         basenames(file)
     }
@@ -149,9 +147,7 @@ pub(super) struct InventoryResolver<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> super::interface::InventoryContextServicePort
-    for InventoryResolver<I>
-{
+impl<I: Instruments> InventoryContextServicePort for InventoryResolver<I> {
     fn given(
         &self,
         file: &Path,
@@ -159,7 +155,7 @@ impl<I: ryo_language::Instruments> super::interface::InventoryContextServicePort
         completeness: ProjectInventoryCompleteness,
     ) -> ModuleDecision {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(InventoryResolver.given)

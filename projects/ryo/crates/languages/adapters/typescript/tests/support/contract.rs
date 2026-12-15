@@ -1,12 +1,12 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-typescript`: typed row expectations,
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
-
 use super::tables_fake::Collect;
-use ryo_language::Instruments;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, KindBits, LanguageConnection,
-    MeasurementCount, OutcomeName, PointName, Relation, TextCarriage,
+    Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, DiagnosticRowsService,
+    FileTrees, FixedNamesError, FlowRoles, Instruments, KeysService, KindBits, LanguageConnection,
+    LosslessTreesService, MeasurementCount, NameText, OrdinaryRegistration, OutcomeName, PointName,
+    ProjectDependencies, ProjectInputsServicePort as _, Relation, SourceTextService, TextCarriage,
+    TextRoles, WalkSelection,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -164,17 +164,17 @@ pub(crate) fn load_unreachable_kinds(
 pub(crate) fn record_spelled_kinds(
     tree: &FileColumns,
     words: &[Symbol],
-    kinds: &[ryo_language::NameText<'static>],
+    kinds: &[NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
 ) {
-    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
         let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
         if sym == Symbol::NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let kind_idx = usize::from(u16::from(ryo_language::Element::from((tree, pos)).kind));
+        let kind_idx = usize::from(u16::from(Element::from((tree, pos)).kind));
         if let Some(name) = kinds.get(kind_idx) {
             let _: bool = seen_spelled.insert(<&str>::from(*name).to_owned());
         }
@@ -223,31 +223,31 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for project dependencies and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
-    let dependencies = move || ryo_language::ProjectDependencies {
+    let dependencies = move || ProjectDependencies {
         files: ryo_language::factory::new(project_kit.clone()).files(),
         context: ryo_language::factory::new(project_kit.clone()).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: dependencies,
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::FlowRoles {
-                keys: ryo_language::KeysService,
-                flow_source: ryo_language::LosslessTreesService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: FlowRoles {
+                keys: KeysService,
+                flow_source: LosslessTreesService,
             },
         },
     })
@@ -256,7 +256,7 @@ where
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 

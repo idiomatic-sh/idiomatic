@@ -1,14 +1,15 @@
 //! The types of the `implementations` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use ryo_language::{Offset, Symbol};
 
 /// The header of an `impl`: its name, and where it is written, from its `impl` keyword to its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Header {
     /// The header without its generics and where clause, single-spaced.
-    pub name: ryo_language::Symbol,
+    pub name: Symbol,
     /// Where it starts.
-    pub from: ryo_language::Offset,
+    pub from: Offset,
     /// Where it ends.
-    pub to: ryo_language::Offset,
+    pub to: Offset,
 }
 
 /// How far the reading of an `impl`'s header has come.

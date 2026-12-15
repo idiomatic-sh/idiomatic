@@ -1,10 +1,9 @@
 //! Implementation of `Catalogs`: dependency specs, catalogs, and `catalog:` resolution.
-
 use super::constants::{
     ALIAS_PREFIX, ANYWHERE, CATALOG_PREFIX, DEFAULT, FILE_MANIFEST, FILE_PREFIX, GIT_PREFIXES,
     GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
 };
-use super::interface::{Catalogs, ReadRequirements, ResolveCatalogs};
+use super::interface::{CatalogEntries, Catalogs, ReadRequirements, ResolveCatalogs};
 use super::types::{CatalogResolver, RequirementReader};
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
 use crate::domain::packages::interface::{PackageLocationsServicePort, RelativePathsServicePort};
@@ -13,7 +12,8 @@ use crate::domain::packages::types::{
     PackageSet, RepositoryPath, Requirement, Spec, Version,
 };
 use ryo_language::{
-    DependencyKind, DependencyOrigin, FilePath, Flag, Optionality, Refused, ToolMessage,
+    DependencyKind, DependencyOrigin, FilePath, Flag, Instruments, Optionality, PointName, Refused,
+    ToolMessage,
 };
 use std::collections::BTreeMap;
 
@@ -81,11 +81,8 @@ fn spec_of<'a>(
 }
 
 impl Catalogs for CatalogsService {
-    type Resolver<
-        I: ryo_language::Instruments,
-        P: PackageLocationsServicePort,
-        R: ReadRequirements,
-    > = CatalogResolver<I, P, R>;
+    type Resolver<I: Instruments, P: PackageLocationsServicePort, R: ReadRequirements> =
+        CatalogResolver<I, P, R>;
 
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
         if origin != DependencyOrigin::Git {
@@ -128,7 +125,7 @@ impl Catalogs for CatalogsService {
     }
 }
 
-impl super::interface::CatalogEntries for CatalogsService {
+impl CatalogEntries for CatalogsService {
     fn overridden(&self, key: Binding<'_>) -> Option<PackageName> {
         let name = key.0.strip_prefix(ANYWHERE).unwrap_or(key.0);
         let rest = match name.strip_prefix('@') {
@@ -208,17 +205,15 @@ impl<P: RelativePathsServicePort> ReadRequirements for RequirementReader<P> {
         }
     }
 }
-impl<I: ryo_language::Instruments, P: PackageLocationsServicePort, R: ReadRequirements>
-    ResolveCatalogs for CatalogResolver<I, P, R>
+impl<I: Instruments, P: PackageLocationsServicePort, R: ReadRequirements> ResolveCatalogs
+    for CatalogResolver<I, P, R>
 {
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(CatalogResolver.resolved)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CatalogResolver.resolved)
+        )));
         let roots: Vec<(ManifestPath, CatalogTable)> = packages
             .entries
             .iter()

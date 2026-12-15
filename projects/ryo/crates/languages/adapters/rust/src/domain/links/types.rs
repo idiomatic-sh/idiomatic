@@ -1,12 +1,12 @@
 //! The types of the `links` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use ryo_language::{FilePath, Offset};
-
-use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleSpelling, Unfollowed};
+use crate::domain::module_tree::types::{
+    ModuleFacts, ModuleSegment, ModuleSpelling, ModuleTree, Unfollowed,
+};
 use crate::domain::package_index::types::ListIndex;
+use crate::domain::packages::types::Located;
 use crate::domain::paths::types::RepoPath;
+use ryo_language::{DependencyKind, FileId, FilePath, Offset};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,9 +42,9 @@ pub(crate) struct Linked {
     /// The modules that could not be followed, and why: dependencies through them are not found.
     pub gaps: Vec<Unfollowed>,
     /// The file each of `gaps` is about, in the same order: `u32::MAX` when the file that declares the module is not listed.
-    pub gap_files: Vec<ryo_language::FileId>,
+    pub gap_files: Vec<FileId>,
     /// What the manifests declared, when the project has a manifest of the language: read once when the project was resolved.
-    pub located: Option<crate::domain::packages::types::Located>,
+    pub located: Option<Located>,
     /// The requested file placements, in file order.
     pub placement: Vec<Placed>,
 }
@@ -77,7 +77,7 @@ pub(crate) struct Drawn {
     /// The package's directory.
     pub directory: RepoPath,
     /// One tree for each crate root of the package.
-    pub trees: Vec<crate::domain::module_tree::types::ModuleTree>,
+    pub trees: Vec<ModuleTree>,
 }
 
 /// What every step of linking one run shares: the files it kept, the files it lists in the order of their places, and the facts of each
@@ -101,7 +101,7 @@ pub(crate) struct ExternCrate {
     /// The root file of its library.
     pub root: RepoPath,
     /// How it is depended on: which of the package's targets may name it.
-    pub kind: ryo_language::DependencyKind,
+    pub kind: DependencyKind,
 }
 
 /// The libraries of the repository each package's code can name, by the directory of the package, then by the name its code writes

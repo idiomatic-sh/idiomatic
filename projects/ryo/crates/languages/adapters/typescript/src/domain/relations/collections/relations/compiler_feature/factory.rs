@@ -1,19 +1,21 @@
 //! Construct the worker's `compiler_feature` reader.
+use super::item::CompilerFeatureItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::{CompilerFeature, FillItem, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::CompilerFeature,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    views: impl FileViewServicePort<Instruments = I>,
+    syntax: impl SyntaxReadingServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = CompilerFeature, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::CompilerFeatureItem::new(instruments, views, syntax)
+    CompilerFeatureItem::new(instruments, views, syntax)
 }

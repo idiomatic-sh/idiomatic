@@ -1,9 +1,11 @@
 //! The `manifest_diagnostic` item's cases: a manifest the reader refuses, and a `catalog:` requirement no catalog answers, are rows; a
 //! repository read whole gives none.
-
 use super::item::ManifestDiagnosticItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{WORKSPACE, read, shown};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{WORKSPACE, shown};
+use ryo_language::Relation;
 
 type Files = &'static [(&'static str, &'static str)];
 
@@ -51,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) = read::<ManifestDiagnosticItem>(files);
+    let (written, symbols) = projects::read::<ManifestDiagnosticItem>(files);
     let lines: Vec<String> = written
         .rows
         .iter()
@@ -75,10 +77,10 @@ fn subject(files: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
         &ManifestDiagnosticItem,
-        ryo_language::Relation::ManifestDiagnostic,
+        Relation::ManifestDiagnostic,
         &[],
         &[
             "1 0..0 file-origin parse package.json unreadable-manifest EOF while parsing an object at line 1 column 1",

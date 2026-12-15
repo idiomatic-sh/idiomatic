@@ -1,9 +1,9 @@
 //! The adapter's writing of the parser's steps into an [`Output`] sink: a node entered and left,
 //! a token with the value it stands for, and what the parser could not read.
-
-use super::super::arguments::service::{ArgumentStep, Output, called, index, offset};
+use super::super::arguments::service as arguments;
+use super::super::arguments::service::{ArgumentStep, Output};
 use super::super::constants::{CRLF, LF};
-use super::super::schemas::{kind_of, step_of};
+use super::super::schemas;
 use super::super::types::{
     Cursor, Expansion, HeldMacro, MacroName, Open, RustPasses, RustText, Step, StringLiteral,
     Walker,
@@ -14,11 +14,13 @@ use crate::domain::numeric_literals::constants::{
 use crate::domain::numeric_literals::types::{
     DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, Notation, NumberValue, Radix,
 };
-use crate::domain::syntax::types::{LexemeText, TapeTexts, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{LexemeText, TapeTexts};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use rustc_literal_escaper::unescape_str;
-use ryo_language::{Count, Flag, FloatBits, NameText, Offset, Position, ReportText};
+use ryo_language::{
+    Count, Flag, FloatBits, Instruments, NameText, Offset, PointName, Position, ReportText,
+};
 use std::borrow::Cow;
 
 /// Borrow a plain literal or decode escapes and CRLF into the parser's reusable buffer.
@@ -51,7 +53,7 @@ pub(in super::super) fn decoded_string<'a>(
     }
     scratch.0.clear();
     let mut wrong = false;
-    unescape_str(inner, |_, character| match character {
+    rustc_literal_escaper::unescape_str(inner, |_, character| match character {
         Ok(each) => scratch.0.push(each),
         Err(_) => wrong = true,
     });
@@ -186,7 +188,10 @@ pub(in super::super) fn emit(
             } else {
                 Flag::Lowered
             };
-            builder.enter(kind_bits(kind_of(*kind)), cursor.position);
+            builder.enter(
+                syntax_types::kind_bits(schemas::kind_of(*kind)),
+                cursor.position,
+            );
         }
         Step::Token(kind, length) => {
             cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
@@ -196,7 +201,7 @@ pub(in super::super) fn emit(
             );
             let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            let bits = kind_bits(kind_of(*kind));
+            let bits = syntax_types::kind_bits(schemas::kind_of(*kind));
             if *kind == SyntaxKind::STRING
                 && let Some(written) = text.0.get(from..to)
             {
@@ -254,7 +259,7 @@ impl ArgumentStep for Walker {
                 && let Some(done) = self.held.take()
             {
                 self.open.truncate(self.open.len().saturating_sub(1));
-                if let Some(arguments) = called(&done, self, text, cursor.position)
+                if let Some(arguments) = arguments::called(&done, self, text, cursor.position)
                     && !arguments.is_empty()
                 {
                     self.found.push(Expansion {
@@ -268,8 +273,9 @@ impl ArgumentStep for Walker {
         match step {
             Step::Token(SyntaxKind::IDENT, length) => {
                 self.name_from = cursor.position;
-                self.name_to = offset(Count::from(
-                    usize::from(index(cursor.position)).saturating_add(usize::from(*length)),
+                self.name_to = arguments::offset(Count::from(
+                    usize::from(arguments::index(cursor.position))
+                        .saturating_add(usize::from(*length)),
                 ));
                 self.armed = Flag::Lowered;
             }
@@ -283,9 +289,10 @@ impl ArgumentStep for Walker {
             Step::Token(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT, _) | Step::Exit => {}
             Step::Enter(SyntaxKind::TOKEN_TREE) if self.armed == Flag::Raised => {
                 self.armed = Flag::Lowered;
-                let name = text
-                    .0
-                    .get(usize::from(index(self.name_from))..usize::from(index(self.name_to)));
+                let name = text.0.get(
+                    usize::from(arguments::index(self.name_from))
+                        ..usize::from(arguments::index(self.name_to)),
+                );
                 self.held = Some(HeldMacro {
                     // A missing spelling still permits the generic argument grammar,
                     // but cannot select a named built-in such as vec! or matches!.
@@ -335,7 +342,7 @@ pub(in super::super) trait SourceStream {
     );
 }
 
-impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
+impl<I: Instruments> SourceStream for RustPasses<I> {
     fn stream_file(
         &self,
         whole: RustText<'_>,
@@ -343,13 +350,11 @@ impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
         walker: &mut Walker,
         cursor: &mut Cursor,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RustPasses.stream_file)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RustPasses.stream_file)
+        )));
         let (bom_len, lex_source) = whole
             .0
             .strip_prefix('\u{FEFF}')
@@ -364,13 +369,13 @@ impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
                 let range = lexed.text_range(error);
                 builder.diagnostic(
                     ReportText::from(message),
-                    offset(Count::from(range.start.saturating_add(bom_len))),
-                    offset(Count::from(range.end.saturating_add(bom_len))),
+                    arguments::offset(Count::from(range.start.saturating_add(bom_len))),
+                    arguments::offset(Count::from(range.end.saturating_add(bom_len))),
                 );
             }
             let mut pending_bom = bom_len;
             let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
-                let shifted = match step_of(step) {
+                let shifted = match schemas::step_of(step) {
                     Step::Error(msg, pos) if bom_len > 0 => Step::Error(
                         msg,
                         Offset::from(

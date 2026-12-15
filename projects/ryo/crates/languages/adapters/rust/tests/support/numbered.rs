@@ -1,13 +1,14 @@
 //! Checks ordinary and custom registration, then verifies vocabulary and token words
 //! in a numbered walk over a Rust file.
-
 use super::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
-    LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath, Symbols,
-    VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
+    BuildersService, ByteSlice, CellsService, DecodedService, Dictionaries, ElementReadsService,
+    ExpansionMarksService, ExpansionRoles, FieldRequest, FileId, FileSummary, FileTrees,
+    Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration, NamesService,
+    NoteRequest, NumberedWalk, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
+    RegistrationServicePort, ShapesService, SourcePath, SymbolTableService, Symbols, TextRoles,
+    VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WalkSelection, WordRequest,
 };
 
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
@@ -34,32 +35,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I>
-    for CaptureRegistration<T>
-{
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistration<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = (LanguageName, usize);
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = (LanguageName, usize);
@@ -75,30 +74,30 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(QuietKit).files(),
         context: ryo_language::factory::new(QuietKit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
-                symbols: ryo_language::SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
+                symbols: SymbolTableService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },
@@ -157,7 +156,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     reader
         .visit(visit, &mut symbols, &mut |file, _syms| {
             lent += 1;
-            let count = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+            let count = usize::from(FileSummary::from(file.tree).elements);
             assert!(count > 0, "numbered file tree must hold elements");
             assert_eq!(
                 file.words.len(),

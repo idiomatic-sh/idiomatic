@@ -1,5 +1,4 @@
 //! Extract import notes from a worker's syntax reader.
-
 use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::domain::file_view::types::TypeScriptFile;
@@ -7,7 +6,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::tokens::types::Token;
-use ryo_language::{NameText, Offset, Position};
+use ryo_language::{Instruments, NameText, Offset, PointName, Position};
 
 /// Extractor bound to one worker's syntax reader and measurements.
 #[derive(Debug)]
@@ -18,9 +17,7 @@ pub(super) struct FactNotesService<S, I> {
     instruments: I,
 }
 
-impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
-    FactNotesService<S, I>
-{
+impl<S: SyntaxReadingServicePort<Instruments = I>, I: Instruments> FactNotesService<S, I> {
     /// Bind collaborators once per worker.
     pub(super) const fn new(syntax: S, instruments: I) -> Self {
         Self {
@@ -84,17 +81,15 @@ fn spelled(tree: &TypeScriptFile<'_>, start: Offset, end: Offset) -> ImportSpell
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
-    FactNotesServicePort for FactNotesService<S, I>
+impl<S: SyntaxReadingServicePort<Instruments = I>, I: Instruments> FactNotesServicePort
+    for FactNotesService<S, I>
 {
     fn noted(&self, tree: &TypeScriptFile<'_>) -> Note {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FactNotesService.noted)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FactNotesService.noted)
+        )));
         let imports = self
             .syntax
             .positions(tree)

@@ -1,15 +1,16 @@
 //! Contract for the `declarations` domain concept.
-
 use super::types::{Declaration, Implementation};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{DefinesRow, Dictionary, InheritsRow, Rows, Tree};
+use ryo_language::{
+    ByteSpan, DeclarationKind, DefinesRow, Dictionary, InheritsRow, Position, Rows, Symbols, Tree,
+};
 
 /// Operations provided by the `declarations` domain concept.
 pub(crate) trait Declarations {
     /// What a declaration is under the shared closed set of kinds every language answers in.
-    fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind;
+    fn declaration_kind(&self, declared: Declared) -> DeclarationKind;
 
     /// What a node that declares its own `NAME` declares.
     fn named_kind(&self, node: Kind) -> Option<Declared>;
@@ -17,32 +18,28 @@ pub(crate) trait Declarations {
     /// The name a leaf of a `use` tree binds, and what it declares: its `as` name, else its last
     /// segment, else, for `self`, the module the enclosing tree names. A glob binds no name of its
     /// own, a group is no leaf, and `as _` binds none.
-    fn imported(&self, tree: &Tree<'_>, node: ryo_language::Position) -> Option<Declaration>;
+    fn imported(&self, tree: &Tree<'_>, node: Position) -> Option<Declaration>;
 
     /// What the node at `at` declares, when it declares a name.
     fn declaration(
         &self,
         tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
+        symbols: &mut Symbols,
+        at: Position,
     ) -> Option<Declaration>;
 
     /// The element a declaration is known by: a binding by where its name is, any other declaration by where it starts.
-    fn identity(
-        &self,
-        declaration: &Declaration,
-        at: ryo_language::Position,
-    ) -> ryo_language::Position;
+    fn identity(&self, declaration: &Declaration, at: Position) -> Position;
 
     /// Where a declaration's name is written.
-    fn declaration_span(&self, declaration: &Declaration) -> ryo_language::ByteSpan;
+    fn declaration_span(&self, declaration: &Declaration) -> ByteSpan;
 
     /// The bound positions of the trait at `at` that may name a supertrait.
     fn supertrait_bounds<'a>(
         &self,
         tree: &'a Tree<'a>,
-        at: ryo_language::Position,
-    ) -> impl Iterator<Item = ryo_language::Position> + 'a;
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
 }
 
 /// Stream declarations in source order, one relation per request.
@@ -53,8 +50,8 @@ pub(crate) trait WriteDeclarations {
     fn implementation(
         &self,
         tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
+        symbols: &mut Symbols,
+        at: Position,
     ) -> Option<Implementation>;
     /// Declared names with refinements and lexical owners.
     fn defines_rows(

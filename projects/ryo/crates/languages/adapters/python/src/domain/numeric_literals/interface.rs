@@ -1,16 +1,16 @@
 //! The `numeric_literals` concept's interface.
-
 use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::Position;
+use ruff_python_ast::Int;
+use ryo_language::{Dictionary, NumericLiteralRow, Position, Rows};
 
 /// The `numeric_literals` concept interface.
 pub(crate) trait NumericLiterals {
     /// Write the canonical decimal value from Ruff's parsed integer. Ruff retains
     /// the radix-prefixed token as its payload when the integer exceeds u64.
-    fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()>;
+    fn integer_text(&self, integer: &Int, out: &mut TextBuffer) -> Option<()>;
 }
 
 /// Stream the requested facts in syntax order.
@@ -30,7 +30,7 @@ pub(crate) trait WriteNumericLiterals {
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         value: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<NumericLiteralRow>,
     );
 }

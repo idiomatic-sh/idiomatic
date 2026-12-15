@@ -1,8 +1,7 @@
 //! Implementation of `Model`: maintains reusable per-file indexes.
-
 use super::interface::ModelServicePort;
 use super::types::ReadIndexes;
-use ryo_language::{ByteSlice, Offset};
+use ryo_language::{ByteSlice, Instruments, Offset, PointName, Shapes};
 
 /// Lazily build and clear the worker's reusable file indexes.
 #[derive(Clone, Debug)]
@@ -12,7 +11,7 @@ pub(super) struct ModelService<I, S> {
     /// Reset the structural table on reuse.
     shapes: S,
 }
-impl<I: ryo_language::Instruments, S> ModelService<I, S> {
+impl<I: Instruments, S> ModelService<I, S> {
     /// Retain the caller's shape policy for each new file.
     pub(super) const fn new(instruments: I, shapes: S) -> Self {
         Self {
@@ -22,9 +21,7 @@ impl<I: ryo_language::Instruments, S> ModelService<I, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, S: ryo_language::Shapes> ModelServicePort
-    for ModelService<I, S>
-{
+impl<I: Instruments, S: Shapes> ModelServicePort for ModelService<I, S> {
     fn clear(&self, indexes: &mut ReadIndexes) {
         self.shapes.clear_shapes(&mut indexes.shapes);
         indexes.line_starts.clear();
@@ -32,13 +29,11 @@ impl<I: ryo_language::Instruments, S: ryo_language::Shapes> ModelServicePort
     fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset] {
         let starts = &mut indexes.line_starts;
         if starts.is_empty() {
-            let start = self
-                .instruments
-                .enter(ryo_language::PointName::from(concat!(
-                    module_path!(),
-                    stringify!(::),
-                    stringify!(RustLineIndex.line_starts)
-                )));
+            let start = self.instruments.enter(PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustLineIndex.line_starts)
+            )));
 
             let bytes: &[u8] = source.into();
             starts.push(Offset::from(0_u32));

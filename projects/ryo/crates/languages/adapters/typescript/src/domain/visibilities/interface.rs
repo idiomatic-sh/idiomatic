@@ -1,21 +1,22 @@
 //! Contract for reading declaration visibilities (`export`, `export default`, accessibility modifiers).
-
 use super::types::Visible;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{ByteSpan, Position, Symbol};
+use ryo_language::{
+    ByteSpan, Dictionary, Instruments as InstrumentsPort, Position, Rows, Symbol, VisibilityRow,
+};
 
 /// Operations extracting visibility modifiers from a TypeScript syntax tree.
 pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Stream all visibility rows for the requested file.
     fn visibility_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<VisibilityRow>,
     );
 
     /// Iterates every visibility entry emitted for declaration/export node `at`.

@@ -1,7 +1,7 @@
 //! The `fact_notes` service's cases, on values alone: the bytes the notes are written as are the port's.
-
 use super::types::Naming;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::types::{
@@ -10,6 +10,7 @@ use crate::domain::module_tree::types::{
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Offset;
 
 /// A scenario: what is asked of the notes of the facts, shown.
@@ -69,12 +70,12 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 }
 
 fn read_back() -> String {
-    let notes = FactNotesService::new(crate::fixtures::contract::QuietKit);
+    let notes = FactNotesService::new(QuietKit);
     (notes.facts_of(&notes.note_of(&facts()), &|_| Naming::Known) == facts()).to_string()
 }
 
 fn unnamed_paths() -> String {
-    let notes = FactNotesService::new(crate::fixtures::contract::QuietKit);
+    let notes = FactNotesService::new(QuietKit);
     let kept = notes.facts_of(&notes.note_of(&facts()), &|first| {
         if &**first == "leaf" {
             Naming::Known
@@ -109,5 +110,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

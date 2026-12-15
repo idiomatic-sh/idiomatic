@@ -1,11 +1,12 @@
 //! Check `scope` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check, check_keys};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::probe;
-use crate::fixtures::reading::{ScopeExpectedRow, expected_rows, file, node, span};
-use crate::fixtures::relations;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::reading::ScopeExpectedRow;
+use crate::fixtures::{contracts, reading, relations};
 use ryo_language::Scope;
+use ryo_replay::{KeySlot, PointProbe};
 
 type Input = Source;
 type Value = usize;
@@ -32,11 +33,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Source::Sample(
                 "pass\n",
-                expected_rows(&[ScopeExpectedRow {
-                    file: file("item.py"),
-                    parent: node(0),
-                    child: node(0),
-                    span: span((1, 1), (2, 1)),
+                reading::expected_rows(&[ScopeExpectedRow {
+                    file: reading::file("item.py"),
+                    parent: reading::node(0),
+                    child: reading::node(0),
+                    span: reading::span((1, 1), (2, 1)),
                 }])
                 .rows,
             )
@@ -47,21 +48,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read and compare every case through the selected catalog relation.
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::scope::item::",
         stringify!(ScopeItem),
         ".fill"
     ));
-    let reader = probe(point.worker(), point.storage());
-    check_keys::<Scope>(&source, |path, text, key, position| {
-        let slot =
-            ryo_replay::KeySlot::new(position.ordinal, position.count).expect("catalog key slot");
+    let reader = contracts::probe(point.worker(), point.storage());
+    contract::check_keys::<Scope>(&source, |path, text, key, position| {
+        let slot = KeySlot::new(position.ordinal, position.count).expect("catalog key slot");
         point
             .verify_keyed_once(slot, || reader.keyed::<Scope>(path, text, key))
             .expect("one worker keyed fill")
     });
-    check(source, |path, text| {
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<Scope>(path, text))
             .expect("one worker fill")
@@ -70,5 +70,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

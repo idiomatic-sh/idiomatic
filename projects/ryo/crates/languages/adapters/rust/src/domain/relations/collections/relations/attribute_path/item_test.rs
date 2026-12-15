@@ -1,8 +1,11 @@
 //! Check `attribute_path` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::AttributePath;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::inbound::use_cases::walk::fixtures::FillProbe;
+use ryo_language::{AttributePath, FileTrees};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -29,21 +32,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::attribute_path::item::",
         stringify!(AttributePathItem),
         ".fill"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+    let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            point.storage(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
     );
-    check(source, |path, text| {
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.read::<AttributePath>(path, text))
             .expect("one worker fill")
@@ -52,5 +53,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

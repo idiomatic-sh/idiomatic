@@ -1,23 +1,18 @@
 //! The `assigns` relation of the language: the string whose value is known that an assignment binds to a single name, linked to the
 //! name and the string, owned by the function it is in or the file's start.
-
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model_view::interface::BuildModel as _;
-
+use crate::domain::model_view::types::ModelPart;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
-
 use crate::domain::nodes::types::Node;
-
 use crate::domain::syntax::types::Kind;
 use crate::types::IndexedFile;
-
-use crate::domain::literal_facts::types::StringValue;
-
-use crate::domain::model_view::types::ModelPart;
-
-use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
+use ryo_language::{Assigns, FillItem, Instruments, Position};
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.
 pub(super) struct AssignsItem<I, G, C> {
@@ -40,15 +35,12 @@ impl<I, G, C> AssignsItem<I, G, C> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    C: NodeCategoriesServicePort,
-> ryo_language::FillItem for AssignsItem<I, G, C>
+impl<I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort> FillItem
+    for AssignsItem<I, G, C>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Assigns;
+    type Relation = Assigns;
     ryo_language::fills! {
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
@@ -57,7 +49,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
+            type Row = <Assigns as ryo_language::RelationsItem>::Row;
             let children = &self.children;
             file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
             let scope_of = &file.model.lexical.scope_of;
@@ -106,19 +98,14 @@ impl<
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-    C: NodeCategoriesServicePort,
-> AssignsItem<I, G, C>
-{
+impl<I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort> AssignsItem<I, G, C> {
     /// The nearest function or lambda the node `id` is in, or the module, as a table id.
     fn function_owner(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_>,
-        scope_of: &[ryo_language::Position],
-        id: ryo_language::Position,
-    ) -> ryo_language::Position {
+        file: &SyntaxFile<'_>,
+        scope_of: &[Position],
+        id: Position,
+    ) -> Position {
         let tree = file.tree;
         let mut scope = self.nodes.scope_id(file, scope_of, id);
         loop {
@@ -136,7 +123,7 @@ impl<
             }
             let up = place
                 .and_then(|place| scope_of.get(usize::from(self.nodes.index_of(place))))
-                .map_or(ryo_language::Position::from(0), |&up| {
+                .map_or(Position::from(0), |&up| {
                     self.nodes.table_id(tree.segments, up)
                 });
             if up == scope {

@@ -1,30 +1,26 @@
 //! The `flow` service of the model: bound to the provider's semantic operations. The schedule is interpreted once:
 //! each step that is about a name becomes an event, a read with the definitions that can reach it, or a binding with what it
 //! shadows. It states what the language does; it selects nothing.
-
-use super::interface::ModelFlow;
+use super::interface::{BuildFlow, FlowIndex, ModelFlow};
 use super::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
     KeyPlace, ShadowForm, UseForm,
 };
-use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
-use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
-use crate::domain::model_frames::types::FrameAction;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::types::NameCode;
-use crate::domain::model_reaching::interface::ModelReaching;
-
-use crate::domain::model_frames::types::{FrameCode, NameAbsence};
-use crate::domain::model_lexical::constants::MODULE;
-
 use crate::domain::model::types::{
     AnnotatedDeclarations, BindingAction, BindingPhaseKind, BindingStep,
 };
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
+use crate::domain::model_frames::types::{FrameAction, FrameCode, NameAbsence};
+use crate::domain::model_lexical::constants::MODULE;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{AnnotationMark, NamespaceKey, NodeClass};
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
+use crate::domain::model_names::types::NameCode;
+use crate::domain::model_reaching::interface::ModelReaching;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
-use ryo_language::{Count, Integer, Position};
+use ryo_language::{Count, Instruments, Integer, PointName, Position};
 
 /// Bound flow pass for a whole file.
 #[derive(Clone, Debug)]
@@ -43,7 +39,7 @@ pub(crate) struct ModelFlowService<I, L, D, C, F, R> {
     instruments: I,
 }
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
@@ -372,7 +368,7 @@ impl<
     }
 }
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
@@ -421,23 +417,21 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: ModelLexical,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
     F: ModelFrames,
     R: ModelReaching,
-> super::interface::BuildFlow for ModelFlowService<I, L, D, C, F, R>
+> BuildFlow for ModelFlowService<I, L, D, C, F, R>
 {
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Preserve the published replay identity of the previously separate pass.
-                stringify!(FlowBuilder.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the published replay identity of the previously separate pass.
+            stringify!(FlowBuilder.build)
+        )));
         self.clear(model);
         self.reaching.list_mutations(&mut model.reach, source);
         model.state = FlowState::Incomplete;
@@ -482,7 +476,7 @@ where
         .map(|each| each.at)
 }
 
-impl super::interface::FlowIndex for FlowModel {
+impl FlowIndex for FlowModel {
     fn reads_of(&self, name: NameCode) -> impl Iterator<Item = Count> {
         listed(&self.reads_by_name, name)
     }

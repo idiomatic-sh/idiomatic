@@ -1,15 +1,18 @@
 //! The `layout_facts` service: implementation of `LayoutFactsServicePort` over the tokens of a walked file.
-
 use super::interface::LayoutFactsServicePort;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness};
+use ryo_language::{
+    ByteSpan, Count, Element, FileSummary, Instruments, Integer, Offset, PointName, Position,
+    SyntaxCompleteness,
+};
 
 /// Python token layout and indentation services.
 #[derive(Debug)]
@@ -22,9 +25,7 @@ pub(super) struct LayoutFactsService<I, G, L> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
-    LayoutFactsService<I, G, L>
-{
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsService<I, G, L> {
     /// Binds the measuring kit at link time.
     #[must_use = "returns an indentation scanner"]
     pub(super) const fn new(nodes: G, links: L, instruments: I) -> Self {
@@ -60,7 +61,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
             indentation_end: Offset::from(0_u32),
         });
         for TokenAt { id, token } in self.tokens(file) {
-            let span = ryo_language::Element::from((file.table, id)).span;
+            let span = Element::from((file.table, id)).span;
             if token == Token::Indent {
                 if span.start > span.end || u32::from(span.end) > length {
                     return SyntaxCompleteness::Incomplete;
@@ -111,20 +112,19 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
-    LayoutFactsServicePort for LayoutFactsService<I, G, L>
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsServicePort
+    for LayoutFactsService<I, G, L>
 {
     fn tokens<'f>(
         &self,
         file: &SyntaxFile<'f>,
     ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
         let table = file.table;
-        let from = u32::try_from(usize::from(ryo_language::FileSummary::from(table).nodes))
-            .unwrap_or(u32::MAX);
+        let from = u32::try_from(usize::from(FileSummary::from(table).nodes)).unwrap_or(u32::MAX);
         let to = u32::from(self.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
-            match kind_of(ryo_language::Element::from((table, pos)).kind) {
+            match syntax_types::kind_of(Element::from((table, pos)).kind) {
                 Kind::Token(token) => Some(TokenAt { id: pos, token }),
                 Kind::Node(_) | Kind::Extra(_) => None,
             }
@@ -144,10 +144,8 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
     }
 
     fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
-        let first = u32::try_from(usize::from(
-            ryo_language::FileSummary::from(file.table).nodes,
-        ))
-        .unwrap_or(u32::MAX);
+        let first =
+            u32::try_from(usize::from(FileSummary::from(file.table).nodes)).unwrap_or(u32::MAX);
         let places = usize::from(self.nodes.index_of(Position::from(
             u32::from(self.nodes.own_end(file)).saturating_sub(first),
         )));
@@ -317,13 +315,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LayoutFactsService.indent_regions)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LayoutFactsService.indent_regions)
+        )));
         let status = self.scan(file, regions, open);
         self.instruments.leave(mark, &[]);
         status

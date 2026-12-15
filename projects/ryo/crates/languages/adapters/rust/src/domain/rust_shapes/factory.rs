@@ -1,6 +1,6 @@
 //! Bind the structural index and syntax readers for one Rust worker.
-
 use super::interface::RustShapesServicePort;
+use super::service::RustShapesService;
 use ryo_language::{
     ByteSlice, Decoded, ElementReads, Instruments, NameText, ShapesServicePort, Symbol, Symbols,
 };
@@ -13,5 +13,5 @@ pub(crate) fn new(
     intern: impl Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol + Send + Sync,
     shapes: impl ShapesServicePort + Send + Sync,
 ) -> impl RustShapesServicePort + Send + Sync {
-    super::service::RustShapesService::new(elements, decoded, intern, shapes, instruments)
+    RustShapesService::new(elements, decoded, intern, shapes, instruments)
 }

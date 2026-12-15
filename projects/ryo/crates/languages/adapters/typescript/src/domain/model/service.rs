@@ -1,8 +1,7 @@
 //! Implementation of `ModelServicePort`: clears reusable per-file indexes while shrinking oversized buffers.
-
 use super::interface::ModelServicePort;
 use super::types::{IndexState, ReadIndexes, ShapeTable};
-use ryo_language::{Keys, Offset, RetainedKeyIndex};
+use ryo_language::{ByteSlice, Instruments, Keys, Offset, PointName, RetainedKeyIndex};
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
 const SOFT_CAP_NAMES_AND_LINES: usize = 4_096;
@@ -24,7 +23,7 @@ pub(super) struct ModelService<I, K> {
 
 impl<I, K> ModelService<I, K>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker dependencies.
     pub(super) const fn new(instruments: I, keys: K) -> Self {
@@ -34,7 +33,7 @@ where
 
 impl<I, K> ModelServicePort for ModelService<I, K>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     K: Keys + Clone + Send + Sync + 'static,
 {
     type Instruments = I;
@@ -71,14 +70,12 @@ where
             lines.shrink_to(SOFT_CAP_NAMES_AND_LINES);
         }
     }
-    fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LineIndexer.line_starts)
-            )));
+    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LineIndexer.line_starts)
+        )));
         let bytes = <&[u8]>::from(source);
         starts.clear();
         starts.push(Offset::from(0_u32));

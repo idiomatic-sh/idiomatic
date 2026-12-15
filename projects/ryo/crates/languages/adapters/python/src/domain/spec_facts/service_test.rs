@@ -1,13 +1,23 @@
 //! The `spec_facts` service's cases: the interpolations of the f-strings of a source, each with the f-string that holds it and
 //! the interpolation whose format spec it stands in.
-
 use super::interface::SpecFactsServicePort;
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::NodeServicePort as _;
+use super::types::{OwnedField, SpecOrdinal};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::labels::types::Field;
+use crate::domain::node::interface::{NodeIndexServicePort, NodeServicePort as _};
 use crate::domain::node::service::NodeService;
-
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::syntax_files;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    Count, FieldCode, FileTrees, Instruments, MeasurementCount, OutcomeName, PointName, Position,
+};
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A source.
 type Input = &'static str;
@@ -35,7 +45,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let mut owned = Vec::new();
         let facts = super::factory::new(NodeService, QuietKit);
         facts.owned_fields(file, &mut owned);
@@ -57,15 +67,11 @@ fn subject(source: Input) -> &'static str {
 
 /// Read the two nested fields and verify their ownership and parent order.
 fn check(service: &impl SpecFactsServicePort) {
-    use super::types::{OwnedField, SpecOrdinal};
     let source = "f'{x:{width}}'\n";
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
-    let table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let owner = Position::from(2_u32);
     let outer = OwnedField {
@@ -95,20 +101,8 @@ fn succeeds() {
         crate::domain::node::factory::new(),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
-
-use crate::domain::labels::types::Field;
-use crate::domain::node::interface::NodeIndexServicePort;
-use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    Count, FieldCode, Instruments, MeasurementCount, OutcomeName, PointName, Position,
-};
-use std::cell::RefCell;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 
 /// Record the worker's interpolation pass.
 #[derive(Clone, Debug, Default)]
@@ -160,7 +154,7 @@ impl NodeIndexServicePort for FieldIndex<'_> {
 
 #[test]
 fn worker_index_controls_nested_field_ownership() {
-    with_file("f'{x:{width}}'\n", &mut |file| {
+    syntax_files::with_file("f'{x:{width}}'\n", &mut |file| {
         let requests = RefCell::new(Vec::new());
         let kit = FieldKit::default();
         let ordinary = super::factory::new(NodeService, QuietKit);
@@ -188,7 +182,7 @@ fn worker_index_controls_nested_field_ownership() {
         );
         assert_eq!(
             linked.parent_place(file, &actual, *inner),
-            Some(super::types::SpecOrdinal(0))
+            Some(SpecOrdinal(0))
         );
         requests.borrow_mut().clear();
         let redirected = super::factory::new(

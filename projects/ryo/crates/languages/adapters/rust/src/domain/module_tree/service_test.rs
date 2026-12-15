@@ -1,18 +1,20 @@
 //! The `module_tree` service's cases, on values alone.
-
-use crate::domain::module_tree::interface::ModuleTree as _;
-use crate::domain::module_tree::service::ModuleTreeService;
-use std::collections::{BTreeMap, BTreeSet};
-
 use super::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::module_tree::service::ModuleTreeService;
+use crate::domain::module_tree::types::{Exposure, TestGate};
+use crate::domain::paths::service::PathsService;
+use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
 use ryo_language::Offset;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and the crate to draw the tree of.
 type Fixture = fn() -> Repository;
@@ -30,8 +32,8 @@ fn declares(names: &[&str]) -> Vec<ModDeclaration> {
     names
         .iter()
         .map(|name| ModDeclaration {
-            gate: crate::domain::module_tree::types::TestGate::Always,
-            reach: crate::domain::module_tree::types::Exposure::Dependents,
+            gate: TestGate::Always,
+            reach: Exposure::Dependents,
             around: Vec::new(),
             name: ModuleSegment((*name).into()),
             body: Body::File,
@@ -104,8 +106,8 @@ fn a_path_attribute_names_the_file() -> Repository {
 
 fn an_inline_block_has_its_children_in_a_directory_of_its_name() -> Repository {
     let inside = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::TestGate::Always,
-        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        gate: TestGate::Always,
+        reach: Exposure::Dependents,
         around: vec![EnclosingBlock {
             name: ModuleSegment("outer".into()),
             path: Section::Absent,
@@ -115,8 +117,8 @@ fn an_inline_block_has_its_children_in_a_directory_of_its_name() -> Repository {
         path: Section::Absent,
     }];
     let mut declared = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::TestGate::Always,
-        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        gate: TestGate::Always,
+        reach: Exposure::Dependents,
         around: Vec::new(),
         name: ModuleSegment("outer".into()),
         body: Body::Inline,
@@ -244,11 +246,7 @@ fn subject(made: Fixture) -> Value {
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
-    let drawn = ModuleTreeService::new(
-        crate::domain::paths::service::PathsService,
-        crate::fixtures::contract::QuietKit,
-    )
-    .tree(
+    let drawn = ModuleTreeService::new(PathsService, QuietKit).tree(
         &files,
         &RepoPath("p".into()),
         &RepoPath("p/src/lib.rs".into()),
@@ -283,7 +281,7 @@ fn subject(made: Fixture) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| {
+    cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
             Scenario::Injected => directory_lookup_uses_the_module_workers_paths(),
@@ -292,8 +290,7 @@ fn succeeds() {
 }
 
 fn directory_lookup_uses_the_module_workers_paths() -> Value {
-    use crate::fixtures::contract::QuietKit;
-    let ordinary = crate::domain::paths::service::PathsService;
+    let ordinary = PathsService;
     let root = RepoPath("p/src/lib.rs".into());
     let child = RepoPath("p/src/leaf.rs".into());
     let files = BTreeSet::from([root.clone(), child.clone()]);
@@ -302,11 +299,8 @@ fn directory_lookup_uses_the_module_workers_paths() -> Value {
     let lookup = |file: &RepoPath| (file == &root).then_some(&known);
     let complete =
         ModuleTreeService::new(ordinary, QuietKit).tree(&files, &package, &root, &lookup);
-    let missing = ModuleTreeService::new(
-        crate::fixtures::project::RestrictedPaths(ordinary),
-        QuietKit,
-    )
-    .tree(&files, &package, &root, &lookup);
+    let missing = ModuleTreeService::new(RestrictedPaths(ordinary), QuietKit)
+        .tree(&files, &package, &root, &lookup);
     assert!(complete.files.contains_key(&child));
     assert!(!missing.files.contains_key(&child));
     assert_eq!(missing.gaps.len(), 1);

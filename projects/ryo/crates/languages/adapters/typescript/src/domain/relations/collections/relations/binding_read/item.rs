@@ -1,6 +1,5 @@
 //! TypeScript `binding_read` rows: each identifier reference, with how it uses its name and what the parser's semantic pass binds it
 //! to: one declaration, a name declared more than once, a name the language provides, or nothing.
-
 use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
@@ -9,8 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::Integer;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{BindingRead, Dictionary, FillItem, Instruments, Integer, RelationsItem, Rows};
 
 /// Reads the `binding_read` rows of one TypeScript file from its syntax tree.
 pub(super) struct BindingReadItem<I, V, S, N, L, B> {
@@ -60,7 +58,7 @@ where
     B: BindingsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::BindingRead;
+    type Relation = BindingRead;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
@@ -71,7 +69,7 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.
-            type Row = <ryo_language::BindingRead as RelationsItem>::Row;
+            type Row = <BindingRead as RelationsItem>::Row;
             let file = &*file;
             let bindings = &self.bindings;
             let mut word_buf = file.model.word_buf.borrow_mut();

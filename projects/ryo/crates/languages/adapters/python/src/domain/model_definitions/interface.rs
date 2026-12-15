@@ -1,5 +1,4 @@
 //! The `model_definitions` concept's interface.
-
 use super::types::{
     DefinitionCode, DefinitionModel, DefinitionWord, NameDefinition, PlacedParameter, Routing,
 };
@@ -8,14 +7,14 @@ use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::interface::FindName;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use ruff_python_ast::{AnyNodeRef, Identifier};
-use ryo_language::DeclarationKind;
-use ryo_language::Position;
+use ruff_python_ast::{Alias, AnyNodeRef, Identifier};
+use ryo_language::{DeclarationKind, Instruments, Position};
 
 /// The `model_definitions` concept interface.
 pub(crate) trait ModelDefinitionsServicePort {
     /// Whole-file pass bound to the provider's reader and lookup policy.
-    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes, F: FindName>: BuildDefinitions + DefinitionRules;
+    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes, F: FindName>: BuildDefinitions
+        + DefinitionRules;
 
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
@@ -95,7 +94,7 @@ pub(crate) trait DefinitionRules {
         names: &NameTable,
         tree: TypedTree<'_, '_>,
         at: Position,
-        alias: &ruff_python_ast::Alias,
+        alias: &Alias,
     ) -> Option<NameDefinition>;
     /// The definition made by a pattern capture or PEP 695 type parameter node, when `node` is one.
     fn pattern_or_type_param_definition(

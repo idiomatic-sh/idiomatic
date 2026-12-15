@@ -1,18 +1,12 @@
 //! What every `repository` adapter must pass.
-
 use super::super::interface::RepositoryOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-
-use crate::domain::paths::types::Entry;
-use crate::domain::paths::types::EntryKind;
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::Height;
-use crate::domain::paths::types::Look;
-use crate::domain::paths::types::Placement;
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::domain::paths::types::{
+    Entry, EntryKind, EntryName, Height, Look, Placement, RepoPath, Section,
+};
 use crate::domain::rust_targets::types::WrittenPath;
 
 /// The files the contract's repository holds: the path and the text of each.
@@ -141,7 +135,7 @@ fn shown(adapter: &impl RepositoryOutboundPort, scenario: Scenario) -> &'static 
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl RepositoryOutboundPort) {
-    run(CASES, Word::Succeeds, |scenario| {
+    cases::run(CASES, Word::Succeeds, |scenario| {
         Ok(shown(adapter, scenario))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);

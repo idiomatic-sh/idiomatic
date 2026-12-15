@@ -1,7 +1,7 @@
 //! Unit cases for `FieldHoldingService`.
-
 use super::interface::FieldHoldingServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -113,7 +113,7 @@ fn succeeds() {
     let placing = crate::domain::field_placing::factory::new(QuietKit);
     check(&super::factory::new(QuietKit, placing.clone()));
     let service = super::factory::new(QuietKit, placing);
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Verify the worker's classification against explicit grammar roles.

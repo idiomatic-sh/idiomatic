@@ -1,11 +1,14 @@
 //! The bun adapter runs the manifest reading port's shared cases.
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{PackageName, Version};
-use crate::outbound::manifest_reading::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::SelectedCatalog;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
+
 type Input = ();
 type Value = ();
 type Failure = ();
@@ -17,10 +20,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |()| {
-        check(&super::factory::new(
-            crate::fixtures::contract::QuietKit,
-            crate::domain::catalogs::service::CatalogsService,
+    cases::run(CASES, Word::Succeeds, |()| {
+        crate::outbound::manifest_reading::fixtures::contract::check(&super::factory::new(
+            QuietKit,
+            CatalogsService,
         ));
         selected_policies();
         Ok(())
@@ -29,7 +32,7 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter = super::factory::new(crate::fixtures::contract::QuietKit, SelectedCatalog);
+    let adapter = super::factory::new(QuietKit, SelectedCatalog);
     let declared = adapter
         .declared(ManifestRequest {
             manifest: &ManifestFile {

@@ -1,15 +1,21 @@
 //! Reading the manifests of a small repository with the language's own project contract, for the tests of the
 //! items of a manifest relation.
-
 use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::use_case::PythonWalkScratch;
+use ryo_language::declared::Manifest;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
-    ByteSlice, Bytes, FactSource as _, FileId, FilePath, Flag, ManifestFile, ManifestInput,
-    ManifestItem, ManifestText, Missing, ProjectRequest, RelationsItem, ReportText, Repository,
-    RootPath, Rows, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
+    AnalyzedSourceRow, ByteSlice, Bytes, CatalogMembership, FactSource as _, FileId,
+    FilePackageRow, FilePath, FileTrees, Fillers, Flag, GivenProjectInventory, ManifestFile,
+    ManifestInput, ManifestItem, ManifestSink, ManifestText, Missing, ObservedEntries,
+    PackageDependencyRow, ParsedFile, ParsedVisitServicePort, ProjectInventoryCompleteness,
+    ProjectRequest, ProjectSearchScope, Recognition, Relation, RelationsItem, ReportText,
+    Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, WorkspaceMemberRow,
 };
+use std::path::Path;
 
 /// What an item wrote for a repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,8 +42,8 @@ impl Shown<'_> {
         }
         let text = match SymbolTableService.text_of(self.symbols, ByteSlice::from(&b""[..]), symbol)
         {
-            ryo_language::SymbolText::Text(name) => <&str>::from(name),
-            ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => "",
+            SymbolText::Text(name) => <&str>::from(name),
+            SymbolText::NoBytes | SymbolText::NotUtf8 => "",
         };
         format!("{text:?}")
     }
@@ -57,7 +63,7 @@ pub(crate) trait Show {
     fn show(&self, shown: &Shown<'_>) -> String;
 }
 
-impl Show for ryo_language::PackageDependencyRow {
+impl Show for PackageDependencyRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         let mut written = String::new();
         for (column, value) in [
@@ -98,7 +104,7 @@ impl Show for ryo_language::PackageDependencyRow {
     }
 }
 
-impl Show for ryo_language::WorkspaceMemberRow {
+impl Show for WorkspaceMemberRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
             "{} holds {}",
@@ -108,7 +114,7 @@ impl Show for ryo_language::WorkspaceMemberRow {
     }
 }
 
-impl Show for ryo_language::SourceDependencyRow {
+impl Show for SourceDependencyRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
             "{} > {} at {}..{} as {}",
@@ -121,13 +127,13 @@ impl Show for ryo_language::SourceDependencyRow {
     }
 }
 
-impl Show for ryo_language::AnalyzedSourceRow {
+impl Show for AnalyzedSourceRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         shown.file(self.path).to_owned()
     }
 }
 
-impl Show for ryo_language::FilePackageRow {
+impl Show for FilePackageRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         format!("{} in {}", shown.file(self.path), shown.file(self.package))
     }
@@ -162,10 +168,8 @@ impl<Row> Rows<Row> for Sink<Row> {
 /// Visitor capturing encoded per-file walk notes.
 struct NotesCollector<'a, W>(&'a mut Bytes, &'a W);
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for NotesCollector<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for NotesCollector<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -182,12 +186,11 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 #[must_use = "caller attaches these encoded notes to a ProjectRequest"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     let walk = super::contracts::walk();
-    if walk.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
+    if walk.recognizes(SourcePath::from(path)) != Recognition::Reads {
         return Bytes::default();
     }
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = PythonWalkScratch::default();
     let mut out = Bytes::default();
     let mut collector = NotesCollector(&mut out, &walk);
     let walked = super::walking::walked_with(
@@ -198,7 +201,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         &mut scratch,
         &mut collector,
     );
-    let is_python = std::path::Path::new(path)
+    let is_python = Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("py"));
     assert!(walked.is_ok() || !is_python, "the source is walked");
@@ -206,8 +209,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-type ItemSink<Item> =
-    Sink<<<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row>;
+type ItemSink<Item> = Sink<<<Item as Manifest>::Relation as RelationsItem>::Row>;
 
 /// What the item writes for the repository whose files are `files`, shown with every column.
 ///
@@ -219,11 +221,11 @@ pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> R
 where
     <Item::Relation as RelationsItem>::Row: Show,
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [
-        ryo_language::Relation::SourceDependency,
-        ryo_language::Relation::AnalyzedSource,
+        Relation::SourceDependency,
+        Relation::AnalyzedSource,
         <Item::Relation as RelationsItem>::relation(),
     ];
     read_requested::<Item>(files, &wanted)
@@ -232,22 +234,22 @@ where
 /// Resolve only the relations selected by the caller, then invoke the concrete item's reader.
 pub(crate) fn read_requested<Item>(
     files: &'static [(&'static str, &'static str)],
-    wanted: &[ryo_language::Relation],
+    wanted: &[Relation],
 ) -> Reading
 where
     <Item::Relation as RelationsItem>::Row: Show,
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
     sorted.sort_unstable();
     let paths: Vec<&str> = sorted.iter().map(|(path, _)| *path).collect();
-    let search_scope = ryo_language::ProjectSearchScope::default();
-    let given_inventory = ryo_language::GivenProjectInventory {
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory {
         entries: Vec::new(),
-        completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
     };
-    let observed_entries = ryo_language::ObservedEntries::default();
+    let observed_entries = ObservedEntries::default();
     let root = RootPath::from(String::new());
     let manifests: Vec<ManifestFile> = files
         .iter()
@@ -293,7 +295,7 @@ where
             derived: &resolved.derived,
         },
         &mut symbols,
-        ryo_language::ManifestSink::from(&mut sink),
+        ManifestSink::from(&mut sink),
     );
     let shown = Shown {
         symbols: &symbols,

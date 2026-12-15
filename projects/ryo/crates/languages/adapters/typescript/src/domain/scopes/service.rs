@@ -1,9 +1,7 @@
 //! Implementation of `ScopesServicePort`: lexical environments and declared function names in TypeScript trees.
-
 use super::interface::ScopesServicePort;
-use crate::domain::file_view::interface::FileViewServicePort;
-
 use super::types::{Declaredness, LexicalScope};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{OPEN_COMPUTED, OPEN_PARAMETERS, PROPERTY_SEPARATOR};
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -12,7 +10,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Cells as _, CellsService, NodeId, Position, Symbol};
+use ryo_language::{
+    Cells as _, CellsService, Dictionary, FunctionRow, Instruments, NodeId, PointName, Position,
+    Rows, ScopeRow, Symbol,
+};
 
 /// Reads scopes with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -29,7 +30,7 @@ pub(super) struct ScopesService<I, V, S, N> {
 
 impl<I, V, S, N> ScopesService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
@@ -44,7 +45,7 @@ where
 
 impl<I, V, S, N> ScopesServicePort for ScopesService<I, V, S, N>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -153,18 +154,12 @@ where
                 ),
         }
     }
-    fn scope_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ScopeWriter.scope_rows)
-            )));
+    fn scope_rows(&self, file: &TypeScriptFile<'_>, rows: &mut impl Rows<ScopeRow>) {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ScopeWriter.scope_rows)
+        )));
         for at in self.views.of_kinds(
             file,
             &[
@@ -189,7 +184,7 @@ where
             if self.opens(self.syntax.kind(file, at)) != LexicalScope::Opens {
                 continue;
             }
-            rows.write(ryo_language::ScopeRow {
+            rows.write(ScopeRow {
                 parent: self.views.node_cell(file, self.enclosing(file, at)),
                 child: self.views.node_cell(file, at),
                 file: file.file,
@@ -201,16 +196,14 @@ where
     fn function_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FunctionRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ScopeWriter.function_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ScopeWriter.function_rows)
+        )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
             let mut words = self.syntax.word_sink(words, &mut word_buf);
@@ -226,7 +219,7 @@ where
                 if self.function_form(file, at) == Declaredness::Expression {
                     continue;
                 }
-                rows.write(ryo_language::FunctionRow {
+                rows.write(FunctionRow {
                     id: self.views.node_cell(file, at),
                     name: self.function_name(file, &mut words, at),
                     file: file.file,

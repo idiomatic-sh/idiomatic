@@ -1,10 +1,11 @@
 //! Check `binding_read` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check, check_keys};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::probe;
-use crate::fixtures::relations;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::{contracts, relations};
 use ryo_language::BindingRead;
+use ryo_replay::{KeySlot, PointProbe};
 
 type Input = Source;
 type Value = usize;
@@ -45,21 +46,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read and compare every case through the selected catalog relation.
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::binding_read::item::",
         stringify!(BindingReadItem),
         ".fill"
     ));
-    let reader = probe(point.worker(), point.storage());
-    check_keys::<BindingRead>(&source, |path, text, key, position| {
-        let slot =
-            ryo_replay::KeySlot::new(position.ordinal, position.count).expect("catalog key slot");
+    let reader = contracts::probe(point.worker(), point.storage());
+    contract::check_keys::<BindingRead>(&source, |path, text, key, position| {
+        let slot = KeySlot::new(position.ordinal, position.count).expect("catalog key slot");
         point
             .verify_keyed_once(slot, || reader.keyed::<BindingRead>(path, text, key))
             .expect("one worker keyed fill")
     });
-    check(source, |path, text| {
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<BindingRead>(path, text))
             .expect("one worker fill")
@@ -68,5 +68,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

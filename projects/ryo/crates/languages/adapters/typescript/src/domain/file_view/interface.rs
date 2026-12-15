@@ -1,18 +1,19 @@
 //! Contract for reading a walked TypeScript file's numbered tree for relation fillers.
-
 use super::types::{
     FlowFacts, FlowInput, OpenedTree, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
     TokenSpellings, TypeScriptFile,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
-use ryo_language::{FileColumns, SourceWords, WalkScratch};
+use ryo_language::{
+    ByteSlice, ByteSpan, Dictionary, FileColumns, Instruments as InstrumentsPort, NameText, NodeId,
+    Position, Rows, SourceWords, Symbol, SyntaxErrorRow, TreeRead, WalkScratch,
+};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     /// Recorder used by the tree writer.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
         &self,
@@ -33,19 +34,19 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// Commit the writer and report the final size of the view.
-    fn open<'f>(&self, writer: &'f mut impl ryo_language::TreeRead) -> OpenedTree<'f>;
+    fn open<'f>(&self, writer: &'f mut impl TreeRead) -> OpenedTree<'f>;
 
     /// Emit the file's syntax error rows in their original order.
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
+        rows: &mut impl Rows<SyntaxErrorRow>,
     );
 }
 
 /// A worker shares the same parser storage between syntax and on-demand analysis.
-pub(crate) trait ScriptParserServicePort<I: ryo_language::Instruments>:
+pub(crate) trait ScriptParserServicePort<I: InstrumentsPort>:
     LazyFactsServicePort + SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
 {
     /// Select a script grammar for one bound reader, including scripts embedded in host markup.
@@ -54,7 +55,7 @@ pub(crate) trait ScriptParserServicePort<I: ryo_language::Instruments>:
         dialect: Dialect,
     ) -> Self::Reader<'_, Tree>
     where
-        Tree: ryo_language::TreeRead;
+        Tree: TreeRead;
 }
 
 /// TypeScript analysis available on demand after the shared syntax reader finishes.
@@ -89,7 +90,7 @@ pub(crate) trait LazyFactsServicePort {
     /// pattern node positions in the high-bit namespace.
     fn read_patterns(
         &self,
-        text: ryo_language::ByteSlice<'_>,
+        text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,

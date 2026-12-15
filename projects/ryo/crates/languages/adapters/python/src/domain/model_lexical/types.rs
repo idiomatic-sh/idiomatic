@@ -1,8 +1,6 @@
 //! The types of the model's `lexical` part: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::model_names::types::KeyHasher;
-use crate::domain::model_names::types::NameCode;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
+use crate::domain::model_names::types::{KeyHasher, NameCode};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Count, EmbeddedMapping, Position};
 use std::collections::{BTreeMap, HashMap};
@@ -24,7 +22,7 @@ pub(crate) struct TypedTree<'t, 'a> {
     /// Whether the module postpones the evaluation of its annotations (`from __future__ import annotations`).
     pub(crate) annotations: BindingAnnotationTiming,
     /// Whether a bare annotated target declares a name in this source.
-    pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    pub(crate) declarations: AnnotatedDeclarations,
 }
 
 /// An embedded segment the walk wrote: the expression of a string the language reads as a type expression. The nodes of a

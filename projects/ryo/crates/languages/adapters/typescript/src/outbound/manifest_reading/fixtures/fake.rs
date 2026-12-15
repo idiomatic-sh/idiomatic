@@ -1,12 +1,16 @@
 //! A manifest reading port fake with the empty and refused contract cases.
-
-use super::super::{errors::ManifestReadingError, interface::ManifestReadingOutboundPort};
+use super::super::errors::ManifestReadingError;
+use super::super::interface::ManifestReadingOutboundPort;
+use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::packages::interface::{
+    ManifestPathsServicePort, PackageLocationsServicePort, RelativePathsServicePort,
+};
 use crate::domain::packages::types::{
     Binding, Catalog, Containment, Declared, Directory, ManifestKind, ManifestPath, PackageName,
     RepositoryPath, Version,
 };
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{ManifestFile, ManifestName};
+use ryo_language::{ManifestFile, ManifestName, ToolMessage};
 use std::collections::BTreeMap;
 
 /// Manifest claimed by `ManifestReadingFake`.
@@ -42,9 +46,9 @@ impl ManifestReadingOutboundPort for ManifestReadingFake {
         if request.manifest.text.as_ref() == "{}" {
             Ok(Declared::default())
         } else {
-            Err(ManifestReadingError::Unreadable(
-                ryo_language::ToolMessage::from("fixture refusal".to_owned()),
-            ))
+            Err(ManifestReadingError::Unreadable(ToolMessage::from(
+                "fixture refusal".to_owned(),
+            )))
         }
     }
 }
@@ -53,16 +57,12 @@ impl ManifestReadingOutboundPort for ManifestReadingFake {
 #[derive(Clone, Copy)]
 pub(crate) struct Relocated<P>(pub(crate) P);
 
-impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
-    crate::domain::packages::interface::RelativePathsServicePort for Relocated<P>
-{
+impl<P: ManifestPathsServicePort> RelativePathsServicePort for Relocated<P> {
     fn relative(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         ManifestPath(format!("selected/{}", path.0).into())
     }
 }
-impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
-    crate::domain::packages::interface::PackageLocationsServicePort for Relocated<P>
-{
+impl<P: ManifestPathsServicePort> PackageLocationsServicePort for Relocated<P> {
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         self.0.directory(path)
     }
@@ -70,9 +70,7 @@ impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
         self.0.within(directory, path)
     }
 }
-impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
-    crate::domain::packages::interface::ManifestPathsServicePort for Relocated<P>
-{
+impl<P: ManifestPathsServicePort> ManifestPathsServicePort for Relocated<P> {
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind {
         self.0.is_package(path)
     }
@@ -80,7 +78,7 @@ impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
 
 /// Rewrite a catalog and its override key to make the selected policy observable.
 pub(crate) struct SelectedCatalog;
-impl crate::domain::catalogs::interface::CatalogEntries for SelectedCatalog {
+impl CatalogEntries for SelectedCatalog {
     fn overridden(&self, _: Binding<'_>) -> Option<PackageName> {
         Some(PackageName("selected".into()))
     }

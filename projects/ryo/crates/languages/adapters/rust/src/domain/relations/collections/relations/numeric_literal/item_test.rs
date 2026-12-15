@@ -1,18 +1,20 @@
 //! Check `numeric_literal` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::fixtures::contract::{Collect, QuietKit};
-use crate::inbound::use_cases::walk::fixtures::CountingKit;
-use crate::outbound::syntax::fixtures::script::table_of;
+use crate::inbound::use_cases::walk::fixtures::{CountingKit, FillProbe};
+use crate::outbound::syntax::fixtures::script;
 use ryo_language::{
-    ByteSlice, CellsService, Dictionaries as _, Dictionary, ElementReadsService, FileId,
-    FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow, PointName,
-    Relation, ReportText, Tree,
+    ByteSlice, CellsService, DecodedService, Dictionaries as _, Dictionary, ElementReadsService,
+    FileId, FileTrees, FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow,
+    PointName, Relation, ReportText, Tree,
 };
+use ryo_replay::PointProbe;
 use std::sync::atomic::Ordering;
 
 type Input = Source;
@@ -63,7 +65,7 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
     };
     let reader = super::factory::new(kit.clone(), writer);
     let piece = crate::scripted_tree!(SourceFile { Ident("example") });
-    let (elements, mut symbols, text) = table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let mut model = ReadIndexes::default();
     let mut file = FileParts {
         tree: Tree {
@@ -95,7 +97,7 @@ fn check_writer_selection() {
         ),
         ElementReadsService,
         CellsService,
-        ryo_language::DecodedService,
+        DecodedService,
     );
     assert_eq!(fill_with(writer).partials, []);
     assert_eq!(
@@ -109,21 +111,19 @@ fn check_writer_selection() {
 }
 
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::numeric_literal::item::",
         stringify!(NumericLiteralItem),
         ".fill"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+    let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            point.storage(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
     );
-    check(source, |path, text| {
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.read::<NumericLiteral>(path, text))
             .expect("one worker fill")
@@ -133,5 +133,5 @@ fn subject(source: Input) -> Value {
 #[test]
 fn succeeds() {
     check_writer_selection();
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

@@ -1,24 +1,30 @@
 //! Relative configuration paths normalize segments before package ownership.
+use super::interface::{
+    CombineDeclarationsServicePort, PackagesServicePort, RelativePathsServicePort as _,
+};
+use super::types::{
+    Declared, Dependency, Diagnosed, Directory, Fact, ManifestPath, Package, PackageName,
+    PackageProjection, PackageSet, PackageView, ReadAs, RepositoryPath, Requirement, Stage,
+    Version,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{
+    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Instruments,
+    MeasurementCount, Optionality, OutcomeName, PointName, ProjectDependencies,
+    ProjectInputsServicePort as _, Refused, ToolMessage, WorkspaceMemberRow,
+};
+use std::sync::{Arc, Mutex};
 
 mod classification;
 mod paths;
 
-use super::interface::{PackagesServicePort, RelativePathsServicePort as _};
-use super::types::{
-    Declared, Dependency, Diagnosed, Fact, ManifestPath, Package, PackageName, PackageProjection,
-    PackageSet, PackageView, ReadAs, Requirement, Stage, Version,
-};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Optionality, Refused,
-    ToolMessage, WorkspaceMemberRow,
-};
-
 #[derive(Clone)]
 struct KeepPrimary;
 
-impl super::interface::CombineDeclarationsServicePort for KeepPrimary {
+impl CombineDeclarationsServicePort for KeepPrimary {
     fn combined(&self, left: Declared, _: Declared) -> Declared {
         left
     }
@@ -57,10 +63,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject((base, path, expected): Input) -> Value {
     super::factory::new(QuietKit, crate::domain::manifests::factory::new(QuietKit))
-        .relative(
-            super::types::Directory(base),
-            super::types::RepositoryPath(path),
-        )
+        .relative(Directory(base), RepositoryPath(path))
         .0
         .as_ref()
         == expected
@@ -68,7 +71,7 @@ fn subject((base, path, expected): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
     check(&super::factory::new(
         QuietKit,
@@ -134,36 +137,31 @@ const LINK: &str = "ryo_typescript::domain::links::service::LinkResolver.linked"
 
 /// Track assembly and every source-link phase on the project recorder.
 #[derive(Clone, Default)]
-struct AssemblyTrace(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+struct AssemblyTrace(Arc<Mutex<Vec<&'static str>>>);
 
-impl ryo_language::Instruments for AssemblyTrace {
-    type Start = ryo_language::PointName;
+impl Instruments for AssemblyTrace {
+    type Start = PointName;
 
-    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+    fn enter(&self, point: PointName) -> Self::Start {
         point
     }
 
-    fn leave(&self, start: Self::Start, _: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _: &[MeasurementCount]) {
         let point = <&str>::from(start);
         if matches!(point, ASSEMBLED | DEMAND | NOTE | LINK) {
             self.0.lock().expect("assembly trace").push(point);
         }
     }
 
-    fn outcome(&self, _: ryo_language::PointName, _: ryo_language::OutcomeName) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
 /// Resolve the same npm and pnpm manifests through the production project reader.
-fn workspace_members(
-    declarations: impl super::interface::CombineDeclarationsServicePort,
-) -> Vec<ManifestPath> {
-    use ryo_language::ProjectInputsServicePort as _;
-    use ryo_language::project::interface::ProjectUseCase as _;
-
+fn workspace_members(declarations: impl CombineDeclarationsServicePort) -> Vec<ManifestPath> {
     let trace = AssemblyTrace::default();
     let project = crate::factory::project_reader(
         trace.clone(),
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(trace.clone()).files(),
             context: ryo_language::factory::new(trace.clone()).context(),
         },

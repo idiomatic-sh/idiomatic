@@ -1,20 +1,23 @@
 //! The `syntax` service's cases: the kinds, and what a question of a tree written by hand answers, in full.
-
+use super::types::Kind;
+use super::{service, types};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contract::Sample;
-use ryo_language::{KindBits, Position, Tree};
-
-use super::service::{ancestors, child, is_type, kind, node_after};
-use super::types::{Kind, kind_bits, kind_of, kinds};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{QuietKit, Sample};
 use crate::fixtures::kinds::sample;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, NameText, NodeId, Offset, TreeWrite as _};
+use ryo_language::{
+    ByteSlice, CellsService, Count, ElementReads, ElementReadsService, FieldCode, FieldNames,
+    FileId, FileTrees, FixedNames, KindBits, NameText, NodeId, Offset, Position, Tree, TreeRead,
+    TreeWrite as _, WalkKinds, WalkVocabulary,
+};
+use ryo_replay::PointProbe;
 
 /// What a row asks.
 #[derive(Clone, Copy)]
@@ -55,7 +58,7 @@ type Failure = ();
 
 fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Result<T, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     ask(&Tree {
         elements: &elements,
         source: ByteSlice::from(source.as_bytes()),
@@ -66,40 +69,40 @@ fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Resul
 
 /// The first element of kind `wanted`.
 fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
-    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-        .find(|at| kind(tree, *at) == wanted)
+    ElementReads::positions(&ElementReadsService, tree.elements)
+        .find(|at| service::kind(tree, *at) == wanted)
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
     match question {
         Question::KindsLostByTheirNumber => Ok(Answer::Count(
-            kinds()
-                .filter(|each| kind_of(kind_bits(*each)) != *each)
+            types::kinds()
+                .filter(|each| types::kind_of(types::kind_bits(*each)) != *each)
                 .count(),
         )),
-        Question::UnknownNumber => Ok(Answer::Kind(kind_of(KindBits::from(999)))),
+        Question::UnknownNumber => Ok(Answer::Kind(types::kind_of(KindBits::from(999)))),
         Question::UnreadWithoutReason => Ok(Answer::Count(
-            kinds()
+            types::kinds()
                 .filter(|each| matches!(sample(*each), Sample::Unread(why) if why.is_empty()))
                 .count(),
         )),
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
             Some(Answer::Found(
-                child(tree, first(tree, parent)?, wanted).is_some(),
+                service::child(tree, first(tree, parent)?, wanted).is_some(),
             ))
         }),
         Question::TypeAfter(source, parent, marker) => with_tree(source, |tree| {
-            let annotation = node_after(tree, first(tree, parent)?, marker)?;
-            Some(Answer::Type(is_type(tree, annotation)))
+            let annotation = service::node_after(tree, first(tree, parent)?, marker)?;
+            Some(Answer::Type(service::is_type(tree, annotation)))
         }),
         Question::Above(source, wanted) => with_tree(source, |tree| {
-            let above: Vec<Kind> = ancestors(tree, first(tree, wanted)?)
-                .map(|each| kind(tree, each))
+            let above: Vec<Kind> = service::ancestors(tree, first(tree, wanted)?)
+                .map(|each| service::kind(tree, each))
                 .collect();
             Some(Answer::Above(Box::leak(above.into_boxed_slice())))
         }),
         Question::IsType(source, wanted) => with_tree(source, |tree| {
-            Some(Answer::Type(is_type(tree, first(tree, wanted)?)))
+            Some(Answer::Type(service::is_type(tree, first(tree, wanted)?)))
         }),
     }
 }
@@ -185,17 +188,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(326_usize));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(326_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
     let end = Offset::from(4_u32);
-    builder.enter_node(kind_bits(Kind::Node(Node::Abi)), field, start);
-    builder.token(kind_bits(Kind::Token(Token::Ident)), field, start, end);
+    builder.enter_node(types::kind_bits(Kind::Node(Node::Abi)), field, start);
+    builder.token(
+        types::kind_bits(Kind::Token(Token::Ident)),
+        field,
+        start,
+        end,
+    );
     builder.leave_node(end);
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
     let text = ByteSlice::from(b"null".as_slice());
@@ -206,11 +212,11 @@ fn check(service: &impl SyntaxServicePort) {
     );
     assert_eq!(service.kind(table, root), NameText::from("abi"));
     let name = "ryo_rust::domain::syntax::service::SyntaxService.token_text";
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
             point.worker().at_point(name),
         ))
         .clone(),
@@ -218,7 +224,7 @@ fn check(service: &impl SyntaxServicePort) {
             point.worker().at_point(name),
             crate::domain::labels::factory::new(point.worker().at_point(name)),
         ),
-        crate::domain::fields::interface::FieldsServicePort::vocabulary,
+        FieldsServicePort::vocabulary,
     );
     let actual = point
         .verify_once(|| reader.token_text(table, text, token))
@@ -235,15 +241,15 @@ fn check(service: &impl SyntaxServicePort) {
         .lines()
         .map(NameText::from)
         .collect::<Vec<_>>();
-    let vocabulary = ryo_language::WalkVocabulary {
-        kinds: ryo_language::WalkKinds(expected),
-        fields: ryo_language::FieldNames(
+    let vocabulary = WalkVocabulary {
+        kinds: WalkKinds(expected),
+        fields: FieldNames(
             include_str!("../../../tests/fixtures/field_names/expected.txt")
                 .lines()
                 .map(NameText::from)
                 .collect(),
         ),
-        fixed: ryo_language::FixedNames(Vec::new()),
+        fixed: FixedNames(Vec::new()),
     };
     assert_eq!(service.vocabulary(), vocabulary);
 }
@@ -251,30 +257,27 @@ fn check(service: &impl SyntaxServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
+        QuietKit,
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         crate::domain::fields::factory::new(
-            crate::fixtures::contract::QuietKit,
-            crate::domain::labels::factory::new(crate::fixtures::contract::QuietKit),
+            QuietKit,
+            crate::domain::labels::factory::new(QuietKit),
         ),
-        crate::domain::fields::interface::FieldsServicePort::vocabulary,
+        FieldsServicePort::vocabulary,
     ));
     for name in [
         "ryo_rust::domain::syntax::service::kind_names",
         "ryo_rust::domain::syntax::service::SyntaxService.node",
         "ryo_rust::domain::syntax::service::SyntaxService.kind",
     ] {
-        let point = ryo_replay::PointProbe::new(name);
+        let point = PointProbe::new(name);
         point
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    ryo_language::CellsService,
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                    CellsService,
+                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                         point.worker().at_point(name),
                     ))
                     .clone(),
@@ -282,10 +285,10 @@ fn succeeds() {
                         point.worker().at_point(name),
                         crate::domain::labels::factory::new(point.worker().at_point(name)),
                     ),
-                    crate::domain::fields::interface::FieldsServicePort::vocabulary,
+                    FieldsServicePort::vocabulary,
                 ));
             })
             .expect("one worker measurement for the selected operation");
     }
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

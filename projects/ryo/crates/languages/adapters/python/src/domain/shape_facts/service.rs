@@ -3,32 +3,33 @@
 //! conversion), the same operators and keywords, and children of the same shapes in the same fields; parentheses, delimiters and
 //! trivia are no structure. A shape is a key of the engine's shape words, interned exactly; a class is named by its last member
 //! in the file, and a node that holds a node with no shape has none.
-
 use super::interface::ShapeFacts;
 use super::types::{Pending, ShapeBuild, ShapeReading};
 use crate::domain::expression_shapes::types::ShapeToken;
+use crate::domain::extras::types::Extra;
+use crate::domain::labels::types::Field;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::extras::types::Extra;
-
-use crate::domain::labels::types::Field;
-
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
     INTERPOLATION_CONVERSION, INTERPOLATION_DEBUG, NONE_SCALAR, SCALAR_IMAGINARY, SCALAR_KIND,
     SCALAR_VALUE,
 };
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,
 };
-use ryo_language::{Keys as _, KeysService, NameText, Position, PropertyId, ShapeWord, TokenText};
-use std::fmt::Write as _;
+use ryo_language::{
+    Count, Element, Instruments, InternedKey, Keys as _, KeysService, NameText, PointName,
+    Position, PropertyId, ShapeWord, TokenText, TreeLookup,
+};
+use std::fmt::{Display, Result as FmtResult, Write as _};
 
 /// The `shape_facts` concept's implementation.
 #[derive(Debug)]
@@ -42,12 +43,8 @@ pub(crate) struct ShapeFactsService<I, G, Voc, Q> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> ShapeFactsService<I, G, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort>
+    ShapeFactsService<I, G, Voc, Q>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
@@ -83,15 +80,10 @@ impl<
     }
 
     /// Appends a property whose value is written out: a number's value, an interpolation's conversion.
-    fn written_property(
-        &self,
-        build: &mut ShapeBuild<'_>,
-        named: PropertyId,
-        value: impl std::fmt::Display,
-    ) {
+    fn written_property(&self, build: &mut ShapeBuild<'_>, named: PropertyId, value: impl Display) {
         build.text.0.clear();
         // Writing into a `String` does not fail.
-        let _written: std::fmt::Result = write!(build.text.0, "{value}");
+        let _written: FmtResult = write!(build.text.0, "{value}");
         let text = self
             .spelling
             .word(build.words, NameText::from(build.text.0.as_str()));
@@ -135,7 +127,7 @@ impl<
             self.property(build, SCALAR_KIND, NameText::from(BYTES_SCALAR));
             build.text.0.clear();
             for byte in bytes.value.bytes() {
-                let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
+                let _written: FmtResult = write!(build.text.0, "{byte:02x}");
             }
             let text = self
                 .spelling
@@ -296,12 +288,12 @@ impl<
         id: Position,
         kind: Kind,
     ) {
-        let listed = ryo_language::Element::from((file.table, id)).children;
+        let listed = Element::from((file.table, id)).children;
         if kind == Kind::Extra(Extra::CallArguments) {
             for wanted in [Field::Args, Field::Keywords] {
                 for child in listed {
                     if let Some(place) = self.nodes.place_of_id(file.tree, *child)
-                        && ryo_language::Element::from((file.table, *child)).field
+                        && Element::from((file.table, *child)).field
                             == self.nodes.field_code(wanted)
                         && let Some(class) = self.class_of(build, place)
                     {
@@ -318,10 +310,10 @@ impl<
             return;
         }
         for child in listed {
-            let bits = ryo_language::Element::from((file.table, *child)).kind;
+            let bits = Element::from((file.table, *child)).kind;
             if let Some(place) = self.nodes.place_of_id(file.tree, *child) {
                 if let Some(class) = self.class_of(build, place) {
-                    let field = ryo_language::Element::from((file.table, *child)).field;
+                    let field = Element::from((file.table, *child)).field;
                     let _room = KeysService.push_key_word(
                         &mut build.index.index,
                         ShapeWord::Child {
@@ -330,7 +322,7 @@ impl<
                         },
                     );
                 }
-            } else if let Kind::Token(token) = kind_of(bits)
+            } else if let Kind::Token(token) = syntax_types::kind_of(bits)
                 && self.shape_token(token).is_some()
             {
                 let spelling = match self.lookup.decoded_of(file.table, *child) {
@@ -349,12 +341,8 @@ impl<
     }
 }
 
-impl<
-    Q: ryo_language::TreeLookup,
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> ShapeFacts for ShapeFactsService<I, G, Voc, Q>
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> ShapeFacts
+    for ShapeFactsService<I, G, Voc, Q>
 {
     /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
     fn shape_token(&self, token: Token) -> Option<ShapeToken> {
@@ -387,18 +375,16 @@ impl<
     }
 
     fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ShapeFactsService.shapes)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ShapeFactsService.shapes)
+        )));
         KeysService.clear_keys(&mut build.index.index);
-        if ModelService.preparer(&self.instruments).prepare_key_table(
-            build.index,
-            ryo_language::Count::from(file.tree.nodes.len()),
-        ) == KeyTableState::Partial
+        if ModelService
+            .preparer(&self.instruments)
+            .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
+            == KeyTableState::Partial
         {
             self.instruments.leave(mark, &[]);
             return;
@@ -408,10 +394,10 @@ impl<
                 file.tree.segments,
                 Position::from(u32::try_from(id).unwrap_or(u32::MAX)),
             );
-            let bits = ryo_language::Element::from((file.table, at)).kind;
-            let kind = kind_of(bits);
+            let bits = Element::from((file.table, at)).kind;
+            let kind = syntax_types::kind_of(bits);
             let whole = kind != Kind::Extra(Extra::IpyEscapeCommand)
-                && ryo_language::Element::from((file.table, at))
+                && Element::from((file.table, at))
                     .children
                     .iter()
                     .all(|child| {
@@ -427,7 +413,7 @@ impl<
             if self.valued(build, *node) == ShapeReading::ByChildren {
                 self.children(file, build, at, kind);
             }
-            let ryo_language::InternedKey::Representative(class) =
+            let InternedKey::Representative(class) =
                 KeysService.intern_key(&mut build.index.index, at)
             else {
                 ModelService.refuse_key_table(build.index);

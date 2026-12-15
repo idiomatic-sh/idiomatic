@@ -1,9 +1,8 @@
 //! The `unresolved_names` service: free functions named by verb over the domain's types, with no IO and no ports. A name a row holds is made
 //! from the tokens of the file, in the file's names; what cannot be resolved statically is the unknown value of its reason.
-
-use super::interface::UnresolvedNames;
+use super::interface::{OriginSymbolsServicePort, UnresolvedNames};
 use super::types::Unresolved;
-use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason};
+use ryo_language::{Instruments, PointName, Symbol, Terms as _, TermsService, UnknownReason};
 
 /// Numeric unknown-reason code for `reason` in the language's reserved 16..=31 range.
 fn reason_code(reason: Unresolved) -> UnknownReason {
@@ -38,7 +37,7 @@ pub(super) struct OriginSymbolsService<I, P> {
     vocabulary: P,
 }
 
-impl<I: ryo_language::Instruments, P> OriginSymbolsService<I, P> {
+impl<I: Instruments, P> OriginSymbolsService<I, P> {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(instruments: I, vocabulary: P) -> Self {
         Self {
@@ -48,12 +47,10 @@ impl<I: ryo_language::Instruments, P> OriginSymbolsService<I, P> {
     }
 }
 
-impl<I: ryo_language::Instruments, P: UnresolvedNames> super::interface::OriginSymbolsServicePort
-    for OriginSymbolsService<I, P>
-{
+impl<I: Instruments, P: UnresolvedNames> OriginSymbolsServicePort for OriginSymbolsService<I, P> {
     fn unknown_path(&self) -> Symbol {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(OriginSymbols.unknown_path)

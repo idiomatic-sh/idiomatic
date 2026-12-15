@@ -1,20 +1,19 @@
 //! The `links` service's cases, on values alone: facts of files go in, and the links between the files come out.
-
+use super::types::{ExternCrate, Externs, LinkMerger, LinkRun, Linked, SourceDependencyLink};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::links::interface::{Links as _, MergeLinks as _};
 use crate::domain::links::service::LinksService;
-use crate::domain::package_index::interface::PackageIndex as _;
-use std::collections::{BTreeMap, BTreeSet};
-
-use super::types::{ExternCrate, Externs, LinkRun, Linked, SourceDependencyLink};
-use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
+    Body, Cleanliness, Exposure, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
+    TestGate, WrittenPathRef,
 };
-
-use crate::domain::package_index::types::ListIndex;
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use ryo_language::{FilePath, Offset};
+use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
+use crate::domain::paths::types::{RepoPath, Section};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{DependencyKind, FilePath, Offset};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and what to link.
 pub(super) type Fixture = fn() -> Repository;
@@ -37,8 +36,8 @@ pub(super) fn declares(names: &[&str]) -> Vec<ModDeclaration> {
     names
         .iter()
         .map(|name| ModDeclaration {
-            gate: crate::domain::module_tree::types::TestGate::Always,
-            reach: crate::domain::module_tree::types::Exposure::Dependents,
+            gate: TestGate::Always,
+            reach: Exposure::Dependents,
             around: Vec::new(),
             name: ModuleSegment((*name).into()),
             body: Body::File,
@@ -282,7 +281,7 @@ pub(super) fn subject(made: Fixture) -> Value {
             .push(ExternCrate {
                 directory: RepoPath(directory.into()),
                 root: RepoPath(root.into()),
-                kind: ryo_language::DependencyKind::Normal,
+                kind: DependencyKind::Normal,
             });
     }
     let linked = link(&files, &roots, &outputs, &known, &externs);
@@ -321,7 +320,7 @@ pub(super) fn subject(made: Fixture) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| {
+    cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
             Scenario::Injected => file_placement_uses_the_selected_ownership_index(),
@@ -337,17 +336,16 @@ fn link(
     facts: &[Option<ModuleFacts>],
     externs: &Externs,
 ) -> Linked {
-    let crate::domain::package_index::types::IndexedProject {
+    let IndexedProject {
         kept,
         owners: packages,
-    } = crate::factory::package_index(crate::fixtures::contract::QuietKit)
-        .build(files, outputs, roots);
+    } = crate::factory::package_index(QuietKit).build(files, outputs, roots);
     let run = LinkRun {
         kept: &kept,
         files,
         facts,
     };
-    let merger = crate::factory::link_merger(crate::fixtures::contract::QuietKit);
+    let merger = crate::factory::link_merger(QuietKit);
     let trees: BTreeMap<_, _> = packages
         .directories
         .iter()
@@ -374,33 +372,27 @@ mod external;
 /// Ownership replacement for the file placement pass.
 struct NoOwner;
 
-impl crate::domain::package_index::interface::PackageIndex for NoOwner {
+impl PackageIndex for NoOwner {
     fn build(
         &self,
         files: &[FilePath],
         outputs: &[RepoPath],
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-    ) -> crate::domain::package_index::types::IndexedProject {
-        crate::factory::package_index(crate::fixtures::contract::QuietKit)
-            .build(files, outputs, roots)
+    ) -> IndexedProject {
+        crate::factory::package_index(QuietKit).build(files, outputs, roots)
     }
-    fn package_of<'a>(
-        &self,
-        _: &'a crate::domain::package_index::types::Index,
-        _: &RepoPath,
-    ) -> Option<&'a RepoPath> {
+    fn package_of<'a>(&self, _: &'a Index, _: &RepoPath) -> Option<&'a RepoPath> {
         None
     }
 }
 
 fn file_placement_uses_the_selected_ownership_index() -> Value {
-    use crate::fixtures::contract::QuietKit;
     let files = ["p/Cargo.toml", "p/src/lib.rs"].map(|name| FilePath::from(name.to_owned()));
     let indexed = || crate::factory::package_index(QuietKit).build(&files, &[], &BTreeMap::new());
     let worker = crate::factory::link_merger(QuietKit);
     let baseline = worker.packaged_in(&files, indexed());
     assert_eq!(baseline.len(), 2);
-    let swapped = super::types::LinkMerger::new(
+    let swapped = LinkMerger::new(
         worker.paths,
         worker.dependencies,
         NoOwner,

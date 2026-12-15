@@ -1,14 +1,22 @@
 //! The `ra_ap_syntax` adapter of the syntax port: runs the port's contract and holds the adapter's
 //! trees against every `.rast` dump pinned under `tests/fixtures/standard/`.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::constants::OPAQUE_MACROS;
-use crate::domain::syntax::types::{OpaqueMacros, ParserScratch, kind_name, kind_of};
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::contract::{check, parsed, positions};
-use ryo_language::{
-    Instruments, MeasurementCount, OutcomeName, PointName, Position, TreeText as _,
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{
+    NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE, OPAQUE_MACROS,
 };
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::decode::RewrittenNumber;
+use crate::types::RustParser;
+use ryo_language::{
+    Decoded, DecodedService, Element, FileSummary, Instruments, MeasurementCount, OutcomeName,
+    PointName, Position, PropertyText, TreeRead, TreeText as _,
+};
+use std::fmt::Write;
+use std::io::Result as IoResult;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -85,19 +93,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Feed the real streamed adapter with the kit selected by the test.
-fn recorded_tree<I>(source: &str, kit: I) -> (impl ryo_language::TreeRead, ParserScratch)
+fn recorded_tree<I>(source: &str, kit: I) -> (impl TreeRead, ParserScratch)
 where
     I: Instruments + Default,
 {
-    let crate::types::RustParser {
+    let RustParser {
         syntax: adapter, ..
-    } = super::factory::new(
-        OpaqueMacros(&OPAQUE_MACROS),
-        kit,
-        ryo_language::DecodedService,
-    );
+    } = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit, DecodedService);
     // Record tree publication separately from parser passes.
-    parsed(&adapter, I::default(), source.as_bytes())
+    crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
 }
 
 /// Formats `source`'s tree in rust-analyzer's `.rast` dump format.
@@ -110,8 +114,10 @@ fn printed(source: &str) -> String {
         .embedded_segments()
         .next()
         .map(|segment| segment.root);
-    for at in positions(elements.as_ref()).take_while(|&at| Some(at) != first_expansion) {
-        let parent = ryo_language::Element::from((elements.as_ref(), at)).parent;
+    for at in crate::outbound::syntax::fixtures::contract::positions(elements.as_ref())
+        .take_while(|&at| Some(at) != first_expansion)
+    {
+        let parent = Element::from((elements.as_ref(), at)).parent;
         let level = if parent == at {
             0
         } else {
@@ -121,8 +127,8 @@ fn printed(source: &str) -> String {
                 .map_or(0, |above| above + 1)
         };
         levels.push(level);
-        let kind = kind_of(ryo_language::Element::from((elements.as_ref(), at)).kind);
-        let name = <&str>::from(kind_name(kind))
+        let kind = syntax_types::kind_of(Element::from((elements.as_ref(), at)).kind);
+        let name = <&str>::from(syntax_types::kind_name(kind))
             .to_uppercase()
             .replace('-', "_");
         out.push_str(&"  ".repeat(level));
@@ -130,20 +136,13 @@ fn printed(source: &str) -> String {
         let index = usize::try_from(u32::from(at)).expect("small sample");
         if scratch.token_bits.get(index / 64).expect("token word").0 & (1_u64 << (index % 64)) != 0
         {
-            let from = usize::try_from(u32::from(
-                ryo_language::Element::from((elements.as_ref(), at))
-                    .span
-                    .start,
-            ))
-            .unwrap_or(0);
-            let to = usize::try_from(u32::from(
-                ryo_language::Element::from((elements.as_ref(), at))
-                    .span
-                    .end,
-            ))
-            .unwrap_or(0);
+            let from =
+                usize::try_from(u32::from(Element::from((elements.as_ref(), at)).span.start))
+                    .unwrap_or(0);
+            let to = usize::try_from(u32::from(Element::from((elements.as_ref(), at)).span.end))
+                .unwrap_or(0);
             let slice = source.get(from..to).unwrap_or_default();
-            let _written = std::fmt::Write::write_fmt(&mut out, format_args!(" {slice:?}"));
+            let _written = Write::write_fmt(&mut out, format_args!(" {slice:?}"));
         }
         out.push('\n');
     }
@@ -172,10 +171,10 @@ fn difference(source: &str, dump: &str) -> Option<String> {
 }
 
 /// Collects every `.rast` file beneath `dir` in sorted path order.
-fn collect_rasts(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn collect_rasts(dir: &Path, out: &mut Vec<PathBuf>) -> IoResult<()> {
     let entries = std::fs::read_dir(dir)?;
     let mut paths: Vec<PathBuf> = entries
-        .collect::<std::io::Result<Vec<_>>>()?
+        .collect::<IoResult<Vec<_>>>()?
         .into_iter()
         .map(|item| item.path())
         .collect();
@@ -263,14 +262,15 @@ fn subject(scenario: Scenario) -> &'static str {
             let (tree, _) = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
             // Source hosts m and n precede generated nodes. FIFO expansion writes the nested
             // host inner, then b from the second source host, and only then inner's argument a.
-            let references: Vec<_> = positions(tree.as_ref())
-                .filter(|&at| {
-                    <&str>::from(kind_name(kind_of(
-                        ryo_language::Element::from((tree.as_ref(), at)).kind,
-                    ))) == "name-ref"
-                })
-                .map(|at| u32::from(ryo_language::Element::from((tree.as_ref(), at)).span.start))
-                .collect();
+            let references: Vec<_> =
+                crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
+                    .filter(|&at| {
+                        <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
+                            Element::from((tree.as_ref(), at)).kind,
+                        ))) == "name-ref"
+                    })
+                    .map(|at| u32::from(Element::from((tree.as_ref(), at)).span.start))
+                    .collect();
             assert_eq!(references, [0, 15, 3, 18, 10]);
             assert_eq!(log.completed(), [stream, expand, read]);
             "ok"
@@ -289,32 +289,19 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::Utf8BomClean => {
             let source = "\u{feff}fn main() {}";
             let (elements, _) = recorded_tree(source, QuietKit);
-            let diags = usize::from(ryo_language::FileSummary::from(elements.as_ref()).errors);
+            let diags = usize::from(FileSummary::from(elements.as_ref()).errors);
             let first_token = Position::from(1_u32);
-            let fn_start = positions(elements.as_ref())
-                .find(|&pos| {
-                    <&str>::from(kind_name(kind_of(
-                        ryo_language::Element::from((elements.as_ref(), pos)).kind,
-                    ))) == "fn-kw"
-                })
-                .map(|pos| {
-                    u32::from(
-                        ryo_language::Element::from((elements.as_ref(), pos))
-                            .span
-                            .start,
-                    )
-                });
+            let fn_start =
+                crate::outbound::syntax::fixtures::contract::positions(elements.as_ref())
+                    .find(|&pos| {
+                        <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
+                            Element::from((elements.as_ref(), pos)).kind,
+                        ))) == "fn-kw"
+                    })
+                    .map(|pos| u32::from(Element::from((elements.as_ref(), pos)).span.start));
             let bom_span = (
-                u32::from(
-                    ryo_language::Element::from((elements.as_ref(), first_token))
-                        .span
-                        .start,
-                ),
-                u32::from(
-                    ryo_language::Element::from((elements.as_ref(), first_token))
-                        .span
-                        .end,
-                ),
+                u32::from(Element::from((elements.as_ref(), first_token)).span.start),
+                u32::from(Element::from((elements.as_ref(), first_token)).span.end),
             );
             if diags == 0 && bom_span == (0, 3) && fn_start == Some(3) {
                 "clean_bom"
@@ -326,19 +313,16 @@ fn subject(scenario: Scenario) -> &'static str {
 }
 
 /// Check both lexical suffixes and the selected binary64 spelling through parser output.
-fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, float: &str) {
-    use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-    use ryo_language::PropertyText;
-
-    let crate::types::RustParser {
+fn check_numbers(decoded: impl Decoded + Send + Sync + 'static, float: &str) {
+    let RustParser {
         syntax: adapter, ..
     } = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
-    let (tree, _) = parsed(
+    let (tree, _) = crate::outbound::syntax::fixtures::contract::parsed(
         &adapter,
         QuietKit,
         b"fn f(){let a=0xff_u16;let b=1_0.5f64;}",
     );
-    let numbers = positions(tree.as_ref())
+    let numbers = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
         .filter_map(|at| {
             let PropertyText::Recorded(kind) = tree.property_of(at, NUMERIC_KIND) else {
                 return None;
@@ -364,10 +348,6 @@ fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, fl
 
 /// An invalid number contributes no properties, and the next valid number still decodes.
 fn check_invalid_numbers() {
-    use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-    use crate::domain::syntax::types::Kind;
-    use ryo_language::PropertyText;
     for raw in [
         "0x",
         "1wrong",
@@ -375,9 +355,9 @@ fn check_invalid_numbers() {
     ] {
         let source = format!("fn f(){{let x=({raw},7);}}");
         let (tree, _) = recorded_tree(&source, QuietKit);
-        let literals = positions(tree.as_ref())
+        let literals = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
             .filter(|at| {
-                kind_of(ryo_language::Element::from((tree.as_ref(), *at)).kind)
+                syntax_types::kind_of(Element::from((tree.as_ref(), *at)).kind)
                     == Kind::Node(Node::Literal)
             })
             .collect::<Vec<_>>();
@@ -401,11 +381,10 @@ fn check_invalid_numbers() {
 #[test]
 fn succeeds() {
     check_invalid_numbers();
-    check_numbers(ryo_language::DecodedService, "10.5");
-    check_numbers(
-        crate::fixtures::decode::RewrittenNumber::default(),
-        "10.500",
-    );
-    check(|opaque| super::factory::new(opaque, QuietKit, ryo_language::DecodedService).syntax);
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check_numbers(DecodedService, "10.5");
+    check_numbers(RewrittenNumber::default(), "10.500");
+    crate::outbound::syntax::fixtures::contract::check(|opaque| {
+        super::factory::new(opaque, QuietKit, DecodedService).syntax
+    });
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

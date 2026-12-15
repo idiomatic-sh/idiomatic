@@ -1,7 +1,10 @@
 //! Compare a single requested manifest relation with the independently authored project examples.
-use super::projects::{Reading, Show, WITH_A_BROKEN_MANIFEST, read_requested};
+use super::projects;
+use super::projects::{Reading, Show, Sink, WITH_A_BROKEN_MANIFEST};
 use crate::cases::{Case, Expect, Word};
 use crate::domain::links::types::Linked;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::declared::Manifest;
 use ryo_language::{CatalogMembership, ManifestItem, Relation, RelationsItem};
 
 type Repository = &'static [(&'static str, &'static str)];
@@ -13,10 +16,8 @@ pub(crate) fn check<Item>(
     cases: &[Case<Repository, Reading, ()>],
 ) where
     Item: ManifestItem<
-            crate::fixtures::contract::QuietKit,
-            super::projects::Sink<
-                <<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row,
-            >,
+            QuietKit,
+            Sink<<<Item as Manifest>::Relation as RelationsItem>::Row>,
             Derived = Linked,
         >,
     CatalogMembership: From<[Item::Relation; 0]>,
@@ -43,7 +44,7 @@ pub(crate) fn check<Item>(
         let Expect::Value(expected) = &case.expect else {
             panic!("a manifest reader must specify its rows and partial reports");
         };
-        let actual = read_requested::<Item>((case.input)(), &[relation]);
+        let actual = projects::read_requested::<Item>((case.input)(), &[relation]);
         assert_eq!(&actual, expected, "{:?}", case.name);
         emitted |= !actual.rows.is_empty();
     }

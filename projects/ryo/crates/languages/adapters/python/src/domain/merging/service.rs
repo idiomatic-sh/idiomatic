@@ -1,9 +1,8 @@
 //! Combines manifest declarations into packages grouped by directory.
-
 use super::interface::MergingServicePort;
-use crate::domain::patterns::types::Directory;
-
 use crate::domain::packages::types::{Declared, Naming, Package};
+use crate::domain::patterns::types::Directory;
+use ryo_language::{DependencyKind, Instruments, PointName};
 
 /// The one package the manifests of a directory declare together, `group` being in the order of their paths; none for a group with no
 /// manifest.
@@ -58,7 +57,7 @@ pub(super) struct MergingService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> MergingService<I> {
+impl<I: Instruments> MergingService<I> {
     /// Binds the kit once when linking the provider.
     #[must_use = "returns the package merger"]
     pub(super) const fn new(instruments: I) -> Self {
@@ -66,15 +65,13 @@ impl<I: ryo_language::Instruments> MergingService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> MergingServicePort for MergingService<I> {
+impl<I: Instruments> MergingServicePort for MergingService<I> {
     fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(MergingService.merged)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(MergingService.merged)
+        )));
         found.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         let mut groups: Vec<Vec<Package>> = Vec::new();
         for package in found {
@@ -96,7 +93,7 @@ impl<I: ryo_language::Instruments> MergingServicePort for MergingService<I> {
                     .declared
                     .requirements
                     .iter()
-                    .any(|requirement| requirement.kind != ryo_language::DependencyKind::Build)
+                    .any(|requirement| requirement.kind != DependencyKind::Build)
         });
         packages.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         self.instruments.leave(mark, &[]);

@@ -1,10 +1,11 @@
 //! Check `implicit_symbol` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::probe;
-use crate::fixtures::relations;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::{contracts, relations};
 use ryo_language::ImplicitSymbol;
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -42,14 +43,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read and compare every case through the selected catalog relation.
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::implicit_symbol::item::",
         stringify!(ImplicitSymbolItem),
         ".fill"
     ));
-    let reader = probe(point.worker(), point.storage());
-    check(source, |path, text| {
+    let reader = contracts::probe(point.worker(), point.storage());
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<ImplicitSymbol>(path, text))
             .expect("one worker fill")
@@ -58,5 +59,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

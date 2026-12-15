@@ -1,5 +1,4 @@
 //! Compiler declaration validity: the constraints on names, parameters, patterns and scopes that hold for a complete parsed tree.
-
 use super::super::constants::{
     ALTERNATIVE_PATTERNS_BIND_DIFFERENT_NAMES, ANNOTATED_GLOBAL,
     ASSIGNMENT_EXPRESSION_CANNOT_REBIND_COMPREHENSION_VARIABLE, COMPREHENSION_REBIND,
@@ -7,11 +6,14 @@ use super::super::constants::{
     NONLOCAL_GLOBAL_CONFLICT, NONLOCAL_PARAMETER, PATTERN_BINDINGS_MISMATCH,
 };
 use super::super::scopes::service::{ScopeKind, ScopeState, VisitorState};
-use super::super::types::{BoundName, SemanticSyntaxDiagnostic};
-use ruff_python_ast::visitor::{Visitor, walk_expr, walk_pattern, walk_stmt};
-use ruff_python_ast::{Expr, Pattern, Stmt, StmtAnnAssign, StmtGlobal, StmtNonlocal};
+use super::super::types::{BoundName, RuffPasses, SemanticSyntaxDiagnostic};
+use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::{
+    Comprehension, Expr, ExprContext, ModModule, Pattern, Stmt, StmtAnnAssign, StmtGlobal,
+    StmtNonlocal, visitor,
+};
 use ruff_text_size::Ranged as _;
-use ryo_language::NameText;
+use ryo_language::{Instruments, NameText, PointName};
 use std::collections::HashSet;
 
 /// Checks `nonlocal` declarations against module level, parameters, and `global` bindings.
@@ -162,7 +164,7 @@ impl<'a> Visitor<'a> for VisitorState {
                 );
             }
         }
-        walk_pattern(self, pattern);
+        visitor::walk_pattern(self, pattern);
     }
 
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
@@ -175,7 +177,7 @@ impl<'a> Visitor<'a> for VisitorState {
             Stmt::Global(global) => check_global(self, global),
             Stmt::AnnAssign(assignment) => {
                 check_annotated_global(self, assignment);
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::FunctionDef(function) => {
                 if let Some(parameters) = &function.type_params {
@@ -187,7 +189,7 @@ impl<'a> Visitor<'a> for VisitorState {
                     Some(&function.parameters),
                     &function.body,
                 ));
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
                 let _popped_scope = self.scopes.pop();
             }
             Stmt::ClassDef(class) => {
@@ -199,24 +201,24 @@ impl<'a> Visitor<'a> for VisitorState {
                 }
                 self.scopes
                     .push(ScopeState::indexed(ScopeKind::Class, None, &class.body));
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
                 let _popped_scope = self.scopes.pop();
             }
             Stmt::TypeAlias(alias) => {
                 if let Some(parameters) = &alias.type_params {
                     self.type_parameters(parameters);
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::Assign(assignment) => {
                 for target in &assignment.targets {
                     self.bare_starred_target(target);
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::For(for_stmt) => {
                 self.bare_starred_target(&for_stmt.target);
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::With(with_stmt) => {
                 for item in &with_stmt.items {
@@ -224,7 +226,7 @@ impl<'a> Visitor<'a> for VisitorState {
                         self.bare_starred_target(target);
                     }
                 }
-                walk_stmt(self, stmt);
+                visitor::walk_stmt(self, stmt);
             }
             Stmt::Return(_)
             | Stmt::Delete(_)
@@ -241,7 +243,7 @@ impl<'a> Visitor<'a> for VisitorState {
             | Stmt::Pass(_)
             | Stmt::Break(_)
             | Stmt::Continue(_)
-            | Stmt::IpyEscapeCommand(_) => walk_stmt(self, stmt),
+            | Stmt::IpyEscapeCommand(_) => visitor::walk_stmt(self, stmt),
         }
     }
 
@@ -250,7 +252,7 @@ impl<'a> Visitor<'a> for VisitorState {
             self.scope().is_some(),
             "expression traversal always has an enclosing module or lexical scope"
         );
-        let generators: Option<&[ruff_python_ast::Comprehension]> = expr
+        let generators: Option<&[Comprehension]> = expr
             .as_list_comp_expr()
             .map(|value| value.generators.as_ref())
             .or_else(|| {
@@ -272,7 +274,7 @@ impl<'a> Visitor<'a> for VisitorState {
                 targets.visit_expr(&generator.target);
             }
             self.comprehensions.push(targets.names);
-            walk_expr(self, expr);
+            visitor::walk_expr(self, expr);
             let _finished_comprehension = self.comprehensions.pop();
             return;
         }
@@ -334,7 +336,7 @@ impl<'a> Visitor<'a> for VisitorState {
             | Expr::Slice(_)
             | Expr::IpyEscapeCommand(_) => {}
         }
-        walk_expr(self, expr);
+        visitor::walk_expr(self, expr);
     }
 }
 
@@ -348,39 +350,27 @@ struct ComprehensionTargets {
 impl<'a> Visitor<'a> for ComprehensionTargets {
     fn visit_expr(&mut self, expr: &'a Expr) {
         if let Expr::Name(name) = expr
-            && name.ctx == ruff_python_ast::ExprContext::Store
+            && name.ctx == ExprContext::Store
         {
             let _new_target = self.names.insert(BoundName(name.id.as_str().to_owned()));
         }
-        walk_expr(self, expr);
+        visitor::walk_expr(self, expr);
     }
 }
 
 /// Validates binding rules using the module scope and nested lexical scopes.
 pub(in super::super) trait DeclarationCheck {
     /// Validates binding rules using the module scope and nested lexical scopes.
-    fn declarations(
-        &self,
-        module: &ruff_python_ast::ModModule,
-        scope: ScopeState,
-    ) -> Vec<SemanticSyntaxDiagnostic>;
+    fn declarations(&self, module: &ModModule, scope: ScopeState) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N, G> DeclarationCheck
-    for super::super::types::RuffPasses<I, N, G>
-{
-    fn declarations(
-        &self,
-        module: &ruff_python_ast::ModModule,
-        scope: ScopeState,
-    ) -> Vec<SemanticSyntaxDiagnostic> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RuffPasses.declarations)
-            )));
+impl<I: Instruments, N, G> DeclarationCheck for RuffPasses<I, N, G> {
+    fn declarations(&self, module: &ModModule, scope: ScopeState) -> Vec<SemanticSyntaxDiagnostic> {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RuffPasses.declarations)
+        )));
         let mut visitor = VisitorState {
             scopes: vec![scope],
             comprehensions: Vec::new(),

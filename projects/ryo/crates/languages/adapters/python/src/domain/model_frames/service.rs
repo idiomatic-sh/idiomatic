@@ -1,16 +1,13 @@
 //! The frame interpreter maintains sparse environments for the flow pass. Each frame records
 //! only names written in that frame. Alternative arms are joined as sets.
-
 use super::interface::{FrameLookup, FrameTraversal, ModelFrames};
-use super::types::{FrameAction, FrameCursor, FrameState, OpenBranch};
-use crate::domain::model::types::{BindingAction, BindingSchedule};
-use ryo_language::Integer;
-
 use super::types::{
-    Doubt, FlowFrame, FrameCode, FrameModel, NameAbsence, ReachPlace, Reaching, SlotKey,
+    Doubt, FlowFrame, FrameAction, FrameCode, FrameCursor, FrameModel, FrameState, NameAbsence,
+    OpenBranch, ReachPlace, Reaching, SlotKey,
 };
+use crate::domain::model::types::{BindingAction, BindingSchedule};
 use crate::domain::model_lexical::types::NamespaceKey;
-use ryo_language::{Count, Position};
+use ryo_language::{Count, Instruments, Integer, PointName, Position};
 
 /// Writes what `frame` holds of `key`.
 fn store(model: &mut FrameModel, frame: FrameCode, key: NamespaceKey, value: Reaching) {
@@ -32,23 +29,21 @@ pub(crate) struct ModelFramesService<I> {
     /// Kit selected by the provider for frame traversal.
     instruments: I,
 }
-impl<I: ryo_language::Instruments> ModelFramesService<I> {
+impl<I: Instruments> ModelFramesService<I> {
     /// Bind the provider's measuring kit to schedule traversal.
     #[must_use = "returns the bound frame interpreter"]
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
+impl<I: Instruments> ModelFrames for ModelFramesService<I> {
     fn interpret<'s>(&'s self, schedule: &'s BindingSchedule) -> impl FrameTraversal + 's {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Preserve the published replay identity of the previously separate pass.
-                stringify!(FrameInterpreter.interpret)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the published replay identity of the previously separate pass.
+            stringify!(FrameInterpreter.interpret)
+        )));
         FrameCursor {
             frames: self,
             instruments: &self.instruments,
@@ -201,7 +196,7 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
     }
 }
 
-impl<F: ModelFrames, I: ryo_language::Instruments> FrameTraversal for FrameCursor<'_, F, I> {
+impl<F: ModelFrames, I: Instruments> FrameTraversal for FrameCursor<'_, F, I> {
     fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction> {
         for (cursor, step) in self.steps.by_ref() {
             match step.action {
@@ -278,7 +273,7 @@ impl<F: ModelFrames, I: ryo_language::Instruments> FrameTraversal for FrameCurso
     }
 }
 
-impl<F, I: ryo_language::Instruments> Drop for FrameCursor<'_, F, I> {
+impl<F, I: Instruments> Drop for FrameCursor<'_, F, I> {
     fn drop(&mut self) {
         if let Some(mark) = self.mark.take() {
             self.instruments.leave(mark, &[]);
@@ -286,7 +281,7 @@ impl<F, I: ryo_language::Instruments> Drop for FrameCursor<'_, F, I> {
     }
 }
 
-impl<I: ryo_language::Instruments> FrameLookup for ModelFramesService<I> {
+impl<I: Instruments> FrameLookup for ModelFramesService<I> {
     fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching> {
         let mut current = frame;
         loop {

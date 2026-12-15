@@ -1,18 +1,19 @@
 //! Construct the worker's `pattern_parse` reader.
+use super::item::PatternParseItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::patterns::interface::PatternsServicePort;
+use ryo_language::{FillItem, Instruments, PatternParse};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    patterns: impl crate::domain::patterns::interface::PatternsServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::PatternParse,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    patterns: impl PatternsServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = PatternParse, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::PatternParseItem::new(instruments, patterns)
+    PatternParseItem::new(instruments, patterns)
 }

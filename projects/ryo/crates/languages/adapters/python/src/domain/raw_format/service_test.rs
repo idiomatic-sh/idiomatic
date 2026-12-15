@@ -1,10 +1,21 @@
 //! The `raw_format` service's cases: the body of a raw token.
-
 use super::interface::RawFormatServicePort;
-use super::types::RawFormatToken;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{RawFormatToken, RawSegment, SegmentOrdinal};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::literal_facts::interface::WriteLiteralFacts as _;
-use crate::fixtures::contracts::Projected;
+use crate::domain::literal_facts::service::LiteralWriter;
+use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Projected, symbol};
+use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::{contracts, syntax_files};
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, FileId, FileSummary, FileTrees, FillExtent, Offset, Position, RawFormatField,
+    RawFormatFieldRow,
+};
 
 /// A raw string token.
 type Input = &'static str;
@@ -42,28 +53,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(token: Input) -> Value {
-    crate::domain::literal_facts::service::LiteralWriter::new(
-        crate::fixtures::contracts::spelling(),
+    LiteralWriter::new(
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     )
     .raw_body(RawFormatToken(token))
     .map(|body| body.0)
 }
 
 /// The module, statement, expression and string literal occupy indices zero through three.
-fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
-    use crate::fixtures::contracts::{node, symbol};
-    use ryo_language::{ByteSpan, FileId, Offset};
-    let occurrence = node(2);
+fn expected_projection() -> Projected<RawFormatFieldRow> {
+    let occurrence = contracts::node(2);
     let span = ByteSpan {
         start: Offset::from(0),
         end: Offset::from(4),
     };
     let file_id = FileId::from(0);
-    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    let mut vocabulary = contracts::projection_words();
     Projected {
-        rows: vec![ryo_language::RawFormatFieldRow {
+        rows: vec![RawFormatFieldRow {
             id: occurrence,
             ordinal: ryo_language::Integer::from(0),
             argument_kind: symbol(&mut vocabulary, "positional"),
@@ -73,7 +82,7 @@ fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
             precision_mode: symbol(&mut vocabulary, "none"),
             file: file_id,
             span,
-            segment: node(4),
+            segment: contracts::node(4),
             segment_ordinal: ryo_language::Integer::from(0),
             segment_field_ordinal: ryo_language::Integer::from(0),
             flags: symbol(&mut vocabulary, ""),
@@ -84,41 +93,32 @@ fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl RawFormatServicePort) {
-    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
-
     let expected = expected_projection();
-    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let source = syntax_files::PERCENT_LITERAL;
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
-    let id = literal_id(&file);
+    let id = syntax_files::literal_id(&file);
     assert_eq!(
         service.decoded(file.table, id),
         ryo_language::TokenText::AsWritten
     );
-    let encoded_tree = crate::fixtures::syntax_files::decoded_literal();
+    let encoded_tree = syntax_files::decoded_literal();
     assert_eq!(
-        service.decoded(encoded_tree.as_ref(), ryo_language::Position::from(1_u32)),
+        service.decoded(encoded_tree.as_ref(), Position::from(1_u32)),
         ryo_language::TokenText::Decoded(ryo_language::NameText::from("A"))
     );
 
-    let mut words = crate::fixtures::contracts::projection_words();
-    let mut memo = crate::domain::model_names::types::FixedWords::default();
+    let mut words = contracts::projection_words();
+    let mut memo = FixedWords::default();
 
-    let token = ryo_language::Position::from(
-        u32::try_from(usize::from(
-            ryo_language::FileSummary::from(file.table).nodes,
-        ))
-        .expect("first token"),
+    let token = Position::from(
+        u32::try_from(usize::from(FileSummary::from(file.table).nodes)).expect("first token"),
     );
     assert_eq!(
         service.source_whole(file.completeness),
@@ -129,14 +129,14 @@ fn check(service: &impl RawFormatServicePort) {
         ryo_language::SyntaxCompleteness::Incomplete
     );
     assert_eq!(
-        service.segments_whole(&[Some(crate::fixtures::contracts::positional_string())]),
+        service.segments_whole(&[Some(contracts::positional_string())]),
         ryo_language::SyntaxCompleteness::Complete
     );
-    let segments = std::iter::once(Some(super::types::RawSegment {
+    let segments = std::iter::once(Some(RawSegment {
         id,
         token,
-        ordinal: super::types::SegmentOrdinal(0),
-        result: crate::fixtures::contracts::positional_string(),
+        ordinal: SegmentOrdinal(0),
+        result: contracts::positional_string(),
     }));
     let mut emitted = Projected::default();
     assert_ne!(emitted, expected);
@@ -147,9 +147,9 @@ fn check(service: &impl RawFormatServicePort) {
 
 /// Keep the original boundary checks alongside the complete row comparison.
 fn check_boundaries(service: &impl RawFormatServicePort) {
-    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
-        let mut words = crate::fixtures::contracts::projection_words();
-        let mut memo = crate::domain::model_names::types::FixedWords::default();
+    syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = contracts::projection_words();
+        let mut memo = FixedWords::default();
 
         let mut rows = Projected::default();
         service.field_rows(
@@ -166,23 +166,20 @@ fn check_boundaries(service: &impl RawFormatServicePort) {
 
 #[test]
 fn succeeds() {
-    crate::fixtures::contracts::projection_point::<ryo_language::RawFormatField>(
+    contracts::projection_point::<RawFormatField>(
         "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows",
         "raw_format_field",
-        ryo_language::FillExtent::Whole,
+        FillExtent::Whole,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/raw_format_field/input.py"),
         )],
     );
     check(&super::factory::new(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
-        crate::fixtures::contracts::spelling(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

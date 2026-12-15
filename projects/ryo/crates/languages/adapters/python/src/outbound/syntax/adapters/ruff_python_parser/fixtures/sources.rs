@@ -1,5 +1,5 @@
 //! The Python sources of the language's fixtures, read from the folder they are pinned in.
-
+use std::io::Result as IoResult;
 use std::path::{Path, PathBuf};
 
 /// Every Python source under the language's fixtures, with its path under them: the relations' inputs, the corpus and the
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// # Errors
 ///
 /// When a fixture folder or file cannot be read.
-pub(crate) fn fixture_sources() -> std::io::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn fixture_sources() -> IoResult<Vec<(String, Vec<u8>)>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut folders: Vec<PathBuf> = vec![root.clone()];
     let mut found = Vec::new();

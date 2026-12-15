@@ -1,16 +1,17 @@
 //! Macro-call argument reparsing for `ra_ap_syntax`: parses token trees as expression lists,
 //! `vec!` arrays, or `matches!` patterns while preserving original file byte offsets.
-
 use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
-use super::super::schemas::step_of;
+use super::super::schemas;
 use super::super::types::{
     ArgumentGrammar, ArgumentList, Cursor, HeldMacro, MacroArgument, MacroName, NodeChildren,
     RustPasses, RustText, Step, StringLiteral, Walker,
 };
+use crate::domain::numeric_literals::types::DecodedNumber;
 use crate::domain::syntax::types::OpaqueMacros;
-use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
+use ra_ap_parser::{LexedStr, PrefixEntryPoint, Step as RaApParserStep, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use ryo_language::{Count, Flag, KindBits, Offset, Position, ReportText};
+use ryo_language::{Count, Flag, Instruments, KindBits, Offset, PointName, Position, ReportText};
+use std::collections::VecDeque;
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
 pub(in super::super) fn called(
@@ -153,12 +154,10 @@ fn matched(text: RustText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
     }
     let output = PrefixEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
     let taken = output.iter().try_fold(0_usize, |taken, step| match step {
-        ra_ap_parser::Step::Token { n_input_tokens, .. } => {
-            Some(taken + usize::from(n_input_tokens))
-        }
-        ra_ap_parser::Step::FloatSplit { .. } => Some(taken + 1),
-        ra_ap_parser::Step::Error { .. } => None,
-        ra_ap_parser::Step::Enter { .. } | ra_ap_parser::Step::Exit => Some(taken),
+        RaApParserStep::Token { n_input_tokens, .. } => Some(taken + usize::from(n_input_tokens)),
+        RaApParserStep::FloatSplit { .. } => Some(taken + 1),
+        RaApParserStep::Error { .. } => None,
+        RaApParserStep::Enter { .. } | RaApParserStep::Exit => Some(taken),
     })?;
     let significant: Vec<usize> = (0..lexed.len())
         .filter(|each| !lexed.kind(*each).is_trivia())
@@ -226,7 +225,7 @@ pub(in super::super) fn read_fragment(
         entry.parse(&input)
     };
     let mut steps = Vec::new();
-    let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(step_of(step)));
+    let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(schemas::step_of(step)));
     let clean = !steps.iter().any(|step| invalid(step) == Flag::Raised);
     (clean && whole).then_some(steps)
 }
@@ -259,7 +258,7 @@ pub(in super::super) trait Output {
     );
 
     /// Record the decoded number and suffix on the open literal node.
-    fn numeric(&mut self, literal: crate::domain::numeric_literals::types::DecodedNumber<'_>);
+    fn numeric(&mut self, literal: DecodedNumber<'_>);
 
     /// Records a parser diagnostic over `start..end`.
     fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);
@@ -295,7 +294,7 @@ pub(in super::super) trait ArgumentExpansion {
     );
 }
 
-impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
+impl<I: Instruments> ArgumentExpansion for RustPasses<I> {
     fn expand_arguments(
         &self,
         whole: RustText<'_>,
@@ -303,14 +302,12 @@ impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
         walker: &mut Walker,
         cursor: &mut Cursor,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RustPasses.expand_arguments)
-            )));
-        let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(RustPasses.expand_arguments)
+        )));
+        let mut pending = VecDeque::from(std::mem::take(&mut walker.found));
         while let Some(expansion) = pending.pop_front() {
             builder.adopt(expansion.host);
             for argument in expansion.arguments {

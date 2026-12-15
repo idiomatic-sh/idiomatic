@@ -1,8 +1,8 @@
 //! Contract for repository package assembly, nearest-package ownership, and dependency projections.
-
 use super::types::{
     Containment, Declared, Directory, Fact, ManifestKind, ManifestPath, Package, RepositoryPath,
 };
+use ryo_language::Instruments as InstrumentsPort;
 
 /// Resolve a path against the declaring package.
 pub(crate) trait RelativePathsServicePort {
@@ -29,7 +29,7 @@ pub(crate) trait PackagesServicePort:
     ManifestPathsServicePort + Clone + Send + Sync + 'static
 {
     /// Recorder shared with the project.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
     /// Policy selected to reconcile facts from multiple readers.
     type Declarations: CombineDeclarationsServicePort;
     /// Assembles per-adapter facts into deduplicated `Package` entries.

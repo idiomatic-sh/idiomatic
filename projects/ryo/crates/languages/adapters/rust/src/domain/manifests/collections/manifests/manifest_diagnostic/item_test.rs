@@ -1,13 +1,15 @@
 //! The `manifest_diagnostic` reader's decoded rows and partial reports.
-
 use super::item::ManifestDiagnosticItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{Reading, want_file, want_name, want_span};
-use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::project::{RepositoryCase, Wrote};
+use crate::fixtures::{contract, project};
+use ryo_language::{ProjectError, Relation};
 
 type Input = RepositoryCase;
 type Value = Wrote;
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -16,16 +18,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::Broken,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::ManifestDiagnostic,
+            relation: Relation::ManifestDiagnostic,
             reading: Reading {
                 rows: &[&[
-                    want_file("Cargo.toml"),
-                    want_span((1, 1), (1, 1)),
-                    want_name("file-origin"),
-                    want_name("parse"),
-                    want_name("cargo-manifest"),
-                    want_name("unreadable-manifest"),
-                    want_name("unclosed table, expected `]`"),
+                    contract::want_file("Cargo.toml"),
+                    contract::want_span((1, 1), (1, 1)),
+                    contract::want_name("file-origin"),
+                    contract::want_name("parse"),
+                    contract::want_name("cargo-manifest"),
+                    contract::want_name("unreadable-manifest"),
+                    contract::want_name("unclosed table, expected `]`"),
                 ]],
                 causes: &[],
             },
@@ -35,22 +37,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("valid_workspace_has_no_manifest_diagnostic"),
         word: Word::Succeeds,
         input: || RepositoryCase::Linked,
-        expect: Expect::Value(crate::fixtures::project::nothing(
-            ryo_language::Relation::ManifestDiagnostic,
-        )),
+        expect: Expect::Value(project::nothing(Relation::ManifestDiagnostic)),
     },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<ManifestDiagnosticItem>(input)
+    project::read_item::<ManifestDiagnosticItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    crate::fixtures::manifest::check(
-        &ManifestDiagnosticItem,
-        ryo_language::Relation::ManifestDiagnostic,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, subject);
+    crate::fixtures::manifest::check(&ManifestDiagnosticItem, Relation::ManifestDiagnostic, CASES);
 }

@@ -1,8 +1,7 @@
 //! The `inherits` relation of the language: a supertrait a trait requires, and a trait an `impl` implements, for whatever type.
-
 use crate::domain::declarations::interface::WriteDeclarations;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, FillItem, Inherits, InheritsRow, Rows};
+use ryo_language::{Dictionary, FillItem, Inherits, InheritsRow, Instruments, Rows};
 
 /// The reader implementing the `inherits` relation's rows.
 pub(super) struct InheritsItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> InheritsItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteDeclarations> FillItem for InheritsItem<I, W> {
+impl<I: Instruments, W: WriteDeclarations> FillItem for InheritsItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Inherits;

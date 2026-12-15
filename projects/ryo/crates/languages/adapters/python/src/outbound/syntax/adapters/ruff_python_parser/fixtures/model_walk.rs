@@ -1,25 +1,22 @@
 //! A walk for the tests of the semantic model and its fillers: the file parsed with the library and its nodes walked in source
 //! order into a node table (nodes only: the model reads no token), with the library's node of each id. The production walk is
 //! the provider's `node` concept; this one exists so the model is tested without it.
-
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
-use crate::domain::syntax::types::{kind_bits, kinds};
-use crate::outbound::syntax::adapters::ruff_python_parser::future::service::{
-    annotation_timing, module_future_annotations,
-};
-use crate::outbound::syntax::adapters::ruff_python_parser::options::service::options;
-use crate::outbound::syntax::adapters::ruff_python_parser::schemas::concrete_node_kind;
+use crate::domain::syntax::types as syntax_types;
+use crate::outbound::syntax::adapters::ruff_python_parser::future::service as future;
+use crate::outbound::syntax::adapters::ruff_python_parser::options::service as options_service;
+use crate::outbound::syntax::adapters::ruff_python_parser::schemas;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
 use crate::settings::Settings;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, Mod, NodeIndex};
-use ruff_python_parser::parse_unchecked;
+use ruff_python_parser::Parsed;
 use ruff_text_size::Ranged as _;
-use ryo_language::{Count, FieldCode, NameText, Offset, SyntaxAcceptance};
+use ryo_language::{Count, FieldCode, Flag, NameText, Offset, SyntaxAcceptance, TreeRead};
 
 /// The walk: every node the library's source-order visit enters, numbered as it opens.
 struct Walker<'b, 'a, T> {
@@ -31,12 +28,12 @@ struct Walker<'b, 'a, T> {
     future: NameText<'static>,
 }
 
-impl<'a, T: ryo_language::TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T> {
+impl<'a, T: TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T> {
     fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
         let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
         node.node_index().set(NodeIndex::from(id));
         self.builder.enter_node(
-            kind_bits(concrete_node_kind(node, Strings::Formatted)),
+            syntax_types::kind_bits(schemas::concrete_node_kind(node, Strings::Formatted)),
             FieldCode::from(0_u16),
             Offset::from(node.start().to_u32()),
         );
@@ -45,11 +42,11 @@ impl<'a, T: ryo_language::TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T>
                 .node_property(MODULE_FUTURE_ANNOTATIONS, self.future);
             self.builder.node_property(
                 crate::domain::syntax::constants::MODULE_ANNOTATION_TIMING,
-                annotation_timing(
+                future::annotation_timing(
                     if <&str>::from(self.future) == MODULE_FUTURE_ANNOTATIONS_ENABLED {
-                        ryo_language::Flag::Raised
+                        Flag::Raised
                     } else {
-                        ryo_language::Flag::Lowered
+                        Flag::Lowered
                     },
                 ),
             );
@@ -64,18 +61,21 @@ impl<'a, T: ryo_language::TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T>
 }
 
 /// Keep the parsed module alive while a contract borrows its semantic view.
-pub(crate) fn parsed(source: &str, settings: Settings) -> ruff_python_parser::Parsed<Mod> {
-    parse_unchecked(source, options(PythonSourceKind::Python, settings))
+pub(crate) fn parsed(source: &str, settings: Settings) -> Parsed<Mod> {
+    ruff_python_parser::parse_unchecked(
+        source,
+        options_service::options(PythonSourceKind::Python, settings),
+    )
 }
 
 /// Number each syntax node in the same order as the model builder.
 pub(crate) fn walked<'a>(
-    table: &mut impl ryo_language::TreeRead,
-    parsed: &'a ruff_python_parser::Parsed<Mod>,
+    table: &mut impl TreeRead,
+    parsed: &'a Parsed<Mod>,
 ) -> Vec<AnyNodeRef<'a>> {
     let module = parsed.syntax();
     let enabled = match module {
-        Mod::Module(body) => module_future_annotations(body, &mut Vec::new()).0,
+        Mod::Module(body) => future::module_future_annotations(body, &mut Vec::new()).0,
         Mod::Expression(_) => false,
     };
     let future = NameText::from(if enabled {
@@ -83,7 +83,7 @@ pub(crate) fn walked<'a>(
     } else {
         MODULE_FUTURE_ANNOTATIONS_DISABLED
     });
-    let table_builder = ryo_language::TreeRead::writer(table, Count::from(kinds().count()));
+    let table_builder = TreeRead::writer(table, Count::from(syntax_types::kinds().count()));
     table_builder.set_syntax_acceptance(if parsed.errors().is_empty() {
         SyntaxAcceptance::Accepted
     } else {
@@ -103,6 +103,6 @@ pub(crate) fn walked<'a>(
     }
     walker.leave_node(root);
     let nodes = walker.nodes;
-    let _published = ryo_language::TreeRead::finished(table_builder).as_ref();
+    let _published = TreeRead::finished(table_builder).as_ref();
     nodes
 }

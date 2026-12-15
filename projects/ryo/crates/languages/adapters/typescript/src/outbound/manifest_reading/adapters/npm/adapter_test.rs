@@ -1,11 +1,15 @@
 //! The npm adapter runs the manifest reading port's shared cases.
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::catalogs::interface::{ReadRequirements, ResolveCatalogs as _};
+use crate::domain::catalogs::service::CatalogsService;
+use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
     Binding, Containment, Directory, ManifestPath, Package, PackageName, PackageSet,
     RepositoryPath, Requirement, Spec, Version,
 };
-use crate::outbound::manifest_reading::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::{Relocated, SelectedCatalog};
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
@@ -34,7 +38,7 @@ impl<R: ReadRequirements> ReadRequirements for PinnedRequirements<R> {
 
 /// Treat a separate configuration directory as part of this workspace.
 struct SharedCatalog;
-impl crate::domain::packages::interface::PackageLocationsServicePort for SharedCatalog {
+impl PackageLocationsServicePort for SharedCatalog {
     fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
         Directory("shared")
     }
@@ -58,16 +62,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |()| {
+    cases::run(CASES, Word::Succeeds, |()| {
         let adapter = super::factory::new(
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
             crate::fixtures::contracts::packages(),
-            crate::domain::catalogs::service::CatalogsService,
-            crate::domain::catalogs::types::RequirementReader {
+            CatalogsService,
+            RequirementReader {
                 packages: crate::fixtures::contracts::packages(),
             },
         );
-        check(&adapter);
+        crate::outbound::manifest_reading::fixtures::contract::check(&adapter);
         let read = |text: &str| {
             adapter.declared(ManifestRequest {
                 manifest: &ManifestFile {
@@ -93,13 +97,13 @@ fn succeeds() {
             declared.overrides.get(&PackageName("b".into())),
             Some(&Version("3".into()))
         );
-        let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
+        let requirements = PinnedRequirements(RequirementReader {
             packages: crate::fixtures::contracts::packages(),
         });
         let linked = super::factory::new(
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
             crate::fixtures::contracts::packages(),
-            crate::domain::catalogs::service::CatalogsService,
+            CatalogsService,
             requirements.clone(),
         );
         let manifest = ManifestFile {
@@ -153,9 +157,9 @@ fn succeeds() {
             ],
             refused: Vec::new(),
         };
-        let resolver = crate::domain::catalogs::types::CatalogResolver {
+        let resolver = CatalogResolver {
             requirements,
-            instruments: crate::fixtures::contract::QuietKit,
+            instruments: QuietKit,
             packages: SharedCatalog,
         };
         let rejected = resolver.resolved(&mut packages);
@@ -176,10 +180,10 @@ fn succeeds() {
 fn selected_policies() {
     let paths = Relocated(crate::fixtures::contracts::packages());
     let adapter = super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
         paths.clone(),
         SelectedCatalog,
-        crate::domain::catalogs::types::RequirementReader { packages: paths },
+        RequirementReader { packages: paths },
     );
     let text = r#"{
         "workspaces":["packages/*"],

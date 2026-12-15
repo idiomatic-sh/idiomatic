@@ -1,4 +1,6 @@
 //! Source provenance labels shared by the reader and independently asserted fixtures.
+use super::types::{Builtin, Version};
+use ryo_language::NameText;
 /// The language builtin namespace supplies the name.
 pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
 /// A local binding supplies a value without an imported path.
@@ -12,8 +14,6 @@ pub(crate) const BUILTIN_MODULE: &str = "builtins";
 /// Why an incomplete syntax tree cannot supply complete provenance facts.
 pub(crate) const INCOMPLETE: &str = "qualified names require a complete syntax tree";
 
-use super::types::{Builtin, Version};
-use ryo_language::NameText;
 /// Version is inapplicable to non-builtin lexical provenance.
 pub(crate) const NOT_APPLICABLE: Version = Version {
     major: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),

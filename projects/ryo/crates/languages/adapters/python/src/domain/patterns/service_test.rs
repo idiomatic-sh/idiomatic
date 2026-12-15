@@ -1,7 +1,8 @@
 //! The `patterns` service's cases: the globs a workspace names its member directories with.
-
 use super::interface::PatternsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{PackageMembership, WorkspaceEntry};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::patterns::types::{Directory, Matching, Pattern};
 use crate::fixtures::contract::QuietKit;
 
@@ -53,11 +54,10 @@ fn subject((pattern, directory): Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl PatternsServicePort) {
-    use super::types::{PackageMembership, WorkspaceEntry};
     let members = [Pattern("libs/*".into())];
     let excludes = [Pattern("libs/test".into())];
     let candidates: [WorkspaceEntry<'_, u32>; 4] = [

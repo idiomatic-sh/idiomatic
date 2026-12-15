@@ -2,33 +2,30 @@
 //! which files are Cargo manifests, reads the repository's manifests through its injected
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
-
-use crate::domain::conditions::interface::Batch as _;
+use crate::domain::conditions::interface::Batch;
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::link_state::interface::LinkState;
-use crate::domain::links::collections::links::{
-    analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
-    source_dependency::item::SourceDependencyItem,
-};
-use crate::domain::links::interface::{Links as _, MergeLinks};
+use crate::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem;
+use crate::domain::links::collections::links::file_package::item::FilePackageItem;
+use crate::domain::links::collections::links::source_dependency::item::SourceDependencyItem;
+use crate::domain::links::interface::{Links, MergeLinks};
 use crate::domain::links::types::{LinkRun, Linked};
-use crate::domain::manifests::collections::manifests::{
-    manifest_diagnostic::item::ManifestDiagnosticItem,
-    package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
-};
+use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
+use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
+use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
 use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::ReadPackages;
-use crate::domain::packages::types::{PackageRefusal, Packages};
-use crate::domain::paths::interface::{Paths as _, SelectProject};
+use crate::domain::packages::types::{Located, PackageRefusal, Packages};
+use crate::domain::paths::interface::{Paths, SelectProject};
 use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
-use crate::domain::rust_targets::types::Manifest as TargetManifest;
-use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
+use crate::domain::rust_targets::types::{Manifest as TargetManifest, Pattern};
+use crate::domain::workspaces::types::{Looking, Reason, SegmentMatch, WorkspaceConfiguration};
 use crate::outbound::conditions::interface::ConditionsOutboundPort;
 use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
 use crate::outbound::manifest::interface::ManifestOutboundPort;
@@ -36,16 +33,16 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
 use crate::outbound::repository::interface::RepositoryOutboundPort;
-use crate::types::RustManifests;
-use crate::types::RustPoint;
+use crate::types::{RustManifests, RustPoint};
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
-    Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestReader, MeasurementCount,
-    ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
-    ProjectContextServicePort as _, ProjectDependency, ProjectDependencyState, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath,
-    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, EntryObservation, FilePackage,
+    FilePath, Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestPlan,
+    ManifestReader, MeasurementCount, ModuleIdentity, NoPerFileProject, ObservedEntries,
+    PackageDependency, PerFileHandle, PointName, PrimaryFileRole, ProjectContextServicePort,
+    ProjectDependency, ProjectDependencyState, ProjectEntrySource, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Refused, RegisteredManifest, Relation, Repository,
+    Resolved, RootPath, SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,19 +77,19 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Borrow the classifier bound when the project was linked.
     fn manifest_roles(&self) -> &Self::ManifestRoles;
     /// Repository path semantics.
-    type Paths: crate::domain::paths::interface::Paths + Send + Sync;
+    type Paths: Paths + Send + Sync;
     /// Repository path semantics.
     fn paths(&self) -> &Self::Paths;
     /// Project link analysis.
-    type Links: crate::domain::links::interface::Links + Send + Sync;
+    type Links: Links + Send + Sync;
     /// Project link analysis.
     fn links(&self) -> &Self::Links;
     /// Cargo platform batches.
-    type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
+    type Platforms: Batch + Send + Sync;
     /// Cargo platform batches.
     fn platforms(&self) -> &Self::Platforms;
     /// Project receipt construction.
-    type Context: ryo_language::ProjectContextServicePort + Send + Sync;
+    type Context: ProjectContextServicePort + Send + Sync;
     /// Project receipt construction.
     fn context(&self) -> &Self::Context;
 
@@ -341,10 +338,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCaseImpl<E, L> {
     /// per wave and propagating invalid-pattern errors into `looking.matches.seen`.
     fn fulfil_matches(&self, looking: &mut Looking) {
         let wanted = std::mem::take(&mut looking.matches.wanted);
-        let mut by_pattern: BTreeMap<
-            crate::domain::rust_targets::types::Pattern,
-            Vec<crate::domain::workspaces::types::SegmentMatch>,
-        > = BTreeMap::new();
+        let mut by_pattern: BTreeMap<Pattern, Vec<SegmentMatch>> = BTreeMap::new();
         for item in wanted {
             by_pattern
                 .entry(item.pattern.clone())
@@ -399,7 +393,7 @@ struct CargoConfigurations<'a, R, M, P> {
     refused: Vec<PackageRefusal>,
 }
 
-impl<R: RepositoryOutboundPort, M: ManifestOutboundPort, P: crate::domain::paths::interface::Paths>
+impl<R: RepositoryOutboundPort, M: ManifestOutboundPort, P: Paths>
     CargoConfigurations<'_, R, M, P>
 {
     /// Read configurations from the nearest directory upward. At each level Cargo prefers
@@ -494,8 +488,8 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     type Derived = Linked;
     type PerFile = NoPerFileProject;
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -514,14 +508,11 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
         )
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a ryo_language::ObservedEntries,
-    ) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         self.env.context().receipt(observed)
     }
 
@@ -563,9 +554,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
         // Each resolved model belongs to this request. The linked project writes only
         // its wanted relations before dropping the model.
         let link = self.env.selector().linking_of(request.wanted) == PathLinking::Asked;
-        let place = request
-            .wanted
-            .contains(&ryo_language::Relation::FilePackage);
+        let place = request.wanted.contains(&Relation::FilePackage);
         let mut derived = Linked::default();
         // The PackageIndexBuilder.build measurement covers both consumers. A joint request
         // borrows the index for linking before handing it to placement, so it records one build.
@@ -601,14 +590,13 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
                 || request.wanted.iter().any(|relation| {
                     matches!(
                         relation,
-                        ryo_language::Relation::WorkspaceMember
-                            | ryo_language::Relation::PackageDependency
+                        Relation::WorkspaceMember | Relation::PackageDependency
                     )
                 })
             {
                 self.listing.located_of(request.files, names, packages)
             } else {
-                crate::domain::packages::types::Located {
+                Located {
                     packages,
                     listed: None,
                 }
@@ -629,7 +617,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>(
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::PackageDependency, _>(
         )
     }
 
@@ -637,14 +625,14 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::WorkspaceMember, _>()
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::SourceDependency, _>(
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::SourceDependency, _>(
         )
     }
 
@@ -654,7 +642,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic, _>(
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::ManifestDiagnostic, _>(
         )
     }
 
@@ -662,7 +650,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     where
         Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -671,34 +659,34 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
     where
         Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::FilePackage, _>()
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource, _>()
+        ryo_language::reads_manifests::<<RustManifests as ManifestPlan<Self>>::AnalyzedSource, _>()
     }
 }
 
-impl<P> ryo_language::ManifestPlan<P> for RustManifests
+impl<P> ManifestPlan<P> for RustManifests
 where
     P: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;
-    type ModuleIdentity = ryo_language::RegisteredManifest;
+    type ModuleIdentity = RegisteredManifest;
     type PackageDependency = PackageDependencyItem;
-    type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
+    type ProjectNamespaceMembership = RegisteredManifest;
     type SourceDependency = SourceDependencyItem;
     type WorkspaceMember = WorkspaceMemberItem;
 }

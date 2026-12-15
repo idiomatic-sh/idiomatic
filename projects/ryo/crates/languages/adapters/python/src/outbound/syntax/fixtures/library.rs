@@ -1,6 +1,6 @@
 //! The library of the `ruff_python_parser` adapter, as tests read it: walk, oracle, and sources.
-
 use crate::domain::syntax::types::Kind;
+use std::io::Result as IoResult;
 
 /// How the library walks its own tree of a file.
 #[must_use = "caller invokes the returned walk function on sample source"]
@@ -19,6 +19,6 @@ pub(crate) fn oracle() -> fn(&str) -> Vec<String> {
 /// # Errors
 ///
 /// When a fixture folder or file cannot be read.
-pub(crate) fn fixture_sources() -> std::io::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn fixture_sources() -> IoResult<Vec<(String, Vec<u8>)>> {
     crate::outbound::syntax::adapters::ruff_python_parser::fixtures::sources::fixture_sources()
 }

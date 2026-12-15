@@ -1,13 +1,12 @@
 //! Check `source_location` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contracts::probe;
-use crate::fixtures::reading::{
-    SourceLocationExpectedRow, expected_rows, file, node, number, span,
-};
-use crate::fixtures::relations;
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::reading::SourceLocationExpectedRow;
+use crate::fixtures::{contracts, reading, relations};
 use ryo_language::{FactAnswer, FillExtent, SourceLocation};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -33,16 +32,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Source {
             answer: FactAnswer::Answered(FillExtent::Asked),
             files: &[("boundary.ts", "")],
-            expected: expected_rows(&[SourceLocationExpectedRow {
-                id: node(0),
-                file: file("source_location/boundary.ts"),
-                span: span((1, 1), (1, 1)),
-                start_line: number(1),
-                end_line: number(1),
-                start_byte: number(0),
-                end_byte: number(0),
-                start_column: number(0),
-                end_column: number(0),
+            expected: reading::expected_rows(&[SourceLocationExpectedRow {
+                id: reading::node(0),
+                file: reading::file("source_location/boundary.ts"),
+                span: reading::span((1, 1), (1, 1)),
+                start_line: reading::number(1),
+                end_line: reading::number(1),
+                start_byte: reading::number(0),
+                end_byte: reading::number(0),
+                start_column: reading::number(0),
+                end_column: reading::number(0),
             }]),
         },
         expect: Expect::Value(1),
@@ -51,14 +50,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read this relation through the worker and verify its expected rows and coverage.
 fn subject(source: &Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::source_location::item::",
         stringify!(SourceLocationItem),
         ".fill"
     ));
-    let reader = probe(point.worker(), point.storage());
-    check(source, |path, text| {
+    let reader = contracts::probe(point.worker(), point.storage());
+    contract::check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<SourceLocation>(path, text))
             .expect("one worker fill")
@@ -67,5 +66,5 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

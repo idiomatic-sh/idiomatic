@@ -1,12 +1,11 @@
 //! The `name_facts` concept's interface.
-
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::name_facts::types::ParameterPlace;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use ruff_python_ast::Expr;
-use ryo_language::{Integer, NameText, Position};
+use ryo_language::{CallArgumentRow, Dictionary, Integer, NameText, Position, Rows};
 
 /// The `name_facts` concept interface.
 pub(crate) trait NameFacts {
@@ -55,7 +54,7 @@ pub(crate) trait WriteNameFacts {
     fn call_argument_rows(
         &self,
         syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
     );
 }

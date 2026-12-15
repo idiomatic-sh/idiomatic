@@ -1,12 +1,13 @@
 //! Check `source_location` through the same reader used by the worker.
-
-use super::super::fixtures::contract::{Source, check};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{
-    SourceLocationExpectedRow, expected_rows, file, node, number, span,
-};
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract;
+use crate::fixtures::contract::SourceLocationExpectedRow;
 use crate::fixtures::reading::SHOWN;
-use ryo_language::SourceLocation;
+use crate::inbound::use_cases::walk::fixtures::FillProbe;
+use ryo_language::{FileTrees, SourceLocation};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -30,16 +31,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Source::Example(
                 "",
-                expected_rows(&[SourceLocationExpectedRow {
-                    id: node(0),
-                    file: file(SHOWN),
-                    span: span((1, 1), (1, 1)),
-                    start_line: number(1),
-                    end_line: number(1),
-                    start_byte: number(0),
-                    end_byte: number(0),
-                    start_column: number(0),
-                    end_column: number(0),
+                contract::expected_rows(&[SourceLocationExpectedRow {
+                    id: contract::node(0),
+                    file: contract::file(SHOWN),
+                    span: contract::span((1, 1), (1, 1)),
+                    start_line: contract::number(1),
+                    end_line: contract::number(1),
+                    start_byte: contract::number(0),
+                    end_byte: contract::number(0),
+                    start_column: contract::number(0),
+                    end_column: contract::number(0),
                 }])
                 .rows,
             )
@@ -49,21 +50,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::source_location::item::",
         stringify!(SourceLocationItem),
         ".fill"
     ));
     let worker = crate::fixtures::contracts::walk_with(point.worker());
-    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(
+    let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            point.storage(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
     );
-    check(source, |path, text| {
+    super::super::fixtures::contract::check(source, |path, text| {
         point
             .verify_once(|| reader.read::<SourceLocation>(path, text))
             .expect("one worker fill")
@@ -72,5 +71,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

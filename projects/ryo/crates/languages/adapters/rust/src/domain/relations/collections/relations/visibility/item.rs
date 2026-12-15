@@ -1,8 +1,7 @@
 //! The `visibility` relation of the language: the visibility an item, a field or a variant is written with, as written.
-
 use crate::domain::file_view::types::FileParts;
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
-use ryo_language::{Dictionary, FillItem, Rows, Visibility, VisibilityRow};
+use ryo_language::{Dictionary, FillItem, Instruments, Rows, Visibility, VisibilityRow};
 
 /// The reader implementing the `visibility` relation's rows.
 pub(super) struct VisibilityItem<I, W> {
@@ -22,7 +21,7 @@ impl<I, W> VisibilityItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: VisibilitiesServicePort> FillItem for VisibilityItem<I, W> {
+impl<I: Instruments, W: VisibilitiesServicePort> FillItem for VisibilityItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Visibility;

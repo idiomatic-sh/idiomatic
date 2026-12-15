@@ -2,28 +2,22 @@
 //! that hold one key and no other row. Each reads the part of the model its relation's whole filler
 //! reads, or less, and looks the key up there: none walks the file's nodes, its reads or its shadows. A row is built by the
 //! function that builds it for the whole relation, so the rows of every key together are the whole relation's rows.
-
 use super::interface::KeyedRowsServicePort;
 use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
+use crate::domain::lexical_facts::types::ResolutionSource;
 use crate::domain::lookup_path::interface::LookupPathServicePort;
 use crate::domain::model_flow::interface::FlowIndex as _;
 use crate::domain::model_names::interface::FindName;
-use crate::domain::model_view::interface::ModelView;
-use crate::domain::node::interface::NodeServicePort;
-use std::sync::Arc;
-
-use crate::domain::model_view::types::QualifiedPath;
-
 use crate::domain::model_names::types::DottedText;
-
-use crate::domain::model_view::interface::SemanticsAccess;
-use crate::domain::model_view::types::{ModelPart, ModelRead};
-
+use crate::domain::model_view::interface::{ModelView, SemanticsAccess};
+use crate::domain::model_view::types::{ModelPart, ModelRead, QualifiedPath};
+use crate::domain::node::interface::NodeServicePort;
 use ryo_language::{
-    BindingReadRow, BindingShadowRow, CellWord, Dictionary, LookupScopeRow, NameText, Position,
-    ReferenceRow, ResolvesRow, Rows, ScopeRow, TextId,
+    BindingReadRow, BindingShadowRow, CellWord, Dictionary, Instruments, LookupScopeRow, NameText,
+    PointName, Position, ReferenceRow, ResolvesRow, Rows, ScopeRow, TextId,
 };
+use std::sync::Arc;
 
 /// Borrows the UTF-8 text stored at `key` in `words`, when it names a readable word.
 fn key_text(words: &Dictionary, key: CellWord) -> Option<NameText<'_>> {
@@ -56,7 +50,7 @@ pub(super) struct KeyedRowsService<I, G, P, B, T, F, M> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     G: NodeServicePort,
     P: LexicalFactsServicePort,
     B: BindingFactsServicePort,
@@ -96,7 +90,7 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     G: NodeServicePort,
     P: LexicalFactsServicePort,
     B: BindingFactsServicePort,
@@ -109,13 +103,11 @@ impl<
     where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.scope_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.scope_rows_of)
+        )));
         let read = self.view.read(file, ModelPart::Lexical);
         if let Some(row) = self
             .own_place(read, key)
@@ -135,13 +127,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.reference_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.reference_rows_of)
+        )));
         let read = self.view.read(file, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
@@ -163,23 +153,18 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.resolves_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.resolves_rows_of)
+        )));
         let read = self.view.read(file, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
-            if let Some(row) = self.facts.resolves_row(
-                read,
-                words,
-                &mut known,
-                at,
-                crate::domain::lexical_facts::types::ResolutionSource::Single,
-            ) {
+            if let Some(row) =
+                self.facts
+                    .resolves_row(read, words, &mut known, at, ResolutionSource::Single)
+            {
                 rows.write(row);
             }
         }
@@ -195,13 +180,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.binding_read_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.binding_read_rows_of)
+        )));
         if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByName, rows)
             && let Some(name) =
                 key_text(words, key).and_then(|text| self.names.find(&read.model.names, text))
@@ -230,13 +213,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.binding_shadow_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.binding_shadow_rows_of)
+        )));
         if let Some(read) = self
             .bindings
             .flow_read(file, ModelPart::ShadowsByBinding, rows)
@@ -261,13 +242,11 @@ impl<
     ) where
         V: SemanticsAccess,
     {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyedRowsService.lookup_scope_rows_of)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(KeyedRowsService.lookup_scope_rows_of)
+        )));
         if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByNode, rows)
             && let Some(reference) = self.nodes.keyed_place(read.file, read.tree, key)
         {

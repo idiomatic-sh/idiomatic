@@ -1,5 +1,4 @@
 //! Implementation of `BindingsServicePort`: binding definitions, resolutions, states, and phases.
-
 use super::constants::{
     ALTERNATIVE, ALTERNATIVE_DECLARATIONS, BUILTIN, BUILTINS, DECLARATIONS, UNBOUND, UNIQUE,
     UNIQUE_DECLARATION,
@@ -14,7 +13,9 @@ use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{DeclarationKind, NameText, Offset, ParameterKind, Position, Symbol};
+use ryo_language::{
+    DeclarationKind, Instruments, NameText, Offset, ParameterKind, PointName, Position, Symbol,
+};
 use std::cell::{Ref, RefCell};
 
 /// Looks up the lazily computed semantic reference fact at `at`, if any.
@@ -50,7 +51,7 @@ pub(super) struct BindingsService<I, S, N, L> {
 
 impl<I, S, N, L> BindingsService<I, S, N, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, syntax: S, names: N, scopes: L) -> Self {
@@ -65,7 +66,7 @@ where
 
 impl<I, S, N, L> BindingsServicePort for BindingsService<I, S, N, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
     L: ScopesServicePort<Instruments = I>,
@@ -140,13 +141,11 @@ where
         cell: &'m RefCell<BindingIndex>,
     ) -> Ref<'m, BindingIndex> {
         if cell.borrow().state == IndexState::Pending {
-            let mark = self
-                .instruments
-                .enter(ryo_language::PointName::from(concat!(
-                    module_path!(),
-                    stringify!(::),
-                    stringify!(BindingsService.indexed)
-                )));
+            let mark = self.instruments.enter(PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingsService.indexed)
+            )));
             let mut index = cell.borrow_mut();
             for at in self.syntax.positions(tree) {
                 for definition in self.definitions(tree, at) {

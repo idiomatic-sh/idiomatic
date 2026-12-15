@@ -1,20 +1,19 @@
 //! Construct this worker's `visibility` reader.
-
+use super::item::VisibilityItem;
+use crate::domain::file_view::types::FileParts;
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
+use ryo_language::{FillItem, Instruments, Visibility};
 
 /// Bind the reader to the worker's instruments and collaborators.
 pub(crate) fn new<I>(
     instruments: I,
     writer: impl VisibilitiesServicePort + Send + Sync + 'static,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Visibility,
-    File<'a> = crate::domain::file_view::types::FileParts<'a>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = Visibility, File<'a> = FileParts<'a>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::VisibilityItem::new(instruments, writer)
+    VisibilityItem::new(instruments, writer)
 }

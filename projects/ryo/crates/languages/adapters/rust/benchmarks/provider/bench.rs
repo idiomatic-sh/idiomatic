@@ -1,15 +1,19 @@
 //! Read generated inputs and a pinned corpus with one worker per workload.
+use core::fmt::Write as _;
 use core::time::Duration;
-use ryo_language::ProjectInputsServicePort as _;
+use divan::{Bencher, Divan};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileRows, Instruments,
-    LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration, MeasurementCount,
-    NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName,
-    PointName, ProjectEngine, RegistrationServicePort, Relation, SourcePath, SymbolTable,
-    SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
-    WalkFactoryServicePort, WalkRequest, WordRequest,
+    BuildersService, ByteSlice, Catalog, CatalogService, CellWord, CellsService, ColumnNumber,
+    ColumnSet, Coverage, DecodedService, Demand, Dictionaries, ElementReadsService,
+    ExpansionMarksService, ExpansionRoles, FactAnswer, FactSource, FieldRequest, FileId,
+    FileRelation, FileRows, FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming,
+    LanguageRegistration, MeasurementCount, NamedRequest, NamesService, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectDependencies,
+    ProjectEngine, ProjectInputsServicePort as _, RegistrationServicePort, Relation, ShapesService,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TextRoles, TypedReader,
+    VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection,
+    WordRequest,
 };
 
 /// Item count of the smaller generated input.
@@ -96,7 +100,7 @@ struct BenchVisit {
     /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
     /// The Rust mention relation requested after the catalog reads.
-    named: [&'static ryo_language::FileRelation; 1],
+    named: [&'static FileRelation; 1],
     /// Column buffers reused across fills.
     sink: BenchSink,
 }
@@ -243,7 +247,7 @@ enum Workload<'a, 'b> {
     /// Check scaling on generated sources.
     Growth(usize, &'a mut Duration),
     /// Time the supplied sources with Divan.
-    Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
+    Replay(Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
@@ -264,8 +268,7 @@ struct BenchRegistration<'a, 'b, S, T>(Option<BenchInputs<'a, 'b>>, S, T);
 /// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b, S, T: ryo_language::FileTrees> LanguageRegistration<QuietKit>
-    for BenchRegistration<'a, 'b, S, T>
+impl<'a, 'b, S, T: FileTrees> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S, T>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
 {
@@ -306,7 +309,7 @@ impl<'a, 'b, W, P, S, T> From<RegistrationInputs<'_, 'a, 'b, W, P, S, T>>
     }
 }
 
-impl<F, D, S, T: ryo_language::FileTrees> RegistrationServicePort
+impl<F, D, S, T: FileTrees> RegistrationServicePort
     for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S, T>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -357,7 +360,7 @@ where
 /// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
@@ -374,24 +377,24 @@ fn link_provider(workload: Workload<'_, '_>) {
         ryo_language::testing::trees::factory::new(kit),
     );
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&registrar.2).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&registrar.2).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: CellsService,
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
+            relations: ExpansionRoles {
+                elements: ElementReadsService,
+                decoded: DecodedService,
                 symbols: SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
+                names: NamesService,
+                builders: BuildersService,
+                expansion_marks: ExpansionMarksService,
+                shapes: ShapesService,
                 index: ryo_language::factory::new(observer).shapes(),
             },
         },
@@ -407,7 +410,6 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    use core::fmt::Write as _;
     let mut text = String::from("use std::fmt::Debug;\n");
     for each in 0..count {
         let prev = each.saturating_sub(1);
@@ -436,7 +438,7 @@ fn complexity() {
 
 /// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
-fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
+fn generated_every_relation(bencher: Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
@@ -539,7 +541,7 @@ fn pinned_inputs() -> Vec<(String, String)> {
 
 /// Read every pinned sample with one worker.
 #[divan::bench(name = CORPUS_NAME)]
-fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+fn corpus_replay(bencher: Bencher<'_, '_>) {
     let inputs = pinned_inputs();
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
@@ -566,7 +568,7 @@ fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
     }
-    divan::Divan::default()
+    Divan::default()
         .max_time(Duration::from_secs(10))
         .config_with_args()
         .main();

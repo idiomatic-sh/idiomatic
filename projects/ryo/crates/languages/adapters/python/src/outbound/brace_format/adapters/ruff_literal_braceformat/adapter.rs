@@ -1,9 +1,9 @@
 //! Translate brace grammar results into the format reader’s outcomes.
-
 use crate::domain::brace_grammar::interface::BraceGrammarServicePort;
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::BraceFormatResult;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use ryo_language::{Instruments, PointName};
 
 /// The parser selected for decoded Python brace-format strings.
 #[derive(Debug)]
@@ -24,12 +24,12 @@ impl<I, G> BraceFormatRuffLiteralBraceformatAdapter<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: BraceGrammarServicePort + Send + Sync + 'static>
-    BraceFormatOutboundPort for BraceFormatRuffLiteralBraceformatAdapter<I, G>
+impl<I: Instruments, G: BraceGrammarServicePort + Send + Sync + 'static> BraceFormatOutboundPort
+    for BraceFormatRuffLiteralBraceformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>) -> BraceFormatResult {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(BraceFormatRuffLiteralBraceformatAdapter.parse)

@@ -1,18 +1,19 @@
 //! Construct the worker's `function_terminal` reader.
+use super::item::FunctionTerminalItem;
+use crate::domain::terminal_facts::interface::TerminalFacts;
+use crate::types::IndexedFile;
+use ryo_language::{FillItem, FunctionTerminal, Instruments};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I>(
-    facts: impl crate::domain::terminal_facts::interface::TerminalFacts + Send + Sync + 'static,
+    facts: impl TerminalFacts + Send + Sync + 'static,
     instruments: I,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::FunctionTerminal,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = FunctionTerminal, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::FunctionTerminalItem::new(facts, instruments)
+    FunctionTerminalItem::new(facts, instruments)
 }

@@ -1,27 +1,23 @@
 //! Contract for the `dependencies` domain concept.
-
-use super::types::{DeclaredDependency, Shared};
+use super::types::{DeclaredDependency, Dependency, Shared};
+use crate::domain::conditions::interface::Conditions;
 use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::paths::interface::Paths;
 use crate::domain::paths::types::{Asked, RepoPath, Section};
+use crate::domain::rust_targets::interface::RustTargets;
 use crate::domain::rust_targets::types::{
-    Inheritance, Manifest, Platform, Replacement, Revision, Version,
+    Inheritance, Library, Manifest, Platform, Replacement, Revision, TargetName, Version,
 };
-use crate::domain::rust_targets::types::{Library, TargetName};
-use ryo_language::{Flag, NameText};
+use ryo_language::{Flag, Instruments, NameText};
+use std::collections::BTreeMap;
 
 /// Operations provided by the `dependencies` domain concept.
 pub(crate) trait Dependencies {
     /// The reader bound to the collaborators chosen for this provider.
-    type Reader<
-        P: crate::domain::paths::interface::Paths,
-        C: crate::domain::conditions::interface::Conditions,
-    >: ReadDeclarations;
+    type Reader<P: Paths, C: Conditions>: ReadDeclarations;
 
     /// The batch operation bound to one worker.
-    type Batch<
-        I: ryo_language::Instruments,
-        T: crate::domain::rust_targets::interface::RustTargets,
-    >: Batch;
+    type Batch<I: Instruments, T: RustTargets>: Batch;
 
     /// The version requirement as the manifest writes it, empty when it writes none.
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a>;
@@ -52,9 +48,9 @@ pub(crate) trait Batch {
     /// Emit the bindings of local, non-self library dependencies, including their insertion into the caller's index.
     fn visit_externs(
         &self,
-        dependencies: &[super::types::Dependency],
-        libraries: &std::collections::BTreeMap<RepoPath, Library>,
-        emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
+        dependencies: &[Dependency],
+        libraries: &BTreeMap<RepoPath, Library>,
+        emit: impl FnMut(&Dependency, &RepoPath, &Library, TargetName),
     );
 }
 

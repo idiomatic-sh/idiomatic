@@ -1,17 +1,18 @@
 //! DHAT heap allocation, paired parser-only comparison (REQ-LANGUAGES-4), leak-freedom,
 //! linear scaling, column-crossing, and non-vacuous zero-allocation reuse proofs for `ryo_python`.
-
+use super::contract::QuietKit;
 use super::table_fill::ColumnSink;
-use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, walk_expr, walk_stmt};
+use dhat::{HeapStats, Profiler};
+use ruff_python_ast::visitor::source_order;
+use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
 use ruff_python_ast::{Expr, Mod, PythonVersion, Stmt};
-use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
-use ryo_language::ParseMemory as _;
+use ruff_python_parser::{Mode, ParseOptions};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FileRows, HeapBytes, LanguageConnection, LanguageNaming,
-    NamedRequest, NoteRequest, NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation,
-    ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
-    check_naming_routing, check_parse_memory_multiplier,
+    FactAnswer, FieldRequest, FileId, FileRelation, FileRows, HeapBytes, LanguageConnection,
+    LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ParseMemory as _,
+    ParseMemoryMultiplier, ParseMemorySample, ParseMemoryService, Relation, ScratchShrinkSample,
+    SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -33,13 +34,13 @@ impl<'a> SourceOrderVisitor<'a> for DiscardWriter {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         self.elements = self.elements.saturating_add(1);
         let _seen = std::hint::black_box(stmt);
-        walk_stmt(self, stmt);
+        source_order::walk_stmt(self, stmt);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {
         self.elements = self.elements.saturating_add(1);
         let _seen = std::hint::black_box(expr);
-        walk_expr(self, expr);
+        source_order::walk_expr(self, expr);
     }
 }
 
@@ -225,7 +226,7 @@ fn paired_allocation_comparison(
         let run_parser = || {
             let options =
                 ParseOptions::from(Mode::Module).with_target_version(PythonVersion::latest());
-            let parsed = parse_unchecked(text, options);
+            let parsed = ruff_python_parser::parse_unchecked(text, options);
             let mut discard = DiscardWriter::default();
             if let Mod::Module(module) = parsed.syntax() {
                 discard.visit_body(&module.body);
@@ -245,17 +246,17 @@ fn paired_allocation_comparison(
             run_parser();
         }
 
-        let before_walk = dhat::HeapStats::get();
+        let before_walk = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_walk()?;
         }
-        let after_walk = dhat::HeapStats::get();
+        let after_walk = HeapStats::get();
 
-        let before_parser = dhat::HeapStats::get();
+        let before_parser = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_parser();
         }
-        let after_parser = dhat::HeapStats::get();
+        let after_parser = HeapStats::get();
 
         let walk_blocks = after_walk
             .total_blocks
@@ -384,11 +385,11 @@ where
             called = true;
             bufs.sink.recycle();
             let pooled = pooled_column_ptrs(&bufs.sink, width);
-            let before_cold = dhat::HeapStats::get();
+            let before_cold = HeapStats::get();
             let answer = file
                 .facts
                 .fill(rel, &demand, file.fact_words, &mut bufs.sink);
-            let after_cold = dhat::HeapStats::get();
+            let after_cold = HeapStats::get();
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "column reuse fill did not answer {rel:?}: {answer:?}"
@@ -401,11 +402,11 @@ where
                     .saturating_sub(before_cold.total_blocks);
                 bufs.sink.recycle();
                 let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
-                let before_warm = dhat::HeapStats::get();
+                let before_warm = HeapStats::get();
                 let warm_answer = file
                     .facts
                     .fill(rel, &demand, file.fact_words, &mut bufs.sink);
-                let after_warm = dhat::HeapStats::get();
+                let after_warm = HeapStats::get();
                 assert!(
                     matches!(warm_answer, FactAnswer::Answered(_)),
                     "warm reuse fill did not answer {rel:?}: {warm_answer:?}"
@@ -436,7 +437,7 @@ where
 fn fill_one_indent_region<R>(
     reader: &mut R,
     bufs: &mut ReuseBuffers,
-    named: &[&ryo_language::FileRelation],
+    named: &[&FileRelation],
     probe: ProbeFile<'_>,
 ) -> Result<(usize, u64, usize), String>
 where
@@ -482,11 +483,11 @@ where
                     relations: named,
                     words: file.named_words,
                 };
-                let before_warm = dhat::HeapStats::get();
+                let before_warm = HeapStats::get();
                 let warm_answers = file.facts.named(warm_req, &mut [&mut bufs.sink]);
                 let warm_complete = matches!(warm_answers.as_slice(), [Ok(FileRows::Complete)]);
                 drop(warm_answers);
-                let after_warm = dhat::HeapStats::get();
+                let after_warm = HeapStats::get();
                 assert!(
                     warm_complete,
                     "warm indent-region fill must return a single Ok(FileRows::Complete)"
@@ -542,14 +543,14 @@ where
         .visit(visit, symbols, &mut |file, _syms| {
             control_called = true;
             let mut non_reusing = NonReusingSink::default();
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answer = file.facts.fill(
                 Relation::Defines,
                 &demand,
                 file.fact_words,
                 &mut non_reusing,
             );
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "negative control fill must answer: {answer:?}"
@@ -799,10 +800,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 
 /// Asserts zero retained heap growth and linear total allocation scaling between small and large walks.
 fn assert_leak_free_and_linear(
-    before_small: &dhat::HeapStats,
-    after_small: &dhat::HeapStats,
-    before_large: &dhat::HeapStats,
-    after_large: &dhat::HeapStats,
+    before_small: &HeapStats,
+    after_small: &HeapStats,
+    before_large: &HeapStats,
+    after_large: &HeapStats,
 ) {
     let leaked_bytes_small = after_small
         .curr_bytes
@@ -864,15 +865,15 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 74;
 fn check_parse_memory_budget(language: &LanguageConnection) {
     let source = rich_python(650);
     let report = {
-        let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
+        let _peak_profiler = Profiler::builder().testing().build();
+        ryo_language::check_parse_memory_multiplier(
             language,
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.py"),
                 source: ByteSlice::from(source.as_bytes()),
                 max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
             },
-            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+            || HeapBytes::from(HeapStats::get().max_bytes),
         )
     };
     assert!(
@@ -888,7 +889,7 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming(language: &LanguageConnection) {
     let large_source = rich_python(650);
     let tiny_source = b"def greet(name: str) -> str:\n    return name\n";
-    let routing = check_naming_routing(
+    let routing = ryo_language::check_naming_routing(
         language,
         SourcePath::from("routing.py"),
         SourcePath::from("routing.unknown"),
@@ -899,18 +900,17 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection) {
         "python naming routing contract failed: {routing:?}"
     );
     let report = {
-        let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(&super::contract::QuietKit)
-            .check_scratch_high_water_shrink(
-                language,
-                ScratchShrinkSample {
-                    path: SourcePath::from("shrink.py"),
-                    large_source: ByteSlice::from(large_source.as_bytes()),
-                    tiny_source: ByteSlice::from(tiny_source.as_slice()),
-                    max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
-                },
-                || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
-            )
+        let _shrink_profiler = Profiler::builder().testing().build();
+        ParseMemoryService::new(&QuietKit).check_scratch_high_water_shrink(
+            language,
+            ScratchShrinkSample {
+                path: SourcePath::from("shrink.py"),
+                large_source: ByteSlice::from(large_source.as_bytes()),
+                tiny_source: ByteSlice::from(tiny_source.as_slice()),
+                max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+            },
+            || HeapBytes::from(HeapStats::get().curr_bytes),
+        )
     };
     assert!(
         matches!(report, Ok(ok) if usize::from(ok.large_elements) > 0),
@@ -921,7 +921,7 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection) {
 /// Runs the DHAT paired parser comparison, zero-allocation reuse, column-crossing, leak-freedom,
 /// and linear allocation scaling proofs on `language`.
 pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir: &str) {
-    let profiler = dhat::Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = match allocation_samples(&fixtures_dir) {
         Ok(samples) => samples,
@@ -941,7 +941,7 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
     assert_eq!(paired_result, Ok(()), "paired allocation comparison failed");
 
     // End-of-process leak check and N vs 4N linear scaling across all answered non-tree relations.
-    let before_lifecycle = dhat::HeapStats::get();
+    let before_lifecycle = HeapStats::get();
     {
         let walk = language.walk();
         let answered = non_tree_answered(language);
@@ -969,7 +969,7 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
             assert!(warmed.is_ok(), "warmup failed: {warmed:?}");
         }
 
-        let before_small = dhat::HeapStats::get();
+        let before_small = HeapStats::get();
         let small_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -978,9 +978,9 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
             "small.py",
             small_source.as_bytes(),
         );
-        let after_small = dhat::HeapStats::get();
+        let after_small = HeapStats::get();
 
-        let before_large = dhat::HeapStats::get();
+        let before_large = HeapStats::get();
         let large_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -989,7 +989,7 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
             "large.py",
             large_source.as_bytes(),
         );
-        let after_large = dhat::HeapStats::get();
+        let after_large = HeapStats::get();
 
         assert!(
             matches!((&small_rows, &large_rows), (Ok(small_count), Ok(large_count)) if *small_count > 0 && *large_count > *small_count),
@@ -997,7 +997,7 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
         );
         assert_leak_free_and_linear(&before_small, &after_small, &before_large, &after_large);
     }
-    let after_lifecycle = dhat::HeapStats::get();
+    let after_lifecycle = HeapStats::get();
     assert!(
         after_lifecycle.total_blocks > before_lifecycle.total_blocks,
         "lifecycle walk must perform non-zero measured allocations"

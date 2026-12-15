@@ -1,10 +1,11 @@
 //! Construct the brace grammar for one worker.
-
 use super::interface::BraceGrammarServicePort;
+use super::service::BraceGrammarService;
+use ryo_language::Instruments;
 
 /// Keep the selected recorder for the lifetime of this parser.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
 ) -> impl BraceGrammarServicePort + Send + Sync + 'static {
-    super::service::BraceGrammarService::new(instruments)
+    BraceGrammarService::new(instruments)
 }

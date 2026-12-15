@@ -1,17 +1,18 @@
 //! The library's own semantic model of a file, rebuilt from its items and compared with the rows the language wrote: what the oracle rail
 //! of the conformance holds `function`, `static_import` and `syntax_error` to.
-
-use crate::fixtures::contract::{OracleRows, point_of};
+use crate::fixtures::contract;
+use crate::fixtures::contract::OracleRows;
 use crate::fixtures::decode::{Cell, Point};
-use ra_ap_syntax::ast::{self, HasName as _};
+use ra_ap_syntax::ast::{Fn, HasName as _, Path, Use, UseTree};
 use ra_ap_syntax::{AstNode as _, Edition, SourceFile};
-use ryo_language::Relation;
+use ryo_language::{Offset, Relation};
+use std::fmt::Debug;
 
 /// The leaves of a `use` tree as the library reads them: the name each binds and the path each imports.
-fn leaves(tree: &ast::UseTree, prefix: &[String], out: &mut Vec<(String, String)>) {
+fn leaves(tree: &UseTree, prefix: &[String], out: &mut Vec<(String, String)>) {
     let mut segments: Vec<String> = prefix.to_vec();
     if let Some(path) = tree.path() {
-        let mut own: Vec<String> = std::iter::successors(Some(path), ast::Path::qualifier)
+        let mut own: Vec<String> = std::iter::successors(Some(path), Path::qualifier)
             .filter_map(|each| each.segment())
             .map(|segment| segment.syntax().text().to_string())
             .collect();
@@ -60,7 +61,7 @@ fn leaves(tree: &ast::UseTree, prefix: &[String], out: &mut Vec<(String, String)
 /// What differs between the library's `expected` and the rows' `found`, as sentences about `what`.
 fn differences<T>(what: &str, mut expected: Vec<T>, mut found: Vec<T>) -> Vec<String>
 where
-    T: Ord + std::fmt::Debug,
+    T: Ord + Debug,
 {
     expected.sort();
     found.sort();
@@ -105,13 +106,13 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
     let functions: Vec<Spanned> = file
         .syntax()
         .descendants()
-        .filter_map(ast::Fn::cast)
+        .filter_map(Fn::cast)
         .filter_map(|each| {
             let name = each.name()?.text().to_owned();
             let range = each.syntax().text_range();
             let (from, to) = (
-                point_of(bytes, ryo_language::Offset::from(u32::from(range.start()))),
-                point_of(bytes, ryo_language::Offset::from(u32::from(range.end()))),
+                contract::point_of(bytes, Offset::from(u32::from(range.start()))),
+                contract::point_of(bytes, Offset::from(u32::from(range.end()))),
             );
             Some((name, (from.line, from.column), (to.line, to.column)))
         })
@@ -130,7 +131,7 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
         .collect();
     found.extend(differences("function", functions, rowed));
     let mut imports = Vec::new();
-    for item in file.syntax().descendants().filter_map(ast::Use::cast) {
+    for item in file.syntax().descendants().filter_map(Use::cast) {
         if let Some(tree) = item.use_tree() {
             leaves(&tree, &[], &mut imports);
         }

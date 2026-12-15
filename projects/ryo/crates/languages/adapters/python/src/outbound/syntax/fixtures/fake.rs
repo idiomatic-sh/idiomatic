@@ -1,17 +1,17 @@
 //! Independent syntax reader for module and comment fixtures.
-
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_view::interface::ParsedModuleServicePort;
-use crate::domain::model_view::types::Built;
-use crate::domain::model_view::types::{ParsedModule, PythonScratch};
+use crate::domain::model_view::types::{Built, ParsedModule, PythonScratch};
 use crate::domain::node::types::{WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    FieldCode, Instruments, Offset, Position, SyntaxCompleteness, WalkError, WalkRequest,
+    Count, FieldCode, Instruments, Offset, Position, SyntaxCompleteness, TreeRead, WalkError,
+    WalkRequest,
 };
 
 /// Test double writing a module root and optional single token.
@@ -26,7 +26,7 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = PythonScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// Borrow one destination and retain the completed module for the visitor.
@@ -53,7 +53,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut PythonScratch)>
     }
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         if self.ast.is_some() {
             return Err(WalkError::Library);
@@ -63,14 +63,23 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
         let end = Offset::from(u32::try_from(bytes.len()).expect("short source"));
         let start = Offset::from(0_u32);
         let none = FieldCode::from(0_u16);
-        builder.enter_node(kind_bits(Kind::Node(Node::Module)), none, start);
+        builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::Module)),
+            none,
+            start,
+        );
         if !bytes.is_empty() {
             let token = if bytes.starts_with(b"#") {
                 Token::Comment
             } else {
                 Token::Name
             };
-            builder.token(kind_bits(Kind::Token(token)), none, start, end);
+            builder.token(
+                syntax_types::kind_bits(Kind::Token(token)),
+                none,
+                start,
+                end,
+            );
         }
         builder.leave_node(end);
         let recovered = std::str::from_utf8(bytes).err().map(|_invalid| {
@@ -107,7 +116,7 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
         self.ast = Some(WalkedAst {
             module: None,
             embedded: Vec::new(),
-            node_count: ryo_language::Count::from(1_usize),
+            node_count: Count::from(1_usize),
             parents: vec![Position::from(0_u32)],
             ends: vec![Position::from(1_u32)],
             segments: Vec::new(),
@@ -128,14 +137,11 @@ impl<I: Instruments> ParsedModuleServicePort<I> for SyntaxFake {
         reader: &'r mut Self::Reader<'_, Tree>,
     ) -> Result<ParsedModule<'r>, WalkError>
     where
-        Tree: ryo_language::TreeRead,
+        Tree: TreeRead,
     {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         Ok(ParsedModule {
-            table: ryo_language::TreeRead::finished(
-                reader.builder.take().ok_or(WalkError::Library)?,
-            )
-            .as_ref(),
+            table: TreeRead::finished(reader.builder.take().ok_or(WalkError::Library)?).as_ref(),
             ast,
             model: &mut reader.scratch.model,
             built: Built::default(),

@@ -1,26 +1,23 @@
 //! The `reference` relation of the language: every name reference in a Python file.
-
 use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::types::IndexedFile;
+use ryo_language::{FillItem, Instruments, KeyedFillItem, Reference};
+use std::sync::Arc;
 
 /// Reads the `reference` rows of one Python file from its syntax tree.
 pub(super) struct ReferenceItem<I, W, K> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    lexical: std::sync::Arc<W>,
+    lexical: Arc<W>,
     /// Projection for a single key.
-    keyed: std::sync::Arc<K>,
+    keyed: Arc<K>,
 }
 
 impl<I, W, K> ReferenceItem<I, W, K> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(
-        instruments: I,
-        lexical: std::sync::Arc<W>,
-        keyed: std::sync::Arc<K>,
-    ) -> Self {
+    pub(super) const fn new(instruments: I, lexical: Arc<W>, keyed: Arc<K>) -> Self {
         Self {
             instruments,
             lexical,
@@ -29,12 +26,12 @@ impl<I, W, K> ReferenceItem<I, W, K> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort>
-    ryo_language::FillItem for ReferenceItem<I, W, K>
+impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> FillItem
+    for ReferenceItem<I, W, K>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
-    type Relation = ryo_language::Reference;
+    type Relation = Reference;
 
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;
@@ -48,12 +45,12 @@ impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServi
     }
 }
 
-impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort>
-    ryo_language::KeyedFillItem for ReferenceItem<I, W, K>
+impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
+    for ReferenceItem<I, W, K>
 {
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;
-        keys(ryo_language::Reference);
+        keys(Reference);
         key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {
             self.keyed.reference_rows_of(file, words, key, rows);
         }

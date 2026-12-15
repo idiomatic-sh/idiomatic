@@ -1,13 +1,16 @@
 //! Unit tests for the `string_literals` domain service.
-
 use super::interface::StringLiteralsServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::fixtures::script::table_of;
-use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::script;
+use ryo_language::{
+    ByteSlice, CellsService, DecodedService, ElementReads as _, ElementReadsService, FileId, Tree,
+};
 
 /// Scenarios exercising `StringLiteralsService`.
 #[derive(Clone, Copy)]
@@ -38,7 +41,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let piece = crate::scripted_tree!(SourceFile {
                 Literal { String("\"hello\"") }
             });
-            let (elements, _symbols, text) = table_of(&piece);
+            let (elements, _symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
@@ -46,28 +49,23 @@ fn subject(scenario: Scenario) -> &'static str {
             };
             let found = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
+                .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Literal))
                 .and_then(|at| {
                     super::factory::new(
-                        crate::fixtures::contract::QuietKit,
+                        QuietKit,
                         crate::fixtures::contracts::file_view(
-                            crate::fixtures::contract::QuietKit,
-                            ryo_language::testing::dictionaries::factory::new(
-                                crate::fixtures::contract::QuietKit,
-                            ),
+                            QuietKit,
+                            ryo_language::testing::dictionaries::factory::new(QuietKit),
                             ElementReadsService,
                         ),
                         ElementReadsService,
-                        ryo_language::CellsService,
-                        crate::domain::scopes::factory::new(
-                            crate::fixtures::contract::QuietKit,
-                            ryo_language::CellsService,
-                        ),
-                        ryo_language::DecodedService,
+                        CellsService,
+                        crate::domain::scopes::factory::new(QuietKit, CellsService),
+                        DecodedService,
                     )
                     .string_token(&tree, at)
                 })
-                .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));
+                .is_some_and(|tok| syntax::kind(&tree, tok) == Kind::Token(Token::String));
             if found { "string" } else { "none" }
         }
     }
@@ -75,5 +73,5 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

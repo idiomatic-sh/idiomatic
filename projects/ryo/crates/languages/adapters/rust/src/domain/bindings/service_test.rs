@@ -1,16 +1,14 @@
 //! The `bindings` service's cases, on trees written by hand: each answers what the service said, in full.
-
+use super::types::{Constness, LetPattern};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
 use crate::domain::nodes::types::Node;
-use ryo_language::{Position, Tree};
-
-use super::types::{Constness, LetPattern};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{end, kind, start};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::{ByteSlice, ElementReads, ElementReadsService, FileId, Position, Tree};
 
 /// What a row asks of the first element of a kind in the tree of a source.
 #[derive(Clone, Copy)]
@@ -44,8 +42,8 @@ type Failure = ();
 /// The text of the element at `at`.
 fn text(tree: &Tree<'_>, at: Position) -> &'static str {
     let (from, to) = (
-        usize::try_from(u32::from(start(tree, at))).unwrap_or(0),
-        usize::try_from(u32::from(end(tree, at))).unwrap_or(0),
+        usize::try_from(u32::from(syntax::start(tree, at))).unwrap_or(0),
+        usize::try_from(u32::from(syntax::end(tree, at))).unwrap_or(0),
     );
     let source: &[u8] = tree.source.into();
     Box::leak(
@@ -57,15 +55,15 @@ fn text(tree: &Tree<'_>, at: Position) -> &'static str {
 
 fn subject((source, question): Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
     };
     let first = |wanted: Kind| {
-        ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| kind(&tree, *at) == wanted)
+        ElementReads::positions(&ElementReadsService, tree.elements)
+            .find(|at| syntax::kind(&tree, *at) == wanted)
             .ok_or(())
     };
     Ok(match question {
@@ -150,15 +148,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    let (elements, _, text) = table_of(&crate::scripted_tree!(Name { Ident("Δείγμα") }));
+    cases::run(CASES, Word::Succeeds, subject);
+    let (elements, _, text) = script::table_of(&crate::scripted_tree!(Name { Ident("Δείγμα") }));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(text.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(0),
     };
-    let name = ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, &elements)
-        .find(|at| kind(&tree, *at) == Kind::Node(Node::Name))
+    let name = ElementReads::positions(&ElementReadsService, &elements)
+        .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Name))
         .expect("binding name");
     assert_eq!(
         BindingsService.looks_like_constant(&tree, name),
@@ -169,7 +167,7 @@ fn succeeds() {
     let malformed = vec![0xff_u8; text.len()];
     for source in [&text.as_bytes()[..1], "Δ".as_bytes(), malformed.as_slice()] {
         let incomplete = Tree {
-            source: ryo_language::ByteSlice::from(source),
+            source: ByteSlice::from(source),
             ..tree
         };
         assert_eq!(

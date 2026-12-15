@@ -4,7 +4,6 @@
 //! target's under the lazy modes); the mode is `lazy` or `eager`, the root the annotation. An element inside a lambda body, a
 //! generator's element or later clauses, or a string annotation's embedded expression has its own evaluation and no row.
 //! The language reference's rules (§7.2.2 annotated assignment statements, PEP 563, PEP 649 / 749), written from the file tree.
-
 use super::constants::CLASSES;
 use super::interface::AnnotationEvaluationServicePort;
 use super::types::{
@@ -15,8 +14,11 @@ use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::syntax::types::{Kind, kind_of};
-use ryo_language::{Count, FieldCode, FileColumns, Flag, Position};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{
+    Count, Element, FieldCode, FileColumns, FileSummary, Flag, Instruments, PointName, Position,
+};
 
 /// Sentinel position indicating no enclosing annotation root.
 const NO_ROOT: Position = Position(u32::MAX);
@@ -34,7 +36,7 @@ const fn is_function(kind: Kind) -> Flag {
 /// Strictly enclosing parent of `pos`, or `None` at the root.
 #[inline]
 fn parent_of(tree: &FileColumns, pos: Position) -> Option<Position> {
-    let parent = ryo_language::Element::from((tree, pos)).parent;
+    let parent = Element::from((tree, pos)).parent;
     (u32::from(pos) != 0_u32 && parent != pos).then_some(parent)
 }
 
@@ -46,7 +48,7 @@ pub(super) struct AnnotationEvaluationService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> {
+impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
     pub(super) const fn new(nodes: G, instruments: I) -> Self {
@@ -90,8 +92,8 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         let limit = u32::try_from(total).unwrap_or(u32::MAX);
         for raw in 0..limit {
             let pos = Position::from(raw);
-            let element = ryo_language::Element::from((tree, pos));
-            let kind = kind_of(element.kind);
+            let element = Element::from((tree, pos));
+            let kind = syntax_types::kind_of(element.kind);
             if kind == Kind::Node(Node::Arg) || is_function(kind) == Flag::Raised {
                 self.mark_signature_annotations(tree, target, pos, kind, count, class);
             } else if kind == Kind::Node(Node::AnnAssign) {
@@ -99,29 +101,29 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
             } else if kind == Kind::Node(Node::Lambda) {
                 bodies.extend(element.children.iter().copied().filter(|&child| {
                     self.within(child, count) == Flag::Raised
-                        && ryo_language::Element::from((tree, child)).field == body_field
+                        && Element::from((tree, child)).field == body_field
                 }));
             } else if kind == Kind::Node(Node::GeneratorExp) {
                 bodies.extend(element.children.iter().copied().filter(|&child| {
                     self.within(child, count) == Flag::Raised
-                        && ryo_language::Element::from((tree, child)).field == elt_field
+                        && Element::from((tree, child)).field == elt_field
                 }));
                 clauses.clear();
                 clauses.extend(element.children.iter().copied().filter(|&child| {
                     self.within(child, count) == Flag::Raised
-                        && ryo_language::Element::from((tree, child)).field == gens_field
+                        && Element::from((tree, child)).field == gens_field
                 }));
                 let first = clauses
                     .iter()
-                    .map(|&clause| ryo_language::Element::from((tree, clause)).span.start)
+                    .map(|&clause| Element::from((tree, clause)).span.start)
                     .min();
                 for &clause in clauses.iter() {
-                    let clause_element = ryo_language::Element::from((tree, clause));
+                    let clause_element = Element::from((tree, clause));
                     let clause_start = clause_element.span.start;
                     for &sub in clause_element.children {
                         if self.within(sub, count) == Flag::Raised
                             && !(Some(clause_start) == first
-                                && ryo_language::Element::from((tree, sub)).field == iter_field)
+                                && Element::from((tree, sub)).field == iter_field)
                         {
                             bodies.push(sub);
                         }
@@ -145,16 +147,16 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     ) {
         let ann_field = self.nodes.field_code(Field::Annotation);
         let ret_field = self.nodes.field_code(Field::Returns);
-        for &child in ryo_language::Element::from((tree, pos)).children {
+        for &child in Element::from((tree, pos)).children {
             if self.within(child, count) != Flag::Raised {
                 continue;
             }
-            let field = ryo_language::Element::from((tree, child)).field;
+            let field = Element::from((tree, child)).field;
             let signature = if kind == Kind::Node(Node::Arg) {
                 field == ann_field && {
                     let mut cursor = parent_of(tree, pos);
                     while let Some(ancestor) = cursor {
-                        if is_function(kind_of(ryo_language::Element::from((tree, ancestor)).kind))
+                        if is_function(syntax_types::kind_of(Element::from((tree, ancestor)).kind))
                             == Flag::Raised
                         {
                             break;
@@ -202,7 +204,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         let ann_field = self.nodes.field_code(Field::Annotation);
         let mut scope = parent_of(tree, pos);
         while let Some(ancestor) = scope {
-            let sk = kind_of(ryo_language::Element::from((tree, ancestor)).kind);
+            let sk = syntax_types::kind_of(Element::from((tree, ancestor)).kind);
             if matches!(sk, Kind::Node(Node::Module | Node::ClassDef | Node::Lambda))
                 || is_function(sk) == Flag::Raised
             {
@@ -211,26 +213,26 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
             scope = parent_of(tree, ancestor);
         }
         let scope_kind =
-            scope.map(|ancestor| kind_of(ryo_language::Element::from((tree, ancestor)).kind));
+            scope.map(|ancestor| syntax_types::kind_of(Element::from((tree, ancestor)).kind));
         let local = scope_kind
             .is_some_and(|sk| sk == Kind::Node(Node::Lambda) || is_function(sk) == Flag::Raised);
         let outer =
             scope_kind.is_some_and(|sk| matches!(sk, Kind::Node(Node::Module | Node::ClassDef)));
-        let statement = ryo_language::Element::from((tree, pos));
+        let statement = Element::from((tree, pos));
         let simple = statement.children.iter().copied().any(|child| {
             if self.within(child, count) != Flag::Raised {
                 return false;
             }
-            let element = ryo_language::Element::from((tree, child));
+            let element = Element::from((tree, child));
             element.field == target_field
-                && kind_of(element.kind) == Kind::Node(Node::Name)
+                && syntax_types::kind_of(element.kind) == Kind::Node(Node::Name)
                 && element.span.start == statement.span.start
         });
         let lazy_mode = target.future == PostponeFuture::Enabled
             || (target.future == PostponeFuture::Disabled && target.timing == TargetTiming::Native);
         for &child in statement.children {
             if self.within(child, count) != Flag::Raised
-                || ryo_language::Element::from((tree, child)).field != ann_field
+                || Element::from((tree, child)).field != ann_field
             {
                 continue;
             }
@@ -351,7 +353,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         if target.future == PostponeFuture::Unknown {
             return Count::from(0_usize);
         }
-        let count = ryo_language::FileSummary::from(tree).elements;
+        let count = FileSummary::from(tree).elements;
         let total = usize::from(count);
         self.mark_roots_and_bodies(tree, target, count, scratch);
         scratch.bodies.extend(embedded);
@@ -380,7 +382,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluationServicePort
+impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationServicePort
     for AnnotationEvaluationService<I, G>
 {
     fn has_annotation(&self, tree: &FileColumns) -> Flag {
@@ -419,7 +421,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,
     ) -> impl Iterator<Item = EvaluationRow> {
-        let mark = self.instruments.span(ryo_language::PointName::from(concat!(
+        let mark = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(AnnotationEvaluationService.rows)

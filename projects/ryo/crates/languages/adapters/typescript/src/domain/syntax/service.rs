@@ -1,9 +1,13 @@
 //! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
 //! ports. It maps a kind to the number the element table holds and back, says its name, and classifies comments and numeric literals.
-
 use super::constants::{DOC_OPEN, EMPTY_BLOCK, FLOAT_NUMBER, LEGACY_OCTAL_PREFIX};
 use super::types;
-use ryo_language::{Decoded as _, DecodedService, Flag, FloatBits, NameText};
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{
+    ByteSlice, Cells, Decoded as _, DecodedService, Element, ElementForm, FieldNames, FileColumns,
+    FileId, FixedNames, Flag, FloatBits, Instruments, NameText, NodeId, Position, TreeLookup,
+    WalkVocabulary,
+};
 
 /// Stack buffer capacity matching `ryo_language::WRITTEN_DIGITS_BYTES` for formatting written float digits.
 const WRITTEN_DIGITS_CAPACITY: usize = 1026;
@@ -85,8 +89,6 @@ pub(crate) fn syntax_flag(flag: NameText<'_>) -> Flag {
     }
 }
 
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 /// Builds the ordered names under the registering worker's instruments.
 pub(super) struct SyntaxService<I, C, Q, K> {
     /// Encoder selected for this provider.
@@ -99,13 +101,7 @@ pub(super) struct SyntaxService<I, C, Q, K> {
     instruments: I,
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxService<I, C, Q, K>
-{
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q, K> {
     /// Bind the registering worker.
     pub(super) const fn new(instruments: I, cells: C, lookup: Q, fields: K) -> Self {
         Self {
@@ -117,12 +113,8 @@ impl<
     }
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxServicePort for SyntaxService<I, C, Q, K>
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q, K>
 {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
@@ -144,11 +136,7 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || {
-                types::kind_name(types::kind_of(
-                    ryo_language::Element::from((table, at)).kind,
-                ))
-            },
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
         )
     }
 
@@ -166,10 +154,10 @@ impl<
             )
             .into(),
             || {
-                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = ryo_language::Element::from((table, at)).span;
+                let span = Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -182,11 +170,11 @@ impl<
         )
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
             kinds: kind_names(&self.instruments),
             fields: (self.fields)(),
-            fixed: ryo_language::FixedNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
         }
     }
 }

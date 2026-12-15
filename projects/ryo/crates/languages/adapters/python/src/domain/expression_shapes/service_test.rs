@@ -1,10 +1,20 @@
 //! Unit tests for the `expression_shapes` service.
-
 use super::interface::ExpressionShapesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::ShapeMember;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::shape_facts::interface::ShapeFacts as _;
+use crate::domain::shape_facts::service::ShapeFactsService;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::Projected;
+use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::{contracts, syntax_files};
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
+use ryo_language::{
+    ByteSpan, CellWord, ExpressionShape, ExpressionShapeRow, FileId, FileTrees, FillExtent, Offset,
+};
 
 type Input = Token;
 type Value = Option<Token>;
@@ -40,30 +50,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    crate::domain::shape_facts::service::ShapeFactsService::new(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
-        crate::fixtures::contracts::spelling(),
+    ShapeFactsService::new(
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        contracts::spelling(),
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     )
     .shape_token(token)
     .map(|significant| significant.0)
 }
 
 /// A module and expression statement precede the string, then its token follows.
-fn expected_projection() -> Projected<ryo_language::ExpressionShapeRow> {
-    use crate::fixtures::contracts::node;
-    use ryo_language::{ByteSpan, FileId, Offset};
-    let occurrence = node(2);
+fn expected_projection() -> Projected<ExpressionShapeRow> {
+    let occurrence = contracts::node(2);
     let span = ByteSpan {
         start: Offset::from(0),
         end: Offset::from(4),
     };
     let file_id = FileId::from(0);
-    let row = ryo_language::ExpressionShapeRow {
+    let row = ExpressionShapeRow {
         id: occurrence,
         shape: occurrence,
         file: file_id,
@@ -77,28 +82,22 @@ fn expected_projection() -> Projected<ryo_language::ExpressionShapeRow> {
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl ExpressionShapesServicePort) {
-    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
-    let parsed = ruff_python_parser::parse_unchecked(
-        source,
-        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
-    );
+    let source = syntax_files::PERCENT_LITERAL;
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
     );
     let file = fixture.file();
-    let id = literal_id(&file);
+    let id = syntax_files::literal_id(&file);
 
-    let key =
-        ryo_language::CellWord::from(u64::from(crate::fixtures::contracts::node(u32::from(id))));
+    let key = CellWord::from(u64::from(contracts::node(u32::from(id))));
 
     let classes = vec![Some(id); file.nodes.len()];
-    let member = super::types::ShapeMember { id, class: id };
+    let member = ShapeMember { id, class: id };
 
     assert_eq!(service.shape_row(&file, member), Some(expected.rows[0]));
     assert_eq!(
@@ -115,28 +114,25 @@ fn check(service: &impl ExpressionShapesServicePort) {
 
 /// Keep the original boundary checks alongside the complete row comparison.
 fn check_boundaries(service: &impl ExpressionShapesServicePort) {
-    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
-        let id = crate::fixtures::syntax_files::literal_id(file);
+    syntax_files::with_file("'value'\n", &mut |file| {
+        let id = syntax_files::literal_id(file);
 
         let mut rows = Projected::default();
         let classes = vec![Some(id); file.nodes.len()];
         service.expression_shape_rows(file, &classes, &mut rows);
         assert_eq!(rows.rows.len(), 1);
         assert_eq!(rows.rows[0].shape, rows.rows[0].id);
-        assert_eq!(
-            rows.rows[0].id,
-            crate::fixtures::contracts::node(u32::from(id))
-        );
+        assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));
         assert_eq!(rows.partial, 0);
     });
 }
 
 #[test]
 fn succeeds() {
-    crate::fixtures::contracts::projection_point::<ryo_language::ExpressionShape>(
+    contracts::projection_point::<ExpressionShape>(
         "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows",
         "expression_shape",
-        ryo_language::FillExtent::Asked,
+        FillExtent::Asked,
         &[(
             "input.py",
             include_str!("../../../tests/fixtures/relations/expression_shape/input.py"),
@@ -144,7 +140,7 @@ fn succeeds() {
     );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
-        crate::fixtures::contract::QuietKit,
+        QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

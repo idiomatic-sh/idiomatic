@@ -1,19 +1,20 @@
 //! Construct the worker's `identifier` reader.
+use super::item::IdentifierItem;
+use crate::domain::node::interface::WriteNode;
+use crate::types::IndexedFile;
+use ryo_language::{FillItem, Identifier, Instruments};
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, G>(
     instruments: I,
     nodes: G,
-) -> impl for<'a> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Identifier,
-    File<'a> = crate::types::IndexedFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = Identifier, File<'a> = IndexedFile<'a, I>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::WriteNode + Send + Sync + 'static,
+    I: Instruments,
+    G: WriteNode + Send + Sync + 'static,
 {
-    super::item::IdentifierItem::new(instruments, nodes)
+    IdentifierItem::new(instruments, nodes)
 }

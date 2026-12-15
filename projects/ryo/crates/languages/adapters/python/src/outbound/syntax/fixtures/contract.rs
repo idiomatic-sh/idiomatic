@@ -1,15 +1,21 @@
 //! Contract rows every `SyntaxOutboundPort` implementation (real adapter and fake) must pass.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::language::types::PythonSourceKind;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::model_view::types::PythonScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxReadServicePort as _;
-use ryo_language::{Count, FieldRequest, Position};
+use ryo_language::{
+    ByteSlice, Count, Element, FieldRequest, FileId, FileSummary, FileTrees, Instruments, Position,
+    SourcePath, TreeRead, WalkError, WalkRequest,
+};
 use strum::EnumCount as _;
 
 /// Python source text fed into the syntax port contract.
@@ -38,16 +44,10 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Reads `source` through `adapter` and returns the sequence of `(Kind, slice)` elements written.
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of(
-    adapter: &impl ParsedModuleServicePort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl ParsedModuleServicePort<QuietKit>,
     source: &str,
 ) -> Vec<(Kind, String)> {
-    observations(
-        adapter,
-        crate::fixtures::contract::QuietKit,
-        PythonSourceKind::Python,
-        source,
-    )
-    .0
+    observations(adapter, QuietKit, PythonSourceKind::Python, source).0
 }
 
 /// Collect the written tree and diagnostic count from a configured syntax reader.
@@ -58,12 +58,12 @@ pub(crate) fn observations<I, S>(
     source: &str,
 ) -> (Vec<(Kind, String)>, usize)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     S: ParsedModuleServicePort<I>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
-    let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
+    let file_writer = TreeRead::writer(&mut tree, kind_count);
     let mut scratch = PythonScratch::default();
     let mut reader = S::Reader::from((adapter, &mut *file_writer, &mut scratch));
     let path = match source_kind {
@@ -74,13 +74,13 @@ where
         .read(&request(path, source.as_bytes()))
         .expect("recoverable Python file");
     let finalized = S::parsed(&mut reader).expect("published module").table;
-    let diagnostics = usize::from(ryo_language::FileSummary::from(finalized).errors);
+    let diagnostics = usize::from(FileSummary::from(finalized).errors);
     let mut collected = Vec::new();
-    let total = usize::from(ryo_language::FileSummary::from(finalized).elements);
+    let total = usize::from(FileSummary::from(finalized).elements);
     for index in 0..total {
         let pos = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-        let kind = kind_of(ryo_language::Element::from((finalized, pos)).kind);
-        let span = ryo_language::Element::from((finalized, pos)).span;
+        let kind = syntax_types::kind_of(Element::from((finalized, pos)).kind);
+        let span = Element::from((finalized, pos)).span;
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
         let slice = source.get(start..end).unwrap_or_default().to_owned();
@@ -90,18 +90,18 @@ where
 }
 
 /// Standard file request for parser contract tests.
-pub(crate) fn request<'a>(path: &'a str, source: &'a [u8]) -> ryo_language::WalkRequest<'a> {
-    ryo_language::WalkRequest {
-        path: ryo_language::SourcePath::from(path),
-        source: ryo_language::ByteSlice::from(source),
+pub(crate) fn request<'a>(path: &'a str, source: &'a [u8]) -> WalkRequest<'a> {
+    WalkRequest {
+        path: SourcePath::from(path),
+        source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
-        file: ryo_language::FileId::from(0_u32),
+        file: FileId::from(0_u32),
     }
 }
 
 /// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
-pub(crate) fn check(adapter: &impl ParsedModuleServicePort<crate::fixtures::contract::QuietKit>) {
-    run(CASES, Word::Succeeds, |source| {
+pub(crate) fn check(adapter: &impl ParsedModuleServicePort<QuietKit>) {
+    cases::run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);
         let ok = if source.is_empty() {
             !elements.is_empty()
@@ -117,13 +117,9 @@ pub(crate) fn check(adapter: &impl ParsedModuleServicePort<crate::fixtures::cont
 /// Verify exact spans and stub policy while reusing scratch across clean and malformed files.
 fn check_reuse<S>(adapter: &S)
 where
-    S: ParsedModuleServicePort<crate::fixtures::contract::QuietKit>,
+    S: ParsedModuleServicePort<QuietKit>,
 {
-    use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-    use crate::fixtures::contract::QuietKit;
-    use ryo_language::WalkError;
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = PythonScratch::default();
     let clean: &[(u32, u32)] = &[];
     for (path, source, annotations, declarations, recovered, errors) in [
@@ -160,7 +156,7 @@ where
             clean,
         ),
     ] {
-        let sink = ryo_language::TreeRead::writer(
+        let sink = TreeRead::writer(
             &mut tree,
             Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
         );
@@ -173,31 +169,20 @@ where
         assert_eq!(parsed.ast.annotations, annotations);
         assert_eq!(parsed.ast.declarations, declarations);
         assert_eq!(parsed.ast.recovered.as_deref(), recovered);
-        assert_eq!(
-            usize::from(ryo_language::FileSummary::from(parsed.table).elements),
-            2
-        );
+        assert_eq!(usize::from(FileSummary::from(parsed.table).elements), 2);
         for (index, kind) in [
             (0_u32, Kind::Node(Node::Module)),
             (1_u32, Kind::Token(Token::Comment)),
         ] {
             let at = Position::from(index);
             assert_eq!(
-                kind_of(ryo_language::Element::from((parsed.table, at)).kind),
+                syntax_types::kind_of(Element::from((parsed.table, at)).kind),
                 kind
             );
+            assert_eq!(u32::from(Element::from((parsed.table, at)).parent), 0);
+            assert_eq!(u32::from(Element::from((parsed.table, at)).span.start), 0);
             assert_eq!(
-                u32::from(ryo_language::Element::from((parsed.table, at)).parent),
-                0
-            );
-            assert_eq!(
-                u32::from(ryo_language::Element::from((parsed.table, at)).span.start),
-                0
-            );
-            assert_eq!(
-                usize::try_from(u32::from(
-                    ryo_language::Element::from((parsed.table, at)).span.end
-                )),
+                usize::try_from(u32::from(Element::from((parsed.table, at)).span.end)),
                 Ok(source.len())
             );
         }

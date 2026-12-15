@@ -1,6 +1,5 @@
 //! The `schedule` service of the model: bound to the provider's semantic operations. One walk of the parser's nodes in
 //! the language's evaluation order writes the steps.
-
 use super::interface::ModelSchedule;
 use super::types::ScheduleSource;
 use crate::domain::model::types::{
@@ -8,13 +7,11 @@ use crate::domain::model::types::{
     BindingStep,
 };
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_lexical::interface::ModelLexical;
-
 use crate::domain::model_lexical::constants::MODULE;
-
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{AnnotationMark, NameUse, NodeClass, SyntaxForm};
 use ruff_python_ast::{AnyNodeRef, Comprehension, Expr, Stmt};
-use ryo_language::Position;
+use ryo_language::{Count, Flag, Instruments, PointName, Position};
 
 /// Writes one step.
 fn push(model: &mut BindingSchedule, at: Position, phase: Position, action: BindingAction) {
@@ -40,7 +37,7 @@ pub(crate) struct ModelScheduleService<I, L, D> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePort>
+impl<I: Instruments, L: ModelLexical, D: ModelDefinitionsServicePort>
     ModelScheduleService<I, L, D>
 {
     /// Bind the provider's semantic operations and measuring kit.
@@ -265,7 +262,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         node: AnyNodeRef<'_>,
         at: Position,
         phase: Position,
-    ) -> ryo_language::Flag {
+    ) -> Flag {
         if let AnyNodeRef::StmtIf(statement) = node {
             self.walk_expression(model, source, &statement.test, phase);
             push(model, at, phase, BindingAction::BeginAlternatives);
@@ -331,9 +328,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
                 push(model, at, phase, BindingAction::Cleanup);
             }
         } else {
-            return ryo_language::Flag::Lowered;
+            return Flag::Lowered;
         }
-        ryo_language::Flag::Raised
+        Flag::Raised
     }
 
     /// Walks assignments, conditional expressions, and boolean chains; returns whether handled.
@@ -344,7 +341,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         node: AnyNodeRef<'_>,
         at: Position,
         phase: Position,
-    ) -> ryo_language::Flag {
+    ) -> Flag {
         if let AnyNodeRef::StmtAssign(statement) = node {
             self.walk_expression(model, source, &statement.value, phase);
             for target in &statement.targets {
@@ -400,9 +397,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
                 push(model, at, phase, BindingAction::EndAlternatives);
             }
         } else {
-            return ryo_language::Flag::Lowered;
+            return Flag::Lowered;
         }
-        ryo_language::Flag::Raised
+        Flag::Raised
     }
 
     /// Walks expressions, assignments, comprehensions, and leaf nodes with custom evaluation order; returns whether handled.
@@ -413,11 +410,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         node: AnyNodeRef<'_>,
         at: Position,
         phase: Position,
-    ) -> ryo_language::Flag {
-        if self.walk_assignment_or_branch(model, source, node, at, phase)
-            == ryo_language::Flag::Raised
-        {
-            return ryo_language::Flag::Raised;
+    ) -> Flag {
+        if self.walk_assignment_or_branch(model, source, node, at, phase) == Flag::Raised {
+            return Flag::Raised;
         }
         if matches!(
             node,
@@ -456,9 +451,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         } else if matches!(node, AnyNodeRef::Parameter(_)) {
             self.parameter_values(model, source, at, phase);
         } else {
-            return ryo_language::Flag::Lowered;
+            return Flag::Lowered;
         }
-        ryo_language::Flag::Raised
+        Flag::Raised
     }
 
     /// Walks the node `at` in the language's evaluation order.
@@ -484,8 +479,8 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
             });
             return;
         }
-        if self.walk_control_flow(model, source, node, at, phase) == ryo_language::Flag::Raised
-            || self.walk_special(model, source, node, at, phase) == ryo_language::Flag::Raised
+        if self.walk_control_flow(model, source, node, at, phase) == Flag::Raised
+            || self.walk_special(model, source, node, at, phase) == Flag::Raised
         {
             return;
         }
@@ -539,10 +534,10 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         &self,
         model: &mut BindingSchedule,
         source: ScheduleSource<'_, '_, '_>,
-        next: &mut ryo_language::Count,
+        next: &mut Count,
     ) {
         while let Some(task) = model.phases.get(usize::from(*next)).copied() {
-            *next = ryo_language::Count::from(usize::from(*next).saturating_add(1_usize));
+            *next = Count::from(usize::from(*next).saturating_add(1_usize));
             push(model, task.root, task.root, BindingAction::BeginPhase);
             self.later(model, source, task);
             push(model, task.root, task.root, BindingAction::EndPhase);
@@ -572,17 +567,15 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         }
     }
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePort> ModelSchedule
+impl<I: Instruments, L: ModelLexical, D: ModelDefinitionsServicePort> ModelSchedule
     for ModelScheduleService<I, L, D>
 {
     fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ModelScheduleService.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ModelScheduleService.build)
+        )));
         model.steps.clear();
         model.phases.clear();
         model.region.clear();
@@ -590,7 +583,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePo
         push(model, MODULE, MODULE, BindingAction::BeginPhase);
         self.walk(model, source, MODULE, MODULE);
         push(model, MODULE, MODULE, BindingAction::EndPhase);
-        let mut next = ryo_language::Count::from(0_usize);
+        let mut next = Count::from(0_usize);
         self.drain(model, source, &mut next);
         // The expression of a string the language reads as a type runs after the file's own schedule, a phase of its own that
         // inherits the finished phase around its string; the segments stand parent first.

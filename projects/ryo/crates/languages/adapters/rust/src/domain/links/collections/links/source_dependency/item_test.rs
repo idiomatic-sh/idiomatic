@@ -1,13 +1,15 @@
 //! The `source_dependency` reader's decoded rows and partial reports.
-
 use super::item::SourceDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{Reading, want_file, want_name, want_span};
-use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::project::{RepositoryCase, Wrote};
+use crate::fixtures::{contract, project};
+use ryo_language::{ProjectError, Relation};
 
 type Input = RepositoryCase;
 type Value = Wrote;
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -16,13 +18,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::Linked,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::SourceDependency,
+            relation: Relation::SourceDependency,
             reading: Reading {
                 rows: &[&[
-                    want_file("a/src/b.rs"),
-                    want_file("a/src/c.rs"),
-                    want_span((1, 5), (1, 21)),
-                    want_name("crate::c::thing"),
+                    contract::want_file("a/src/b.rs"),
+                    contract::want_file("a/src/c.rs"),
+                    contract::want_span((1, 5), (1, 21)),
+                    contract::want_name("crate::c::thing"),
                 ]],
                 causes: &[],
             },
@@ -33,7 +35,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || RepositoryCase::MissingChild,
         expect: Expect::Value(Wrote {
-            relation: ryo_language::Relation::SourceDependency,
+            relation: Relation::SourceDependency,
             reading: Reading {
                 rows: &[],
                 causes: &[
@@ -45,11 +47,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<SourceDependencyItem>(input)
+    project::read_item::<SourceDependencyItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    crate::fixtures::project::check_links(&SourceDependencyItem, CASES);
+    cases::run(CASES, Word::Succeeds, subject);
+    project::check_links(&SourceDependencyItem, CASES);
 }

@@ -1,8 +1,9 @@
 //! The cformat grammar's cursor and result types.
-
 use crate::domain::format_syntax::types::{
     FormatCharacter, FormatFieldValue, FormatParseError, FormatScalarIndex,
 };
+use std::iter::Enumerate;
+use std::str::Chars;
 
 /// One Unicode scalar and its position in the decoded string.
 #[derive(Clone, Copy)]
@@ -16,7 +17,7 @@ pub(super) struct Character {
 /// A scalar iterator with one character of lookahead.
 pub(super) struct Cursor<'a> {
     /// Remaining scalar positions and values.
-    pub characters: std::iter::Enumerate<std::str::Chars<'a>>,
+    pub characters: Enumerate<Chars<'a>>,
     /// The lookahead value, if already read.
     pub peeked: Option<Character>,
 }

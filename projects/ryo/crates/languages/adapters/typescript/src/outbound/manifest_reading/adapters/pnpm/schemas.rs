@@ -1,5 +1,5 @@
 //! The typed shape of `pnpm-workspace.yaml` and its conversion to package declarations.
-
+use super::adapter::ManifestReadingPnpmAdapter;
 use crate::domain::catalogs::interface::CatalogEntries;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
@@ -7,6 +7,7 @@ use crate::domain::packages::types::{
     Version,
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use globset::GlobBuilder;
 use ryo_language::{FilePath, ManifestFile};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -50,9 +51,7 @@ struct PnpmWorkspaceSchema {
     overrides: BTreeMap<PnpmKeySchema, PnpmTextSchema>,
 }
 
-impl<I, P: ManifestPathsServicePort, C: CatalogEntries>
-    super::adapter::ManifestReadingPnpmAdapter<I, P, C>
-{
+impl<I, P: ManifestPathsServicePort, C: CatalogEntries> ManifestReadingPnpmAdapter<I, P, C> {
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(
         &self,
@@ -77,7 +76,7 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntries>
                 .strip_prefix('!')
                 .map_or((false, pattern.0.as_str()), |pattern| (true, pattern));
             let pattern = self.packages.relative(base, RepositoryPath(pattern));
-            let matcher = globset::GlobBuilder::new(&pattern.0)
+            let matcher = GlobBuilder::new(&pattern.0)
                 .literal_separator(true)
                 .build()
                 .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?

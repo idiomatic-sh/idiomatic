@@ -1,6 +1,7 @@
 //! The types of the `paths` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::ops::Deref;
 
 /// Whether a path is a directory or lies below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +25,7 @@ pub(crate) enum Ownership {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Relative(pub Box<str>);
 
-impl std::ops::Deref for Relative {
+impl Deref for Relative {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -77,7 +78,7 @@ pub(crate) enum Placement {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct FileText(pub Box<str>);
 
-impl std::ops::Deref for FileText {
+impl Deref for FileText {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -85,8 +86,8 @@ impl std::ops::Deref for FileText {
     }
 }
 
-impl std::fmt::Display for FileText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FileText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -95,7 +96,7 @@ impl std::fmt::Display for FileText {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct EntryName(pub Box<str>);
 
-impl std::ops::Deref for EntryName {
+impl Deref for EntryName {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -103,8 +104,8 @@ impl std::ops::Deref for EntryName {
     }
 }
 
-impl std::fmt::Display for EntryName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for EntryName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -113,7 +114,7 @@ impl std::fmt::Display for EntryName {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RepoPath(pub Box<str>);
 
-impl std::ops::Deref for RepoPath {
+impl Deref for RepoPath {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -121,8 +122,8 @@ impl std::ops::Deref for RepoPath {
     }
 }
 
-impl std::fmt::Display for RepoPath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RepoPath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }

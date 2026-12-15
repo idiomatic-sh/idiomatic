@@ -1,18 +1,19 @@
 //! Construct the worker's `annotates` reader.
+use super::item::AnnotatesItem;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use ryo_language::{Annotates, FillItem, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    names: impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Annotates,
-    File<'f> = crate::domain::file_view::types::TypeScriptFile<'f>,
-> + Send
+    names: impl NameFactsServicePort<Instruments = I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Annotates, File<'f> = TypeScriptFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::AnnotatesItem::new(instruments, names)
+    AnnotatesItem::new(instruments, names)
 }

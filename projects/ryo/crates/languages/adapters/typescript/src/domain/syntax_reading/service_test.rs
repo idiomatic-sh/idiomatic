@@ -1,20 +1,23 @@
 //! Unit cases for `crate::fixtures::contracts::tree_readers(QuietKit).1` and `WordSink`.
-
 use super::interface::SyntaxReadingServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, PatternNode, kind_bits};
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::Written;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, NameText, Offset, Position,
-    Symbol, TextBytes, TreeWrite as _,
+    ByteSlice, Count, DiagnosticRowsService, Dictionaries, FieldCode, FileId, FileTrees, Flag,
+    FrozenDictionary, Instruments, NameText, NodeId, Offset, ParameterKind, Position, Symbol,
+    TextBytes, TreeRead, TreeWrite as _,
 };
-use ryo_language::{FileTrees as _, NodeId};
+use ryo_replay::PointProbe;
 use strum::EnumCount as _;
 
 /// A two-argument call and the end of its callee.
@@ -65,12 +68,11 @@ fn succeeds() {
         &super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-                .clone(),
+            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             crate::domain::file_view::factory::new(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ryo_language::DiagnosticRowsService::new(
+                DiagnosticRowsService::new(
                     QuietKit,
                     ryo_language::testing::dictionaries::factory::new(QuietKit),
                 ),
@@ -78,7 +80,7 @@ fn succeeds() {
         ),
         QuietKit,
     );
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::syntax_reading::service::NumericWriter.numeric_literal_rows"
     ));
@@ -88,14 +90,12 @@ fn succeeds() {
                 &super::factory::new(
                     point.worker(),
                     ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        point.worker(),
-                    ))
-                    .clone(),
+                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(point.worker()))
+                        .clone(),
                     crate::domain::file_view::factory::new(
                         point.worker(),
                         ryo_language::testing::dictionaries::factory::new(point.worker()),
-                        ryo_language::DiagnosticRowsService::new(
+                        DiagnosticRowsService::new(
                             point.worker(),
                             ryo_language::testing::dictionaries::factory::new(point.worker()),
                         ),
@@ -108,23 +108,22 @@ fn succeeds() {
     let service = super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         crate::domain::file_view::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::DiagnosticRowsService::new(
+            DiagnosticRowsService::new(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
             ),
         ),
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
-    let mut words = ryo_language::Dictionaries::layer(
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
-    let bad = Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+    let bad = Symbol::from(u32::from(Dictionaries::intern(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &mut words,
         TextBytes::from(b"part\xff".as_slice()),
@@ -144,13 +143,12 @@ fn subject(
         end_of_name,
     }: Input,
 ) -> Value {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let builder = ryo_language::TreeRead::writer(&mut tree, count);
+    let builder = TreeRead::writer(&mut tree, count);
     let field = FieldCode::from(0_u16);
     builder.enter_node(
-        kind_bits(Kind::Node(Node::CallExpression)),
+        syntax_types::kind_bits(Kind::Node(Node::CallExpression)),
         field,
         Offset::from(0_u32),
     );
@@ -159,12 +157,16 @@ fn subject(
         (Node::Literal, end_of_name + 1, end_of_name + 6),
         (Node::Literal, end_of_name + 7, end_of_name + 14),
     ] {
-        builder.enter_node(kind_bits(Kind::Node(kind)), field, Offset::from(start));
+        builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(kind)),
+            field,
+            Offset::from(start),
+        );
         builder.leave_node(Offset::from(end));
     }
     builder.leave_node(Offset::from(end_of_name + 15));
     let file = TypeScriptFile {
-        table: ryo_language::TreeRead::finished(builder).as_ref(),
+        table: TreeRead::finished(builder).as_ref(),
         source: ByteSlice::from(source),
         file: FileId::from(0_u32),
         model: &mut ReadIndexes::default(),
@@ -182,20 +184,24 @@ fn subject(
 /// Record the numeric value separately from the token's source spelling.
 fn literal<T>(table: &mut T) -> &mut T
 where
-    T: ryo_language::TreeRead,
+    T: TreeRead,
 {
-    use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
-    let builder = ryo_language::TreeRead::writer(
+    let builder = TreeRead::writer(
         table,
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
-    builder.enter_node(kind_bits(literal_kind), 0.into(), start);
+    builder.enter_node(syntax_types::kind_bits(literal_kind), 0.into(), start);
     builder.node_property(NUMERIC_KIND, "float".into());
     builder.node_property(NUMERIC_VALUE, "10".into());
-    builder.token(kind_bits(Kind::Token(Token::Numeric)), 0.into(), start, end);
+    builder.token(
+        syntax_types::kind_bits(Kind::Token(Token::Numeric)),
+        0.into(),
+        start,
+        end,
+    );
     builder.leave_node(end);
     builder
 }
@@ -203,17 +209,15 @@ where
 /// A single literal with distinct source spelling and decoded numeric value.
 fn check<I>(service: &impl SyntaxReadingServicePort, storage: I)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    use crate::domain::syntax::{constants::NUMERIC_VALUE, types::Leaf};
-    use ryo_language::ParameterKind;
     let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
     let builder = literal(&mut table);
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
     let input = TypeScriptFile {
-        table: ryo_language::TreeRead::finished(builder).as_ref(),
+        table: TreeRead::finished(builder).as_ref(),
         source: b"1_0".as_slice().into(),
         file: FileId::from(3_u32),
         model: &mut ReadIndexes::default(),
@@ -224,7 +228,7 @@ where
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
-    let literal_bits = kind_bits(literal_kind);
+    let literal_bits = syntax_types::kind_bits(literal_kind);
     assert_eq!(service.kind_bits(&input, root), literal_bits);
     assert_eq!(service.kind(&input, root), literal_kind);
     assert_eq!(service.is_token(&input, token), Leaf::Token);

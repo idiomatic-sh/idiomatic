@@ -1,20 +1,21 @@
 //! Contract for reading call arguments in a TypeScript syntax tree.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Position, Symbol};
+use ryo_language::{
+    CallArgumentRow, Dictionary, Instruments as InstrumentsPort, Position, Rows, Symbol,
+};
 
 /// Operations over call arguments in TypeScript ASTs.
 pub(crate) trait CallArgumentReaderServicePort: Clone + Send + Sync + 'static {
     /// Recorder selected by the worker that owns this reader.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: InstrumentsPort;
 
     /// Stream all call argument rows for the requested file.
     fn call_argument_rows(
         &self,
         file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
     );
 
     /// Iterates argument nodes of the call or `new` expression at `call`.

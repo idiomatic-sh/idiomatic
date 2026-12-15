@@ -1,25 +1,24 @@
 //! The `definitions` service of the model: bound whole-file pass and read operations.
-
 use super::constants::NO_DEFINITION;
-use super::interface::{DefinitionRules, ModelDefinitionsServicePort};
+use super::interface::{BuildDefinitions, DefinitionRules, ModelDefinitionsServicePort};
 use super::types::{
-    DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
-    PlacedParameter, Routing,
+    DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, DefinitionsBuilder,
+    NameDefinition, PlacedParameter, Routing,
 };
 use crate::domain::model_declarations::interface::{BindingScopes, ModelDeclarationsServicePort};
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::FindName;
-use crate::domain::syntax::constants::DOT;
-
 use crate::domain::model_lexical::types::{
     LexicalModel, NameUse, NamespaceKey, NodeClass, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
-
+use crate::domain::model_names::interface::FindName;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use ruff_python_ast::{AnyNodeRef, Identifier, ParameterWithDefault};
-use ryo_language::{ByteSpan, Count, DeclarationKind, NameText, Offset, Position};
+use crate::domain::syntax::constants::DOT;
+use ruff_python_ast::{Alias, AnyNodeRef, Identifier, ParameterWithDefault};
+use ryo_language::{
+    ByteSpan, Count, DeclarationKind, Instruments, NameText, Offset, PointName, Position,
+};
 
 /// Worker-bound definitions operations.
 #[derive(Clone, Debug)]
@@ -32,7 +31,7 @@ pub(crate) struct ModelDefinitionsService<I, L, C> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
+impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
     ModelDefinitionsService<I, L, C>
 {
     /// Bind the worker's model readers once.
@@ -97,11 +96,11 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServiceP
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
-    ModelDefinitionsServicePort for ModelDefinitionsService<I, L, C>
+impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort> ModelDefinitionsServicePort
+    for ModelDefinitionsService<I, L, C>
 {
-    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes, F: FindName> =
-        super::types::DefinitionsBuilder<K, X, B, F>;
+    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes, F: FindName> =
+        DefinitionsBuilder<K, X, B, F>;
 
     fn definition_of<'a>(
         &self,
@@ -122,7 +121,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServiceP
         tree: TypedTree<'_, '_>,
     ) -> Routing {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ModelDefinitionsService.routed)
@@ -187,8 +186,8 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServiceP
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName> DefinitionRules
-    for super::types::DefinitionsBuilder<I, L, D, N>
+impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> DefinitionRules
+    for DefinitionsBuilder<I, L, D, N>
 {
     /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
     fn named(
@@ -287,7 +286,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindNam
         names: &NameTable,
         tree: TypedTree<'_, '_>,
         at: Position,
-        alias: &ruff_python_ast::Alias,
+        alias: &Alias,
     ) -> Option<NameDefinition> {
         let from = self
             .lexical
@@ -459,8 +458,8 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindNam
         }
     }
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName>
-    super::interface::BuildDefinitions for super::types::DefinitionsBuilder<I, L, D, N>
+impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> BuildDefinitions
+    for DefinitionsBuilder<I, L, D, N>
 {
     fn build(
         &self,
@@ -469,13 +468,11 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindNam
         names: &NameTable,
         tree: TypedTree<'_, '_>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DefinitionsBuilder.build)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DefinitionsBuilder.build)
+        )));
         model.all.clear();
         model.of_node.clear();
         model.sorted.clear();

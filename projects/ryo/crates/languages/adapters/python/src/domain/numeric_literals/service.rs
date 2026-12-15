@@ -1,19 +1,22 @@
 //! Normalize existing parser-owned payloads; never parse Python source spelling again.
-
-use super::interface::NumericLiterals;
+use super::interface::{NumericLiterals, WriteNumericLiterals};
 use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-
-use crate::domain::node::types::Numbered;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;
-use ruff_python_ast::{AnyNodeRef, Number};
-use ryo_language::Position;
-use ryo_language::{Flag, FloatBits, FloatBuffer, NameText};
+use num_bigint::BigUint;
+use ruff_python_ast::{AnyNodeRef, Int, Number};
+use ryo_language::author::concepts::decoded::service::Binary64Writer;
+use ryo_language::{
+    Decoded, DecodedService, Dictionary, Flag, FloatBits, FloatBuffer, Instruments, NameText,
+    NumericLiteral, NumericLiteralRow, PointName, Position, RelationsItem, Rows,
+};
+use std::fmt::Write as _;
 
 /// Maximum bytes needed to hold any exact float literal's significant digits.
 const WRITTEN_DIGITS_CAPACITY: usize = 1026;
@@ -36,11 +39,7 @@ fn exact(spelling: NameText<'_>, bits: FloatBits) -> Flag {
         length += 1;
     }
     match digits.get(..length).map(std::str::from_utf8) {
-        Some(Ok(text)) => ryo_language::Decoded::exact_digits(
-            &ryo_language::DecodedService,
-            NameText::from(text),
-            bits,
-        ),
+        Some(Ok(text)) => Decoded::exact_digits(&DecodedService, NameText::from(text), bits),
         // digits copied from a float's spelling are ASCII; a cut that is not text writes no digits to give back
         Some(Err(_)) | None => Flag::Lowered,
     }
@@ -65,8 +64,7 @@ fn canonical_integer(value: NameText<'_>) -> Flag {
 pub(crate) struct NumericLiteralsService;
 
 impl NumericLiterals for NumericLiteralsService {
-    fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()> {
-        use std::fmt::Write as _;
+    fn integer_text(&self, integer: &Int, out: &mut TextBuffer) -> Option<()> {
         let out = &mut out.0;
         out.clear();
         match write!(out, "{integer}") {
@@ -87,7 +85,7 @@ impl NumericLiterals for NumericLiteralsService {
             }
         };
         let rest = out.as_bytes().get(2..)?;
-        let value = num_bigint::BigUint::parse_bytes(rest, radix)?;
+        let value = BigUint::parse_bytes(rest, radix)?;
         out.clear();
         match write!(out, "{value}") {
             Ok(()) => Some(()),
@@ -107,9 +105,7 @@ pub(crate) struct NumericLiteralWriter<I, G, Voc> {
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
-    NumericLiteralWriter<I, G, Voc>
-{
+impl<Voc: NameBatchServicePort, I, G> NumericLiteralWriter<I, G, Voc> {
     /// Bind the projection at worker construction.
     pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
         Self {
@@ -120,11 +116,8 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
     }
 }
 
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-> super::interface::WriteNumericLiterals for NumericLiteralWriter<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNumericLiterals
+    for NumericLiteralWriter<I, G, Voc>
 {
     fn number(
         &self,
@@ -148,10 +141,7 @@ impl<
                 let bits = FloatBits::from(float.to_bits());
                 let mut buffer = FloatBuffer::default();
                 value.0.push_str(<&str>::from(
-                    ryo_language::author::concepts::decoded::service::Binary64Writer::new(
-                        &self.instruments,
-                    )
-                    .binary64_text(bits, &mut buffer),
+                    Binary64Writer::new(&self.instruments).binary64_text(bits, &mut buffer),
                 ));
                 Some(NumberFacts {
                     kind: NameText::from(FLOAT_SCALAR),
@@ -167,18 +157,16 @@ impl<
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         value: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<NumericLiteralRow>,
     ) {
         /// One row of the relation.
-        type Row = <ryo_language::NumericLiteral as ryo_language::RelationsItem>::Row;
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NumericLiteralWriter.numeric_literal_rows)
-            )));
+        type Row = <NumericLiteral as RelationsItem>::Row;
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NumericLiteralWriter.numeric_literal_rows)
+        )));
         for Numbered { id, .. } in self
             .nodes
             .semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))

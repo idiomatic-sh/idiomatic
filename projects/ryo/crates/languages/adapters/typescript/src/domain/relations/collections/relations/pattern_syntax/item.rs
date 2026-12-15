@@ -1,8 +1,7 @@
 //! TypeScript `pattern_syntax` rows: every element of the regular-expression patterns the file carries.
-
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::patterns::interface::PatternsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Dictionary, FillItem, Instruments, PatternSyntax, RelationsItem, Rows};
 
 /// Reads the `pattern-syntax` rows of one TypeScript file from its lazily parsed regex patterns.
 pub(super) struct PatternSyntaxItem<I, T> {
@@ -29,7 +28,7 @@ where
     T: PatternsServicePort<Instruments = I>,
 {
     type Instruments = I;
-    type Relation = ryo_language::PatternSyntax;
+    type Relation = PatternSyntax;
     type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
