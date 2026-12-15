@@ -238,7 +238,10 @@ impl<Prefix: PrefixServicePort> Run<TestStore> for StubRun<Prefix> {
         Ok(())
     }
 }
-struct StubWorker(TestReader);
+struct StubWorker {
+    reader: TestReader,
+    deliveries: Arc<AtomicUsize>,
+}
 impl ryo_language::TypedReader for StubWorker {
     fn visit(
         &mut self,
@@ -246,16 +249,26 @@ impl ryo_language::TypedReader for StubWorker {
         symbols: &mut ryo_language::Symbols,
         consume: &mut impl ryo_language::NumberedConsumer,
     ) -> Result<(), ryo_language::WalkError> {
-        std::mem::replace(&mut self.0, TestReader::Deliver(1)).visit(visit, symbols, consume)
+        std::mem::replace(&mut self.reader, TestReader::Deliver(1))
+            .visit(visit, symbols, consume)?;
+        assert_eq!(self.deliveries.fetch_add(1, Ordering::Relaxed), 0);
+        Ok(())
     }
 }
-struct AbortOpeners(Arc<AtomicUsize>);
+#[derive(Clone, Default)]
+struct AbortOpeners {
+    opens: Arc<AtomicUsize>,
+    deliveries: Arc<AtomicUsize>,
+}
 impl WholeFileOpeners for AbortOpeners {
     type Instruments = Off;
     type Reader<'s> = StubWorker;
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
-        StubWorker(TestReader::Abort)
+        assert_eq!(self.opens.fetch_add(1, Ordering::Relaxed), 0);
+        StubWorker {
+            reader: TestReader::Abort,
+            deliveries: Arc::clone(&self.deliveries),
+        }
     }
 }
 #[derive(Default)]
@@ -329,7 +342,7 @@ impl<
 
 #[test]
 fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
-    let opens = Arc::new(AtomicUsize::new(0));
+    let openers = AbortOpeners::default();
     let stub = TestStub::default();
     let stores = Store::default();
     let trees = fake_store::trees(Off);
@@ -345,14 +358,15 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         terms: TermsService,
         operators: test_catalog(),
         symbols: SymbolTableService,
-        openers: AbortOpeners(Arc::clone(&opens)),
+        openers: openers.clone(),
         dictionaries: ryo_symbols::factory::new(Off),
         table: fake_store::table(Off),
         trees,
         instruments: Off,
     });
     check(&service);
-    assert_eq!(opens.load(Ordering::Relaxed), 1);
+    assert_eq!(openers.opens.load(Ordering::Relaxed), 1);
+    assert_eq!(openers.deliveries.load(Ordering::Relaxed), 1);
 }
 
 fn check(
