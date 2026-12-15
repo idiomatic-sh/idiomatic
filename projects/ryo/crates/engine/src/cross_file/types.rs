@@ -484,15 +484,15 @@ where
 }
 
 /// Per-coordinator workers sharing a single set of selected catalogs and instrumentation.
-pub(super) struct CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers> {
+pub(crate) struct CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers> {
     /// Handovers and transfers.
-    pub(super) carry: Transfer,
+    pub(crate) carry: Transfer,
     /// Project input collection.
-    pub(super) project_collect: Collect,
+    pub(crate) project_collect: Collect,
     /// Request framing.
-    pub(super) framing: Frame,
+    pub(crate) framing: Frame,
     /// Per-shard evaluation.
-    pub(super) evaluate: Shard,
+    pub(crate) evaluate: Shard,
     /// Last-reader release.
-    pub(super) last_reader: Readers,
+    pub(crate) last_reader: Readers,
 }

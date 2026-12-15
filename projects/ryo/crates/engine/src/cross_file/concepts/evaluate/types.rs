@@ -31,7 +31,7 @@ pub(super) struct LocatedEmit<T> {
 
 /// Shared handle forwarding `OperatorCatalog` calls through an `Arc<Op>`.
 #[derive(Debug)]
-pub(super) struct SharedOperators<Op>(pub(super) Arc<Op>);
+pub(crate) struct SharedOperators<Op>(pub(crate) Arc<Op>);
 
 /// Whether a finished emit table should be offered to the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,26 +121,16 @@ where
     pub answer_words: &'a AnswerWords,
 }
 
-/// Shared inputs for constructing a [`EvaluateService`](super::service::EvaluateService).
-pub(crate) struct EvaluationSources<F, Cat, Op> {
-    /// Worker table factory.
-    pub(crate) stores: Arc<F>,
-    /// Relation catalog for this request.
-    pub(crate) catalog: Arc<Cat>,
-    /// Operator catalog for cross-file evaluation.
-    pub(crate) operators: Arc<Op>,
-}
-
 /// Worker policies bound when opening a shard evaluator.
-pub(super) struct EvaluationServices<F, Frame, Readers, Validation, Reuse> {
+pub(crate) struct EvaluationServices<F, Frame, Readers, Validation, Reuse> {
     /// Worker stores.
-    pub(super) stores: Arc<F>,
+    pub(crate) stores: Arc<F>,
     /// Plan input preparation.
-    pub(super) framing: Frame,
+    pub(crate) framing: Frame,
     /// Release of carried tables.
-    pub(super) last_reader: Readers,
+    pub(crate) last_reader: Readers,
     /// Admission and withholding decisions.
-    pub(super) readiness: Validation,
+    pub(crate) readiness: Validation,
     /// Repeat analysis.
-    pub(super) repeats: Reuse,
+    pub(crate) repeats: Reuse,
 }

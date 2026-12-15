@@ -314,7 +314,7 @@ where
     B: RuleBudgetServicePort,
 {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    super::factory::new(CrossFileParts::<TestEnv<_, Sp, B, _, _>> {
+    crate::factory::new(CrossFileParts::<TestEnv<_, Sp, B, _, _>> {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: trees.clone(),
@@ -344,6 +344,7 @@ where
         ),
         instruments: Off,
     })
+    .cross_file()
 }
 
 fn make_programs(rule_count: u32) -> Programs {
@@ -718,7 +719,7 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = super::factory::new(CrossFileParts::<CountingEnv<_, _, _, _>> {
+    let svc = crate::factory::new(CrossFileParts::<CountingEnv<_, _, _, _>> {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: trees.clone(),
@@ -750,7 +751,8 @@ fn make_counting_service(
             Off,
         ),
         instruments: Off,
-    });
+    })
+    .cross_file();
     (svc, calls)
 }
 

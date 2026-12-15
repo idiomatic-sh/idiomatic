@@ -141,12 +141,11 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let factory = Arc::new(Store::default());
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
-        crate::cross_file::concepts::evaluate::types::EvaluationSources {
-            stores: Arc::clone(&factory),
-            catalog: Arc::new(CatalogService),
-            operators: Arc::new(crate::scan::service_test::test_catalog()),
-        },
-        NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+        services(Arc::clone(&factory)),
+        crate::scan::concepts::completeness::service::CompletenessService::new(
+            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+        ),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
@@ -296,12 +295,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc_exceeds = super::factory::new(
-        crate::cross_file::concepts::evaluate::types::EvaluationSources {
-            stores: Arc::clone(&stores),
-            catalog: Arc::new(CatalogService),
-            operators: Arc::new(crate::scan::service_test::test_catalog()),
-        },
-        NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+        services(Arc::clone(&stores)),
+        crate::scan::concepts::completeness::service::CompletenessService::new(
+            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+        ),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
@@ -320,12 +318,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = super::factory::new(
-        crate::cross_file::concepts::evaluate::types::EvaluationSources {
-            stores,
-            catalog: Arc::new(CatalogService),
-            operators: Arc::new(crate::scan::service_test::test_catalog()),
-        },
-        NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+        services(stores),
+        crate::scan::concepts::completeness::service::CompletenessService::new(
+            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+        ),
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
@@ -481,12 +478,11 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     };
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
-        crate::cross_file::concepts::evaluate::types::EvaluationSources {
-            stores,
-            catalog: Arc::new(CatalogService),
-            operators: Arc::new(crate::scan::service_test::test_catalog()),
-        },
-        NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+        services(stores),
+        crate::scan::concepts::completeness::service::CompletenessService::new(
+            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+        ),
         trees.locate(),
         budget,
         Off,
@@ -522,4 +518,34 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     ];
     assert_eq!(snaps.as_slice(), &expected);
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
+}
+
+fn services(
+    stores: Arc<Store>,
+) -> super::types::EvaluationServices<
+    Store,
+    impl crate::cross_file::concepts::framing::interface::FramingServicePort<Off>,
+    impl crate::cross_file::concepts::last_reader::interface::LastReaderServicePort,
+    impl crate::cross_file::concepts::readiness::interface::ReadinessServicePort,
+    impl crate::cross_file::concepts::repeats::interface::RepeatsServicePort,
+> {
+    use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
+    let catalog = Arc::new(CatalogService);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let operators = Arc::new(crate::scan::service_test::test_catalog());
+    let framing = framing::factory::new(
+        Arc::clone(&catalog),
+        joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
+        readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+        last_reader::factory::new(Off),
+        dictionaries,
+        Off,
+    );
+    super::types::EvaluationServices {
+        stores,
+        framing,
+        last_reader: last_reader::factory::new(Off),
+        readiness: readiness::factory::new(Arc::clone(&catalog), operators),
+        repeats: repeats::factory::new(catalog, Off),
+    }
 }

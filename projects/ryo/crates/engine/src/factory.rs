@@ -1,11 +1,17 @@
 //! Bind the selected engine component to its caller-supplied inputs.
 
 use crate::ProbeServicePort;
+use crate::cross_file::concepts::{
+    carry, evaluate, framing, joined, last_reader,
+    population::{interface::PopulationFactory as _, service::PopulationParts},
+    project_collect, readiness, repeats,
+};
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::{
     interface::CrossFileServicePort,
     service::{CrossFileEnv, CrossFileParts},
 };
+use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
@@ -27,6 +33,7 @@ use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use std::sync::Arc;
 
 use crate::selection::interface::SelectionServicePort;
 /// Bind explicit inputs before selecting one engine operation.
@@ -58,7 +65,81 @@ impl<T> SelectionServicePort for SelectionService<T> {
         E: CrossFileEnv,
         T: Into<CrossFileParts<E>>,
     {
-        crate::cross_file::factory::new(self.inputs.into())
+        let parts: CrossFileParts<E> = self.inputs.into();
+        let language = Arc::new(parts.language);
+        let stores = Arc::new(parts.stores);
+        let catalog = Arc::new(parts.catalog);
+        let operators = Arc::new(parts.operators);
+        let symbols = Arc::new(parts.symbols);
+        let carry = carry::factory::new(parts.instruments.clone(), parts.dictionaries.clone());
+        let population = parts.populations.create(PopulationParts {
+            language: Arc::clone(&language),
+            stores: Arc::clone(&stores),
+            catalog: Arc::clone(&catalog),
+            description: parts.description,
+            symbols: Arc::clone(&symbols),
+            projector: parts.projector,
+            instruments: parts.instruments.clone(),
+            dictionaries: parts.dictionaries.clone(),
+        });
+        let project_collect = project_collect::factory::new(
+            language,
+            Arc::clone(&catalog),
+            symbols,
+            parts.missing,
+            parts.instruments.clone(),
+            parts.dictionaries.clone(),
+        );
+
+        // The coordinator and shard evaluators own their framing state independently.
+        let frame = || {
+            framing::factory::new(
+                Arc::clone(&catalog),
+                joined::factory::new(
+                    Arc::clone(&catalog),
+                    parts.dictionaries.clone(),
+                    parts.instruments.clone(),
+                ),
+                readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+                last_reader::factory::new(parts.instruments.clone()),
+                parts.dictionaries.clone(),
+                parts.instruments.clone(),
+            )
+        };
+        let framing = frame();
+        let services = evaluate::types::EvaluationServices {
+            stores: Arc::clone(&stores),
+            framing: frame(),
+            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+            last_reader: last_reader::factory::new(parts.instruments.clone()),
+            repeats: repeats::factory::new(catalog, parts.instruments.clone()),
+        };
+        let completeness =
+            CompletenessService::new(parts.run, evaluate::types::SharedOperators(operators));
+        let evaluate = evaluate::factory::new(
+            services,
+            completeness,
+            parts.locate,
+            parts.budget,
+            parts.instruments.clone(),
+            parts.dictionaries.clone(),
+            parts.trees,
+        );
+        let workers = crate::cross_file::types::CrossFileWorkers {
+            carry,
+            project_collect,
+            framing,
+            evaluate,
+            last_reader: last_reader::factory::new(parts.instruments.clone()),
+        };
+        crate::cross_file::factory::new::<E, _, _, _, _, _>(
+            stores,
+            population,
+            workers,
+            parts.dictionaries,
+            parts.spread,
+            parts.instruments,
+        )
     }
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
     where

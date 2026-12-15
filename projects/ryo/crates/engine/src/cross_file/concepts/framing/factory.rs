@@ -1,31 +1,30 @@
 //! Construct the component behind its contract.
 
 use super::{interface::FramingServicePort, service::FramingService};
+use crate::cross_file::concepts::{
+    joined::interface::JoinedServicePort, last_reader::interface::LastReaderServicePort,
+    readiness::interface::ReadinessServicePort,
+};
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
 use ryo_relations::catalog::interface::Catalog;
 use std::sync::Arc;
 /// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<Cat, Op, I, D>(
+pub(crate) fn new<Cat, J, Validation, Readers, I, D>(
     catalog: Arc<Cat>,
-    operators: Arc<Op>,
+    joined: J,
+    readiness: Validation,
+    last_reader: Readers,
     dictionaries: D,
     instruments: I,
 ) -> impl FramingServicePort<I>
 where
     D: ryo_symbols::intern::interface::InternServicePort,
     Cat: Catalog + Send + Sync,
-    Op: OperatorCatalog + Send + Sync,
+    J: JoinedServicePort,
+    Validation: ReadinessServicePort,
+    Readers: LastReaderServicePort,
     I: Instruments + Clone,
 {
-    let joined = crate::cross_file::concepts::joined::factory::new(
-        Arc::clone(&catalog),
-        dictionaries.clone(),
-        instruments.clone(),
-    );
-    let readiness =
-        crate::cross_file::concepts::readiness::factory::new(Arc::clone(&catalog), operators);
-    let last_reader = crate::cross_file::concepts::last_reader::factory::new(instruments.clone());
     FramingService::new(
         catalog,
         joined,

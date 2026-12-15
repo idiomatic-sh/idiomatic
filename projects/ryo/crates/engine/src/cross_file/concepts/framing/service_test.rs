@@ -79,12 +79,7 @@ impl HostTables for MockHost {
 
 #[test]
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
-    let svc = super::factory::new(
-        Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let svc = framing();
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -167,12 +162,7 @@ impl HostTables for FileAndNumberHost {
 
 #[test]
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
-    let svc = super::factory::new(
-        Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let svc = framing();
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -346,12 +336,7 @@ fn single_rule_programs() -> Programs {
 
 #[test]
 fn plan_work_groups_empty_run_produces_zero_groups() {
-    let svc = super::factory::new(
-        Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let svc = framing();
     let joined = empty_joined();
     let run = CrossFileRun::<EmptyHost, StubObs> {
         requests: &[],
@@ -365,12 +350,7 @@ fn plan_work_groups_empty_run_produces_zero_groups() {
 
 #[test]
 fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
-    let svc = super::factory::new(
-        Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let svc = framing();
     let joined = empty_joined();
     let p_one = single_rule_programs();
     let p_two = single_rule_programs();
@@ -473,12 +453,7 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
 
 #[test]
 fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
-    let svc = super::factory::new(
-        Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let svc = framing();
     let rule = RuleOrdinal::from(1_u32);
     let pack_input = RelationInput::from(2_u32);
     let mut indices = HashMap::new();
@@ -562,4 +537,18 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
         !bound.facts.contains_key(&RelationInput::from(0_u32)),
         "facts must not be mis-keyed under local index 0"
     );
+}
+
+fn framing() -> impl super::interface::FramingServicePort<Off> {
+    use crate::cross_file::concepts::{joined, last_reader, readiness};
+    let catalog = Arc::new(CatalogService);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    super::factory::new(
+        Arc::clone(&catalog),
+        joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
+        readiness::factory::new(catalog, Arc::new(crate::scan::service_test::test_catalog())),
+        last_reader::factory::new(Off),
+        dictionaries,
+        Off,
+    )
 }
