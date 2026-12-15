@@ -207,7 +207,7 @@ pub enum RowHit {
 }
 
 /// Contiguous cell slice view when a column cursor needs no per-cell translation.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectSlice<'a> {
     /// Backing contiguous slice readable directly by row ordinal.
     Contiguous(&'a [CellWord]),
