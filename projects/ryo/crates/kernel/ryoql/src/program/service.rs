@@ -337,7 +337,7 @@ fn catalog_digest(modules: &BTreeMap<QuerySourceId, QueryModuleSource>) -> Catal
         DigestLength(u64::try_from(modules.len()).unwrap_or(u64::MAX)),
     );
     for (id, source) in modules {
-        for piece in [QueryView::from(id), QueryView::from(source)] {
+        for piece in [QueryView::from(id.0.as_ref()), QueryView::from(source)] {
             let piece_len = u64::try_from(<&str>::from(piece).len()).unwrap_or(u64::MAX);
             sha256_update_length(&mut state, DigestLength(piece_len));
             sha256_update_view(&mut state, piece);

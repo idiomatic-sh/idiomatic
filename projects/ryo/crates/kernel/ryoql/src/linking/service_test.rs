@@ -3,6 +3,7 @@
 use super::errors::LinkingError;
 use super::service::{located, source_id};
 use crate::ImportDeclaration;
+use crate::ryo_ql_syntax::service::sites;
 use crate::{QuerySourceId, QuerySpan, WrittenLiteral, WrittenName};
 
 /// What a row asks of the service.
@@ -60,7 +61,7 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
     let error = &subject(Scenario::BlankModule).expect_err("original case is refused");
     assert!(matches!(error, LinkingError::Located { origin, message }
         if origin.span == fixture_span()
-        && origin.trace.as_ref().is_empty()
+        && sites(&origin.trace).is_empty()
         && message.as_ref() == "invalid module id: query source id is blank"
     ));
 }
@@ -103,8 +104,8 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     );
     let LinkingError::Located { origin, .. } = refusal;
     let copy = origin.clone();
-    assert_eq!(origin.trace.as_ref(), child.trace.as_ref());
-    assert!(std::ptr::eq(origin.trace.as_ref(), copy.trace.as_ref()));
+    assert_eq!(sites(&origin.trace), child.trace.as_ref());
+    assert!(std::ptr::eq(sites(&origin.trace), sites(&copy.trace)));
     assert!(matches!(
         links.link_call(&root, &import(" "), fixture_span(), &[]),
         Err(LinkingError::Located { .. })

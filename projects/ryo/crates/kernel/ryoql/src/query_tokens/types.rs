@@ -199,11 +199,6 @@ pub struct QueryTrace {
     /// One shared allocation for all origins carrying this trace.
     pub(crate) sites: Arc<[QueryTraceSite]>,
 }
-impl AsRef<[QueryTraceSite]> for QueryTrace {
-    fn as_ref(&self) -> &[QueryTraceSite] {
-        &self.sites
-    }
-}
 
 /// Stable identifier of a query document.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -212,11 +207,6 @@ pub struct QuerySourceId(pub(crate) Arc<str>);
 /// Exact source bytes retained for a module.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SourceBytes(pub Arc<str>);
-impl<'a> From<&'a QuerySourceId> for QueryView<'a> {
-    fn from(value: &'a QuerySourceId) -> Self {
-        Self(&value.0)
-    }
-}
 /// Owned refusal message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RefusalMessage(pub(crate) Box<str>);

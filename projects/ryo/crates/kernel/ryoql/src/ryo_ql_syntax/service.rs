@@ -43,7 +43,7 @@ impl<E: RyoQlSyntaxEnv> RyoQlSyntaxService<E> {
 /// Borrow the import trace.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn sites(trace: &QueryTrace) -> &[QueryTraceSite] {
-    trace.as_ref()
+    &trace.sites
 }
 /// Borrow the source id.
 #[must_use = "use the returned source information in the calling operation"]
@@ -53,7 +53,7 @@ pub fn root_id(query: &RyoQlQuery) -> &QuerySourceId {
 /// Borrow the exact document identifier.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn query_source_id_text(id: &QuerySourceId) -> QueryView<'_> {
-    id.into()
+    id.0.as_ref().into()
 }
 /// Read the root source.
 #[must_use = "use the returned source information in the calling operation"]
