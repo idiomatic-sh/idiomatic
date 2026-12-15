@@ -228,13 +228,14 @@ where
     let retained_table = retained.finish();
     assert_eq!(RowCount::from(&retained_table), one);
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
+    let submitted = vec![single_word];
     let blank = service.open_filler(&prepared);
     assert_eq!(
         blank.filled().map(|validated| validated.inner.rows),
         Ok(empty)
     );
     let mut single_fill = service.open_filler(&prepared);
-    single_fill.column(vec![single_word]);
+    single_fill.column(submitted);
     assert_eq!(
         single_fill.filled().map(|validated| validated.inner.rows),
         Ok(one)
