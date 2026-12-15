@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 94 | 12 |
+| [Asset bugs](#asset-bugs) | 95 | 11 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,7 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
-- [ ] **A second edge builder can bypass the shared constructor.** · The command composition rules allow build_* to select production dependencies outside build. Require one build, shared compose and factory::new. Check both CLI and SDK.
+- [x] **A second edge builder can bypass the shared constructor.** · The [single build rule](../../../tastemaker/rules/edge-composition/0.1.1/rule.toml) rejects additional functions and non-forwarding builds. The [substitution rule](../../../tastemaker/rules/composition-cases/0.1.1/rule.toml) follows case inputs into that same build and checks observation of its result. Rust compiler checks resolve the adjacent factory and argument bindings. Product migration is open.
 - [ ] **Program selectors and opaque restore results need independent proof.** · Three selection operations and restore_programs in the programs crate need tests that verify the returned behavior. Keep all four findings visible until the shared check and witnesses pass.
 - [x] **A domain crate can scaffold a root case test that its file roles reject.** · The domain and domain-adapter roles now accept the generated cases_test.rs. A flat test must first compare its own helper with an independent literal. Layered tests retain their case table. Native scenarios reject a sibling helper, a discarded read, a circular answer, premature exits and disabled files. The plan and programs crates exercise the generated path.
 - [x] **Allocation harness files were absent from the closed runner spec.** · The repository root rejected the new files on #1075. Replay-runner 0.2.4 requires the runner and subprocess test. TM validation rejects placeholders in both roles and the root check passed locally.
