@@ -4,7 +4,7 @@ use super::intern::{
     growth_words, populated,
 };
 use divan::Bencher;
-use instrumentation::Instruments;
+
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
@@ -17,9 +17,9 @@ use std::hint::black_box;
 pub(crate) struct HistoryReplay;
 
 /// Capture and buffers for a single pair of independent workers.
-pub(crate) struct Input<I> {
-    /// Instruments selected for this replay.
-    kit: I,
+pub(crate) struct Input<D> {
+    /// Measured symbol operations composed during case registration.
+    subject: D,
     /// Two independent writes for each original intern call.
     workers: [Dictionary; 2],
     /// Original ordered byte inputs.
@@ -43,16 +43,18 @@ pub(crate) struct ExpectedHistory {
     misses: usize,
 }
 
-impl<I: Instruments> ReplayCase<I> for HistoryReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for HistoryReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.snapshot");
-    type Prepared = Input<I>;
+    type Prepared = Input<D>;
     type Expected = ExpectedHistory;
-    type Output<'a> = &'a Input<I>;
+    type Output<'a> = &'a Input<D>;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
-    ) -> Result<Preparation<Input<I>, Self::Expected>, ReplayError> {
+        kit: D,
+    ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
         let symbols = ryo_symbols::factory::new(instrumentation::Off);
         let captured = restore(capture)?;
         let source = symbols.freeze(captured.words);
@@ -83,7 +85,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
         }
         Ok(Preparation {
             prepared: Input {
-                kit,
+                subject: kit,
                 workers: [symbols.layer(&source), symbols.seeded(&source)],
                 answers: Vec::with_capacity(captured.calls.len()),
                 views: Vec::with_capacity(captured.calls.len().div_ceil(512)),
@@ -102,8 +104,8 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
         })
     }
 
-    fn run(state: &mut Input<I>) -> &Input<I> {
-        let symbols = ryo_symbols::factory::new(state.kit.clone());
+    fn run(state: &mut Input<D>) -> &Input<D> {
+        let symbols = &state.subject;
         for (index, batch) in state.calls.chunks(512).enumerate() {
             state
                 .views
@@ -132,7 +134,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
 
     fn verify<'a>(
         expected: &Self::Expected,
-        actual: &'a Input<I>,
+        actual: &'a Input<D>,
         checks: &mut ryo_replay::OracleChecks,
     ) where
         Self::Prepared: 'a,
@@ -326,17 +328,21 @@ pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
 
 /// Index a shared suffix while publishing a child of a retained snapshot.
 pub(crate) struct PublishReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for PublishReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for PublishReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.history.publish");
-    type Prepared = (Dictionary, FrozenDictionary, ryo_replay::ComponentKit);
+    type Prepared = (Dictionary, FrozenDictionary, D);
     type Expected = (Vec<Call>, Call);
     type Output<'a> = (FrozenDictionary, &'a FrozenDictionary);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        if capture.operation_count(Self::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, D>>::OPERATION)?
+            != 1
+        {
             return Err(ReplayError::new("expected one history publication"));
         }
         let captured = restore(capture)?;
@@ -371,12 +377,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for PublishReplay {
             return Err(ReplayError::new("wrong child slot"));
         }
         Ok(Preparation {
-            prepared: (words, retained, kit.at_point("symbols.history.publish")),
+            prepared: (words, retained, kit),
             expected: (inserted, newest),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let symbols = ryo_symbols::factory::new(state.2.clone());
+        let symbols = &state.2;
         (symbols.share(&state.0), &state.1)
     }
     fn verify<'a>(

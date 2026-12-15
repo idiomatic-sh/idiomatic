@@ -17,16 +17,16 @@ pub(crate) mod builder {
 }
 
 use builder::{Call, restore};
-use instrumentation::Instruments;
+
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 
 /// Full reference sequence, including repeated spellings.
 pub(crate) struct InternReplay;
 
 /// Buffers and restored dictionary for one independent sample.
-pub(crate) struct Input<I> {
-    /// Instruments selected for this replay.
-    kit: I,
+pub(crate) struct Input<D> {
+    /// Measured symbol operations composed during case registration.
+    subject: D,
     /// Restored subject of the measured operation.
     words: Dictionary,
     /// The actual ordered probe sequence.
@@ -35,16 +35,18 @@ pub(crate) struct Input<I> {
     ids: Vec<TextId>,
 }
 
-impl<I: Instruments> ReplayCase<I> for InternReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for InternReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.intern");
-    type Prepared = Input<I>;
+    type Prepared = Input<D>;
     type Expected = Vec<Call>;
-    type Output<'a> = &'a Input<I>;
+    type Output<'a> = &'a Input<D>;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
-    ) -> Result<Preparation<Input<I>, Self::Expected>, ReplayError> {
+        kit: D,
+    ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
         let captured = restore(capture)?;
         let ids = Vec::with_capacity(captured.calls.len());
         let calls = captured
@@ -54,7 +56,7 @@ impl<I: Instruments> ReplayCase<I> for InternReplay {
             .collect();
         Ok(Preparation {
             prepared: Input {
-                kit,
+                subject: kit,
                 words: captured.words,
                 calls,
                 ids,
@@ -63,8 +65,8 @@ impl<I: Instruments> ReplayCase<I> for InternReplay {
         })
     }
 
-    fn run(state: &mut Input<I>) -> &Input<I> {
-        let symbols = ryo_symbols::factory::new(state.kit.clone());
+    fn run(state: &mut Input<D>) -> &Input<D> {
+        let symbols = &state.subject;
         for call in &state.calls {
             state
                 .ids
@@ -75,7 +77,7 @@ impl<I: Instruments> ReplayCase<I> for InternReplay {
 
     fn verify<'a>(
         expected: &Self::Expected,
-        actual: &'a Input<I>,
+        actual: &'a Input<D>,
         checks: &mut ryo_replay::OracleChecks,
     ) where
         Self::Prepared: 'a,
@@ -251,17 +253,21 @@ pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
 
 /// Replay the first ordinary insertion after the captured initial vocabulary.
 pub(crate) struct InsertReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for InsertReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for InsertReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.intern.insert");
-    type Prepared = (Dictionary, Box<[u8]>, ryo_replay::ComponentKit);
+    type Prepared = (Dictionary, Box<[u8]>, D);
     type Expected = Call;
     type Output<'a> = (&'a Dictionary, TextId);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: D,
     ) -> Result<Preparation<Self::Prepared, Call>, ReplayError> {
         let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        if capture.operation_count(Self::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, D>>::OPERATION)?
+            != 1
+        {
             return Err(ReplayError::new("expected one insertion"));
         }
         let captured = restore(capture)?;
@@ -283,16 +289,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for InsertReplay {
             return Err(ReplayError::new("first insertion already present"));
         }
         Ok(Preparation {
-            prepared: (
-                words,
-                expected.spelling.clone(),
-                kit.at_point("symbols.intern"),
-            ),
+            prepared: (words, expected.spelling.clone(), kit),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let symbols = ryo_symbols::factory::new(state.2.clone());
+        let symbols = &state.2;
         let id = symbols.intern(&mut state.0, state.1.as_ref().into());
         (&state.0, id)
     }

@@ -1,7 +1,7 @@
 //! Reconstruct the actual read-only portion of the reference call stream.
 
 use super::intern::builder::restore;
-use instrumentation::Instruments;
+
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
@@ -12,9 +12,9 @@ use ryo_symbols::lookup::types::{BodyMatch, TextId, TextLookup};
 pub(crate) struct LookupReplay;
 
 /// Reconstructed dictionary and its hit sequence.
-pub(crate) struct Input<I> {
-    /// Instruments selected for this replay.
-    kit: I,
+pub(crate) struct Input<D> {
+    /// Measured symbol operations composed during case registration.
+    subject: D,
     /// Restored subject of the measured operation.
     words: Dictionary,
     /// The actual ordered probe sequence.
@@ -23,16 +23,18 @@ pub(crate) struct Input<I> {
     answers: Vec<TextLookup>,
 }
 
-impl<I: Instruments> ReplayCase<I> for LookupReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for LookupReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.lookup");
-    type Prepared = Input<I>;
+    type Prepared = Input<D>;
     type Expected = Vec<TextLookup>;
     type Output<'a> = &'a [TextLookup];
 
     fn prepare(
         capture: &Capture,
-        kit: I,
-    ) -> Result<Preparation<Input<I>, Vec<TextLookup>>, ReplayError> {
+        kit: D,
+    ) -> Result<Preparation<Input<D>, Vec<TextLookup>>, ReplayError> {
         let symbols = ryo_symbols::factory::new(instrumentation::Off);
         let mut captured = restore(capture)?;
         let mut all = captured.calls.into_iter();
@@ -51,7 +53,7 @@ impl<I: Instruments> ReplayCase<I> for LookupReplay {
         let answers = Vec::with_capacity(calls.len());
         Ok(Preparation {
             prepared: Input {
-                kit,
+                subject: kit,
                 words: captured.words,
                 calls: calls.into_iter().map(|call| call.spelling).collect(),
                 answers,
@@ -60,8 +62,8 @@ impl<I: Instruments> ReplayCase<I> for LookupReplay {
         })
     }
 
-    fn run(state: &mut Input<I>) -> &[TextLookup] {
-        let symbols = ryo_symbols::factory::new(state.kit.clone());
+    fn run(state: &mut Input<D>) -> &[TextLookup] {
+        let symbols = &state.subject;
         for call in &state.calls {
             state
                 .answers
@@ -144,17 +146,21 @@ pub(crate) fn same(bench: Bencher<'_, '_>, size: u32) {
 
 /// Resolve the first known hit after replaying the original insertion prefix.
 pub(crate) struct FindReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for FindReplay {
+impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
+    for FindReplay
+{
     const OPERATION: OperationId = OperationId::new("symbols.lookup.hit");
-    type Prepared = (Dictionary, Box<[u8]>, ryo_replay::ComponentKit);
+    type Prepared = (Dictionary, Box<[u8]>, D);
     type Expected = super::intern::builder::Call;
     type Output<'a> = (&'a Dictionary, TextLookup);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        if capture.operation_count(Self::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, D>>::OPERATION)?
+            != 1
+        {
             return Err(ReplayError::new("expected one lookup"));
         }
         let captured = restore(capture)?;
@@ -169,16 +175,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for FindReplay {
             .next()
             .ok_or_else(|| ReplayError::new("missing lookup hit"))?;
         Ok(Preparation {
-            prepared: (
-                words,
-                expected.spelling.clone(),
-                kit.at_point("symbols.find"),
-            ),
+            prepared: (words, expected.spelling.clone(), kit),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let symbols = ryo_symbols::factory::new(state.2.clone());
+        let symbols = &state.2;
         (&state.0, symbols.find(&state.0, state.1.as_ref().into()))
     }
     fn verify<'a>(
