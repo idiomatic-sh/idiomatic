@@ -2,16 +2,16 @@
 /// Native offset into the parser’s pending storage.
 type StagingOffset = usize;
 use crate::tree_read::types::{ChildOrdinal, EmbeddedMapping, FieldCode, FileTree, KindBits};
-use ryo_table::{ByteSpan, Count, Offset, Position};
+use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
 
 /// One parse pass over a worker's reusable tree.
 ///
 /// ```compile_fail,E0107
 /// fn parse(_: &mut ryo_tree::FileTreeWriter<'_>) {}
 /// ```
-pub struct FileTreeWriter<'t, I> {
+pub struct FileTreeWriter<'t, I, L> {
     /// File whose columns this parser exclusively owns.
-    pub(crate) tree: &'t mut FileTree<I>,
+    pub(crate) tree: &'t mut FileTree<I, L>,
     /// Size of the grammar vocabulary.
     pub(crate) kinds: Count,
     /// Currently open nodes in parser nesting order.

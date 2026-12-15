@@ -1,8 +1,5 @@
 use crate::builder::{read, token_file};
-use ryo_tree::{
-    FileTree, FileTreeFactory, FileTrees as _, TreeRead as _, TreeWrite as _,
-    tree_write::service::{finished, writer},
-};
+use ryo_tree::{FileTree, FileTrees as _, TreeRead as _, TreeWrite as _};
 
 #[test]
 fn tree_reads_cross_no_owned_cell() {
@@ -11,7 +8,7 @@ fn tree_reads_cross_no_owned_cell() {
     }
     let _prof = dhat::Profiler::builder().testing().build();
     for n in [256, 1024] {
-        let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+        let mut tree = crate::trees(instrumentation::Off).empty();
         token_file(&mut tree, n);
         let before = crate::blocks();
         let before_live = crate::live_bytes();
@@ -30,11 +27,15 @@ const CSR_FOUR_N: u32 = 4 * CSR_BASE_N;
 
 /// Write a single-root file with `elements` nodes and tokens spread across `CSR_KINDS` kinds,
 /// stopping right before `finished` builds the per-kind CSR.
-fn write_multi_kind_body(
-    tree: &mut FileTree<instrumentation::Off>,
+fn write_multi_kind_body<I, L>(
+    tree: &mut FileTree<I, L>,
     elements: u32,
-) -> ryo_tree::FileTreeWriter<'_, instrumentation::Off> {
-    let mut sink = writer(tree, usize::from(CSR_KINDS).into());
+) -> ryo_tree::FileTreeWriter<'_, I, L>
+where
+    I: instrumentation::Instruments,
+    L: ryo_table::row_lookup::interface::RowLookupServicePort,
+{
+    let mut sink = tree.writer(usize::from(CSR_KINDS).into());
     sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
     for index in 1_u32..elements {
         let kind = u16::try_from(index % u32::from(CSR_KINDS)).unwrap();
@@ -50,13 +51,19 @@ fn write_multi_kind_body(
 }
 
 /// Measure cold CSR build allocations, live bytes, and zero-allocation lookups for `elements`.
-fn measure_cold_csr(elements: u32) -> (FileTree<instrumentation::Off>, u64, usize) {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+fn measure_cold_csr(
+    elements: u32,
+) -> (
+    FileTree<instrumentation::Off, impl ryo_table::row_lookup::interface::RowLookupServicePort>,
+    u64,
+    usize,
+) {
+    let mut tree = crate::trees(instrumentation::Off).empty();
     let mut sink = write_multi_kind_body(&mut tree, elements);
 
     let before_blocks = crate::blocks();
     let before_live = crate::live_bytes();
-    let finished_tree = finished(&mut sink);
+    let finished_tree = sink.finished();
     let csr_blocks = crate::blocks() - before_blocks;
     let csr_bytes = crate::live_bytes() - before_live;
 
@@ -123,7 +130,7 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
     let mut sink = write_multi_kind_body(&mut large_tree, CSR_BASE_N);
     let reuse_blocks_before = crate::blocks();
     let reuse_live_before = crate::live_bytes();
-    let reused = finished(&mut sink);
+    let reused = sink.finished();
     assert_eq!(
         crate::blocks() - reuse_blocks_before,
         0_u64,
@@ -139,3 +146,5 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
         usize::try_from(CSR_BASE_N).unwrap()
     );
 }
+
+use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

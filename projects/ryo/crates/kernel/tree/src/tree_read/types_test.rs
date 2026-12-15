@@ -7,8 +7,8 @@ use super::{
     },
     types::*,
 };
-use crate::{FileTreeFactory, FileTrees as _};
-use ryo_table::Position;
+use crate::FileTrees as _;
+use ryo_table::table::types::Position;
 
 #[test]
 fn values_preserve_the_complete_wire_width() {
@@ -66,10 +66,9 @@ use super::service::kinds;
 use crate::{
     TreeRead as _, TreeText as _, TreeWrite as _,
     cases::{Expect, Word, run},
-    tree_write::service::{finished, writer},
     tree_write::service_test::small,
 };
-use ryo_table::ByteSpan;
+use ryo_table::table::types::ByteSpan;
 
 /// Exact conversion of the small captured test lengths.
 fn width(length: usize) -> u32 {
@@ -77,9 +76,9 @@ fn width(length: usize) -> u32 {
 }
 #[test]
 fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         (0..5)
             .map(|i| u16::from(read.kind_of(i.into())))
@@ -88,7 +87,7 @@ fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
     );
     assert_eq!(usize::from(read.node_count()), 2);
     let observed = {
-        let kinds = super::service::kind_codes(read);
+        let kinds = read.kind_codes();
         assert_eq!(kinds.len(), 5);
         [
             u32::from(u16::from(kinds[0])),
@@ -107,9 +106,9 @@ fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
 }
 #[test]
 fn a_node_subtree_ends_after_its_last_descendant_node() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         (0..5)
             .map(|i| u32::from(read.subtree_end_of(i.into())))
@@ -131,9 +130,9 @@ fn a_node_subtree_ends_after_its_last_descendant_node() {
 }
 #[test]
 fn children_merge_nodes_and_tokens_in_source_order() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.children_of(0.into()), [2, 1, 4].map(Position::from));
     assert_eq!(read.children_of(1.into()), [3].map(Position::from));
     let observed = {
@@ -156,9 +155,9 @@ fn children_merge_nodes_and_tokens_in_source_order() {
 }
 #[test]
 fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("bee".into()));
     assert_eq!(read.decoded_of(2.into()), TokenText::AsWritten);
     let observed = {
@@ -175,12 +174,12 @@ fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
 }
 #[test]
 fn kinds_past_the_fourth_word_are_present() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer_state = writer(&mut tree, 330.into());
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut writer_state = tree.writer(330.into());
     writer_state.enter_node(329.into(), 0.into(), 0.into());
     writer_state.token(3.into(), 0.into(), 0.into(), 1.into());
     writer_state.leave_node(1.into());
-    let set = finished(&mut writer_state).kinds_present();
+    let set = writer_state.finished().kinds_present();
     assert_eq!(kinds(set).map(u16::from).collect::<Vec<_>>(), [3, 329]);
     assert_eq!(set.0.len(), 6);
     let observed = {
@@ -197,9 +196,9 @@ fn kinds_past_the_fourth_word_are_present() {
 }
 #[test]
 fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.own_end(), 5.into());
     assert_eq!(usize::from(read.element_count()), 5);
     assert_eq!(read.embedded_segments().count(), 0);
@@ -221,7 +220,7 @@ fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
 }
 #[test]
 fn an_embedded_segment_follows_the_tokens_under_its_host() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let root = writer_state.embed(
         1.into(),
@@ -233,7 +232,7 @@ fn an_embedded_segment_follows_the_tokens_under_its_host() {
     writer_state.enter_node(2.into(), 0.into(), 0.into());
     writer_state.token(10.into(), 0.into(), 0.into(), 2.into());
     writer_state.leave_node(2.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(root.0, 5.into());
     assert_eq!(read.parent_of(root.0), 1.into());
     assert_eq!(
@@ -265,7 +264,7 @@ fn an_embedded_segment_follows_the_tokens_under_its_host() {
 }
 #[test]
 fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     for host in [1, 0] {
         let _root = writer_state.embed(
@@ -279,7 +278,7 @@ fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
         writer_state.token(10.into(), 0.into(), 0.into(), 1.into());
         writer_state.leave_node(1.into());
     }
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         (read.own_end(), usize::from(read.element_count())),
         (5.into(), 9)
@@ -309,8 +308,8 @@ fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
 }
 #[test]
 fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer_state = writer(&mut tree, 16.into());
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut writer_state = tree.writer(16.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "abc".into());
     writer_state.token(10.into(), 0.into(), 0.into(), 1.into());
@@ -319,7 +318,7 @@ fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
     writer_state.leave_node(3.into());
     writer_state.leave_node(5.into());
     writer_state.set_syntax_acceptance(SyntaxAcceptance::Rejected);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.ordinal_of(1.into()), 1.into());
     assert_eq!(read.ids_of_kind(10.into()), [2.into()]);
     assert_eq!(
@@ -349,12 +348,12 @@ fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
 }
 #[test]
 fn an_implied_node_says_so_and_no_other_id_does() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut earlier = writer(&mut tree, 16.into());
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut earlier = tree.writer(16.into());
     earlier.enter_implied_node(2.into(), 0.into());
     earlier.leave_node(0.into());
-    assert_eq!(finished(&mut earlier).implied_of(0.into()), Implied::Yes);
-    let mut sink = writer(&mut tree, 16.into());
+    assert_eq!(earlier.finished().implied_of(0.into()), Implied::Yes);
+    let mut sink = tree.writer(16.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.enter_implied_node(3.into(), 0.into());
     sink.enter_node(4.into(), 0.into(), 0.into());
@@ -364,7 +363,7 @@ fn an_implied_node_says_so_and_no_other_id_does() {
     sink.enter_implied_node(5.into(), 0.into());
     sink.leave_node(2.into());
     sink.leave_node(2.into());
-    let read = finished(&mut sink);
+    let read = sink.finished();
     let observed =
         { [0, 1, 2, 3, 4, 5].map(|i| u32::from(read.implied_of(i.into()) == Implied::Yes)) };
     observation(
@@ -386,8 +385,18 @@ fn file_tree_and_writer_are_send_and_sync() {
         T: Send + Sync,
     {
     }
-    shared::<FileTree<instrumentation::Off>>();
-    shared::<crate::FileTreeWriter<'static, instrumentation::Off>>();
-    shared::<FileTree<instrumentation::recording::Recorder>>();
-    shared::<crate::FileTreeWriter<'static, instrumentation::recording::Recorder>>();
+    fn check<F>(_: &F)
+    where
+        F: crate::FileTrees,
+    {
+        shared::<FileTree<F::Instruments, F::Lookup>>();
+        shared::<crate::FileTreeWriter<'static, F::Instruments, F::Lookup>>();
+    }
+    check(&crate::tree_write::service_test::trees(
+        instrumentation::Off,
+    ));
+    let recorder = instrumentation::recording::Recorder::default();
+    check(&crate::tree_write::service_test::trees(recorder.clone()));
 }
+
+use crate::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

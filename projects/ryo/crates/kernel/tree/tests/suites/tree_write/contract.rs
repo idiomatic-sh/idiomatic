@@ -2,8 +2,8 @@
 use ryo_tree::*;
 #[test]
 fn tree_write_conforms() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer_state = writer(&mut tree, 5.into());
+    let mut tree = crate::trees(instrumentation::Off).empty();
+    let mut writer_state = tree.writer(5.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "old".into());
     writer_state
@@ -33,13 +33,16 @@ fn tree_write_conforms() {
     );
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         read.property_of(0.into(), 7.into()),
         PropertyText::Recorded("new-7".into())
     );
     assert_eq!(read.implied_of(1.into()), Implied::Yes);
-    assert_eq!(read.span_of(2.into()), ryo_table::NO_SPAN);
+    assert_eq!(
+        read.span_of(2.into()),
+        ryo_table::table::types::ByteSpan::NO_SPAN
+    );
     assert_eq!(read.field_of(1.into()), 3.into());
     assert_eq!(read.field_of(2.into()), 4.into());
     assert_eq!(read.acceptance_of(), SyntaxAcceptance::Rejected);
@@ -51,3 +54,5 @@ fn tree_write_conforms() {
     assert_eq!(ds[1].message, "second".into());
     assert_eq!(read.embedded_segments().next().unwrap().host, 0.into());
 }
+
+use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

@@ -10,8 +10,8 @@ impl fmt::Display for Failing {
 }
 #[test]
 fn property_replaces_only_on_success() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer_state = writer(&mut tree, 2.into());
+    let mut tree = tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut writer_state = tree.writer(2.into());
     writer_state
         .node_property_fmt(1.into(), format_args!("{Failing}"))
         .expect("a property with no open node is ignored");
@@ -23,22 +23,22 @@ fn property_replaces_only_on_success() {
     assert_eq!(fmt_err, core::fmt::Error);
     writer_state.leave_node(1.into());
     assert_eq!(
-        finished(&mut writer_state).property_of(0.into(), 1.into()),
+        writer_state.finished().property_of(0.into(), 1.into()),
         PropertyText::Recorded("first".into())
     );
 }
 
 #[test]
 fn diagnostics_borrow_the_original_span_metadata_and_message() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, 2.into());
+    let mut tree = tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut sink = tree.writer(2.into());
     let metadata = DiagnosticMetadata {
         phase: DiagnosticPhase::Validation,
         impact: TreeImpact::Preserved,
         code: "recovered".into(),
     };
     sink.diagnose_with_metadata(3.into(), 9.into(), "source span".into(), metadata);
-    let read = finished(&mut sink);
+    let read = sink.finished();
     let expected = Diagnostic {
         start: 3.into(),
         end: 9.into(),
@@ -51,15 +51,15 @@ fn diagnostics_borrow_the_original_span_metadata_and_message() {
 #[test]
 fn only_populated_property_tables_need_a_search() {
     let recorder = instrumentation::recording::Recorder::default();
-    let mut tree = FileTreeFactory::new(recorder.clone()).empty();
+    let mut tree = tree_write::service_test::trees(recorder.clone()).empty();
     assert_eq!(
         tree.property_of(0.into(), 1.into()),
         PropertyText::Unrecorded
     );
-    let mut sink = writer(&mut tree, 2.into());
+    let mut sink = tree.writer(2.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.node_property(1.into(), "recorded".into());
-    let read = finished(&mut sink);
+    let read = sink.finished();
     assert_eq!(
         read.property_of(0.into(), 1.into()),
         PropertyText::Recorded("recorded".into())
@@ -74,3 +74,5 @@ fn only_populated_property_tables_need_a_search() {
         2
     );
 }
+
+use crate::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

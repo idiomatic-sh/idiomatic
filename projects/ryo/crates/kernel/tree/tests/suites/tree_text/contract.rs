@@ -2,13 +2,13 @@
 use ryo_tree::*;
 #[test]
 fn tree_text_conforms() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut writer_state = writer(&mut tree, 3.into());
+    let mut tree = crate::trees(instrumentation::Off).empty();
+    let mut writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "x".into());
     writer_state.set_syntax_acceptance(SyntaxAcceptance::Accepted);
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.decoded_of(0.into()), TokenText::AsWritten);
     assert_eq!(read.decoded_of(1.into()), TokenText::Decoded("x".into()));
     assert_eq!(
@@ -20,3 +20,5 @@ fn tree_text_conforms() {
     assert_eq!(read.diagnostics().count(), 0);
     assert_eq!(read.embedded_segments().count(), 0);
 }
+
+use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

@@ -1,14 +1,17 @@
 //! Ordered postings, structural reads and index invalidation.
 use super::service::presence_of;
-use crate::{tree_write::service_test::small, *};
+use crate::{
+    tree_write::service_test::{small, trees},
+    *,
+};
 use instrumentation::recording::Recorder;
-use ryo_table::{ByteSpan, NO_SPAN};
+use ryo_table::table::types::ByteSpan;
 
 #[test]
 fn kinds_present_holds_each_written_kind_only() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     for kind in [1, 2, 10, 11, 12] {
         assert_eq!(
             presence_of(read.kinds_present(), kind.into()),
@@ -23,7 +26,7 @@ fn kinds_present_holds_each_written_kind_only() {
 
 #[test]
 fn parent_probe_includes_each_attached_root_and_concrete_child() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let root = writer_state.embed(
         1.into(),
@@ -34,7 +37,7 @@ fn parent_probe_includes_each_attached_root_and_concrete_child() {
     );
     writer_state.enter_node(3.into(), 0.into(), 0.into());
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         read.child_rows(1.into()).collect::<Vec<_>>(),
         [3.into(), root.0]
@@ -43,12 +46,12 @@ fn parent_probe_includes_each_attached_root_and_concrete_child() {
 #[test]
 fn start_and_end_probes_answer_each_element_at_its_offset() {
     let recorder = Recorder::default();
-    let mut tree = FileTreeFactory::new(recorder.clone()).empty();
-    let mut writer_state = writer(&mut tree, 3.into());
+    let mut tree = trees(recorder.clone()).empty();
+    let mut writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     for _ in 0_u8..3 {
         assert_eq!(
             read.starting_at(0.into()).collect::<Vec<_>>(),
@@ -68,17 +71,17 @@ fn start_and_end_probes_answer_each_element_at_its_offset() {
 }
 #[test]
 fn a_second_file_leaves_nothing_of_the_first() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.starting_at(0.into()).count(), 2);
     assert_eq!(read.ending_at(1.into()).count(), 1);
     assert_eq!(read.child_rows(0.into()).count(), 3);
     assert_eq!(read.attached_roots().len(), 0);
-    let mut next_writer = writer(&mut tree, 2.into());
+    let mut next_writer = tree.writer(2.into());
     next_writer.enter_node(1.into(), 0.into(), 7.into());
     next_writer.leave_node(8.into());
-    let next_read = finished(&mut next_writer);
+    let next_read = next_writer.finished();
     assert_eq!(next_read.starting_at(0.into()).count(), 0);
     assert_eq!(next_read.ending_at(1.into()).count(), 0);
     assert_eq!(next_read.ids_of_kind(10.into()).len(), 0);
@@ -86,7 +89,7 @@ fn a_second_file_leaves_nothing_of_the_first() {
 }
 #[test]
 fn forms_follow_segment_token_boundaries() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         1.into(),
@@ -98,7 +101,7 @@ fn forms_follow_segment_token_boundaries() {
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         [0, 1, 2, 3, 4, 5, 6].map(|i| read.form_of(i.into())),
         [
@@ -114,7 +117,7 @@ fn forms_follow_segment_token_boundaries() {
 }
 #[test]
 fn whole_host_keeps_logical_token_text() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         0.into(),
@@ -127,7 +130,7 @@ fn whole_host_keeps_logical_token_text() {
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
     writer_state.decoded_token(2.into(), 0.into(), 1.into(), 2.into(), "decoded".into());
     writer_state.leave_node(2.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(read.span_of(6.into()), read.span_of(0.into()));
     assert_eq!(read.decoded_of(6.into()), TokenText::Decoded("z".into()));
     assert_eq!(
@@ -137,7 +140,7 @@ fn whole_host_keeps_logical_token_text() {
 }
 #[test]
 fn absent_ids_have_zero_span_and_exclusive_end() {
-    let tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let tree = trees(instrumentation::Off).empty();
     assert_eq!(
         tree.span_of(4.into()),
         ByteSpan {
@@ -147,13 +150,13 @@ fn absent_ids_have_zero_span_and_exclusive_end() {
     );
     assert_eq!(tree.subtree_end_of(4.into()), 5.into());
     assert_eq!(tree.parent_of(4.into()), 4.into());
-    assert_ne!(tree.span_of(4.into()), NO_SPAN);
+    assert_ne!(tree.span_of(4.into()), ByteSpan::NO_SPAN);
 }
 #[test]
 fn unused_probes_stay_empty() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     let columns = &read.columns;
     assert!(
         columns.topology.by_start.get().is_none()
@@ -166,16 +169,16 @@ fn unused_probes_stay_empty() {
 }
 #[test]
 fn classifier_reads_do_not_publish_indexes() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    tree_write::service::classify_written_fields(&mut writer_state, |prefix_tree, _| {
+    writer_state.classify_written_fields(|prefix_tree, _| {
         let _starts = prefix_tree.starting_at(0.into()).count();
         let _ends = prefix_tree.ending_at(1.into()).count();
         let _children = prefix_tree.child_rows(0.into()).count();
         let _roots = prefix_tree.attached_roots();
         7.into()
     });
-    let classified = finished(&mut writer_state);
+    let classified = writer_state.finished();
     assert!(
         classified.columns.topology.by_start.get().is_none()
             && classified.columns.roots.get().is_none()
@@ -185,15 +188,15 @@ fn classifier_reads_do_not_publish_indexes() {
 
 #[test]
 fn classification_can_look_ahead_at_later_siblings() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, 4.into());
+    let mut tree = trees(instrumentation::Off).empty();
+    let mut sink = tree.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
     sink.leave_node(1.into());
     sink.enter_node(3.into(), 0.into(), 1.into());
     sink.leave_node(2.into());
     sink.leave_node(2.into());
-    tree_write::service::classify_written_fields(&mut sink, |read, at| {
+    sink.classify_written_fields(|read, at| {
         assert_eq!(usize::from(read.element_count()), 3);
         assert_eq!(read.ids_of_kind(3.into()), [2.into()]);
         assert!(read.starting_at(1.into()).eq([2.into()]));
@@ -203,16 +206,16 @@ fn classification_can_look_ahead_at_later_siblings() {
             0.into()
         }
     });
-    let read = finished(&mut sink);
+    let read = sink.finished();
     assert_eq!(read.ids_of_field(1.into()), [1.into()]);
     assert_eq!(read.ids_of_field(0.into()), [0.into(), 2.into()]);
 }
 
 #[test]
 fn an_inferred_position_never_owns_a_source_finding() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     for inferred in [&[1, 6, 9][..], &[4][..], &[][..]] {
-        let mut parser = writer(&mut tree, 2.into());
+        let mut parser = tree.writer(2.into());
         parser.enter_node(1.into(), 0.into(), 0.into());
         for id in 1..12 {
             if inferred.contains(&id) {
@@ -223,7 +226,7 @@ fn an_inferred_position_never_owns_a_source_finding() {
             parser.leave_node(id.into());
         }
         parser.leave_node(12.into());
-        let read = finished(&mut parser);
+        let read = parser.finished();
         let located: Vec<_> = (0..=12)
             .filter(|&id| {
                 id < u32::from(read.own_end()) && read.implied_of(id.into()) == Implied::No
@@ -237,7 +240,7 @@ fn an_inferred_position_never_owns_a_source_finding() {
 
 #[test]
 fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
-    let default_tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let default_tree = trees(instrumentation::Off).empty();
     for probe in [0_u16, 7_u16, u16::MAX] {
         assert_eq!(default_tree.ids_of_kind(probe.into()), &[]);
     }
@@ -247,9 +250,9 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
         0_usize
     );
 
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut empty_writer = writer(&mut tree, 16.into());
-    let empty_read = finished(&mut empty_writer);
+    let mut tree = trees(instrumentation::Off).empty();
+    let mut empty_writer = tree.writer(16.into());
+    let empty_read = empty_writer.finished();
     for probe in [0_u16, 7_u16, u16::MAX] {
         assert_eq!(empty_read.ids_of_kind(probe.into()), &[]);
     }
@@ -257,10 +260,10 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
     assert_eq!(empty_read.columns.topology.by_kind.positions.len(), 0_usize);
 
     for kind in [0_u16, 42_u16, u16::MAX] {
-        let mut sink = writer(&mut tree, 8.into());
+        let mut sink = tree.writer(8.into());
         sink.enter_node(kind.into(), 0.into(), 0.into());
         sink.leave_node(1.into());
-        let read = finished(&mut sink);
+        let read = sink.finished();
         assert_eq!(read.ids_of_kind(kind.into()), &[0.into()]);
         assert_eq!(
             read.columns.topology.by_kind.offsets.len(),
@@ -282,8 +285,8 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
 
 #[test]
 fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, 32.into());
+    let mut tree = trees(instrumentation::Off).empty();
+    let mut sink = tree.writer(32.into());
     sink.enter_node(3.into(), 0.into(), 0.into());
     sink.token(15.into(), 1.into(), 0.into(), 1.into());
     sink.enter_node(0.into(), 2.into(), 1.into());
@@ -319,7 +322,7 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
     sink.token(199.into(), 0.into(), 0.into(), 1.into());
     sink.leave_node(1.into());
 
-    let read = finished(&mut sink);
+    let read = sink.finished();
     let total = u32::try_from(usize::from(read.element_count())).expect("small test tree");
     assert_eq!(
         read.columns.topology.by_kind.positions.len(),
@@ -328,8 +331,8 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
     assert_eq!(read.columns.topology.by_kind.offsets.len(), 201_usize);
 
     for kind in (0_u16..=205_u16).chain([u16::MAX]) {
-        let expected: Vec<ryo_table::Position> = (0_u32..total)
-            .map(ryo_table::Position::from)
+        let expected: Vec<ryo_table::table::types::Position> = (0_u32..total)
+            .map(ryo_table::table::types::Position::from)
             .filter(|&pos| read.kind_of(pos) == kind.into())
             .collect();
         let actual = read.ids_of_kind(kind.into());
@@ -344,18 +347,18 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
 
 #[test]
 fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, 8.into());
+    let mut tree = trees(instrumentation::Off).empty();
+    let mut sink = tree.writer(8.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
     sink.token(5.into(), 0.into(), 0.into(), 1.into());
     sink.leave_node(1.into());
 
-    tree_write::service::classify_written_fields(&mut sink, |read, _| {
+    sink.classify_written_fields(|read, _| {
         assert_eq!(read.ids_of_kind(2.into()), &[0.into()]);
         assert_eq!(read.ids_of_kind(5.into()), &[1.into()]);
         0.into()
     });
-    let initial = finished(&mut sink);
+    let initial = sink.finished();
     assert_eq!(initial.ids_of_kind(2.into()), &[0.into()]);
     assert_eq!(initial.ids_of_kind(5.into()), &[1.into()]);
     assert_eq!(initial.ids_of_kind(9.into()), &[]);
@@ -371,7 +374,7 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
     sink.token(5.into(), 0.into(), 0.into(), 1.into());
     sink.leave_node(1.into());
 
-    let updated = finished(&mut sink);
+    let updated = sink.finished();
     assert_eq!(updated.ids_of_kind(2.into()), &[0.into()]);
     assert_eq!(updated.ids_of_kind(5.into()), &[1.into(), 3.into()]);
     assert_eq!(updated.ids_of_kind(9.into()), &[2.into()]);
@@ -383,13 +386,10 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
 
 #[test]
 fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = trees(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
-    let plain = finished(&mut writer_state);
-    assert_eq!(
-        super::service::has_embedded_segments(plain),
-        Presence::Absent
-    );
+    let plain = writer_state.finished();
+    assert_eq!(plain.has_embedded_segments(), Presence::Absent);
 
     let _root = writer_state.embed(
         1.into(),
@@ -400,20 +400,17 @@ fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
     );
     writer_state.enter_node(3.into(), 0.into(), 0.into());
     writer_state.leave_node(1.into());
-    let with_embed = finished(&mut writer_state);
-    assert_eq!(
-        super::service::has_embedded_segments(with_embed),
-        Presence::Present
-    );
+    let with_embed = writer_state.finished();
+    assert_eq!(with_embed.has_embedded_segments(), Presence::Present);
 }
 
 #[test]
 fn missing_child_ranges_are_empty_even_when_other_nodes_have_children() {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, 2.into());
+    let mut tree = trees(instrumentation::Off).empty();
+    let mut sink = tree.writer(2.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(0.into(), 0.into(), 0.into(), 1.into());
-    let read = finished(&mut sink);
+    let read = sink.finished();
     assert_eq!(read.children_of(0.into()), &[1.into()]);
     assert_eq!(read.children_of(u32::MAX.into()), &[]);
 }
@@ -432,20 +429,20 @@ fn kind_iteration_keeps_the_highest_bit_and_never_wraps_an_out_of_range_word() {
 
 #[test]
 fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
-    fn file<F>(factory: &F, start: u32) -> FileTree<F::Instruments>
+    fn file<F>(factory: &F, start: u32) -> FileTree<F::Instruments, F::Lookup>
     where
         F: FileTrees,
     {
         let mut tree = factory.empty();
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(1.into(), 0.into(), start.into());
         sink.leave_node((start + 1).into());
-        let _read = finished(&mut sink);
+        let _read = sink.finished();
         tree
     }
 
     let recorder = Recorder::default();
-    let factory = FileTreeFactory::new(recorder.clone());
+    let factory = trees(recorder.clone());
     let worker = factory.clone();
     let first = file(&factory, 2);
     let second = file(&worker, 7);
@@ -465,3 +462,41 @@ fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
     }
     assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 2);
 }
+
+#[test]
+fn lazy_indexes_keep_their_own_measurements_across_file_reuse() {
+    use ryo_table::table::interface::TableServicePort as _;
+    let recorder = Recorder::default();
+    let lookup = ryo_table::factory::new(
+        recorder.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    )
+    .row_lookup();
+    let mut tree = FileTreeFactory::new(instrumentation::Off, lookup).empty();
+    let worker = std::thread::current().id();
+    for start in [0_u32, 4] {
+        let mut sink = tree.writer(2.into());
+        sink.enter_node(1.into(), 0.into(), start.into());
+        sink.leave_node((start + 1).into());
+        let read = sink.finished();
+        if start == 0 {
+            assert!(
+                recorder
+                    .snapshot()
+                    .expect("no open probes")
+                    .threads
+                    .is_empty()
+            );
+        }
+        assert_eq!(read.starting_at(start.into()).next(), Some(0.into()));
+        assert_eq!(read.ending_at((start + 1).into()).next(), Some(0.into()));
+        assert_eq!(read.starting_at((start + 1).into()).next(), None);
+    }
+    let snapshot = recorder.snapshot().expect("closed probes");
+    let points = &snapshot.threads[&worker].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["table.row_lookup.build"].calls, 4);
+    assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 4);
+}
+
+use crate::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

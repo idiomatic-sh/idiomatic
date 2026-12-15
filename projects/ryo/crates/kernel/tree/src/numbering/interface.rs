@@ -1,6 +1,6 @@
 //! Coordinate, parent and bucket numbering during one write pass.
 use crate::tree_read::types::{ChildOrdinal, FieldCode, KindBits};
-use ryo_table::{ByteSpan, Offset, Position};
+use ryo_table::table::types::{ByteSpan, Offset, Position};
 
 /// Parent and zero-based child position assigned to a written element.
 pub(crate) struct ChildPlace {
@@ -10,7 +10,7 @@ pub(crate) struct ChildPlace {
     pub ordinal: ChildOrdinal,
 }
 /// Attach public positions and ordered postings to one parser event.
-pub(crate) trait Numbering<I> {
+pub(crate) trait Numbering {
     /// Assign the next ordinal under the current parent.
     fn assign_child(&mut self, id: Position) -> ChildPlace;
     /// Map a logical byte range onto the current file.
@@ -18,7 +18,5 @@ pub(crate) trait Numbering<I> {
     /// Publish one element into field and requested structural indexes.
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode);
     /// Publish the kind index once per distinct sequence of elements.
-    fn publish_postings(&mut self)
-    where
-        I: instrumentation::Instruments;
+    fn publish_postings(&mut self);
 }

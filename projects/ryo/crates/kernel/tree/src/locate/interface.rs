@@ -1,7 +1,7 @@
 //! Place source byte offsets in a file.
 
 use super::types::{Place, PlaceBytes};
-use ryo_table::Offset;
+use ryo_table::table::types::Offset;
 
 /// Place source byte offsets in a file.
 pub trait Locate {

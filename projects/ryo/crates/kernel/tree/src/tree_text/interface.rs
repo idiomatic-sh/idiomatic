@@ -3,43 +3,52 @@
 use crate::tree_read::types::{
     Diagnostic, EmbeddedSpan, PropertyId, PropertyText, SyntaxAcceptance, TokenText,
 };
-use ryo_table::{Count, Position};
+use ryo_table::table::types::{Count, Position};
 
 /// Borrow recorded text, diagnostics and embedded segments.
 pub trait TreeText {
     /// Explicit decoded text, then an available embedded logical range, otherwise `AsWritten`.
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// assert_eq!(tree.decoded_of(1.into()), ryo_tree::TokenText::Decoded("x".into()));
     /// ```
     fn decoded_of(&self, at: Position) -> TokenText<'_>;
     /// A recorded property of a node: `Recorded` with its text, `Unrecorded` when the node has none.
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// assert_eq!(tree.property_of(0.into(),2.into()), ryo_tree::PropertyText::Recorded("name".into()));
     /// ```
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_>;
     /// Every diagnostic the parser recorded, in order; read by the language's syntax error rows.
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// let diagnostic=tree.diagnostics().next().unwrap();
     /// assert_eq!(<&str>::from(diagnostic.message), "bad input");
     /// ```
@@ -47,36 +56,45 @@ pub trait TreeText {
     /// Every embedded segment (a region parsed as a tree inside its host node), in order.
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// assert_eq!(tree.embedded_segments().count(), 0);
     /// ```
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_;
     /// Whether the parser accepted the file; execute reads it for every file.
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// assert_eq!(tree.acceptance_of(), ryo_tree::SyntaxAcceptance::Rejected);
     /// ```
     fn acceptance_of(&self) -> SyntaxAcceptance;
     /// How many diagnostics the parser recorded, of every phase (parse and validation).
     ///
     /// ```
-    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _};
+    /// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+    /// # use ryo_table::table::interface::TableServicePort as _;
+    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off, lookup).empty(); let mut sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
-    /// # let tree=finished(&mut sink);
+    /// # let tree=sink.finished();
     /// assert_eq!(usize::from(tree.syntax_error_count()),1);
     /// ```
     fn syntax_error_count(&self) -> Count;

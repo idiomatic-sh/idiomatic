@@ -1,6 +1,7 @@
 //! Schema for position-indexed storage shared by the reader and writer.
-use ryo_table::{ByteSpan, ColumnIndex, Count, IndexSpare, Position};
-use std::sync::{Mutex, OnceLock};
+use ryo_table::row_lookup::types::ColumnIndex;
+use ryo_table::table::types::{ByteSpan, Count, Position};
+use std::sync::OnceLock;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
 /// Start offset into the flattened kind-posting array.
@@ -41,8 +42,6 @@ pub(crate) struct Topology {
     pub by_start: OnceLock<ColumnIndex>,
     /// Lazily built posting list by source end offset.
     pub by_end: OnceLock<ColumnIndex>,
-    /// Reusable buffers shared by the two lazy indexes.
-    pub spare: Mutex<IndexSpare>,
     /// Attached roots indexed by host then position.
     pub attached: OnceLock<Vec<AttachedChild>>,
 

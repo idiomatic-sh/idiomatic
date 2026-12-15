@@ -8,7 +8,7 @@ use super::types::{
     Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint, wrap_column, wrap_line,
 };
 use instrumentation::{Instruments, PointName, point_literal};
-use ryo_table::Offset;
+use ryo_table::table::types::Offset;
 
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {

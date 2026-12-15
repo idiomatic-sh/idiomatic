@@ -1,8 +1,5 @@
 use crate::builder::{read, token_file};
-use ryo_tree::{
-    FileTreeFactory, FileTrees as _, TreeWrite as _,
-    tree_write::service::{finished, writer},
-};
+use ryo_tree::{FileTrees as _, TreeWrite as _};
 /// Each row records the element count and the allocation requests observed at that size.
 #[derive(serde::Deserialize)]
 struct Sample {
@@ -35,7 +32,7 @@ fn writer_growth_on_reused_columns() {
         [256, 1024]
     );
     let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::trees(instrumentation::Off).empty();
     token_file(&mut tree, 1024);
     for Sample {
         elements: size,
@@ -64,14 +61,14 @@ fn constant_file_allocations() {
         return;
     }
     let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut tree = crate::trees(instrumentation::Off).empty();
     let mut file = |n: u32| {
-        let mut writer_state = writer(&mut tree, 1.into());
+        let mut writer_state = tree.writer(1.into());
         for i in 0..n {
             writer_state.enter_node(0.into(), 0.into(), i.into());
             writer_state.leave_node((i + 1).into());
         }
-        read(finished(&mut writer_state), n);
+        read(writer_state.finished(), n);
     };
     file(1024);
     let costs = [256, 1024].map(|n| {
@@ -87,3 +84,5 @@ fn constant_file_allocations() {
     });
     assert_eq!(costs[0], costs[1]);
 }
+
+use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};

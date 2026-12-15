@@ -13,65 +13,53 @@ use super::types::{
     wrap_diagnostic_code, wrap_field_code, wrap_kind_bits, wrap_property_id,
 };
 use instrumentation::Instruments;
-use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
+use ryo_table::row_lookup::{
+    interface::RowLookupServicePort,
+    types::{ColumnIndex, IndexKey},
+};
 
 /// Bind file trees and their lazy offset indexes to a single worker kit.
 ///
 /// ```
 /// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _};
-/// let trees = FileTreeFactory::new(instrumentation::Off);
+/// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
+/// # use ryo_table::table::interface::TableServicePort as _;
+/// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
+/// let trees = FileTreeFactory::new(instrumentation::Off, lookup);
 /// let tree = trees.empty();
 /// assert_eq!(usize::from(tree.element_count()), 0);
 /// ```
 #[derive(Clone, Debug)]
-pub struct FileTreeFactory<I> {
+pub struct FileTreeFactory<I, L> {
     /// Instruments selected by the composition root.
     instruments: I,
+    /// Reusable lookup configuration for new workers.
+    indexes: L,
 }
 
-impl<I: Instruments> FileTreeFactory<I> {
+impl<I: Instruments, L: RowLookupServicePort + 'static> FileTreeFactory<I, L> {
     /// Retain the kit for every tree created by this factory.
     #[must_use = "supply the factory to the workers that create file trees"]
-    pub const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: Instruments> FileTrees for FileTreeFactory<I> {
-    type Instruments = I;
-
-    fn empty(&self) -> FileTree<I> {
-        let instruments = self.instruments.clone();
-        FileTree {
-            columns: FileColumns::default(),
-            indexes: IndexBuilder::new(instruments.clone()),
+    pub const fn new(instruments: I, indexes: L) -> Self {
+        Self {
             instruments,
+            indexes,
         }
     }
 }
 
-impl<I> FileTree<I>
-where
-    I: Instruments,
-{
-    /// Build a previously unrequested offset index, reusing this tree's spare capacity.
-    fn offset_index(&self, offset: impl Fn(&ByteSpan) -> Offset) -> ColumnIndex {
-        let build = || {
-            let topology = &self.columns.topology;
-            let mut spare = topology
-                .spare
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.indexes.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(offset(span))))),
-                &mut spare,
-            )
-        };
-        self.instruments
-            .measure(FileTreePoint::OffsetIndex.into(), build)
+impl<I: Instruments, L: RowLookupServicePort + 'static> FileTrees for FileTreeFactory<I, L> {
+    type Instruments = I;
+    type Lookup = L;
+
+    fn empty(&self) -> FileTree<I, L> {
+        let instruments = self.instruments.clone();
+        FileTree {
+            columns: FileColumns::default(),
+            indexes: self.indexes.clone(),
+            builder: std::sync::Mutex::new(self.indexes.clone()),
+            instruments,
+        }
     }
 }
 
@@ -83,14 +71,6 @@ pub(crate) fn slot(id: Position) -> StorageIndex {
 /// Saturating grammar position assigned to an element slot.
 pub(crate) fn position(index: StorageIndex) -> Position {
     Position::from(u32::try_from(index).unwrap_or(u32::MAX))
-}
-
-/// Borrow matching element positions from an initialized offset index.
-fn positions_at(index: &ColumnIndex, at: Offset) -> impl Iterator<Item = Position> + '_ {
-    ryo_table::row_lookup::service::get(index, IndexKey::from(u64::from(u32::from(at))))
-        .0
-        .iter()
-        .map(|row| Position::from(u32::from(*row)))
 }
 
 /// Borrow the source-order children of one element directly from tree columns.
@@ -147,7 +127,7 @@ pub const fn property_id_from_le_bytes(value: EncodedProperty) -> PropertyId {
 
 use super::constants::{EMPTY_CODE, NO_FIELD};
 use super::interface::{FileTrees, TreeRead};
-use ryo_table::{ByteSpan, Count, Offset, Position};
+use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
 
 /// Decode a parser report's static UTF-8 identifier.
 ///
@@ -167,36 +147,46 @@ pub const fn diagnostic_code_literal<const N: usize>(
     wrap_diagnostic_code(code)
 }
 
-/// Read the compact kind-code column in position order.
-#[must_use = "the borrowed kind codes describe the tree's elements"]
-///
-/// ```
-/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,4.into());
-/// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
-/// assert_eq!(ryo_tree::tree_read::service::kind_codes(finished(&mut sink)), &[3.into()]);
-/// ```
-pub fn kind_codes<I>(tree: &FileTree<I>) -> &[KindBits] {
-    &tree.columns.kind
-}
+impl<I, L> FileTree<I, L> {
+    /// Build a previously unrequested offset index, reusing this tree's spare capacity.
+    fn offset_index(&self, offset: impl Fn(&ByteSpan) -> Offset) -> ColumnIndex
+    where
+        I: Instruments,
+        L: RowLookupServicePort,
+    {
+        let build = || {
+            let topology = &self.columns.topology;
+            let mut builder = self
+                .builder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            builder.build(
+                topology
+                    .span
+                    .iter()
+                    .map(|span| IndexKey::from(u64::from(u32::from(offset(span))))),
+            )
+        };
+        self.instruments
+            .measure(FileTreePoint::OffsetIndex.into(), build)
+    }
 
-/// Report whether the finished tree contains any embedded language segments after its own elements.
-#[must_use = "Check presence before slicing tree positions to own_end."]
-///
-/// ```
-/// use ryo_tree::{FileTreeFactory, FileTrees as _, Presence, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,4.into());
-/// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
-/// assert_eq!(ryo_tree::tree_read::service::has_embedded_segments(finished(&mut sink)), Presence::Absent);
-/// ```
-pub fn has_embedded_segments<I>(tree: &FileTree<I>) -> Presence {
-    if tree.columns.segments.is_empty() {
-        Presence::Absent
-    } else {
-        Presence::Present
+    /// Borrow matching element positions from an initialized offset index.
+    fn positions_at<'a>(
+        &self,
+        index: &'a ColumnIndex,
+        at: Offset,
+    ) -> impl Iterator<Item = Position> + 'a
+    where
+        L: RowLookupServicePort,
+    {
+        self.indexes
+            .get(index, IndexKey::from(u64::from(u32::from(at))))
+            .0
+            .iter()
+            .map(|row| Position::from(u32::from(*row)))
     }
 }
-
 /// The parser records inferred positions in ascending order.
 pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
@@ -208,7 +198,18 @@ pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position)
     }
 }
 
-impl<I: Instruments> TreeRead for FileTree<I> {
+impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
+    fn kind_codes(&self) -> &[KindBits] {
+        &self.columns.kind
+    }
+    fn has_embedded_segments(&self) -> Presence {
+        if self.columns.segments.is_empty() {
+            Presence::Absent
+        } else {
+            Presence::Present
+        }
+    }
+
     fn kind_of(&self, at: Position) -> KindBits {
         self.columns.kind.get(slot(at)).copied().unwrap_or_default()
     }
@@ -338,7 +339,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .topology
             .by_start
             .get_or_init(|| self.offset_index(|span| span.start));
-        positions_at(index, at)
+        self.positions_at(index, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let index = self
@@ -346,7 +347,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .topology
             .by_end
             .get_or_init(|| self.offset_index(|span| span.end));
-        positions_at(index, at)
+        self.positions_at(index, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
         &self.columns.present
@@ -434,7 +435,7 @@ pub fn intersects(file: &KindsPresent, clause: &KindsPresent) -> Presence {
     }
 }
 
-impl<I> std::fmt::Debug for FileTree<I> {
+impl<I, L> std::fmt::Debug for FileTree<I, L> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())

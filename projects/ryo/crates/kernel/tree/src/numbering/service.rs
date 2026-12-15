@@ -11,7 +11,8 @@ use crate::tree_read::types::{
     ChildOrdinal, ElementSets, EmbeddedMapping, FieldCode, KindBits, MaskWord, Rootedness,
 };
 use crate::tree_write::types::{FileTreeWriter, Segment, Structure};
-use ryo_table::{ByteSpan, Offset, Position};
+
+use ryo_table::table::types::{ByteSpan, Offset, Position};
 
 /// Append an element to a grammar posting list, extending the vocabulary if necessary.
 pub(crate) fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
@@ -30,7 +31,7 @@ fn mark(words: &mut [MaskWord], code: GrammarBit) {
     }
 }
 
-impl<I> Numbering<I> for FileTreeWriter<'_, I> {
+impl<I: instrumentation::Instruments, L> Numbering for FileTreeWriter<'_, I, L> {
     fn assign_child(&mut self, id: Position) -> ChildPlace {
         if let Some(node) = self.open.last_mut() {
             let ordinal = node.next;
@@ -126,10 +127,7 @@ impl<I> Numbering<I> for FileTreeWriter<'_, I> {
             ancestors.push(ancestor);
         }
     }
-    fn publish_postings(&mut self)
-    where
-        I: instrumentation::Instruments,
-    {
+    fn publish_postings(&mut self) {
         if self.tree.columns.topology.by_kind.state == PostingState::Ready {
             return;
         }

@@ -92,7 +92,7 @@ type LineColumnStorage = u32;
 #[derive(Clone, Debug)]
 pub(super) struct LineIndex {
     /// Indexed byte offsets, including the first line.
-    pub offsets: Vec<ryo_table::Offset>,
+    pub offsets: Vec<ryo_table::table::types::Offset>,
     /// Zero-based line containing the previous valid query.
     pub last: LineSlot,
 }

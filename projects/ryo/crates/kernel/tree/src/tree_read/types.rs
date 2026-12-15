@@ -7,7 +7,7 @@ use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextReco
 type ChildOrdinalStorage = u32;
 /// The grammar's packed field, kind, property and structural flag storage.
 type GrammarWord = u16;
-use ryo_table::{ByteSpan, NameText, Offset, Position};
+use ryo_table::table::types::{ByteSpan, NameText, Offset, Position};
 use std::sync::OnceLock;
 
 /// Reusable columns and lazily initialized probes for one parsed file.
@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 /// The factory must bind the worker kit even when the kit type implements `Default`.
 ///
 /// ```compile_fail,E0277
-/// let _: ryo_tree::FileTree<instrumentation::Off> = Default::default();
+/// fn empty<I,L>() -> ryo_tree::FileTree<I,L> { Default::default() }
 /// ```
 ///
 /// ```compile_fail,E0107
@@ -25,13 +25,15 @@ use std::sync::OnceLock;
 /// ```compile_fail,E0603
 /// use ryo_tree::tree_read::schema::Topology;
 /// ```
-pub struct FileTree<I> {
+pub struct FileTree<I, L> {
     /// Reusable storage and derived indexes for one file.
     pub(crate) columns: FileColumns,
     /// Worker kit shared with the offset index builder.
     pub(crate) instruments: I,
     /// The index service chosen when the worker is composed.
-    pub(crate) indexes: ryo_table::IndexBuilder<I>,
+    pub(crate) indexes: L,
+    /// Shared posting buffers for both lazily built offset indexes.
+    pub(crate) builder: std::sync::Mutex<L>,
 }
 
 /// A self-parented attached root and its classified field.

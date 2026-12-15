@@ -4,9 +4,10 @@ use crate::tree_read::types::{
     Diagnostic, EmbeddedSpan, FileTree, PropertyId, PropertyKey, PropertyText, SyntaxAcceptance,
     TokenText,
 };
-use ryo_table::{Count, NameText, Position};
 
-impl<I: instrumentation::Instruments> TreeText for FileTree<I> {
+use ryo_table::table::types::{Count, NameText, Position};
+
+impl<I: instrumentation::Instruments, L> TreeText for FileTree<I, L> {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         let columns = &self.columns;
         let records = &columns.decoded.ready;

@@ -1,25 +1,23 @@
 //! Restore the actual Django parser inputs and time their production writer.
 use crate::builder::{Event, Trace, check, parse_acceptance, walk};
-use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_tree::FileTrees;
 
-use ryo_tree::{
-    FileTree, FileTreeFactory, FileTrees as _, SyntaxAcceptance, TreeRead as _, TreeText as _,
-};
+use ryo_tree::{FileTree, SyntaxAcceptance, TreeRead as _, TreeText as _};
 
 /// Replay original parser calls against a fresh writer.
 pub(crate) struct WalkReplay;
-impl<I: Instruments> ReplayCase<I> for WalkReplay {
+impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for WalkReplay {
     const OPERATION: OperationId = OperationId::new("tree.tree_write.walk");
-    type Prepared = (FileTree<I>, usize, Vec<Event>);
+    type Prepared = (FileTree<F::Instruments, F::Lookup>, usize, Vec<Event>);
     type Expected = (usize, usize, usize, SyntaxAcceptance);
-    type Output<'a> = &'a FileTree<I>;
+    type Output<'a> = &'a FileTree<F::Instruments, F::Lookup>;
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        if capture.operation_count(<Self as ReplayCase<I>>::OPERATION)?
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
             != u64::try_from(trace.events.len())
                 .map_err(|error| ReplayError::new(error.to_string()))?
         {
@@ -27,11 +25,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         }
         let acceptance = parse_acceptance(&trace.acceptance)?;
         Ok(Preparation {
-            prepared: (
-                FileTreeFactory::new(kit).empty(),
-                trace.vocabulary,
-                trace.events,
-            ),
+            prepared: (kit.empty(), trace.vocabulary, trace.events),
             expected: (trace.elements.len(), trace.nodes, trace.errors, acceptance),
         })
     }
@@ -63,32 +57,37 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 }
 
 /// Initial worker storage for a root with one token per successive byte.
-pub(crate) fn token_tree(size: u32) -> FileTree<instrumentation::Off> {
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+pub(crate) fn token_tree(
+    size: u32,
+) -> FileTree<instrumentation::Off, impl ryo_table::row_lookup::interface::RowLookupServicePort> {
+    let mut tree = crate::builder::trees(instrumentation::Off).empty();
     write_tokens(&mut tree, size);
     tree
 }
 /// Build a single-root file with one token per successive byte.
-pub(crate) fn write_tokens(tree: &mut FileTree<instrumentation::Off>, size: u32) {
-    use ryo_tree::{
-        TreeWrite as _,
-        tree_write::service::{finished, writer},
-    };
-    let mut sink = writer(tree, 2.into());
+pub(crate) fn write_tokens(
+    tree: &mut FileTree<
+        instrumentation::Off,
+        impl ryo_table::row_lookup::interface::RowLookupServicePort,
+    >,
+    size: u32,
+) {
+    use ryo_tree::TreeWrite as _;
+    let mut sink = tree.writer(2.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     for ordinal in 1..size {
         sink.token(1.into(), 0.into(), (ordinal - 1).into(), ordinal.into());
     }
     sink.leave_node((size - 1).into());
-    let _tree = finished(&mut sink);
+    let _tree = sink.finished();
 }
 
 /// Price enter node on a real file writer over the indicated number of calls.
 pub(crate) fn enter_node(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         for ordinal in 0..size {
             let offset = ordinal.into();
             sink.enter_node(1.into(), 0.into(), offset);
@@ -99,10 +98,10 @@ pub(crate) fn enter_node(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price enter implied node on a real file writer over the indicated number of calls.
 pub(crate) fn enter_implied_node(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         for _ in 0..size {
             sink.enter_implied_node(1.into(), 0.into());
         }
@@ -112,10 +111,10 @@ pub(crate) fn enter_implied_node(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price enter unlocated node on a real file writer over the indicated number of calls.
 pub(crate) fn enter_unlocated_node(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         for _ in 0..size {
             sink.enter_unlocated_node(1.into(), 0.into());
         }
@@ -125,10 +124,10 @@ pub(crate) fn enter_unlocated_node(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price leave node on a real file writer over the indicated number of calls.
 pub(crate) fn leave_node(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         for ordinal in 0..size {
             sink.enter_node(1.into(), 0.into(), ordinal.into());
         }
@@ -142,10 +141,10 @@ pub(crate) fn leave_node(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price token on a real file writer over the indicated number of calls.
 pub(crate) fn token(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for ordinal in 0..size {
             let offset = ordinal.into();
@@ -157,10 +156,10 @@ pub(crate) fn token(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price decoded token on a real file writer over the indicated number of calls.
 pub(crate) fn decoded_token(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for ordinal in 0..size {
             let offset = ordinal.into();
@@ -172,10 +171,10 @@ pub(crate) fn decoded_token(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price node property on a real file writer over the indicated number of calls.
 pub(crate) fn node_property(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for _ in 0..size {
             sink.node_property(8.into(), "disabled".into());
@@ -186,10 +185,10 @@ pub(crate) fn node_property(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price node property fmt on a real file writer over the indicated number of calls.
 pub(crate) fn node_property_fmt(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for ordinal in 0..size {
             let result = sink.node_property_fmt(8.into(), format_args!("field {ordinal}"));
@@ -201,10 +200,10 @@ pub(crate) fn node_property_fmt(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price diagnose on a real file writer over the indicated number of calls.
 pub(crate) fn diagnose(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for ordinal in 0..size {
             let offset = ordinal.into();
@@ -216,7 +215,7 @@ pub(crate) fn diagnose(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price diagnose with metadata on a real file writer over the indicated number of calls.
 pub(crate) fn diagnose_with_metadata(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     let metadata = ryo_tree::DiagnosticMetadata {
         phase: ryo_tree::DiagnosticPhase::Parse,
@@ -224,7 +223,7 @@ pub(crate) fn diagnose_with_metadata(bench: divan::Bencher<'_, '_>, size: u32) {
         code: "syntax".into(),
     };
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for ordinal in 0..size {
             let offset = ordinal.into();
@@ -236,10 +235,10 @@ pub(crate) fn diagnose_with_metadata(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price set syntax acceptance on a real file writer over the indicated number of calls.
 pub(crate) fn set_syntax_acceptance(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         for _ in 0..size {
             sink.set_syntax_acceptance(std::hint::black_box(SyntaxAcceptance::Accepted));
@@ -250,10 +249,10 @@ pub(crate) fn set_syntax_acceptance(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Price embed on a real file writer over the indicated number of calls.
 pub(crate) fn embed(bench: divan::Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeWrite as _, tree_write::service::writer};
+    use ryo_tree::TreeWrite as _;
     let mut tree = token_tree(size);
     bench.bench_local(|| {
-        let mut sink = writer(&mut tree, 2.into());
+        let mut sink = tree.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         sink.leave_node(1.into());
         for _ in 0..size {
@@ -271,26 +270,24 @@ pub(crate) fn embed(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Check the completed index against independently captured element kinds.
 pub(crate) struct PresentReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for PresentReplay {
+impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for PresentReplay {
     const OPERATION: OperationId = OperationId::new("tree.write.present");
-    type Prepared = (FileTree<ryo_replay::ComponentKit>, usize, Vec<Event>);
+    type Prepared = (FileTree<F::Instruments, F::Lookup>, usize, Vec<Event>);
     type Expected = std::collections::BTreeMap<u16, Vec<u32>>;
-    type Output<'a> = &'a FileTree<ryo_replay::ComponentKit>;
+    type Output<'a> = &'a FileTree<F::Instruments, F::Lookup>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(Self::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
+            != 1
+        {
             return Err(ReplayError::new("expected one publication"));
         }
         let trace = Trace::load(capture)?;
         let expected = super::numbering::kind_positions(&trace)?;
         Ok(Preparation {
-            prepared: (
-                FileTreeFactory::new(kit.at_point("tree.write.present")).empty(),
-                trace.vocabulary,
-                trace.events,
-            ),
+            prepared: (kit.empty(), trace.vocabulary, trace.events),
             expected,
         })
     }
@@ -305,3 +302,5 @@ impl ReplayCase<ryo_replay::RecordingKit> for PresentReplay {
         super::numbering::verify_kind_index(expected, actual, checks);
     }
 }
+
+use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
