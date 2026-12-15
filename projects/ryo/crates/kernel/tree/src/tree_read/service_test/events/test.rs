@@ -1,11 +1,24 @@
 //! Unlocated and implied nodes retain distinct spans.
 use crate::tree_read::types::*;
 use ryo_table::table::types::ByteSpan;
+struct Failing;
+impl std::fmt::Display for Failing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("partial")?;
+        Err(std::fmt::Error)
+    }
+}
 fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
     let _sink = service.writer(8.into());
     let root = ryo_table::table::types::Position::from(0);
     let child = ryo_table::table::types::Position::from(1);
     let one = ryo_table::table::types::Count::from(1);
+    service.enter_node(1.into(), 0.into(), 0.into());
+    assert_eq!(service.element_count(), one);
+    service.leave_node(1.into());
+    assert_eq!(service.element_count(), one);
+    service.clear();
+    let _sink = service.writer(8.into());
     assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), 0.into(), 0.into());
     assert_eq!(service.element_count(), one);
@@ -13,6 +26,11 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     let recorded = PropertyText::Recorded("first".into());
     assert_ne!(service.property_of(root, prop), recorded);
     service.node_property(prop, "first".into());
+    assert_eq!(service.property_of(root, prop), recorded);
+    assert_eq!(
+        service.node_property_fmt(prop, format_args!("{Failing}")),
+        Err(std::fmt::Error)
+    );
     assert_eq!(service.property_of(root, prop), recorded);
     assert_eq!(
         service.node_property_fmt(prop, format_args!("value {}", 2_u16)),
