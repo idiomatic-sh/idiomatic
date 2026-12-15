@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Allocation runner placement.** [#1075](https://github.com/idiomatic-sh/idiomatic/pull/1075) at `dd1fa697a` passed four checks but [root CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49551025914/job/152565050482) rejected both new Rust files. The local fix in `8a7adba54` makes the runner and subprocess test required in replay-runner 0.2.4. TM validation rejected unrelated declarations in both slots. Asymptote reported zero findings at the repository root and in Asymptote and Tastemaker. The workspace command still failed on the Ryo member with 9,120 new and 355 resolved against its lock. Remote verification of the corrected revision is pending.
+
 **Allocation isolation.** Parent [#1074](https://github.com/idiomatic-sh/idiomatic/pull/1074) is published. Three GitHub checks passed with Ryo running. On `7619f86ac` Cargo and nextest each executed all seven isolated allocation cases. The replay library passed 81 tests. Asymptote formatting and strict Clippy passed. The earlier integration `c34267d6c` also passed Asymptote test-main. No acceptance window changed.
 
 A concurrent test controller could allocate during a process-wide DHAT window. On the isolated harness 52 delayed trials passed. Adding one allocation or keeping eight extra bytes live still failed under both runners. Opus found a missing child selector marker. The subprocess regression failed before the fix and now exercises the real command and dispatch. External unmatched filters may select zero cases. An internal child must run its named workload and return a matching completion line.
