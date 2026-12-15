@@ -25,19 +25,8 @@ fn prepared(bencher: divan::Bencher<'_, '_>, size: u32) {
 }
 
 /// A named variant shares the binary but must never run inside a stock pair.
-mod provider {
-    #[divan::bench]
-    fn fixed(bencher: divan::Bencher<'_, '_>) {
-        super::OBSERVED.with_borrow_mut(|items| items.push(("fixed", 0)));
-        bencher.bench_local(|| std::hint::black_box(0));
-    }
-
-    #[divan::bench(args = ["named"])]
-    fn operation(bencher: divan::Bencher<'_, '_>, name: &str) {
-        super::OBSERVED.with_borrow_mut(|items| items.push(("named", 0)));
-        bencher.bench_local(|| std::hint::black_box(name));
-    }
-}
+#[path = "stock_worker/provider.rs"]
+mod provider;
 
 #[test]
 fn requested_registrations_run_in_order_on_the_calling_thread() -> std::io::Result<()> {

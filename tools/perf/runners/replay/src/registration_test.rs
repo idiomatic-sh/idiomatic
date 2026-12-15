@@ -516,3 +516,25 @@ fn binding_failure_is_reported_before_sampling() {
     );
     assert!(!report.contains("REPLAY\t"), "{report}");
 }
+
+#[cfg(feature = "paired-inputs")]
+thread_local! {
+    static NAMED_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "paired-inputs")]
+#[divan::bench(args = ["named"])]
+fn named_variant(bencher: divan::Bencher<'_, '_>, name: &str) {
+    NAMED_RUNS.set(NAMED_RUNS.get() + 1_u32);
+    bencher.bench_local(|| std::hint::black_box(name));
+}
+
+#[cfg(feature = "paired-inputs")]
+#[test]
+fn named_argument_runs_only_as_a_variant() {
+    NAMED_RUNS.set(0);
+    crate::benches::worker::paired_benches().test_benches();
+    assert_eq!(NAMED_RUNS.get(), 0);
+    crate::benches::worker::variant_benches().test_benches();
+    assert_eq!(NAMED_RUNS.get(), 1);
+}
