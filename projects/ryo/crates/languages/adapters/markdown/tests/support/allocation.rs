@@ -256,9 +256,8 @@ fn paired_allocation_comparison(
             parser_blocks > 0,
             "parser reference must allocate non-zero blocks on {name}"
         );
-        // `pulldown_cmark` is a streaming pull parser with very few allocations per file; after
-        // warmup the Markdown adapter itself allocates zero blocks, leaving only `FileTreeWriter`'s
-        // per-visit `open`/`written`/`pending` Vec growths in `ryo_tree::writer`.
+        // Both the pull parser and the tree worker can reuse storage after
+        // warmup. Bound the extra work against the same parser-only sample.
         let max_allowed = parser_blocks
             .saturating_mul(2)
             .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20) * 10);

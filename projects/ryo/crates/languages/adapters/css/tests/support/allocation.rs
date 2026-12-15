@@ -32,8 +32,8 @@ const WINDOW_RUNS: usize = 20;
 
 /// Discard writer used as the parser-only reference sink in `paired_allocation_comparison`.
 /// Drives `cssparser`'s full CSS Syntax Level 3 parser (`StyleSheetParser` + `RuleBodyParser`)
-/// into a reused `FileColumns` through `ryo_language::writer` so the paired baseline shares both
-/// `cssparser`'s rule/declaration parse and the kernel's `FileTreeWriter` staging vectors while
+/// into the reusable storage of a `TreeRead` worker so the paired baseline shares both
+/// `cssparser`'s rule/declaration parse and the kernel's reusable staging vectors while
 /// running zero language-adapter logic.
 struct DiscardWriter<'t, T> {
     /// Tree writer sharing the kernel staging cost with `WalkUseCase`.

@@ -339,10 +339,8 @@ fn paired_allocation_comparison(
             walk_retained_blocks, 0,
             "paired walk retained {walk_retained_blocks} blocks on {name}"
         );
-        // `ryo_json` reuses `scratch.open`, `scratch.decodings`, and `scratch.model` across walks
-        // with zero per-file heap allocations; the only allocations beyond `jsonc_parser` are
-        // `FileTreeWriter`'s three O(log N) per-visit staging Vecs (`open`, `written`, `pending`)
-        // created inside `ryo_tree::tree_write::service::writer` (1-18 blocks/run across samples).
+        // The adapter and tree worker reuse their respective scratch buffers.
+        // Bound additional allocations over the parser-only reference.
         let max_overhead = u64::try_from(WINDOW_RUNS).unwrap_or(20) * 20;
         let max_allowed = parser_blocks.saturating_add(max_overhead);
         assert!(

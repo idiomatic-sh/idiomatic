@@ -378,7 +378,7 @@ where
 }
 
 /// Maximum concrete CST node count retained across files in per-worker scratch (~288 KB cap) so
-/// giant generated files release intermediate concrete buffers before `FileTreeWriter` allocation.
+/// giant generated files release intermediate concrete buffers before the tree writer reserves storage.
 const RETAINED_CONCRETE_CAP: usize = 8_192;
 
 /// Maximum AST piece count retained across files in per-worker scratch (~400 KB cap) so giant

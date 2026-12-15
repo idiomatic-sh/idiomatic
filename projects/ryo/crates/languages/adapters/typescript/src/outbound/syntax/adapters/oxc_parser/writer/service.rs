@@ -1,4 +1,4 @@
-//! Writes the finished flat Oxc syntax projection into the engine's numbered `FileTreeWriter`,
+//! Writes the finished flat Oxc syntax projection into the engine's numbered tree,
 //! reusing flat sibling stacks.
 
 use super::super::arena::service::{
@@ -20,7 +20,7 @@ use ryo_language::{
     Decoded as _, DecodedService, FieldCode, FloatBuffer, NameText, Offset, SyntaxAcceptance,
 };
 
-/// Writes the projected flat Oxc syntax tree and parser diagnostics into `FileTreeWriter` and `WalkBuffers`.
+/// Writes the projected flat Oxc syntax tree and parser diagnostics into the tree writer and `WalkBuffers`.
 pub(in super::super) struct NumberedWriter<'b, 'buf, Tree> {
     /// The file tree writer for the current file.
     builder: &'b mut Tree,
@@ -84,7 +84,7 @@ struct WriteState<'src, 'b, 'buf, F, Tree> {
     source: NameText<'src>,
     /// Reusable sibling stacks and decoded token store.
     buffers: &'buf mut WalkBuffers,
-    /// Target `FileTreeWriter`.
+    /// Borrowed tree writer.
     builder: &'b mut Tree,
 }
 

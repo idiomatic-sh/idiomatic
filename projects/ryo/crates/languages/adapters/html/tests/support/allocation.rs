@@ -356,9 +356,8 @@ fn paired_allocation_comparison(
             parser_blocks > 0,
             "parser reference must allocate non-zero blocks on {name}"
         );
-        // `FileTreeWriter` allocates up to a small constant number of per-walk staging Vecs
-        // (`open`, `written`, `pending`), while `ryo_html`'s adapter avoids cloning tokens and
-        // allocates at most one compact token buffer per walk.
+        // The tree worker reuses staging buffers. Retain the per-walk ceiling
+        // for staging growth and the adapter’s compact token buffer.
         let writer_staging_budget = u64::try_from(WINDOW_RUNS).unwrap_or(20_u64) * 12_u64;
         let max_allowed = parser_blocks.saturating_add(writer_staging_budget);
         assert!(

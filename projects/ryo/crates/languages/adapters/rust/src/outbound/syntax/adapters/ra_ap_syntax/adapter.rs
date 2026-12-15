@@ -149,7 +149,7 @@ impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded> SyntaxReadService
     }
 }
 
-/// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
+/// Writes parser steps directly into the tree writer, recording a 1-bit token mask per element
 /// without building an intermediate syntax tape or eager `Elements` table.
 pub(super) struct SyntaxRaApSyntaxReader<'a, Tree, I, D> {
     /// Parser configured by the composition root.
@@ -171,7 +171,7 @@ pub(super) struct SyntaxRaApSyntaxReader<'a, Tree, I, D> {
 impl<Tree: ryo_language::TreeRead, I: Instruments, D: Decoded>
     SyntaxRaApSyntaxReader<'_, Tree, I, D>
 {
-    /// Opens an element in `FileTreeWriter`, embedding under `self.host` when at top level of an
+    /// Opens an element in the tree writer, embedding under `self.host` when at top level of an
     /// expansion, and records its token/node bit.
     fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
         if usize::from(self.depth) == 0_usize

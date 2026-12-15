@@ -246,10 +246,8 @@ fn paired_allocation_comparison(
             walk_retained_blocks, 0,
             "paired walk retained {walk_retained_blocks} blocks on {name}"
         );
-        // `FileTreeWriter` allocates O(log N) staging Vecs (`open`, `written`, `pending`) per
-        // visit inside `ryo_tree`; `ryo_toml` itself adds zero per-file allocations over the
-        // underlying `toml_parser` + `toml` parse. Assert tightly bounded block overhead and
-        // exact zero retained bytes/blocks.
+        // The tree worker now reuses staging buffers across visits. Keep the
+        // bounded overhead over the parser and require no retained storage.
         let max_allowed = parser_blocks
             .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20).saturating_mul(16));
         assert!(

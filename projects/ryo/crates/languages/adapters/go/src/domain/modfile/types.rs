@@ -1,5 +1,5 @@
 //! The types of the `modfile` concept: what it reads a line of a `go.mod` file into,
-//! and `GoTreeWriter` bridging `Output` into `FileTreeWriter`.
+//! and `GoTreeWriter` bridging `Output` into the tree writer.
 
 use ryo_language::Offset;
 

@@ -56,7 +56,7 @@ pub(crate) enum Pieces {
 /// Whether the numbered tree writer is streaming directly or buffering a declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HoldState {
-    /// Events stream directly into `FileTreeWriter`.
+    /// Events stream directly into the tree writer.
     Direct,
     /// Events inside an open declaration are buffered until its child roles are known.
     Buffering,
