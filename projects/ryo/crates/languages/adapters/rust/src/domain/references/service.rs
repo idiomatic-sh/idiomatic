@@ -9,10 +9,10 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{
-    child, end, first_body, first_node, is_inside, is_token, kind, kind_bits, name_text,
-    node_after, parent, start,
+    child, end, first_body, first_node, is_inside, is_token, kind, name_text, node_after, parent,
+    start,
 };
-use crate::domain::syntax::types::{Containment, Kind, Leaf};
+use crate::domain::syntax::types::{Containment, Kind, Leaf, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, CallArgumentRow, DecoratesRow, Dictionary, Integer, NameText, Position, ReferenceRow,

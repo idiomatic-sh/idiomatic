@@ -4,8 +4,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 
 /// Project rows using the worker's chosen reader.
 pub(super) struct ScopesService<I, R> {

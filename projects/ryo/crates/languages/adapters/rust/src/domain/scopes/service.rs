@@ -5,8 +5,8 @@ use super::types::Namelessness;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{ancestors, child, end, kind, start};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 use super::constants::FILE_OWNER;

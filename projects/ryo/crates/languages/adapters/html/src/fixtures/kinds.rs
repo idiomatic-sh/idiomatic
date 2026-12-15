@@ -5,8 +5,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     DOM_STRUCTURE, LEXICAL_STRUCTURE, PROPERTY_STRUCTURE, TEXT_RUN, UNREAD_TEXT,
 };
-use crate::domain::syntax::service::{kind_bits, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kinds};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{KindName, KindSample, Sample, SampleText, Why};
 

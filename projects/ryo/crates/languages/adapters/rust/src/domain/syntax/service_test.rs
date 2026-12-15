@@ -7,8 +7,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::Sample;
 use ryo_language::{KindBits, Position, Tree};
 
-use super::service::{ancestors, child, is_type, kind, kind_bits, kind_of, kinds, node_after};
-use super::types::Kind;
+use super::service::{ancestors, child, is_type, kind, node_after};
+use super::types::{Kind, kind_bits, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::kinds::sample;
 use crate::outbound::syntax::fixtures::script::table_of;

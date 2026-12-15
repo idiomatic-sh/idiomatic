@@ -6,8 +6,7 @@ use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
 use crate::domain::syntax::interface::Output;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset};
 
 impl<Tree: ryo_language::TreeRead> Output for GoTreeWriter<'_, Tree> {

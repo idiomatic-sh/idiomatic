@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));
+
 /// Whether an element is a token, a leaf, or a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaf {

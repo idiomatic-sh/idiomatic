@@ -2,14 +2,14 @@
 //! ports. It maps a kind to the number the element table holds and back, says its name, and moves
 //! about a file's syntax tree: a position is an element of the table; its kind is the language's own.
 
-use super::types::{Field, Kind};
+use super::types::{Field, Kind, kind_name, kinds};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, ValueKind};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub(crate));
 
 /// What a value of `kind` is; nothing for an element that is no value.
 #[must_use = "returns the TOML value kind for a syntax element kind"]

@@ -3,7 +3,7 @@
 //! the tokens of `go/scanner`, and the white space between the tokens, nested by the bytes they span), `output.txt` pins what it wrote,
 //! and a file is found in it by its length and its hash. This reads those lines and nothing of the parser library or of our own tree.
 
-use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::types::{kind_bits, kind_name, kind_of, kinds};
 use crate::fixtures::contract::{Leafness, Walked};
 use ryo_language::{KindBits, Offset};
 

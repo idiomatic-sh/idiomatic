@@ -2,8 +2,7 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::ParserScratch;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{Count, FileColumns, Position};
 

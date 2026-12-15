@@ -5,10 +5,8 @@ use super::fixtures::{FillProbe, FillSummary, UnsupportedNamedVisitor, all_colum
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
-};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{field_bits, field_name, fields};
+use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kind_of, kinds};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};

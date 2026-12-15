@@ -188,8 +188,8 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a {
-        use crate::domain::syntax::service::{kind_bits, span_of, written};
-        use crate::domain::syntax::types::Kind;
+        use crate::domain::syntax::service::{span_of, written};
+        use crate::domain::syntax::types::{Kind, kind_bits};
         use crate::domain::tokens::types::Token;
 
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(

@@ -5,7 +5,7 @@ use super::fixtures::walk::{
     Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{kind_name, kind_of};
+use crate::domain::syntax::types::{kind_name, kind_of};
 use crate::fixtures::contract::Walked;
 use crate::fixtures::reading::{parser_with, tree_of};
 use crate::outbound::syntax::fixtures::contract::{self, check};

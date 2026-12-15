@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
 /// The role of an element under its parent, named by the element of `toml.abnf` it is in its parent's rule: a key-value's `key` and
 /// `val` (`keyval = key keyval-sep val`), a table header's `key` (`std-table = std-table-open key std-table-close`, `array-table` the
 /// same), each `simple-key` of a key (`dotted-key = simple-key 1*( dot-sep simple-key )`), and each `val` of an array

@@ -14,8 +14,8 @@ use crate::domain::syntax::service::{
     child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
     token, written,
 };
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, Leaf, kind_bits};
 use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, LINE_COMMENT};
 use crate::domain::tokens::types::Token;
 use ryo_language::Integer;

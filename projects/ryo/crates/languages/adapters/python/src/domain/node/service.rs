@@ -9,8 +9,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order::{

@@ -8,8 +8,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Decodings, PendingCarry, WalkBuffers};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::{field_between, field_bits};
+use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, FieldCode, NameText, Offset};
 

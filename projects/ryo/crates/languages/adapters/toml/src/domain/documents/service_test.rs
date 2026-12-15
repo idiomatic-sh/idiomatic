@@ -92,8 +92,8 @@ where
     use crate::domain::file_view::types::{Decodings, TomlSyntax};
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{
-        service::{field_bits, kind_bits},
-        types::Field,
+        service::field_bits,
+        types::{Field, kind_bits},
     };
     use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
     let mut file =

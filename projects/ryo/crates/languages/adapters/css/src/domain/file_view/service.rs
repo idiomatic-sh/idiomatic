@@ -3,8 +3,7 @@
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::ViewPorts;
 use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange};
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use ryo_language::{
     ByteSpan, Dictionary, FileId, NameText, NodeId, Offset, Position, Symbol, TextBytes,
 };

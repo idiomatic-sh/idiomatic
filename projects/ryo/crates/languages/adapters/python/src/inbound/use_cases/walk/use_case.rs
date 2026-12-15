@@ -34,8 +34,8 @@ use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{
     ModulePath, StandardLibraryMembership, TargetVersion,
 };
-use crate::domain::syntax::service::{kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::kind_names;
+use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFormatReader;
 use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;

@@ -12,7 +12,7 @@ use crate::domain::relations::types::PythonFile;
 use crate::domain::spec_facts::constants::BRACE_STRING;
 
 use crate::domain::standard_format_spec::types::{FormatSpecText, StandardFormatTarget};
-use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types::kind_of;
 use crate::domain::{
     nodes::types::Node, raw_format::types::BraceFormatResult, syntax::types::Kind,
 };

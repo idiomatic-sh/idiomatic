@@ -6,8 +6,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     EXTENSION_OFF, MARKUP, PROSE, SECTION, STRUCTURE, THROUGH_PARENT, TRIVIA, UNREAD_TEXT,
 };
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kinds};
 use crate::domain::tokens::types::Token;
 
 /// Every kind, in the order of their numbers, with how the language shows it.

@@ -22,8 +22,7 @@ use crate::domain::syntax::constants::{
     INTERPOLATION_CONVERSION, INTERPOLATION_DEBUG, NONE_SCALAR, SCALAR_IMAGINARY, SCALAR_KIND,
     SCALAR_VALUE,
 };
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,

@@ -5,8 +5,8 @@ use crate::domain::extras::types::Extra;
 
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
-use crate::domain::syntax::service::{kind_bits, node_cell};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::node_cell;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::FillItem;
 use ryo_language::{Integer, Mapping, RelationsItem};
 

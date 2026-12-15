@@ -148,7 +148,7 @@ pub(crate) fn sample(
 ) -> SyntaxSample<impl ryo_language::TreeRead + use<>> {
     use crate::domain::{
         nodes::types::Node,
-        syntax::{service::kind_bits, types::Kind},
+        syntax::types::{Kind, kind_bits},
         tokens::types::Token,
     };
     use ryo_language::FileTrees as _;

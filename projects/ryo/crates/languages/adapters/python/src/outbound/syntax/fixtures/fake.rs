@@ -7,8 +7,7 @@ use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::{ParsedModule, PythonScratch};
 use crate::domain::node::types::{WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{

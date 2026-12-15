@@ -14,8 +14,7 @@ use crate::domain::numeric_literals::constants::{
 use crate::domain::numeric_literals::types::{
     DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, Notation, NumberValue, Radix,
 };
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{LexemeText, TapeTexts};
+use crate::domain::syntax::types::{LexemeText, TapeTexts, kind_bits};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use rustc_literal_escaper::unescape_str;

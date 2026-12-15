@@ -4,8 +4,7 @@ use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServ
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
+use crate::domain::syntax::types::{Dialect, Kind, ScriptPath, kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{

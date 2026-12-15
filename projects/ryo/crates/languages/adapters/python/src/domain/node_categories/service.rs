@@ -2,8 +2,7 @@
 use super::interface::NodeCategoriesServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use ryo_language::Position;
 
 /// Classifies module, statement, and expression `Node` kinds.

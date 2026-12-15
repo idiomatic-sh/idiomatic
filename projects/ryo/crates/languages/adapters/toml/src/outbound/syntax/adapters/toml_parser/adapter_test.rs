@@ -9,8 +9,7 @@ use crate::domain::file_view::types::{
     DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_name, kind_of, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_name, kind_of, kinds};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, tree_of};
 use ryo_language::{FileColumns, Position, TreeRead as _};
@@ -635,7 +634,7 @@ fn check_depth_boundaries() {
     let mut pending = vec![oracle];
     let mut dots = 0_usize;
     while let Some(node) = pending.pop() {
-        if node.kind == crate::domain::syntax::service::kind_bits(Kind::Token(Token::DotSep)) {
+        if node.kind == crate::domain::syntax::types::kind_bits(Kind::Token(Token::DotSep)) {
             dots += 1;
         }
         pending.extend(node.children);

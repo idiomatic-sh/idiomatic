@@ -5,7 +5,7 @@
 
 use super::constants::MENTION;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::types::kinds;
 use crate::fixtures::contract::{ColumnSink, decode_columns};
 use crate::fixtures::contracts::walk_with;
 use crate::fixtures::decode::Cell;

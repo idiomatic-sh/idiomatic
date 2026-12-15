@@ -15,7 +15,7 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::kind_bits;
 
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::visitor::source_order::{

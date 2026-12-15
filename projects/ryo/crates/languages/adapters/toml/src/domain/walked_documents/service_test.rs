@@ -10,8 +10,8 @@ use crate::domain::file_view::{
 };
 use crate::domain::model::types::{Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::field_bits;
+use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use crate::domain::tokens::types::Token;
 use crate::domain::{documents, file_view, key_slots, model};
 use crate::fixtures::contract::QuietKit;

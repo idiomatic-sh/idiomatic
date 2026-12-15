@@ -15,8 +15,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_of};
 use ryo_language::{Count, FieldCode, FileColumns, Flag, Position};
 
 /// Sentinel position indicating no enclosing annotation root.

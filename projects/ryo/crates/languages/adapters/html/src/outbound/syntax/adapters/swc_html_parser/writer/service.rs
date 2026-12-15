@@ -3,8 +3,8 @@
 
 use super::super::types::{LexicalWriter, RecordedToken};
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::service::{field_bits, field_of_kind, kind_bits};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{field_bits, field_of_kind};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{FieldCode, NameText, Offset, PropertyId};
 
 /// What the adapter writes a file's tree through.

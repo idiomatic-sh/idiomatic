@@ -1,10 +1,8 @@
 //! The `syntax` service's cases.
 
 use super::constants::TARGET_PROPERTY;
-use super::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds, property_id,
-};
-use super::types::{Kind, Property};
+use super::service::{field_bits, field_name, fields, property_id};
+use super::types::{Kind, Property, kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 

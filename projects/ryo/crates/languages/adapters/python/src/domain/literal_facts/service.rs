@@ -5,7 +5,7 @@ use super::interface::LiteralFacts;
 
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::kind_bits;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
@@ -23,8 +23,7 @@ use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
 };
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::{Interpolation, Kind};
+use crate::domain::syntax::types::{Interpolation, Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, FStringPartRef, InterpolatedStringElement,

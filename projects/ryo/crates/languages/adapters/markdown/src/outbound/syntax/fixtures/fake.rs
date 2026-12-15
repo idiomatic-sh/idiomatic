@@ -2,8 +2,8 @@
 
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::field_bits;
+use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use ryo_language::Offset;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 

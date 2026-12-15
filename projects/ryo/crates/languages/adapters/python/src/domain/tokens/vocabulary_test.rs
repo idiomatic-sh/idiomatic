@@ -3,8 +3,7 @@
 use super::constants::STANDARD;
 use super::types::Token;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_name};
 use strum::IntoEnumIterator as _;
 
 /// The page of the pinned standards, which names each standard and its version.

@@ -91,7 +91,7 @@ where
     use super::types::{TokenSpellings, TypeScriptFile};
     use crate::domain::model::types::ReadIndexes;
     use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::{service::kind_bits, types::Kind};
+    use crate::domain::syntax::types::{Kind, kind_bits};
     use crate::domain::tokens::types::Token;
     use ryo_language::{Count, FileId, Position, Symbol, TreeWrite as _};
     use strum::EnumCount as _;

@@ -249,7 +249,7 @@ impl ryo_language::Decoded for RewrittenNumber {
         property: ryo_language::PropertyId,
     ) -> ryo_language::DecodedText<'e> {
         use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
-        use crate::domain::syntax::{service::kind_bits, types::Kind};
+        use crate::domain::syntax::types::{Kind, kind_bits};
         use crate::domain::tokens::types::Token;
         use ryo_language::{DecodedText, ElementReads as _, ElementReadsService};
         // Preserve actual parser output. Only scripted floats lack their numeric properties.

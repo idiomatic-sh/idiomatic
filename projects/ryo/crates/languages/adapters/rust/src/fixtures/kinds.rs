@@ -1,8 +1,7 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
 
 use super::contract::{KindName, KindSample, Sample};
-use crate::domain::syntax::service::{kind_bits, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kinds};
 
 mod extra;
 mod node;

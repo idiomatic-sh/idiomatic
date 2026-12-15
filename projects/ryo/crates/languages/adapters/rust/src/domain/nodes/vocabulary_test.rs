@@ -3,8 +3,7 @@
 use super::constants::STANDARD;
 use super::types::Node;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_name};
 use strum::EnumCount as _;
 
 /// What a row asks: a node's name, how many nodes there are, or the standard.

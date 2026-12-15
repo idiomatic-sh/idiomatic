@@ -5,8 +5,7 @@ use super::types::{OpenedTree, TypeScriptFile};
 use crate::domain::syntax::constants::{
     DIAGNOSTIC_CODE_UNSPECIFIED, DIAGNOSTIC_IMPACT_INCOMPLETE, DIAGNOSTIC_PHASE_PARSE,
 };
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::ChildOrdinal;
 use ryo_language::{
     ByteSpan, Cells as _, CellsService, Dictionary, NameText, NodeId, Position, Symbol, TextBytes,

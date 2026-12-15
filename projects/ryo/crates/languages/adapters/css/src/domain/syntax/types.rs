@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
 /// The role of an element under its parent: under a declaration, its name, each component value of its value, and the `important`
 /// of its `!important`; every other edge has none. `syntax_child.field` names it.
 #[derive(

@@ -8,8 +8,8 @@ use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::Listing;
-use crate::domain::syntax::service::{ancestors, kind, kind_bits, node_cell, parent, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{ancestors, kind, node_cell, parent, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::FillItem;
 use ryo_language::{Inherits, Position, RelationsItem};
 

@@ -6,8 +6,8 @@ use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::domain::syntax::service::{decoded_at, end_at, kind_bits, nodes, start_at};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{decoded_at, end_at, nodes, start_at};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Offset, Position};
 
 /// Extracts file import facts with the provider's measuring kit.

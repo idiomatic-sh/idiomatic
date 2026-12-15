@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
+use crate::domain::syntax::types::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, observations};
 use crate::settings::Settings;
 use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -356,7 +356,7 @@ where
     let mut tree = ryo_language::testing::trees::factory::new(log.clone()).empty();
     let mut scratch = PythonScratch::default();
     let input = request("types.py", b"value: 'pkg.Type'\n");
-    let kinds = Count::from(crate::domain::syntax::service::kinds().count());
+    let kinds = Count::from(crate::domain::syntax::types::kinds().count());
     let sink = ryo_language::TreeRead::writer(&mut tree, kinds);
     let mut reader = S::Reader::from((parser, &mut *sink, &mut scratch));
     reader.read(&input).expect("annotation");

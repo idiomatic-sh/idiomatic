@@ -9,8 +9,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
+use crate::domain::syntax::types::{Kind, Leaf, PatternNode, kind_bits};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;

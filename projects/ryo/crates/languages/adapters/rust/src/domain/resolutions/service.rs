@@ -7,9 +7,9 @@ use crate::domain::references::interface::ReferencesServicePort;
 use ryo_language::{ByteSpan, ResolvesRow};
 
 use crate::domain::syntax::service::{
-    ancestors, child, end, kind, kind_bits, last_descendant, name_text, start,
+    ancestors, child, end, kind, last_descendant, name_text, start,
 };
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::Tree;
 
 /// What holds the element at `at`: the nearest item it is written in, else the file.

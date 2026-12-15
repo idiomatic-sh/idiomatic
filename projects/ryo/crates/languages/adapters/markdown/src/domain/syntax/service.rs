@@ -2,14 +2,14 @@
 //! ports. It maps a kind to the number the file tree holds and back, says its name, and says the role a node of a kind has under
 //! its parent.
 
-use super::types::{Field, Kind};
+use super::types::{Field, Kind, kind_name, kinds};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub(crate));
 
 /// The number the file tree holds for a role.
 #[must_use = "discarding the returned value drops computed data"]

@@ -27,6 +27,8 @@ pub(crate) enum Kind {
     Pattern(PatternNode),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra), Pattern(PatternNode) } unknown Kind::Extra(Extra::Error));
+
 /// Whether an element is a token, a leaf, or a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaf {

@@ -9,8 +9,8 @@ use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::{Listing, SignatureParam};
 
 use crate::domain::syntax::service::{child, first_token_text, kind, nodes, parent};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::NameText;
 use ryo_language::{Count, Integer, ParameterKind, Position};
 

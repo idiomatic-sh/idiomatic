@@ -1,7 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{before, is_root, kind, kind_bits, kind_name, kind_of, kinds};
-use super::types::{Kind, Rootness, SiblingOrder};
+use super::service::{before, is_root, kind};
+use super::types::{Kind, Rootness, SiblingOrder, kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;

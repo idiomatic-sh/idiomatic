@@ -3,8 +3,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Comment, CommentRow, Flag};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 

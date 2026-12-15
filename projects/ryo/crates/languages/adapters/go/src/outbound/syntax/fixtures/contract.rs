@@ -1,7 +1,7 @@
 //! What every `syntax` adapter must pass.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::types::kinds;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{ElementForm, Position, TreeRead as _};
@@ -121,8 +121,7 @@ pub(crate) const REUSE: &[&[u8]] = &[b"package p\n", b"\xff", b"package q\n"];
 fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit>) {
     use crate::domain::extras::types::Extra;
     use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::service::kind_of;
-    use crate::domain::syntax::types::Kind;
+    use crate::domain::syntax::types::{Kind, kind_of};
     use crate::domain::tokens::types::Token;
     use ryo_language::TreeText as _;
     let mut tree =

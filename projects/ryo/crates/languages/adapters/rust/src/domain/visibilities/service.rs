@@ -8,8 +8,8 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{ByteSpan, VisibilityRow};
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, end, kind, kind_bits, parent, stage_collapsed, start};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{child, end, kind, parent, stage_collapsed, start};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::Tree;
 use ryo_language::author::concepts::names::service::NameCompletionService;
 

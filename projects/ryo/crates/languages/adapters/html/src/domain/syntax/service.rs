@@ -7,14 +7,12 @@ use super::constants::{
     FORMACTION, HREF, HTML_NAMESPACE, IFRAME, IMG, INLINE_QUOTE, INPUT, INS, LINK, OBJECT, POSTER,
     SCRIPT, SOURCE, SRC, SVG_NAMESPACE, TRACK, VIDEO, XLINK_NAMESPACE,
 };
-use super::types::{Field, Kind, Property, Reference};
-use crate::domain::extras::types::Extra;
+use super::types::{Field, Kind, Property, Reference, kind_name, kinds};
 use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, PropertyId};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub(crate));
 
 /// Whether the attribute `attribute` of the element `element`, each given as its namespace then its local name, holds a URL: the
 /// attributes HTML defines as URLs, and an SVG `href`.

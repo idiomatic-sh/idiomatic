@@ -1,6 +1,7 @@
 //! Unit tests for `domain::syntax`: kind bit round-tripping and unique kind names.
 
-use super::service::{category_of, kind_bits, kind_name, kind_of, kinds};
+use super::service::category_of;
+use super::types::{kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::types::Kind;

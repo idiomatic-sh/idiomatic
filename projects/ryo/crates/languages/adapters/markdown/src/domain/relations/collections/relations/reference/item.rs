@@ -4,8 +4,7 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownFile, SectionedFile};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 use ryo_language::{NameText, Reference, ReferenceRow};

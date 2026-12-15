@@ -4,8 +4,8 @@ use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::ViewPorts;
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
-use crate::domain::syntax::service::{kind_of, property_id};
-use crate::domain::syntax::types::{Kind, Property};
+use crate::domain::syntax::service::property_id;
+use crate::domain::syntax::types::{Kind, Property, kind_of};
 use ryo_language::{
     ByteSpan, Dictionary, FileColumns, FileId, NameText, NodeId, Position, PropertyText, Symbol,
     TextBytes,

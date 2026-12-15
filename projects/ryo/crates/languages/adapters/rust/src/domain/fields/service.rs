@@ -5,9 +5,8 @@ use super::types::WrittenFieldTree;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::TokenBitWord;
 use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::{TokenBitWord, kind_of};
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Position};
 

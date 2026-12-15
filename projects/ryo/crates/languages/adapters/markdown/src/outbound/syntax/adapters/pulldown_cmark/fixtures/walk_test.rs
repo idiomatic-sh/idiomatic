@@ -3,7 +3,7 @@
 
 use super::walked;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{kind_name, kind_of};
+use crate::domain::syntax::types::{kind_name, kind_of};
 use crate::fixtures::contract::{Leafness, Walked};
 use crate::outbound::syntax::adapters::pulldown_cmark::fixtures::projection::walked_table;
 use ryo_language::{ElementForm, Position};

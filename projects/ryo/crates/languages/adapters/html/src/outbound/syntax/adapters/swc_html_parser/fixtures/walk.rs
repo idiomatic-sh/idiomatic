@@ -2,8 +2,7 @@
 //! `swc_html_parser` without touching the production adapter, its schemas, or the file tree.
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::fixtures::contract::{Leafness, Walked};
 use ryo_language::Offset;
 use swc_common::{BytePos, Span, input::StringInput};

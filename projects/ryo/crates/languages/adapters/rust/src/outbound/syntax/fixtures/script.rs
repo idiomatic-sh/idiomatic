@@ -1,9 +1,8 @@
 //! A syntax tree written by hand in the language's own kinds: its nodes and tokens, and the text they spell. The tests of the domain
 //! build the tree they read from one, so they depend on no parser.
 
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::types::ParserScratch;
+use crate::domain::syntax::types::kind_bits;
+use crate::domain::syntax::types::{Kind, ParserScratch};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Elements, NameText, Offset, ReportText, Symbols,

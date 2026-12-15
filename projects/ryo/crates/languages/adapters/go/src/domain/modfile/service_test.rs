@@ -6,8 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::service::kinds;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kinds};
 use ryo_language::{ByteSlice, Count, NameText, Offset, Position, TokenText, TreeText as _};
 
 type Input = &'static str;

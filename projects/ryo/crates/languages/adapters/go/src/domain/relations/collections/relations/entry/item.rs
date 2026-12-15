@@ -9,8 +9,8 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of, written};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{node_cell, span_of, written};
+use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::FillItem;
 use ryo_language::{Entry, Flag, Integer, NO_SYMBOL, NameText, RelationsItem, ValueKind};
 

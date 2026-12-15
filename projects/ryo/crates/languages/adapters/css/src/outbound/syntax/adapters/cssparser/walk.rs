@@ -11,11 +11,9 @@ use crate::domain::file_view::types::{
     DeclPart, Decodings, HeldOp, OpIndex, TextBuffer, TextIndex, TextRange,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{
-    declaration_word_field, field_bits, is_important_pair, kind_bits,
-};
+use crate::domain::syntax::service::{declaration_word_field, field_bits, is_important_pair};
 use crate::domain::syntax::types::{
-    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal,
+    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal, kind_bits,
 };
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, NameText, Offset};

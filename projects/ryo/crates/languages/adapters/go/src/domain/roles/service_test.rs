@@ -95,7 +95,7 @@ fn check(service: &impl RolesServicePort) {
         ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let builder = ryo_language::TreeRead::writer(
         &mut target,
-        Count::from(crate::domain::syntax::service::kinds().count()),
+        Count::from(crate::domain::syntax::types::kinds().count()),
     );
     let mut out = crate::domain::modfile::types::GoTreeWriter {
         builder: &mut *builder,

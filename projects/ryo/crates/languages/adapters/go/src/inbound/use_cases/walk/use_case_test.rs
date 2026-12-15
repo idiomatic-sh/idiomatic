@@ -5,8 +5,7 @@ use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor, all_columns}
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::{interface::RolesServicePort as _, types::AstField};
-use crate::domain::syntax::service::{kind_bits, kinds};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits, kinds};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};

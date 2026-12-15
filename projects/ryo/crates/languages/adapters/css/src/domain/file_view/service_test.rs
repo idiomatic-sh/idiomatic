@@ -5,8 +5,8 @@ use super::types::{CssScratch, Decodings, TextBuffer, TextIndex, TextRange};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::field_bits;
+use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, NameText, Offset, Position,

@@ -15,8 +15,8 @@ use super::walk::service::{Numbered, PublishDiagnostics as _};
 use super::writer::service::ParseEvents as _;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::field_bits;
+use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{Count, Offset, WalkError};
 

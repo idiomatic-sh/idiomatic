@@ -5,8 +5,7 @@
 use super::events::{Recorded, Role, events};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::fixtures::contract::{Leafness, Walked};
 use ryo_language::Offset;
 

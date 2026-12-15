@@ -4,7 +4,8 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::service::{category_of, kind_of};
+use crate::domain::syntax::service::category_of;
+use crate::domain::syntax::types::kind_of;
 
 use crate::domain::expression_types::types::Resolution;
 

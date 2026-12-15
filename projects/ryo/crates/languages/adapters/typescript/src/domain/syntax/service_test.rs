@@ -1,7 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{documentation_of, exactness_of, kind_bits, kind_name, kind_of, kinds};
-use super::types::Kind;
+use super::service::{documentation_of, exactness_of};
+use super::types::{Kind, kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use ryo_language::{Flag, NameText};
