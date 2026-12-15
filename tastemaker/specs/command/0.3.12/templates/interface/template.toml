@@ -73,3 +73,34 @@ given.file = "src/resources/greeting/show/interface.rs"
 given.params = { part = "show" }
 given.files.'src/resources/greeting/show/interface.rs' = "#[derive(clap::Args)] pub(crate) struct ShowArguments; pub(self) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments); }"
 then.findings = [{ rule = "interface#template", path = "src/resources/greeting/show/interface.rs" }]
+
+[[scenarios]]
+id = "explicit-crate-path"
+scenario = "Use the canonical pub(crate) spelling even for an equivalent crate path."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "#[derive(clap::Args)] pub(crate) struct ShowArguments; pub(in crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> Outcome; }"
+then.findings = [{ rule = "interface#template", path = "src/resources/greeting/show/interface.rs" }]
+
+[[scenarios]]
+id = "resource-path"
+scenario = "A resource-local command excludes dispatch at the crate root."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "#[derive(clap::Args)] pub(crate) struct ShowArguments; pub(in crate::resources) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> Outcome; }"
+then.findings = [{ rule = "interface#template", path = "src/resources/greeting/show/interface.rs" }]
+
+[[scenarios]]
+id = "re-export"
+scenario = "An import supplies neither the command trait nor its operation."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "#[derive(clap::Args)] pub(crate) struct ShowArguments; pub(crate) use other::ShowCommandServicePort;"
+then.findings = [{ rule = "interface#template", path = "src/resources/greeting/show/interface.rs" }, { rule = "interface#template", path = "src/resources/greeting/show/interface.rs" }]
+
+[[scenarios]]
+id = "checked-request"
+scenario = "A checked request and a test operation can stay on the internal command."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "#[derive(clap::Args)] pub(crate) struct ShowArguments; pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: RunRequest) -> Outcome; #[cfg(test)] fn answer(&self, request: RunRequest) -> Outcome; }"

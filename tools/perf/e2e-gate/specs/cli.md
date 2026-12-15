@@ -130,7 +130,7 @@ Both methods call `self.dispatch`. Allocate a fresh buffer per captured invocati
 
 The public `factory::new` accepts the caller’s choices and returns the runner contract. The dispatcher calls each `pub(crate)` command contract within the CLI. For each command, `composition.rs` has one function, `build`. It passes the selected operation, settings and output directly to the adjacent command’s `factory::new`. A substitution test calls that same `build` with a replacement workflow and checks the resulting command’s answer.
 
-This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
+This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation passes an argument vector and receives a process exit code. The runner parses a single brightness level before dispatching the command.
 
 ```rust
 // The workflow owns LightUseCase, its request, report and failure.
@@ -146,12 +146,12 @@ pub mod lamp {
     }
 
     // CLI vocabulary
-    pub struct LightArguments { pub level: Brightness }
+    pub(crate) struct LightArguments { pub(crate) level: Brightness }
     pub struct Settings { pub maximum: Brightness }
     #[derive(Debug, PartialEq, Eq)]
-    pub enum Outcome { Applied(Brightness), Refused, Unavailable }
+    pub(crate) enum Outcome { Applied, Refused, Unavailable }
     pub trait OutputOutboundPort {
-        fn present(&self, result: Result<LightReport, LightError>) -> Outcome;
+        fn present(&self, report: LightReport);
     }
 
     // interface.rs
@@ -186,7 +186,13 @@ pub mod lamp {
                     return Outcome::Refused;
                 }
                 let request = LightRequest { level: arguments.level };
-                self.output.present(self.operation.light(request))
+                match self.operation.light(request) {
+                    Ok(report) => {
+                        self.output.present(report);
+                        Outcome::Applied
+                    }
+                    Err(LightError::Offline) => Outcome::Unavailable,
+                }
             }
         }
     }
@@ -213,8 +219,11 @@ pub mod lamp {
 }
 
 // The public runner dispatches to the private command.
+use std::process::ExitCode;
+pub struct CommandLine(pub Vec<std::ffi::OsString>);
+
 pub trait CliRunnerServicePort {
-    fn run(&self, arguments: lamp::LightArguments) -> lamp::Outcome;
+    fn run(&self, arguments: CommandLine) -> ExitCode;
 }
 
 struct CliRunnerService<C> {
@@ -222,8 +231,17 @@ struct CliRunnerService<C> {
 }
 
 impl<C: lamp::interface::LightCommandServicePort> CliRunnerServicePort for CliRunnerService<C> {
-    fn run(&self, arguments: lamp::LightArguments) -> lamp::Outcome {
-        self.command.run(arguments)
+    fn run(&self, arguments: CommandLine) -> ExitCode {
+        let [_, raw] = arguments.0.as_slice() else { return ExitCode::FAILURE };
+        let Some(level) = raw.to_str().and_then(|value| value.parse::<u8>().ok()) else {
+            return ExitCode::FAILURE;
+        };
+        let args = lamp::LightArguments { level: lamp::Brightness(level) };
+        match self.command.run(args) {
+            lamp::Outcome::Applied => ExitCode::SUCCESS,
+            lamp::Outcome::Refused => ExitCode::FAILURE,
+            lamp::Outcome::Unavailable => ExitCode::from(2),
+        }
     }
 }
 
@@ -239,8 +257,7 @@ pub mod factory {
 }
 
 // Caller
-use lamp::{Brightness, LightArguments, LightError, LightReport, LightRequest,
-           LightUseCase, Outcome, OutputOutboundPort, Settings};
+use lamp::{Brightness, LightError, LightReport, LightRequest, LightUseCase, OutputOutboundPort, Settings};
 
 // Test doubles supplied by the caller.
 struct LocalLamp;
@@ -250,26 +267,35 @@ impl LightUseCase for LocalLamp {
     }
 }
 
-struct Console;
-impl OutputOutboundPort for Console {
-    fn present(&self, result: Result<LightReport, LightError>) -> Outcome {
-        match result {
-            Ok(report) => Outcome::Applied(report.applied),
-            Err(LightError::Offline) => Outcome::Unavailable,
-        }
+struct Offline;
+impl LightUseCase for Offline {
+    fn light(&self, _: LightRequest) -> Result<LightReport, LightError> {
+        Err(LightError::Offline)
+    }
+}
+
+struct DisplayLevel<'a>(&'a std::cell::Cell<Option<u8>>);
+impl OutputOutboundPort for DisplayLevel<'_> {
+    fn present(&self, report: LightReport) {
+        let Brightness(level) = report.applied;
+        self.0.set(Some(level));
     }
 }
 
 fn main() {
-    assert_eq!(Console.present(Err(LightError::Offline)), Outcome::Unavailable);
-    let settings = Settings { maximum: Brightness(80) };
-    let run = factory::new(LocalLamp, settings, Console);
-    assert_eq!(run.run(LightArguments { level: Brightness(72) }), Outcome::Applied(Brightness(72)));
-    assert_eq!(run.run(LightArguments { level: Brightness(90) }), Outcome::Refused);
+    let displayed = std::cell::Cell::new(None);
+    let settings = || Settings { maximum: Brightness(80) };
+    let line = |value: &str| CommandLine(vec!["lamp".into(), value.into()]);
+    let run = factory::new(LocalLamp, settings(), DisplayLevel(&displayed));
+    assert_eq!(run.run(line("72")), ExitCode::SUCCESS);
+    assert_eq!(displayed.take(), Some(72));
+    assert_eq!(run.run(line("90")), ExitCode::FAILURE);
+    assert_eq!(run.run(line("oops")), ExitCode::FAILURE);
+    assert_eq!(displayed.take(), None);
 
-    let settings = Settings { maximum: Brightness(95) };
-    let other = factory::new(LocalLamp, settings, Console);
-    assert_eq!(other.run(LightArguments { level: Brightness(90) }), Outcome::Applied(Brightness(90)));
+    let other = factory::new(Offline, settings(), DisplayLevel(&displayed));
+    assert_eq!(other.run(line("72")), ExitCode::from(2));
+    assert_eq!(displayed.take(), None);
 }
 ```
 
@@ -277,7 +303,7 @@ fn main() {
 
 A separate filled scaffold compiled with warnings denied. An external caller ran two choices through the generated runner and confirmed refusal before connection setup. The compiled API check accepted seven imports and found no missing publications. The parser, output and workflow were simplified for this trial.
 
-The single-file example compiled with warnings denied and passed the caller assertions. Importing the private command from the caller failed with E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.
+The single-file example compiled with warnings denied and passed the caller assertions. An external caller attempting to import the command contract received E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.
 
 ## Ryo provider registration
 
