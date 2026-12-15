@@ -12,7 +12,7 @@ use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Local kit verifying `validate_with` and `&LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>` instrumentation forwarding.
+/// Local kit verifying `validate_with` and language registration instrumentation forwarding.
 #[derive(Clone, Default)]
 struct ValidateKit {
     /// Completed point names.
@@ -116,9 +116,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ValidateVerdict::Valid { steps: 2_u64 }),
     },
     Case {
-        name: CaseName(
-            "validate_with accepts an instrumented LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>> bundle",
-        ),
+        name: CaseName("validate_with accepts instrumented language registrations"),
         word: Word::Succeeds,
         input: || {
             ValidateInput::InstrumentedQuery(

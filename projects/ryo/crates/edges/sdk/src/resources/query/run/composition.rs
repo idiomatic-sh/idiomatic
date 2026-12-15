@@ -765,7 +765,7 @@ where
 struct KernelServices<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> {
     /// Shared syntax parser service.
     syntax: SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>,
-    /// Comparison kernel service.
+    /// Shared screening service.
     screen: SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>,
     /// Operator catalog service.
     operators: OperatorCatalogService<K>,
