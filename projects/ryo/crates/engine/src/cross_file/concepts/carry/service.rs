@@ -484,10 +484,10 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
     /// refuses `carry` calls and commits nothing on drop.
     #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
-    pub(crate) fn file<'a, S: Tables>(
-        &'a self,
-        handover: &'a mut Handover<S>,
-    ) -> FileHandover<'a, S, D> {
+    pub(crate) fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
+    where
+        S: Tables,
+    {
         let intake = match handover.finalized {
             FinalizeState::Open => IntakeState::Open,
             FinalizeState::Finalized => IntakeState::Finalized,

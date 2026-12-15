@@ -130,7 +130,7 @@ where
             .field(stringify!(certificates), &self.certificates)
             .field(stringify!(instruments), &self.instruments)
             .field(stringify!(next_scope), &self.next_scope)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
