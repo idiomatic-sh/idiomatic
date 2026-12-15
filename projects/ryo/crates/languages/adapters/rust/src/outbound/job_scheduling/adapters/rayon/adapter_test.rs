@@ -44,16 +44,24 @@ fn subject(threads: Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |threads| Ok(subject(threads)));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            ryo_replay::PointProbe::new(
+                "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
+            )
+        },
+        expect: Expect::Value(vec![7, 3, 7]),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
 }
 
-#[test]
-fn factory_uses_the_callers_recorder() {
-    let point = ryo_replay::PointProbe::new(
-        "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
-    );
+fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Vec<usize> {
     let adapter = super::factory::new(point.worker());
-    let answer = point
+    point
         .verify_once(|| adapter.run(&[7_usize, 2, 5], &|at, n| usize::from(at) + n))
-        .expect("one measured run");
-    assert_eq!(answer, [7, 3, 7]);
+        .expect("one measured run")
 }

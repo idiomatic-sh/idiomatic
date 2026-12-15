@@ -177,6 +177,15 @@ fn subject((kind, text): Input) -> Result<Value, Failure> {
 fn succeeds() {
     check(&super::factory::new(LiteralsService, QuietKit));
     run(CASES, Word::Succeeds, subject);
+    let wiring = [Case {
+        name: CaseName("selected_decoder_receives_only_quoted_paths"),
+        word: Word::Succeeds,
+        input: || std::sync::atomic::AtomicUsize::new(0),
+        expect: Expect::Value(1),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(selected_decoder_receives_only_quoted_paths(&input))
+    });
 }
 
 #[test]
@@ -198,11 +207,9 @@ impl crate::domain::literals::interface::Literals for RecordingLiterals<'_> {
     }
 }
 
-#[test]
-fn selected_decoder_receives_only_quoted_paths() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+fn selected_decoder_receives_only_quoted_paths(calls: &std::sync::atomic::AtomicUsize) -> usize {
+    use std::sync::atomic::Ordering;
 
-    let calls = AtomicUsize::new(0);
     let text = ManifestText::from(
         r#"module "example.com/a\u0062"
 require example.com/other v1.0.0
@@ -217,8 +224,8 @@ require example.com/other v1.0.0
     };
     read(super::factory::new(LiteralsService, QuietKit).declared(Manifestness::Module, &text));
     read(
-        super::factory::new(RecordingLiterals(&calls), QuietKit)
+        super::factory::new(RecordingLiterals(calls), QuietKit)
             .declared(Manifestness::Module, &text),
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    calls.load(Ordering::Relaxed)
 }

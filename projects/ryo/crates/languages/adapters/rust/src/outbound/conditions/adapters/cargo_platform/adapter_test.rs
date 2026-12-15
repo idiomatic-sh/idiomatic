@@ -41,16 +41,25 @@ fn subject(platform: Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            ryo_replay::PointProbe::new(
+                "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show",
+            )
+        },
+        expect: Expect::Value("cfg(unix)".into()),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
 }
 
-#[test]
-fn factory_uses_the_callers_recorder() {
-    let point = ryo_replay::PointProbe::new(
-        "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show",
-    );
+fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Box<str> {
     let adapter = super::factory::new(point.worker());
     let answer = point
         .verify_once(|| adapter.show(&Platform("cfg( unix )".into())))
         .expect("one measured show");
-    assert_eq!(&*answer.0, "cfg(unix)");
+    answer.0
 }

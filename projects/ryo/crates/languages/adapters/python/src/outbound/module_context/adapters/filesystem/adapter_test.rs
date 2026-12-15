@@ -195,6 +195,15 @@ fn subject(given: Given) -> Result<Value, Failure> {
 fn succeeds() {
     check(&module_context());
     run(CASES, Word::Succeeds, subject);
+    let wiring = [Case {
+        name: CaseName("selected_inventory_receives_each_python_source"),
+        word: Word::Succeeds,
+        input: || std::sync::atomic::AtomicUsize::new(0),
+        expect: Expect::Value(2),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(selected_inventory_receives_each_python_source(&input))
+    });
 }
 
 /// Record inventory lookups while preserving the production package decisions.
@@ -222,13 +231,11 @@ impl<V: crate::domain::module_context::interface::InventoryContextServicePort>
     }
 }
 
-#[test]
-fn selected_inventory_receives_each_python_source() {
+fn selected_inventory_receives_each_python_source(calls: &std::sync::atomic::AtomicUsize) -> usize {
     use crate::domain::module_context::interface::ModuleContextServicePort as _;
     use crate::fixtures::contract::QuietKit;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
 
-    let calls = AtomicUsize::new(0);
     let owned = request(
         Repository::Given,
         &["pkg/__init__.py", "pkg/mod.py", "pkg/doc.txt"],
@@ -247,9 +254,9 @@ fn selected_inventory_receives_each_python_source() {
     let context = crate::domain::module_context::factory::new(QuietKit);
     let inventory = RecordingInventory {
         inner: context.inventory(),
-        calls: &calls,
+        calls,
     };
     let adapter = super::factory::new(context, inventory, QuietKit);
     assert_eq!(adapter.resolve(&req).expect("complete package"), baseline);
-    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    calls.load(Ordering::Relaxed)
 }

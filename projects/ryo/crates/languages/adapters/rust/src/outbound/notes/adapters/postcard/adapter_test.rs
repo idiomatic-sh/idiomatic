@@ -165,10 +165,22 @@ fn succeeds() {
     check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| input().map(subject));
     run(CASES, Word::Refuses, |input| input().map(subject));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            ryo_replay::PointProbe::new(
+                "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write",
+            )
+        },
+        expect: Expect::Value(vec![1, 0, 0]),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
 }
 
-#[test]
-fn factory_uses_the_callers_recorder() {
+fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Vec<u8> {
     use crate::domain::fact_notes::types::{Note, NoteFlag};
     let note = Note {
         clean: NoteFlag(true),
@@ -176,14 +188,10 @@ fn factory_uses_the_callers_recorder() {
         written: Vec::new(),
     };
     let mut bytes = Bytes::from(vec![9; 5]);
-    let point = ryo_replay::PointProbe::new(
-        "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write",
-    );
     let adapter = super::factory::new(point.worker());
     point
         .verify_once(|| adapter.write(&note, &mut bytes))
         .expect("one measured write");
-    assert_eq!(<&[u8]>::from(bytes.as_slice()), &[1, 0, 0]);
     let read = ryo_replay::PointProbe::new(
         "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
     );
@@ -192,4 +200,5 @@ fn factory_uses_the_callers_recorder() {
         .verify_once(|| decoder.note_in(bytes.as_slice()))
         .expect("one measured read");
     assert_eq!(answer, Ok(note));
+    <&[u8]>::from(bytes.as_slice()).to_vec()
 }

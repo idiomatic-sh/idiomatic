@@ -50,6 +50,19 @@ fn subject((pattern, text): Input) -> Result<Value, Failure> {
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, subject);
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            ryo_replay::PointProbe::new(
+                "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch",
+            )
+        },
+        expect: Expect::Value(vec![Matching::Matches, Matching::Differs]),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
 }
 
 #[test]
@@ -57,11 +70,7 @@ fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
 
-#[test]
-fn factory_uses_the_callers_recorder() {
-    let point = ryo_replay::PointProbe::new(
-        "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch",
-    );
+fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Vec<Matching> {
     let adapter = super::factory::new(point.worker());
     let answer = point
         .verify_once(|| {
@@ -71,5 +80,5 @@ fn factory_uses_the_callers_recorder() {
             )
         })
         .expect("one measured match_batch");
-    assert_eq!(answer, Ok(vec![Matching::Matches, Matching::Differs]));
+    answer.expect("valid glob")
 }

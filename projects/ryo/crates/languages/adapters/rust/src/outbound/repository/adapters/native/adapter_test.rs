@@ -140,14 +140,23 @@ fn succeeds() {
         RootPath::from(root.path().to_string_lossy().into_owned()),
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            ryo_replay::PointProbe::new(
+                "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text",
+            )
+        },
+        expect: Expect::Value("app".into()),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
 }
 
-#[test]
-fn factory_uses_the_callers_recorder() {
+fn factory_uses_the_callers_recorder(point: &ryo_replay::PointProbe) -> Box<str> {
     let root = written();
-    let point = ryo_replay::PointProbe::new(
-        "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text",
-    );
     let adapter = super::factory::new(
         point.worker(),
         RootPath::from(root.path().join("app").to_string_lossy().into_owned()),
@@ -155,5 +164,8 @@ fn factory_uses_the_callers_recorder() {
     let answer = point
         .verify_once(|| adapter.text(&RepoPath("marker".into())))
         .expect("one measured text");
-    assert_eq!(PathsService.present(answer).as_deref(), Some("app"));
+    PathsService
+        .present(answer)
+        .expect("marker in selected root")
+        .0
 }
