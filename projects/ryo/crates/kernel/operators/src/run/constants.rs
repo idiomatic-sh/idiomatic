@@ -275,6 +275,9 @@ impl From<OperatorsPoint> for PointName {
             OperatorsPoint::PrepareStep(name) => PrepareStepPoint::Step(name).into(),
             OperatorsPoint::Bind(function) => BindPoint::Function(function).into(),
             OperatorsPoint::Shape => const { timing::point_literal(b"operators.catalog.shape") },
+            OperatorsPoint::Install => {
+                const { timing::point_literal(b"ryo_operators::run::service::install") }
+            }
             OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
             OperatorsPoint::Stop => const { timing::point_literal(b"operators.stop") },
             OperatorsPoint::Fill => const { timing::point_literal(b"operators.fill") },

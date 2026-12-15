@@ -1,13 +1,14 @@
 //! Exercise actual per-worker observations, sparse rule identities, and indexed grammar bits.
 #![cfg(test)]
 use crate::prepare::service as preparing;
+use crate::run::interface::RunServicePort as _;
 use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     FileBuffers, Function, FunctionCall, LogicalNode, NodeTable, OperatorCall, OperatorFault,
     PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, Resources as _,
-    RunServicePort as _, StepScope, UnionArguments, cases, test_streams, test_worker,
+    StepScope, UnionArguments, cases, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

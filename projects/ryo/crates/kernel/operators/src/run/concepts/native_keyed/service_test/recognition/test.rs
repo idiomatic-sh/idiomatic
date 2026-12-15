@@ -7,6 +7,8 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service as native_keyed;
 use crate::run::concepts::native_keyed::service::Probe;
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -15,7 +17,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::CellKind;
@@ -164,8 +165,11 @@ fn original_unsupported_compound_edge_key() {
     );
 }
 
-fn bucket_worker()
--> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+fn bucket_worker() -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+> {
     let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let source = PlanInput::Tree(TreeInput {
         catalog: Relation::SyntaxTree,

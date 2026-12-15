@@ -1,12 +1,13 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::{
     AntijoinArguments, Comparator, CyclesArguments, NoColumnNamedFault, NodeTable, OperatorCall,
-    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison,
-    RunServicePort as _, cases, test_streams, test_worker,
+    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison, cases,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

@@ -1,5 +1,6 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as run;
 use crate::run::service::rows;
 use crate::test_streams::{node, relation};
@@ -7,7 +8,7 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     AntijoinArguments, FileBuffers, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    RunServicePort as _, UnionArguments, test_streams, test_worker,
+    UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

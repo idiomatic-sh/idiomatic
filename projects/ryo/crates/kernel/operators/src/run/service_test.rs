@@ -3,16 +3,17 @@ use super::service;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
 use crate::test_streams::all_selected;
+use crate::test_tables::Store;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{NodeRows, OperatorCall, OperatorFault, PlanInput, ProjectArguments, UnionArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -66,10 +67,9 @@ pub(crate) mod test_worker;
 fn projections(
     source_rows: &[&[u64]],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),
@@ -527,7 +527,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Empty,
@@ -548,13 +548,13 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         service::rows(buffers, PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(table_b)),
         StepScope::PerFile,
     );
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(2_u32),
         NodeTable::Materialized(TableHandle::Owned(table_a)),
@@ -604,14 +604,14 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
     service::protect(buffers, &[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[11]]))),
         StepScope::PerFile,
     );
     service::release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[22]]))),
@@ -635,14 +635,14 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
     service::request_ended(buffers);
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[33]]))),
         StepScope::PerFile,
     );
     service::protect(buffers, &[PlanNodeId::from(1_u32)]);
-    crate::run::concepts::evaluate::factory::new(instrumentation::Off).install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[44]]))),

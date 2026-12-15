@@ -4,15 +4,16 @@ use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, Reci
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::service::{replace_constant, replace_frame};
 use crate::run::types::{
     FileBuffers, FrameColoring, NodeTable, RunPhase, SlotReplacement, TableHandle, WriterSlot,
 };
+use crate::run::types::{FrameSlot, FrameSlotEntry, OperatorsPoint, SlotDirty};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Own the recorder that observes frame and constant replacement.
@@ -35,7 +36,7 @@ impl<I: Instruments> EvaluateServicePort for EvaluateService<I> {
         S: Tables,
     {
         let kit = &self.instruments;
-        let point = concat!(env!("CARGO_CRATE_NAME"), "::run::service::install").into();
+        let point = OperatorsPoint::Install.into();
         let start = kit.enter(point);
 
         let state = &mut buffers.scratch;
@@ -182,5 +183,90 @@ where
     let state = &mut buffers.scratch;
     for owned in state.temporaries.drain(usize::from(mark)..) {
         buffers.store.release(owned);
+    }
+}
+
+/// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
+pub(in crate::run) fn replace_frame<S>(
+    store: &mut S,
+    frame: &mut Vec<FrameSlotEntry<S::Table>>,
+    dirty: &mut Vec<FrameSlot>,
+    slot: FrameSlot,
+    node: PlanNodeId,
+    value: NodeTable<TableHandle<S::Table>>,
+) -> SlotReplacement
+where
+    S: Tables,
+{
+    let is_present = !matches!(value, NodeTable::Absent);
+    let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
+    if let Some(entry) = frame.get_mut(slot_idx) {
+        let was_absent = matches!(entry.value, NodeTable::Absent);
+        let same_owner_present = !was_absent && entry.owner == node;
+        if let NodeTable::Materialized(TableHandle::Owned(old)) =
+            std::mem::replace(&mut entry.value, value)
+        {
+            store.release(old);
+        }
+        entry.owner = if is_present {
+            node
+        } else {
+            PlanNodeId::from(u32::MAX)
+        };
+        if is_present && entry.dirty == SlotDirty::Clean {
+            entry.dirty = SlotDirty::Queued;
+            dirty.push(slot);
+        }
+        if same_owner_present {
+            SlotReplacement::Overwritten
+        } else {
+            SlotReplacement::FirstWrite
+        }
+    } else {
+        frame.resize_with(slot_idx, inputs::absent_slot_entry);
+        frame.push(FrameSlotEntry {
+            owner: if is_present {
+                node
+            } else {
+                PlanNodeId::from(u32::MAX)
+            },
+            value,
+            dirty: if is_present {
+                SlotDirty::Queued
+            } else {
+                SlotDirty::Clean
+            },
+        });
+        if is_present {
+            dirty.push(slot);
+        }
+        SlotReplacement::FirstWrite
+    }
+}
+
+/// Replace one request-wide constant without stranding the previous table.
+pub(in crate::run) fn replace_constant<S>(
+    store: &mut S,
+    constants: &mut BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
+    node: PlanNodeId,
+    value: NodeTable<TableHandle<S::Table>>,
+) -> SlotReplacement
+where
+    S: Tables,
+{
+    let previous = if matches!(value, NodeTable::Absent) {
+        constants.remove(&node)
+    } else {
+        constants.insert(node, value)
+    };
+    match previous {
+        Some(NodeTable::Materialized(TableHandle::Owned(old))) => {
+            store.release(old);
+            SlotReplacement::Overwritten
+        }
+        Some(NodeTable::Materialized(TableHandle::Lent(_)) | NodeTable::Empty) => {
+            SlotReplacement::Overwritten
+        }
+        None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
     }
 }

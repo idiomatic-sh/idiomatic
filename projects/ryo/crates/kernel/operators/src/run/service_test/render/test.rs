@@ -1,10 +1,11 @@
 //! Original rendered, inapplicable, empty, and refused worker batches.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Context;
 use crate::{
     CapturePath, NodeTable, OpenFileBytes, OperatorCall, OperatorFault, PlanInput, RenderOutcome,
-    RenderRequest, RenderRows, RenderSyntaxArguments, Resources, RunServicePort as _, test_worker,
+    RenderRequest, RenderRows, RenderSyntaxArguments, Resources, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -1,11 +1,11 @@
 //! Replay the cross-operator population through the public prepare and worker ports.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::{
     AntijoinArguments, CountedRows, GroupCountArguments, OperatorCall, OperatorFault, PlanInput,
-    RunServicePort as _, SelectItem, SelectedColumns, SetArguments, StepInputs, UnionArguments,
-    test_streams,
+    SelectItem, SelectedColumns, SetArguments, StepInputs, UnionArguments, test_streams,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

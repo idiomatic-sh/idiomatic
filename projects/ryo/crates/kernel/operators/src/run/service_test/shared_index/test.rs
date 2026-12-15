@@ -1,5 +1,6 @@
 //! Matcher preparation and reuse across worker and file boundaries.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
 use crate::run::service::rows;
 use crate::run::{service as run, service_test};
 use crate::test_probes::FILES;
@@ -12,7 +13,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::Shape;
@@ -46,10 +46,9 @@ fn matching_files(
     pattern: &str,
     observer: Recorder,
 ) -> Work<
-    Recorder,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let select = matching_select(pattern);

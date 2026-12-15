@@ -1,5 +1,7 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -10,7 +12,6 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
@@ -59,10 +60,9 @@ fn prepared(
     condition: PlanExpression,
     kept: &[&str],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fields = [
         ("id", CellKind::Node),
@@ -118,7 +118,11 @@ fn prepared(
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
 fn file(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     names: &[&str],
     tokens: &[u16],
 ) {
@@ -151,7 +155,11 @@ fn file(
 }
 
 fn ids(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table

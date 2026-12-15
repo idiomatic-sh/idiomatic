@@ -1,10 +1,11 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     EdgeArguments, EdgeKeys, FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    RunServicePort as _, StepInputs, WorklistArguments, test_worker,
+    StepInputs, WorklistArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

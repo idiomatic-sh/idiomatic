@@ -6,13 +6,14 @@ use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, Group
 use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
+use crate::run::interface::RunServicePort as _;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     Comparator, FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanExpression,
-    PlanInput, RowComparison, RunServicePort as _, TreeForm, TreeInput, UnionArguments, cases,
-    test_dispatch, test_streams, test_worker as builder, test_worker,
+    PlanInput, RowComparison, TreeForm, TreeInput, UnionArguments, cases, test_dispatch,
+    test_streams, test_worker as builder, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -292,13 +293,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                     &mut work.context,
                 )
             } else {
-                crate::run::factory::new::<
-                    crate::test_tables::Store,
-                    crate::test_tables::Store<true>,
-                    _,
-                    _,
-                    _,
-                >(
+                crate::run::factory::new::<Store, Store<true>, _, _, _>(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(builder::prefix(Off, &builder::empty_tree())),
                     Off,

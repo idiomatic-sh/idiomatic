@@ -1,5 +1,6 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as run;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -8,8 +9,7 @@ use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
     AntijoinArguments, AsOfArguments, AsOfBound, FileBuffers, Gate, NodeTable, OperatorCall,
     OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    OutputColumn, PlanInput, RunServicePort as _, Side, UnionArguments, test_operations,
-    test_worker,
+    OutputColumn, PlanInput, Side, UnionArguments, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -42,13 +42,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let mut normal = test_operations::workload(name, count, Off)?;
             let mut other = test_operations::workload(name, count, Off)?;
             let expected = published(test_worker::execute(&mut normal)?)?;
-            let driver = crate::run::factory::new::<
-                crate::test_tables::Store,
-                crate::test_tables::Store<true>,
-                _,
-                _,
-                _,
-            >(
+            let driver = crate::run::factory::new::<Store, Store<true>, _, _, _>(
                 test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                 Proceed(crate::builder::prefix(Off, &other.input.tree)),
                 Off,
@@ -104,13 +98,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
             for index in &inputs {
                 work.input.tables[*index] = TestTable::from_rows(&test_operations::schema(), &[]);
             }
-            let driver = crate::run::factory::new::<
-                crate::test_tables::Store,
-                crate::test_tables::Store<true>,
-                _,
-                _,
-                _,
-            >(
+            let driver = crate::run::factory::new::<Store, Store<true>, _, _, _>(
                 test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                 Proceed(crate::builder::prefix(Off, &work.input.tree)),
                 Off,

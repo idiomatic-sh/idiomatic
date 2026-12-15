@@ -1,16 +1,17 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
 use crate::test_observed::{Observed, Supply};
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
     Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, Function,
     FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark,
-    RowComparison, RowCondition, RunServicePort as _, SelectArguments, SelectItem, SelectSource,
-    SelectedColumns, SourceAlias, test_worker,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -56,7 +57,11 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
     )
 }
 fn output(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -152,10 +157,9 @@ pub(in crate::run::service_test) fn joined(
     protect: bool,
 ) -> Result<
     Work<
-        Off,
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl PrefixServicePort + use<>,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
     >,
     OperatorFault,
 > {

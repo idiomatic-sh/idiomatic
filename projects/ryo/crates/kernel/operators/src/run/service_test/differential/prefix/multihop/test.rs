@@ -490,13 +490,7 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let runner = crate::run::factory::new::<
-        crate::test_tables::Store,
-        crate::test_tables::Store<true>,
-        _,
-        _,
-        _,
-    >(
+    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
         instruments,
@@ -557,13 +551,7 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let fallback = crate::run::factory::new::<
-        crate::test_tables::Store,
-        crate::test_tables::Store<true>,
-        _,
-        _,
-        _,
-    >(
+    let fallback = crate::run::factory::new::<Store, Store<true>, _, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
         Off,

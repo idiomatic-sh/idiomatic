@@ -588,13 +588,7 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let runner = crate::run::factory::new::<
-        crate::test_tables::Store,
-        crate::test_tables::Store<true>,
-        _,
-        _,
-        _,
-    >(
+    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,
@@ -1371,13 +1365,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let prefix = builder::prefix(Off, &tree);
-    let runner = crate::run::factory::new::<
-        crate::test_tables::Store,
-        crate::test_tables::Store<true>,
-        _,
-        _,
-        _,
-    >(
+    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,

@@ -341,6 +341,8 @@ pub(crate) enum OperatorsPoint {
     Shape,
     /// Around a node asked of `run`.
     Run,
+    /// Publish a finished table into its frame or request scope.
+    Install,
     /// Around one `Stops::stopped` decision.
     Stop,
     /// Around `PlanInputs::fill`.

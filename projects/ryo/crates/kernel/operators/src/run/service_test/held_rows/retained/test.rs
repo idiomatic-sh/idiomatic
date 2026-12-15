@@ -1,6 +1,7 @@
 //! The signed worker keeps file outputs until end; the store owns its recycled buffers.
 #![cfg(test)]
 use super::super::test::Host;
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as run;
 use crate::run::service::rows;
 use crate::test_streams::{column, literal};
@@ -9,7 +10,7 @@ use crate::test_worker::Inputs;
 use crate::{
     BoundObservationPlace, FactRows, FileBuffers, FrontierPlace, Function, FunctionCall, HeldRows,
     NodeRows, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
-    RunServicePort as _, UnionArguments, test_streams, test_worker,
+    UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
 use std::cell::Cell;

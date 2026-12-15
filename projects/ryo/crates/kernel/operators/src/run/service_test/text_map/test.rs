@@ -1,5 +1,7 @@
 //! Execute the historical request against its source bytes and one real worker vocabulary.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -10,7 +12,6 @@ use crate::{
     SourceAlias, SourceMatchesArguments, SpanBetweenArguments, WordsArguments, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
 use ryo_table::table::schema::Shape;
@@ -59,10 +60,9 @@ fn work(
     steps: &[(&OperatorCall, &[PlanInput<'_>])],
     input: &[(&str, u64)],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape: Shape = [
@@ -108,15 +108,18 @@ fn single(
     call: &OperatorCall,
     input: &[(&str, u64)],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     work(&[(call, &[PlanInput::Relation(0.into())])], input)
 }
 fn rows(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -126,7 +129,11 @@ fn rows(
 }
 fn spelling(
     id: u64,
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> Vec<u8> {
     let id = u32::try_from(id).unwrap().into();
     <&[u8]>::from(TextBytes::from(&work.context.symbols()[id])).to_vec()

@@ -20,7 +20,7 @@ use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
 #[test]
 fn kind_and_field_words_come_from_plan_inputs() {
     let raw = "a\r\nβ\rc".as_bytes();
-    let spell = |work: &mut Work<Off, _, _, _>, word: &[u8]| {
+    let spell = |work: &mut Work<_, _, _>, word: &[u8]| {
         u64::from(u32::from(work.context.intern_word(word.into())))
     };
     for (form, width) in [

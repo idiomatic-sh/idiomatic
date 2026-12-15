@@ -1,5 +1,6 @@
 //! The host's actual token, number of reads, ordered rows and dictionary spellings.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as run;
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
@@ -8,8 +9,8 @@ use crate::test_worker::Inputs;
 use crate::{
     BoundObservationPlace, ConstantRow, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace,
     HeldRows, HostedNumber, InputNumber, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    PlanInput, PlanInputs, RelationInput, RowsArguments, RunPhase, RunServicePort as _,
-    TextCarriage, test_streams, test_worker,
+    PlanInput, PlanInputs, RelationInput, RowsArguments, RunPhase, TextCarriage, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::types::Dictionary;

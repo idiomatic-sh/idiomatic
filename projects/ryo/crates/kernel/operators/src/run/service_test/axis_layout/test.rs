@@ -1,6 +1,8 @@
 //! The original four `SemanticChild` rows with shared inputs, empty starts and typed output.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
 use crate::test_streams::{equals, node, relation};
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -8,7 +10,6 @@ use crate::{
     PlanInput, SelectItem, SelectedColumns, test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -55,10 +56,9 @@ fn axis(inputs: [u32; 3]) -> Step {
 fn prepared(
     calls: &[Step],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -166,7 +166,11 @@ fn empty_graph() -> Vec<Step> {
     ]
 }
 fn shape(
-    work: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     n: u32,
 ) -> Vec<CellKind> {
     crate::prepare::service::shape(&work.plan, n.into())

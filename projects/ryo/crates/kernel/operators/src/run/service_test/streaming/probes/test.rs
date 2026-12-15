@@ -1,9 +1,11 @@
 //! Keyed probes and demand-driven producer evaluation.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
 use crate::run::service::{counts, rows};
 use crate::run::{service as run, service_test};
 use crate::test_probes::{anti, filter};
 use crate::test_streams::{node, number, relation};
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -11,7 +13,6 @@ use crate::{
     PlanInput, PlanInputs as _, UnionArguments, test_probes, test_streams, test_worker as builder,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -24,10 +25,9 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
     right_inputs: &[PlanInput<'_>],
     left_rows: &[&[u64]],
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let schema = Shape::from(vec![
         ShapeColumn {

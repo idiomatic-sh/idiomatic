@@ -1300,13 +1300,7 @@ fn run_real_plan(
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
-    let driver = crate::run::factory::new::<
-        crate::test_tables::Store,
-        crate::test_tables::Store<true>,
-        _,
-        _,
-        _,
-    >(
+    let driver = crate::run::factory::new::<Store, Store<true>, _, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
         Off,

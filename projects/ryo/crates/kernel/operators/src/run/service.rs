@@ -13,13 +13,14 @@ use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::evaluate::service::{
     bound_node, cached_recipe, node_lifetime, output_rows, release_temporaries, store_recipe,
 };
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
 use crate::run::concepts::inputs::service::{
-    fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
+    fill_and_read_fact, lent_relation, read_filled_fact, read_held,
 };
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
@@ -30,7 +31,7 @@ use crate::run::types::RunPhase;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameSlot,
     FrameSlotEntry, NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts, SlotDirty,
-    SlotReplacement, StopEpoch as RunStopEpoch, TableHandle,
+    StopEpoch as RunStopEpoch, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
@@ -211,7 +212,7 @@ where
 {
     let state = &mut buffers.scratch;
     inputs::clear_known(&mut state.known, &mut state.known_epoch);
-    let _replaced = replace_constant(
+    let _replaced = evaluate::replace_constant(
         &mut buffers.store,
         &mut state.constants,
         node,
@@ -351,7 +352,7 @@ where
             {
                 entry.owner = PlanNodeId::from(u32::MAX);
                 let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
-                let _replaced = replace_frame(
+                let _replaced = evaluate::replace_frame(
                     &mut buffers.store,
                     &mut state.frame,
                     &mut state.frame_dirty,
@@ -528,91 +529,6 @@ fn clear_constants<S>(
         if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
             store.release(value);
         }
-    }
-}
-
-/// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
-pub(super) fn replace_frame<S>(
-    store: &mut S,
-    frame: &mut Vec<FrameSlotEntry<S::Table>>,
-    dirty: &mut Vec<FrameSlot>,
-    slot: FrameSlot,
-    node: PlanNodeId,
-    value: NodeTable<TableHandle<S::Table>>,
-) -> SlotReplacement
-where
-    S: Tables,
-{
-    let is_present = !matches!(value, NodeTable::Absent);
-    let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
-    if let Some(entry) = frame.get_mut(slot_idx) {
-        let was_absent = matches!(entry.value, NodeTable::Absent);
-        let same_owner_present = !was_absent && entry.owner == node;
-        if let NodeTable::Materialized(TableHandle::Owned(old)) =
-            std::mem::replace(&mut entry.value, value)
-        {
-            store.release(old);
-        }
-        entry.owner = if is_present {
-            node
-        } else {
-            PlanNodeId::from(u32::MAX)
-        };
-        if is_present && entry.dirty == SlotDirty::Clean {
-            entry.dirty = SlotDirty::Queued;
-            dirty.push(slot);
-        }
-        if same_owner_present {
-            SlotReplacement::Overwritten
-        } else {
-            SlotReplacement::FirstWrite
-        }
-    } else {
-        frame.resize_with(slot_idx, absent_slot_entry);
-        frame.push(FrameSlotEntry {
-            owner: if is_present {
-                node
-            } else {
-                PlanNodeId::from(u32::MAX)
-            },
-            value,
-            dirty: if is_present {
-                SlotDirty::Queued
-            } else {
-                SlotDirty::Clean
-            },
-        });
-        if is_present {
-            dirty.push(slot);
-        }
-        SlotReplacement::FirstWrite
-    }
-}
-
-/// Replace one request-wide constant without stranding the previous table.
-pub(super) fn replace_constant<S>(
-    store: &mut S,
-    constants: &mut BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
-    node: PlanNodeId,
-    value: NodeTable<TableHandle<S::Table>>,
-) -> SlotReplacement
-where
-    S: Tables,
-{
-    let previous = if matches!(value, NodeTable::Absent) {
-        constants.remove(&node)
-    } else {
-        constants.insert(node, value)
-    };
-    match previous {
-        Some(NodeTable::Materialized(TableHandle::Owned(old))) => {
-            store.release(old);
-            SlotReplacement::Overwritten
-        }
-        Some(NodeTable::Materialized(TableHandle::Lent(_)) | NodeTable::Empty) => {
-            SlotReplacement::Overwritten
-        }
-        None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
     }
 }
 
@@ -840,7 +756,7 @@ macro_rules! evaluate_demanded {
         let mark = Count::from($buffers.scratch.temporaries.len());
         let mut evaluated = false;
         let outcome = (|| -> Result<(), OperatorFault> {
-            if excluded.is_none() && !matches!(stored($buffers, $node), NodeTable::Absent) {
+            if excluded.is_none() && !matches!(inputs::stored($buffers, $node), NodeTable::Absent) {
                 return Ok(());
             }
             evaluated = true;

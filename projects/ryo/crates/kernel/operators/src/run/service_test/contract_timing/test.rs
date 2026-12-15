@@ -1,5 +1,7 @@
 //! Static field refusals and run-time short-circuits meet real supplied populations.
 #![cfg(test)]
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -9,7 +11,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -38,7 +39,11 @@ fn function() -> Shape {
 }
 fn evaluate(
     work: Result<
-        Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+        Work<
+            impl TreeReadServicePort,
+            impl InternServicePort,
+            impl RunServicePort<Store> + RunServicePort<Store<true>>,
+        >,
         OperatorFault,
     >,
 ) -> Answer {
