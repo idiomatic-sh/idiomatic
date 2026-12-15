@@ -9,12 +9,12 @@ use crate::cases::{
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
-use crate::lower::service_test::lower_fixture::{
-    lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
-};
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
     PackPrograms, RuleContext, RuleRole,
+};
+use crate::lower_fixture::{
+    lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};

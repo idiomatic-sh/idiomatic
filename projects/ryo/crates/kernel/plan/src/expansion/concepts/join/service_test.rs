@@ -5,7 +5,7 @@ use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower::service_test::lower_fixture::single_pack;
+use crate::lower_fixture::single_pack;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
 use ryo_relations::CatalogService;
@@ -41,8 +41,8 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
 
     let pack = single_pack("join-rule", source);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
-        .expand(ExpandRequest {
+    let expanded =
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
             pack: &pack,
             hosted: &[],
             declared: &[],

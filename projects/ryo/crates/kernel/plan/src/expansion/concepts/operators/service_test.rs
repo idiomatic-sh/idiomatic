@@ -12,7 +12,7 @@ use ryo_operators::{OperatorCall, OperatorLookup, OperatorName, StepNumber};
 fn build_operator_call_builds_union_and_refuses_unknown_operator() {
     let point = "ryo_plan::expansion::concepts::operators::service::build_operator_call";
     let log = TestEventLog::default();
-    let owner = crate::lower::service_test::lower_fixture::operator_calls(
+    let owner = crate::lower_fixture::operator_calls(
         crate::ArgumentsService::new(log.clone()),
         log.clone(),
     );
@@ -47,7 +47,7 @@ fn build_operator_call_builds_union_and_refuses_unknown_operator() {
 #[test]
 fn project_requires_a_list_of_column_names() {
     let log = TestEventLog::default();
-    let owner = crate::lower::service_test::lower_fixture::operator_calls(
+    let owner = crate::lower_fixture::operator_calls(
         crate::ArgumentsService::new(log.clone()),
         log.clone(),
     );

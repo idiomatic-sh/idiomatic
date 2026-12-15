@@ -2,7 +2,7 @@
 
 use super::interface::ConditionsServicePort;
 use crate::cases::check_query;
-use crate::lower::service_test::lower_fixture::typing_state;
+use crate::lower_fixture::typing_state;
 use crate::typing::concepts::checks::service::open_col;
 use crate::typing::types::ArgWord;
 use ryo_ryoql::Expression;

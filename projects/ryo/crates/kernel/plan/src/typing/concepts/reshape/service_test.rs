@@ -2,7 +2,7 @@
 
 use super::interface::ReshapeServicePort;
 use crate::cases::check_query;
-use crate::lower::service_test::lower_fixture::typing_state;
+use crate::lower_fixture::typing_state;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;

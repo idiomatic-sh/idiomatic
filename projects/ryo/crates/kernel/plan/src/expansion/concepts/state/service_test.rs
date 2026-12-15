@@ -31,7 +31,7 @@ fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() 
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::concepts::state::service::RuleScopes;
     use crate::expansion::types::ExpandedFailure;
-    use crate::lower::service_test::lower_fixture::single_pack;
+    use crate::lower_fixture::single_pack;
     use ryo_ryoql::RuleProgram;
     let pack = single_pack(
         "r0",

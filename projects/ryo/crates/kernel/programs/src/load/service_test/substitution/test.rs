@@ -126,8 +126,8 @@ fn injected_components_receive_every_attempt() {
     let assembly = Traced {
         events,
         inner: assembly::factory::new(
-            MockLower::with_plan(crate::load::service_test::lower_fixture::real_lower(), plan),
-            crate::load::service_test::lower_fixture::scripted_prepare(
+            MockLower::with_plan(crate::lower_fixture::real_lower(), plan),
+            crate::lower_fixture::scripted_prepare(
                 MockPrepare::default(),
                 ryo_symbols::factory::new(kit.clone()),
             ),
@@ -174,7 +174,7 @@ fn injected_components_receive_every_attempt() {
 #[test]
 fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
     use crate::cases::ordinary_worker;
-    use crate::load::service_test::lower_fixture::{real_lower, scripted_prepare};
+    use crate::lower_fixture::{real_lower, scripted_prepare};
     use instrumentation::Off;
     use ryo_operators::OperatorFault;
     use ryo_plan::lower::types::BindingNumber;
@@ -239,11 +239,8 @@ fn the_selected_normalizer_records_each_successful_load() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let service = crate::factory::new(
         ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
-        crate::load::service_test::lower_fixture::lower_with(normalizer),
-        crate::load::service_test::lower_fixture::scripted_prepare(
-            MockPrepare::default(),
-            dictionaries.clone(),
-        ),
+        crate::lower_fixture::lower_with(normalizer),
+        crate::lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
         TermsService,
         CatalogService,
         dictionaries,

@@ -16,7 +16,7 @@ use crate::cases::{
     MockLower, MockPrepare, TestEnv, base, catalog_rel, load_pack, local_rule, lock, make_plan,
     ordinary_worker, rule_id, sample_language, simple_rule,
 };
-use crate::load::service_test::lower_fixture::{load_plan, prepared_with_refused_rule};
+use crate::lower_fixture::{load_plan, prepared_with_refused_rule};
 use instrumentation::{
     Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, outcome_literal,
 };

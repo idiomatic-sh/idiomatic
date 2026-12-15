@@ -3,14 +3,12 @@
 use crate::cases::{sample_kinds, worker_rule};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service_test::lower_fixture::{
-    lower_service, pack_rule, parse_modules, single_pack,
-};
 use crate::lower::types::{
     BaseAlias, BindingNodes, BindingNumber, BindingSlice, ContextObservation, ContextValue,
     EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
     StepNodes,
 };
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
 use ryo_ryoql::ObservationName;

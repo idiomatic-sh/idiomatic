@@ -8,8 +8,8 @@ use crate::lower::concepts::bases::service::{
 };
 use crate::lower::concepts::bases::types::{CatalogBaseInfo, OwnedInput, WorkerBaseLookup};
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service_test::lower_fixture::{lower_service, single_pack};
 use crate::lower::types::{BindingSlice, LowerRequest};
+use crate::lower_fixture::{lower_service, single_pack};
 use ryo_operators::{PlanInput, RelationInput};
 use ryo_relations::{
     CatalogService, catalog::interface::Catalog as _, catalog::types::TreeReading,
