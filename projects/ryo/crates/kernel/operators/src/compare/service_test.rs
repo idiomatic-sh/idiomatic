@@ -222,6 +222,8 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             counting,
             ryo_symbols::factory::new(Off),
             Off,
+            crate::kernels::concepts::select::factory::new(Off),
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
         ryo_symbols::factory::new(Off),
         ryo_relations::factory::new(Off),

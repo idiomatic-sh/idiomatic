@@ -3,6 +3,7 @@
 
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
+
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -49,11 +50,7 @@ fn elements() -> PlanInput<'static> {
     })
 }
 fn open(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> [u32; 4] {
     let ids = test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
@@ -123,13 +120,8 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             external: Cell::default(),
             supply: Supply::All,
         };
-        work.driver.run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut input,
-            &mut work.context,
-        )?;
+        work.worker
+            .run(&work.plan, work.node, &mut input, &mut work.context)?;
         let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             return Err(OperatorFault::NotRun);
         };

@@ -66,7 +66,7 @@ fn appending(
     Work<
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+        impl RunServicePort<Store> + use<>,
     >,
     OperatorFault,
 > {

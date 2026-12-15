@@ -240,7 +240,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         NodeTable::Absent => Err(OperatorFault::NotRun),
         NodeTable::Empty => Ok((schema, vec![])),
         NodeTable::Materialized(table) => {
-            let view = worker.worker.store.read(&table);
+            let view = worker.worker.as_ref().read(&table);
             let actual = (0..u32::try_from(usize::from(view.width())).unwrap())
                 .map(|i| view.kind(i.into()))
                 .collect::<Vec<_>>();

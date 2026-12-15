@@ -78,6 +78,8 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
+        crate::kernels::concepts::select::factory::new(Off),
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
     );
     let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);

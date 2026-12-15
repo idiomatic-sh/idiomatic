@@ -4,6 +4,7 @@ use super::super::worker::test;
 use crate::compare::service as compare;
 use crate::compare::service::CompareService;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
@@ -26,7 +27,7 @@ const PREPARED: &str =
 fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
     let mut work = test::prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
     assert!(work.plan.as_ref().nodes[0].binding.is_some());
-    assert!(work.worker.scratch.steps.is_empty());
+    assert!(work.worker.frame().scratch.steps.is_empty());
     let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
     let rows = test::kept(&mut work);
     crate::cases::check(
@@ -70,7 +71,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         panic!("expected replacement pattern")
     };
     assert!(pattern.is_match("αα".as_bytes()));
-    assert!(work.worker.scratch.steps.is_empty());
+    assert!(work.worker.frame().scratch.steps.is_empty());
     let literal_replacement =
         u64::from(u32::from(work.context.intern_word(b"$1".as_slice().into())));
     let rows = test::kept(&mut work);
@@ -94,7 +95,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
         .binding
         .clone()
         .expect("prepared once");
-    assert!(work.worker.scratch.steps.is_empty());
+    assert!(work.worker.frame().scratch.steps.is_empty());
     for _file in 0_u8..2 {
         let error = test_worker::execute(&mut work).expect_err("invalid reached regex");
         let OperatorFault::InvalidPattern(detail) = error else {
@@ -275,21 +276,15 @@ fn concurrent_literal_users_initialize_one_slot() {
         let handles = std::iter::repeat_with(|| {
             scope.spawn(|| {
                 let mut work = test::prepared_select(&["αα", "z"], "α+", Function::Matches, false);
-                work.driver
-                    .run(
-                        &plan,
-                        work.node,
-                        &mut work.worker,
-                        &mut work.input,
-                        &mut work.context,
-                    )
+                work.worker
+                    .run(&plan, work.node, &mut work.input, &mut work.context)
                     .expect("worker reads the published pattern");
                 let NodeTable::Materialized(data) = work.worker.table(work.node) else {
                     panic!("one actual match")
                 };
                 let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
                 assert_eq!(data.rows_as_words(), vec![vec![id]]);
-                Arc::clone(work.worker.scratch.steps[0].as_ref().unwrap())
+                Arc::clone(work.worker.frame().scratch.steps[0].as_ref().unwrap())
             })
         })
         .take(4)
@@ -389,7 +384,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         work.plan.as_ref().nodes[0].binding.is_some(),
         "upstream regex bound by the owner"
     );
-    assert!(work.worker.scratch.steps.is_empty());
+    assert!(work.worker.frame().scratch.steps.is_empty());
     let rows = test::kept(&mut work);
     crate::cases::check(
         PREPARED,

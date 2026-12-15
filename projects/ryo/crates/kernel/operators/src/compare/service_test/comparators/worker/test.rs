@@ -3,6 +3,7 @@
 use crate::compare::types::{AnswerScope, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::Store;
@@ -46,7 +47,7 @@ pub(in super::super) fn worker(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     prepared_select(names, pattern, Function::GlobAny, false)
 }
@@ -60,7 +61,7 @@ pub(in super::super) fn prepared_select(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     select_with(names, pattern, function, join, std::convert::identity)
 }
@@ -74,7 +75,7 @@ fn select_with<F>(
 ) -> Work<
     impl TreeReadServicePort + use<F>,
     impl InternServicePort + use<F>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<F>,
+    impl RunServicePort<Store> + use<F>,
 >
 where
     F: FnOnce(PlanExpression) -> PlanExpression,
@@ -142,13 +143,9 @@ where
 
 /// Count actual predicate computations inside this worker's bound literal.
 pub(in super::super) fn measured(
-    worker: &Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    worker: &Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> usize {
-    let bound = worker.worker.scratch.steps[0]
+    let bound = worker.worker.frame().scratch.steps[0]
         .as_ref()
         .expect("retained step");
     let BoundOperation::Select(selection) = &bound.as_ref().as_ref().data else {
@@ -162,15 +159,13 @@ pub(in super::super) fn measured(
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = predicate else {
         panic!("expected worker matcher")
     };
-    worker.worker.scratch.answers.matchers[slot.0].evaluations.0
+    worker.worker.frame().scratch.answers.matchers[slot.0]
+        .evaluations
+        .0
 }
 /// Return only the retained text IDs, in original row order.
 pub(in super::super) fn kept(
-    worker: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    worker: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> Vec<Vec<u64>> {
     let NodeTable::Materialized(result) = test_worker::execute(worker).expect("valid select")
     else {
@@ -249,7 +244,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
 
     work.worker.ended();
     // File-local pages are cleared at `ended()`, while base pages remain populated.
-    let step = work.worker.scratch.steps[0].as_ref().unwrap();
+    let step = work.worker.frame().scratch.steps[0].as_ref().unwrap();
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected select")
     };
@@ -257,21 +252,21 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
         panic!("expected worker slot")
     };
     assert_eq!(
-        work.worker.scratch.answers.matchers[slot.0]
+        work.worker.frame().scratch.answers.matchers[slot.0]
             .local
             .slots
             .len(),
         0
     );
     assert_eq!(
-        work.worker.scratch.answers.matchers[slot.0]
+        work.worker.frame().scratch.answers.matchers[slot.0]
             .local
             .tested
             .len(),
         0
     );
     assert_ne!(
-        work.worker.scratch.answers.matchers[slot.0]
+        work.worker.frame().scratch.answers.matchers[slot.0]
             .base
             .slots
             .len(),
@@ -324,20 +319,20 @@ fn a_second_worker_keeps_its_own_verdicts() {
 fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     let mut work = worker(&["frog", "frog", "toad"], "*o*");
     let _rows = kept(&mut work);
-    let step = work.worker.scratch.steps[0].as_ref().unwrap();
+    let step = work.worker.frame().scratch.steps[0].as_ref().unwrap();
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected an actual select")
     };
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *select_execution::condition(select) else {
         panic!("expected retained literal")
     };
-    let pages = &work.worker.scratch.answers.matchers[slot.0];
+    let pages = &work.worker.frame().scratch.answers.matchers[slot.0];
     // Both symbols fall in one 512-symbol page with uniform Holds outcome -> 0 exception bitmaps.
     assert_eq!(pages.local.tested.len(), 1);
     assert_eq!(pages.local.exceptions.len(), 0);
     assert_eq!(pages.evaluations.0, 2);
     work.worker.ended();
-    let cleared = &work.worker.scratch.answers.matchers[slot.0];
+    let cleared = &work.worker.frame().scratch.answers.matchers[slot.0];
     assert_eq!(cleared.local.slots.len(), 0);
     assert_eq!(cleared.local.tested.len(), 0);
 }
