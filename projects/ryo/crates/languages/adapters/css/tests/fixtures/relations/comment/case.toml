@@ -39,7 +39,7 @@ counts = {}
 [entry_clocks]
 "walk.comment" = "ryo_css::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SyntaxCssparserAdapter.read"
-"css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SheetWriter.sheet_into"
+"css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
 "walk.syntax" = "css.walk.syntax"
 "walk.finished" = "css.walk.finished"
 "view.open" = "ryo_css::domain::file_view::service::FileViewService.open"
@@ -85,7 +85,7 @@ counts = {}
 
 [[points]]
 operation = "css.sheet"
-point = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SheetWriter.sheet_into"
+point = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
 calls = 1
 counts = {}
 

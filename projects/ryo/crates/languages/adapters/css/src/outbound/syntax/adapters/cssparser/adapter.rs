@@ -730,13 +730,10 @@ impl<
         at: SourcePath<'_>,
         buffers: WriterBuffers<'_>,
     ) -> Numbered<'b, 't, 'd, Tree, V> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SheetWriter.sheet_into)
-            )));
+        // Keep the existing replay clock stable when the writer moves between modules.
+        let mark = self.instruments.enter(ryo_language::PointName::from(
+            "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into",
+        ));
         let readable: &str = self.trees.readable_text(text).0.into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),

@@ -57,7 +57,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "ryo_css::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.css"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_css::outbound::syntax::adapters::cssparser::adapter::SheetWriter.sheet_into" => ("css.sheet", "comment", "input.css"),
+        Comment at "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into" => ("css.sheet", "comment", "input.css"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_css::outbound::syntax::adapters::cssparser::adapter::SyntaxCssparserAdapter.read" => ("syntax.read", "comment", "input.css"),
