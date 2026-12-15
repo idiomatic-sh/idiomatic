@@ -49,3 +49,53 @@ impl<I: Instruments> TreeTextServicePort for TreeTextService<I> {
             .measure(FileTreePoint::Property.into(), search)
     }
 }
+
+use crate::tree_read::types::{Diagnostic, DiagnosticRows, EmbeddedSpan, EmbeddedSpans};
+impl<'a> From<&'a FileColumns> for DiagnosticRows<'a> {
+    fn from(columns: &'a FileColumns) -> Self {
+        Self {
+            records: columns.diagnostics.iter(),
+            texts: NameText::from(columns.texts.as_str()),
+        }
+    }
+}
+impl<'a> Iterator for DiagnosticRows<'a> {
+    type Item = Diagnostic<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let entry = self.records.next()?;
+        Some(Diagnostic {
+            start: entry.key.span.start,
+            end: entry.key.span.end,
+            metadata: entry.key.metadata,
+            message: NameText::from(
+                <&str>::from(self.texts)
+                    .get(entry.text.clone())
+                    .unwrap_or_default(),
+            ),
+        })
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.records.size_hint()
+    }
+}
+impl ExactSizeIterator for DiagnosticRows<'_> {}
+impl<'a> From<&'a FileColumns> for EmbeddedSpans<'a> {
+    fn from(columns: &'a FileColumns) -> Self {
+        Self(columns.segments.iter())
+    }
+}
+impl Iterator for EmbeddedSpans<'_> {
+    type Item = EmbeddedSpan;
+    fn next(&mut self) -> Option<Self::Item> {
+        let segment = self.0.next()?;
+        Some(EmbeddedSpan {
+            host: segment.host,
+            root: segment.root,
+            end: segment.end,
+        })
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+impl ExactSizeIterator for EmbeddedSpans<'_> {}

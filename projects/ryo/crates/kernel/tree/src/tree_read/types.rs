@@ -329,6 +329,55 @@ pub struct FileColumns {
     pub(crate) enclosing_sets: Vec<KindSet>,
 }
 
+/// Borrowed grammar columns and file extents after publication.
+#[derive(Clone, Copy, Debug)]
+pub struct FileSummary<'a> {
+    /// Grammar codes in element order.
+    pub kinds: &'a [KindBits],
+    /// Number of syntax nodes.
+    pub nodes: Count,
+    /// Number of nodes and tokens, including embedded segments.
+    pub elements: Count,
+    /// First position beyond the file's own elements.
+    pub own_end: Position,
+    /// Parser verdict for this file.
+    pub acceptance: SyntaxAcceptance,
+    /// Number of diagnostics in parser order.
+    pub errors: Count,
+}
+
+/// The structural values in one borrowed syntax row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Element<'a> {
+    /// Grammar code for this element.
+    pub kind: KindBits,
+    /// Parent position, or this element's own position at a root.
+    pub parent: Position,
+    /// Source bytes of this element.
+    pub span: ByteSpan,
+    /// Grammar field or the no-field sentinel.
+    pub field: FieldCode,
+    /// Written order within the parent.
+    pub ordinal: ChildOrdinal,
+    /// Exclusive end of the element's descendants.
+    pub subtree_end: Position,
+    /// Direct syntax children without embedded roots.
+    pub children: &'a [Position],
+}
+
+/// Borrowed parser diagnostic rows in insertion order.
+#[derive(Debug)]
+pub struct DiagnosticRows<'a> {
+    /// Remaining report records in this file.
+    pub(crate) records: std::slice::Iter<'a, TextRecord<ReportRecord>>,
+    /// Text shared by the report records.
+    pub(crate) texts: NameText<'a>,
+}
+
+/// Boundaries of the embedded language segments in insertion order.
+#[derive(Debug)]
+pub struct EmbeddedSpans<'a>(pub(crate) std::slice::Iter<'a, SegmentRange>);
+
 /// Identity of one scalar property written on a node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PropertyKey {
@@ -341,6 +390,7 @@ pub(crate) struct PropertyKey {
 type ParserText = String;
 
 /// Parser report with its message kept in the shared UTF-8 arena.
+#[derive(Debug)]
 pub(crate) struct ReportRecord {
     /// Source byte range covered by the report.
     pub span: ByteSpan,

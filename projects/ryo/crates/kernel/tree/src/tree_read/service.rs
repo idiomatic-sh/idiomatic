@@ -257,7 +257,7 @@ impl<
         self.numbering.intersects(&self.columns.present, clause)
     }
     fn kind_codes(&self) -> &[KindBits] {
-        &self.columns.kind
+        FileSummary::from(&self.columns).kinds
     }
     fn has_embedded_segments(&self) -> Presence {
         if self.columns.segments.is_empty() {
@@ -268,32 +268,19 @@ impl<
     }
 
     fn kind_of(&self, at: Position) -> KindBits {
-        self.columns.kind.get(slot(at)).copied().unwrap_or_default()
+        Element::from((&self.columns, at)).kind
     }
     fn parent_of(&self, at: Position) -> Position {
-        self.columns
-            .topology
-            .parent
-            .get(slot(at))
-            .copied()
-            .unwrap_or(at)
+        Element::from((&self.columns, at)).parent
     }
     fn span_of(&self, at: Position) -> ByteSpan {
-        span_of_columns(&self.columns, at)
+        Element::from((&self.columns, at)).span
     }
     fn field_of(&self, at: Position) -> FieldCode {
-        self.columns
-            .field
-            .get(slot(at))
-            .copied()
-            .unwrap_or(FieldCode::NO_FIELD)
+        Element::from((&self.columns, at)).field
     }
     fn ordinal_of(&self, at: Position) -> ChildOrdinal {
-        self.columns
-            .ordinal
-            .get(slot(at))
-            .copied()
-            .unwrap_or_else(|| ChildOrdinal::from(0))
+        Element::from((&self.columns, at)).ordinal
     }
     fn implied_of(&self, at: Position) -> Implied {
         implied(&self.columns.topology.implied, at)
@@ -316,15 +303,10 @@ impl<
         }
     }
     fn subtree_end_of(&self, at: Position) -> Position {
-        self.columns
-            .topology
-            .subtree_end
-            .get(slot(at))
-            .copied()
-            .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1)))
+        Element::from((&self.columns, at)).subtree_end
     }
     fn children_of(&self, at: Position) -> &[Position] {
-        children_of_columns(&self.columns, at)
+        Element::from((&self.columns, at)).children
     }
     fn child_rows(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
         let columns = &self.columns;
@@ -373,22 +355,10 @@ impl<
         })
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
-        let by_kind = &self.columns.topology.by_kind;
-        let code = usize::from(u16::from(kind));
-        let Some(&[start, end]) = by_kind.offsets.get(code..code + 2_usize) else {
-            return &[];
-        };
-        let from = usize::try_from(start).unwrap_or(usize::MAX);
-        let to = usize::try_from(end).unwrap_or(usize::MAX);
-        by_kind.positions.get(from..to).unwrap_or_default()
+        &self.columns[kind]
     }
     fn ids_of_field(&self, field: FieldCode) -> &[Position] {
-        self.columns
-            .topology
-            .by_field
-            .get(usize::from(u16::from(field)))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        &self.columns[field]
     }
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let index = self
@@ -410,17 +380,13 @@ impl<
         &self.columns.present
     }
     fn node_count(&self) -> Count {
-        self.columns.topology.nodes
+        FileSummary::from(&self.columns).nodes
     }
     fn element_count(&self) -> Count {
-        Count::from(self.columns.kind.len())
+        FileSummary::from(&self.columns).elements
     }
     fn own_end(&self) -> Position {
-        let columns = &self.columns;
-        columns
-            .segments
-            .first()
-            .map_or_else(|| position(columns.kind.len()), |segment| segment.root)
+        FileSummary::from(&self.columns).own_end
     }
 }
 
@@ -516,26 +482,16 @@ impl<
         self.text.property_of(&self.columns, at, property)
     }
     fn diagnostics(&self) -> impl ExactSizeIterator<Item = Diagnostic<'_>> + '_ {
-        let columns = &self.columns;
-        columns.diagnostics.iter().map(|entry| Diagnostic {
-            start: entry.key.span.start,
-            end: entry.key.span.end,
-            metadata: entry.key.metadata,
-            message: NameText::from(columns.texts.get(entry.text.clone()).unwrap_or_default()),
-        })
+        DiagnosticRows::from(&self.columns)
     }
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
-        self.columns.segments.iter().map(|segment| EmbeddedSpan {
-            host: segment.host,
-            root: segment.root,
-            end: segment.end,
-        })
+        EmbeddedSpans::from(&self.columns)
     }
     fn acceptance_of(&self) -> SyntaxAcceptance {
-        self.columns.acceptance
+        FileSummary::from(&self.columns).acceptance
     }
     fn syntax_error_count(&self) -> Count {
-        Count::from(self.columns.diagnostics.len())
+        FileSummary::from(&self.columns).errors
     }
 }
 
@@ -768,5 +724,74 @@ impl fmt::Debug for Staging {
 impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
     fn as_ref(&self) -> &FileColumns {
         &self.columns
+    }
+}
+
+use super::types::{DiagnosticRows, Element, EmbeddedSpans, FileSummary};
+impl<'a> From<(&'a FileColumns, Position)> for Element<'a> {
+    #[inline]
+    fn from((columns, at): (&'a FileColumns, Position)) -> Self {
+        Self {
+            kind: columns.kind.get(slot(at)).copied().unwrap_or_default(),
+            parent: columns.topology.parent.get(slot(at)).copied().unwrap_or(at),
+            span: span_of_columns(columns, at),
+            field: columns
+                .field
+                .get(slot(at))
+                .copied()
+                .unwrap_or(FieldCode::NO_FIELD),
+            ordinal: columns
+                .ordinal
+                .get(slot(at))
+                .copied()
+                .unwrap_or_else(|| ChildOrdinal::from(0)),
+            subtree_end: columns
+                .topology
+                .subtree_end
+                .get(slot(at))
+                .copied()
+                .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1))),
+            children: children_of_columns(columns, at),
+        }
+    }
+}
+
+impl<'a> From<&'a FileColumns> for FileSummary<'a> {
+    #[inline]
+    fn from(columns: &'a FileColumns) -> Self {
+        Self {
+            kinds: &columns.kind,
+            elements: Count::from(columns.kind.len()),
+            nodes: columns.topology.nodes,
+            own_end: columns
+                .segments
+                .first()
+                .map_or_else(|| position(columns.kind.len()), |segment| segment.root),
+            acceptance: columns.acceptance,
+            errors: Count::from(columns.diagnostics.len()),
+        }
+    }
+}
+impl std::ops::Index<KindBits> for FileColumns {
+    type Output = [Position];
+    fn index(&self, index: KindBits) -> &Self::Output {
+        let by_kind = &self.topology.by_kind;
+        let code = usize::from(u16::from(index));
+        let Some(&[start, end]) = by_kind.offsets.get(code..code + 2_usize) else {
+            return &[];
+        };
+        let from = usize::try_from(start).unwrap_or(usize::MAX);
+        let to = usize::try_from(end).unwrap_or(usize::MAX);
+        by_kind.positions.get(from..to).unwrap_or_default()
+    }
+}
+impl std::ops::Index<FieldCode> for FileColumns {
+    type Output = [Position];
+    fn index(&self, index: FieldCode) -> &Self::Output {
+        self.topology
+            .by_field
+            .get(usize::from(u16::from(index)))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 }

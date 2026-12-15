@@ -81,6 +81,7 @@ pub(crate) struct ImpliedPositions {
 pub(crate) type DiagnosticCodeStorage = &'static str;
 
 /// Numbering boundaries for an embedded segment.
+#[derive(Debug)]
 pub(crate) struct SegmentRange {
     /// Position of the host in the outer tree.
     pub host: Position,
@@ -96,6 +97,7 @@ pub(crate) struct SegmentRange {
 type ArenaRange = std::ops::Range<StorageIndex>;
 
 /// A decoded value indexed by its parser identity and kept in the common UTF-8 arena.
+#[derive(Debug)]
 pub(crate) struct TextRecord<Key> {
     /// Element position alone for token text; element and property for named values.
     pub key: Key,

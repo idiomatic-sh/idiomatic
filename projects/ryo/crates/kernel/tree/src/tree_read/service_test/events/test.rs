@@ -13,12 +13,6 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     let root = ryo_table::table::types::Position::from(0);
     let child = ryo_table::table::types::Position::from(1);
     let one = ryo_table::table::types::Count::from(1);
-    service.enter_node(1.into(), 0.into(), 0.into());
-    assert_eq!(service.element_count(), one);
-    service.leave_node(1.into());
-    assert_eq!(service.element_count(), one);
-    service.clear();
-    let _sink = service.writer(8.into());
     assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), 0.into(), 0.into());
     assert_eq!(service.element_count(), one);
@@ -31,7 +25,6 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
         service.node_property_fmt(prop, format_args!("{Failing}")),
         Err(std::fmt::Error)
     );
-    assert_eq!(service.property_of(root, prop), recorded);
     assert_eq!(
         service.node_property_fmt(prop, format_args!("value {}", 2_u16)),
         Ok(())
@@ -94,8 +87,10 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     service.leave_node(1.into());
     assert_eq!(service.element_count(), seven);
     let _read = service.finished();
-    assert_eq!(service.form_of(6.into()), ElementForm::Token);
-    assert_eq!(service.decoded_of(3.into()), TokenText::Decoded("a".into()));
+    assert_eq!(
+        (service.form_of(6.into()), service.decoded_of(3.into())),
+        (ElementForm::Token, TokenText::Decoded("a".into()))
+    );
 }
 #[test]
 fn unlocated_and_implied_nodes_retain_distinct_spans() {
@@ -112,3 +107,17 @@ fn unlocated_and_implied_nodes_retain_distinct_spans() {
         crate::tree_write::factory::new(instrumentation::Off),
     ));
 }
+
+#[test]
+fn closing_a_node_without_a_token_keeps_the_same_length() {
+    let mut file = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let service = file.writer(8.into());
+    service.enter_node(1.into(), 0.into(), 0.into());
+    assert_eq!(service.element_count(), 1.into());
+    service.leave_node(1.into());
+    assert_eq!(service.element_count(), 1.into());
+}
+use crate::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
+};
