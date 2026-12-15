@@ -1,3 +1,7 @@
+## 0.2.4
+
+Require the allocation dispatcher and its subprocess regression test.
+
 ## 0.2.3
 
 Require fixed and named provider registrations in the native stock worker isolation test.
