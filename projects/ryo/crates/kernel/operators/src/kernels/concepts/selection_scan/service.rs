@@ -18,6 +18,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service::first_output_fields;
 
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -204,8 +205,7 @@ pub(super) struct SelectionScanService<'scan, I, O, S, W, R>
 where
     I: instrumentation::Instruments,
     O: ObservationServicePort<Kit = I>,
-    W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-        + TableFillServicePort,
+    W: ProjectionWriterServicePort,
 {
     /// Recorder inherited by the nested band worker.
     kit: &'scan I,
@@ -225,8 +225,7 @@ where
     I: instrumentation::Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
-    W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-        + TableFillServicePort,
+    W: ProjectionWriterServicePort,
     R: Resources,
 {
     /// Bind dependencies before candidate selection.
@@ -299,8 +298,7 @@ where
     I: instrumentation::Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
-    W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-        + TableFillServicePort,
+    W: ProjectionWriterServicePort,
     R: Resources,
 {
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
@@ -360,7 +358,7 @@ where
                     self.owner.compile_projections(&select.values, &columns)
                 });
                 if fields.is_empty() {
-                    let out = &mut *writer;
+                    let out = writer.projection();
                     fields.extend(
                         std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
@@ -385,7 +383,7 @@ where
             })
             .run_pair(select, &spec.args.probe);
         if !fields.is_empty() {
-            let out = &mut *writer;
+            let out = writer.projection();
             for mut field in fields {
                 if outcome.is_err() {
                     field.clear();
@@ -450,7 +448,7 @@ where
                     self.owner.compile_projections(&select.values, &columns)
                 });
                 if fields.is_empty() {
-                    let out = &mut *writer;
+                    let out = writer.projection();
                     fields.extend(
                         std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
@@ -463,7 +461,7 @@ where
             })
             .run_pair(select, &spec.args.probe);
         if !fields.is_empty() {
-            let out = &mut *writer;
+            let out = writer.projection();
             for mut field in fields {
                 if outcome.is_err() {
                     field.clear();
@@ -539,7 +537,7 @@ where
                     self.owner.compile_projections(&select.values, &columns)
                 });
                 if fields.is_empty() {
-                    let out = &mut *writer;
+                    let out = writer.projection();
                     fields.extend(
                         std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
@@ -568,7 +566,7 @@ where
             Ok(())
         })();
         if !fields.is_empty() {
-            let out = &mut *writer;
+            let out = writer.projection();
             for mut field in fields {
                 if outcome.is_err() {
                     field.clear();
@@ -585,8 +583,7 @@ where
     I: instrumentation::Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
-    W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-        + TableFillServicePort,
+    W: ProjectionWriterServicePort,
     R: Resources,
 {
     type Kit = I;

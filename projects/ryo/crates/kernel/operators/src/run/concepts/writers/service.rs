@@ -195,7 +195,7 @@ where
 
 /// Ensure the underlying `S::Writer` inside `lazy` is open and return a mutable borrow to it.
 #[inline]
-pub(crate) fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
+pub(super) fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
 where
     S: Tables,
 {
@@ -317,13 +317,11 @@ where
     }
 }
 
-impl<S: Tables> ryo_table::table_fill::interface::TableFillServicePort for LazyWriter<'_, S> {
+impl<S: Tables> crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort
+    for LazyWriter<'_, S>
+{
     #[inline]
-    fn take(&mut self) -> Vec<ryo_table::table::types::CellWord> {
-        ryo_table::table_fill::interface::TableFillServicePort::take(open_lazy(self))
-    }
-    #[inline]
-    fn column(&mut self, cells: Vec<ryo_table::table::types::CellWord>) {
-        ryo_table::table_fill::interface::TableFillServicePort::column(open_lazy(self), cells);
+    fn projection(&mut self) -> &mut impl ryo_table::table_fill::interface::TableFillServicePort {
+        open_lazy(self)
     }
 }

@@ -1,10 +1,10 @@
 //! Construct an opened selection over the current worker.
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 /// Bind the owner supplying both the scalar worker and the inherited recording scope.
@@ -19,8 +19,7 @@ where
     I: instrumentation::Instruments,
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
-    W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-        + TableFillServicePort,
+    W: ProjectionWriterServicePort,
     R: Resources,
 {
     super::service::SelectionScanService::new(

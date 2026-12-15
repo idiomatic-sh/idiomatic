@@ -105,3 +105,29 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     assert_eq!(measured.outcomes["Failed"], 2);
     assert_eq!(measured.outcomes["Succeeded"], 2);
 }
+
+#[test]
+fn projection_batches_share_the_same_lazy_output() {
+    use super::interface::WritersServicePort as _;
+    use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
+    use ryo_table::table_fill::interface::TableFillServicePort as _;
+    let mut store = Store::<false>::default();
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let mut writer = super::service::lazy_writer_from(&mut store, &shape, 2.into());
+    assert!(writer.inner.is_none());
+    let mut left = writer.projection().take();
+    let mut right = writer.projection().take();
+    left.push(13.into());
+    left.push(11.into());
+    right.push(7.into());
+    right.push(5.into());
+    let sink = writer.projection();
+    sink.column(left);
+    sink.column(right);
+    let worker = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let result = worker.finish_lazy(writer, Ok(())).unwrap().unwrap();
+    assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
+}

@@ -81,3 +81,11 @@ fn projects_the_bound_source_in_encounter_order() {
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
+
+impl crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort
+    for TestWriter
+{
+    fn projection(&mut self) -> &mut impl ryo_table::table_fill::interface::TableFillServicePort {
+        self
+    }
+}

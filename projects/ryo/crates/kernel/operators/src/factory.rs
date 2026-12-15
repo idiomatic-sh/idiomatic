@@ -228,9 +228,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     }
 }
 
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::schema::SelectScratch;
-use ryo_table::table_fill::interface::TableFillServicePort;
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
         + EvaluationBindingServicePort,
@@ -245,8 +245,7 @@ impl<
     ) -> impl SelectionScanServicePort<'scan> + 'scan
     where
         S: TableRead,
-        W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
-            + TableFillServicePort,
+        W: ProjectionWriterServicePort,
         R: crate::run::concepts::resources::interface::Resources,
     {
         crate::kernels::concepts::selection_scan::factory::new(
