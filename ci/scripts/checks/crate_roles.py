@@ -39,10 +39,23 @@ def child_specs(reference, read):
     if not isinstance(version, str):
         raise TypeError(f"ambiguous crate spec version for {name}")
     path = Path("tastemaker/specs") / name / version / "spec.toml"
-    definition = tomllib.loads(read(path))
+    return placement_specs(read(path))
+
+
+def placement_specs(source, *, manifest=False):
+    """Read the selectors and their definitions together at the requested revision."""
+    definition = tomllib.loads(source)
     variables = definition.get("variables", {})
-    entries = definition.get("specs", [])
+    if not isinstance(variables, dict):
+        raise TypeError("expected a variables table")
+    entries = definition["specs"] if manifest else definition.get("specs", [])
+    if not isinstance(entries, list):
+        raise TypeError("expected a list of specs")
     for entry in entries:
+        if not isinstance(entry, dict):
+            raise TypeError("expected a spec table")
+        if not entry["spec"].startswith("idiomatic.ryo/"):
+            continue
         for key in ("include", "exclude"):
             if key in entry:
                 entry[key] = list(directory_patterns(entry[key], variables))

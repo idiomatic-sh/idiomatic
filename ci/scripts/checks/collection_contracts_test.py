@@ -9,11 +9,13 @@ import tomllib
 from ci.scripts.checks.collection_contracts import (
     Contract,
     base_scope,
+    current_scope,
     placements,
     production_documents,
     production_subjects,
     verify,
 )
+from ci.scripts.checks.crate_roles import placement_specs
 
 BASE = "catalog::collections::operators"
 TEST = f"{BASE}::group_min::item_test::shared"
@@ -318,8 +320,9 @@ def test_grouped_crates_discover_siblings_and_retain_historical_contracts(tmp_pa
     git("init")
     write_nested_role(tmp_path)
     (tmp_path / "tastemaker.toml").write_text(
+        'variables.omit = ["crates/retired"]\n'
         '[[specs]]\nspec = "idiomatic.ryo/group"\ninclude = ["crates/{family}"]\n'
-        'exclude = ["crates/retired"]\n'
+        'exclude = [{variable = "omit"}]\n'
     )
     (tmp_path / "tastemaker.lock").write_text(
         '[packages."idiomatic.ryo".specs]\ngroup = "0.1.0"\ndemo-crate = "9.9.9"\n'
@@ -334,7 +337,7 @@ specs = [
     { spec = "idiomatic.ryo/demo-crate@1.2.3", alias = "drivers", include = ["storage/adapters/{driver}"] },
 ]
 """)
-    specs = tomllib.loads((tmp_path / "tastemaker.toml").read_text())["specs"]
+    specs = placement_specs((tmp_path / "tastemaker.toml").read_text(), manifest=True)
     # Excluded directories have no valid interface and cannot be mistaken for packages.
     for path in ("crates/retired/foo", "crates/core/storage"):
         (tmp_path / path / "src/map/collections/keys/one").mkdir(parents=True)
@@ -443,6 +446,11 @@ params = { shape = "method", checker = "crate::output::{output}::contract::{Outp
     ("replacement", "message"),
     [
         ("", "removed collection contracts"),
+        (
+            "variables.none = []"
+            + BINDING.replace('"src/*/collections/{collection}"', '{variable = "none"}'),
+            "removed collection contracts",
+        ),
         (BINDING.replace("cases::", "wrong::"), "changed collection contract"),
         (BINDING.replace("function", "method"), "changed collection contract"),
         (BINDING.replace("_contract", "_other"), "changed collection contract"),
@@ -478,6 +486,20 @@ def test_nested_base_policy_survives_edits(tmp_path, replacement, message):
 
 
 @pytest.mark.parametrize(
+    "source, message",
+    [
+        ('variables = "bad"', "variables table"),
+        ('specs = "bad"', "list of specs"),
+        ('specs = ["bad"]', "spec table"),
+    ],
+)
+def test_malformed_spec_tables_fail_closed(tmp_path, source, message):
+    write_nested_role(tmp_path, source)
+    with pytest.raises(TypeError, match=message):
+        placements(tmp_path, [], [NESTED])
+
+
+@pytest.mark.parametrize(
     "definition, selectors, error",
     [
         ("", '[{ variable = "declarations" }]', ValueError),
@@ -498,10 +520,11 @@ def test_invalid_selector_variables_fail_closed(tmp_path, definition, selectors,
 def test_exclusions_are_relative_to_each_placement(tmp_path):
     write_nested_role(
         tmp_path,
+        'variables.none = []\n'
         'variables.declarations = ["src/catalog/collections/schema", "src/run/collections/labels"]'
         + BINDING.replace(
             "params =",
-            'exclude = [{ variable = "declarations" }, "src/run/collections/terms"]\nparams =',
+            'exclude = [{ variable = "none" }, { variable = "declarations" }, "src/run/collections/terms"]\nparams =',
         ),
     )
     spec = dict(
@@ -523,6 +546,10 @@ def test_exclusions_are_relative_to_each_placement(tmp_path):
     )
     assert placements(tmp_path, [crate], [spec]) == {}
     nested = dict(NESTED, include=["crates/{name}/interface"])
+    scope = current_scope(tmp_path, [spec, nested])
+    assert [entry["include"] for entry in scope] == [
+        [collection.relative_to(tmp_path).as_posix()]
+    ]
     expected = placements(tmp_path, [crate], [spec, nested])[crate]
     assert list(expected) == ["run::collections::schema::one::item_test::http_contract"]
 

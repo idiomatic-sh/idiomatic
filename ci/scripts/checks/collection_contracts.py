@@ -14,12 +14,12 @@ import tomllib
 if __package__:
     from .component_replays import packages
     from .component_timings import base_revision
-    from .crate_roles import child_specs, crate_roles
+    from .crate_roles import child_specs, crate_roles, placement_specs
     from .port_contracts import binaries, library_name
 else:
     from component_replays import packages
     from component_timings import base_revision
-    from crate_roles import child_specs, crate_roles
+    from crate_roles import child_specs, crate_roles, placement_specs
     from port_contracts import binaries, library_name
 
 
@@ -165,7 +165,7 @@ def base_scope(root, revision):
         return (path for path in directories if (root / path).match(root / pattern))
 
     previous = contract_scope(
-        tomllib.loads(read("tastemaker.toml"))["specs"], read, discover
+        placement_specs(read("tastemaker.toml"), manifest=True), read, discover
     )
     changes = subprocess.check_output(
         [
@@ -430,7 +430,7 @@ def main():
     parser.add_argument("--base", help="Git revision for detecting dropped collections")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3] / "projects/ryo"
-    specs = tomllib.loads((root / "tastemaker.toml").read_text())["specs"]
+    specs = placement_specs((root / "tastemaker.toml").read_text(), manifest=True)
     previous, renamed = base_scope(root, args.base or base_revision())
     crates = {directory: package for package, directory in packages(root, None)}
     selected = [
