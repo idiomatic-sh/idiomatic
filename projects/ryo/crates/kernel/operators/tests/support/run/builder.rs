@@ -439,7 +439,7 @@ where
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
     );
     let driver = ops::run::factory::new(
-        ops::run::concepts::run_driver::factory::new(
+        ops::run_driver::factory::new(
             kernels.clone(),
             ryo_operators::stops::factory::new(items, prefix, kit.clone()),
             ops::run::concepts::evaluate::factory::new(kit.clone()),

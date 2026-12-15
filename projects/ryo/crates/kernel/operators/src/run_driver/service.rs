@@ -1,8 +1,8 @@
 //! Evaluate demanded producers in dependency order.
 use super::interface::RunDriverServicePort;
+use crate::active_kernel;
+use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::active_kernel;
-use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;

@@ -1,7 +1,7 @@
 //! Bind the worker to the caller's recursive driver, table store and recorder.
-use super::concepts::run_driver::interface::RunDriverServicePort;
 use super::interface::RunServicePort;
 use super::service::RunService;
+use crate::run_driver::interface::RunDriverServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 

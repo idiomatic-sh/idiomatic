@@ -4,7 +4,7 @@ use crate::kernels::{
     concepts::kernel_execution::interface::KernelExecutionServicePort, types::Evaluation,
 };
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Bind the selected operations and the current frame until the step completes.

@@ -34,7 +34,7 @@ use ryo_table::table::schema::Shape;
 /// An active kernel factory must actually bind a scoped execution.
 ///
 /// ```compile_fail,E0046
-/// use ryo_operators::kernels::concepts::active_kernel::interface::ActiveKernelFactory;
+/// use ryo_operators::active_kernel::interface::ActiveKernelFactory;
 /// struct MissingExecution;
 /// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ActiveKernelFactory<S> for MissingExecution {}
 /// ```

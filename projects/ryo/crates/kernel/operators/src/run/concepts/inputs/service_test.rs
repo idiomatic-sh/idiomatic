@@ -30,7 +30,7 @@ fn reads_lent_relation_inputs_for_union() {
     );
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let mut driver = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
                 FunctionItems,

@@ -1,5 +1,3 @@
-/// Select a scoped worker for a single kernel invocation.
-pub mod active_kernel;
 pub(crate) mod antijoin_kernel;
 pub(crate) mod as_of_kernel;
 pub(crate) mod axis;

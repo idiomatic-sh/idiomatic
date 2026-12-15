@@ -123,7 +123,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     .expect("chain prepares");
     let tree = crate::builder::empty_tree();
     let mut buffers = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(FunctionItems, crate::builder::prefix(Off, &tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),
@@ -239,7 +239,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let tree = crate::builder::empty_tree();
     let mut buffers = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(FunctionItems, crate::builder::prefix(Off, &tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),

@@ -49,7 +49,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let mut other = test_operations::workload(name, count, Off)?;
             let expected = published(test_worker::execute(&mut normal)?)?;
             let mut driver = crate::run::factory::new(
-                crate::run::concepts::run_driver::factory::new(
+                crate::run_driver::factory::new(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(crate::builder::prefix(Off, &other.input.tree)),
                     crate::run::concepts::evaluate::factory::new(Off),
@@ -111,7 +111,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                 work.input.tables[*index] = TestTable::from_rows(&test_operations::schema(), &[]);
             }
             let mut driver = crate::run::factory::new(
-                crate::run::concepts::run_driver::factory::new(
+                crate::run_driver::factory::new(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(crate::builder::prefix(Off, &work.input.tree)),
                     crate::run::concepts::evaluate::factory::new(Off),

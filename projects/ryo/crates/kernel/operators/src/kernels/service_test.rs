@@ -1,14 +1,12 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
+use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernels::concepts::active_kernel::interface::{
-    ActiveKernelFactory, ActiveKernelServicePort,
-};
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
@@ -35,11 +33,11 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
@@ -79,7 +77,7 @@ where
     )
 }
 
-pub(super) fn unary() -> (Shape, OperatorCall, OperatorCall) {
+pub(crate) fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let shape = Shape::from(vec![ShapeColumn {
         name: "item".to_owned().into(),
         kind: CellKind::Number,
@@ -230,7 +228,7 @@ fn swapped_kernel_answers_its_operator() {
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
     let mut driver = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             swapped,
             crate::stops::factory::new(
                 FunctionItems,
@@ -278,7 +276,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Off,
     );
     let mut driver = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             selected,
             crate::stops::factory::new(
                 FunctionItems,

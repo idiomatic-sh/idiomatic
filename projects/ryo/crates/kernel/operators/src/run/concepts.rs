@@ -18,6 +18,4 @@ pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
 pub(crate) mod row_groups;
-/// Select recursive producer execution.
-pub mod run_driver;
 pub(crate) mod writers;

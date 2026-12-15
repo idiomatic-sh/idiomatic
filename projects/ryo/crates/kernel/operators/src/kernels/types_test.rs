@@ -1,7 +1,7 @@
 //! A kernel invocation publishes through the result slot of the same borrowed worker.
 use super::types::{KernelOutcome, KernelRun};
-use crate::kernels::concepts::active_kernel;
-use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::active_kernel;
+use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::{operator_catalog::errors::OperatorFault, test_worker};
 use crate::{run::types::NodeTable, test_probes, test_streams};

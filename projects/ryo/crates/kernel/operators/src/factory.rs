@@ -48,7 +48,7 @@ use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServ
 use crate::prepare::concepts::{
     prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
 };
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run_driver::interface::RunDriverServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;

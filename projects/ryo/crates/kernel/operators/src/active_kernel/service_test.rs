@@ -1,6 +1,6 @@
 //! Verify refused requests leave no output and complete both recorder spans.
 use super::interface::ActiveKernelServicePort;
-use crate::kernels::concepts::active_kernel;
+use crate::active_kernel;
 use crate::kernels::service_test;
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
@@ -69,7 +69,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let snapshot = kit.snapshot().expect("all refused dispatches closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 2);
-    let active = &points["ryo_operators::kernels::concepts::active_kernel::service::kernel"];
+    let active = &points["ryo_operators::active_kernel::service::kernel"];
     assert_eq!(active.calls, 3);
     assert_eq!(active.outcomes["Failed"], 3);
     let dispatch = &points["ryo_operators::kernels::service::kernel"];

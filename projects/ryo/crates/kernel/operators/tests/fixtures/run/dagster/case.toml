@@ -26,9 +26,9 @@ roles = ["expected"]
 sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
 
 [components]
-"kernel.active" = "src/kernels/concepts/active_kernel/service.rs"
+"kernel.active" = "src/active_kernel/service.rs"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
-"run.driver" = "src/run/concepts/run_driver/service.rs"
+"run.driver" = "src/run_driver/service.rs"
 "run.install" = "src/run/concepts/evaluate/service.rs"
 "prepare.capture-logical" = "src/prepare/concepts/logical_program/service.rs"
 "prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
@@ -173,14 +173,14 @@ counts = {}
 
 [[points]]
 operation = "kernel.active"
-point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+point = "ryo_operators::active_kernel::service::kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "project"
-point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+point = "ryo_operators::active_kernel::service::kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -194,7 +194,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "union"
-point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+point = "ryo_operators::active_kernel::service::kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

@@ -1300,7 +1300,7 @@ fn run_real_plan(
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
     let mut worker = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),

@@ -2,7 +2,7 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select the active execution for a particular kernel worker.

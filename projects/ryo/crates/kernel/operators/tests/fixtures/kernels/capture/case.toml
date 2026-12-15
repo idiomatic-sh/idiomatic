@@ -61,7 +61,7 @@ counts = {}
 
 [[points]]
 operation = "capture"
-point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
+point = "ryo_operators::active_kernel::service::kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

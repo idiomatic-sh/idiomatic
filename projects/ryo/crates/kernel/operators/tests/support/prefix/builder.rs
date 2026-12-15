@@ -150,7 +150,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     let _root = writer.finished();
     let prefix = builder::prefix(Off, &tree);
     let mut worker = ops::run::factory::new(
-        ops::run::concepts::run_driver::factory::new(
+        ops::run_driver::factory::new(
             builder::kernels(context.dictionaries.clone(), Off),
             ryo_operators::stops::factory::new(FunctionItems, prefix, Off),
             ops::run::concepts::evaluate::factory::new(Off),

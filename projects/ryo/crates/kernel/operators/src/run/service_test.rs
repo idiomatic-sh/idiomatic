@@ -749,7 +749,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = crate::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off);
     check_run(&mut super::factory::new(
-        super::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             kernels,
             stops,
             super::concepts::evaluate::factory::new(Off),

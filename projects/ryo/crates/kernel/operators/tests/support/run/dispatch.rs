@@ -273,7 +273,7 @@ where
     let stops =
         ryo_operators::stops::factory::new(FunctionItems, worker.prefix().clone(), kit.clone());
     crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             kernels,
             stops,
             crate::run::concepts::evaluate::factory::new(kit.clone()),

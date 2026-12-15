@@ -14,10 +14,10 @@ use crate::operator_catalog::types::OperatorItems;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
@@ -131,7 +131,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let left = work.input.tables[0].clone();
         let expected = left.rows_as_words();
         let mut paired = crate::run::factory::new(
-            crate::run::concepts::run_driver::factory::new(
+            crate::run_driver::factory::new(
                 crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                 crate::stops::factory::new(
                     FunctionItems,

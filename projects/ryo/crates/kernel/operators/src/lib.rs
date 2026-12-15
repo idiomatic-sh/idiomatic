@@ -13,6 +13,8 @@ use run::service_test::{
     test_streams, test_tables as tables, test_tables, test_worker as builder, test_worker,
 };
 
+/// Select a scoped worker for a single kernel invocation.
+pub mod active_kernel;
 /// Scalar expressions and bound comparisons.
 pub mod compare;
 /// Sensitivity of operator results to incomplete inputs.
@@ -40,6 +42,8 @@ pub mod relation_fill;
 pub mod render_rows;
 /// Evaluate the graph on a worker.
 pub mod run;
+/// Select recursive producer execution.
+pub mod run_driver;
 /// Test bound predicates using the current file dictionary.
 pub mod scalar_match;
 /// Persist and restore prepared graphs and their compiled syntax prefixes.

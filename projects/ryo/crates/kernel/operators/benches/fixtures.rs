@@ -6,6 +6,8 @@ use instrumentation::{Instruments, Off};
 use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
+use ryo_operators::active_kernel;
+use ryo_operators::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
@@ -18,10 +20,6 @@ use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
-use ryo_operators::kernels::concepts::active_kernel;
-use ryo_operators::kernels::concepts::active_kernel::interface::{
-    ActiveKernelFactory, ActiveKernelServicePort,
-};
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::PreparedStep;
 use ryo_operators::operands::types::CountMark;
@@ -45,10 +43,10 @@ use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::StepScope;
-use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
+use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::worker::interface::ScalarFamily;
 use ryo_relations::catalog::types::Relation;
@@ -374,7 +372,7 @@ where
     let kernels = builder::kernels(dictionaries, kit.clone());
     let stops = ryo_operators::stops::factory::new(FunctionItems, prefix, kit.clone());
     let worker = op::run::factory::new(
-        op::run::concepts::run_driver::factory::new(
+        op::run_driver::factory::new(
             kernels.clone(),
             stops,
             op::run::concepts::evaluate::factory::new(kit.clone()),

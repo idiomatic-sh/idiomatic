@@ -602,7 +602,7 @@ fn assert_prefix_parity(
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
     let mut buf_on = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
             crate::run::concepts::evaluate::factory::new(Off),
@@ -654,7 +654,7 @@ fn assert_prefix_parity(
         .map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
     let mut buf_off = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
             crate::run::concepts::evaluate::factory::new(Off),
@@ -1380,7 +1380,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let prefix = builder::prefix(Off, &tree);
     let mut buffers = crate::run::factory::new(
-        crate::run::concepts::run_driver::factory::new(
+        crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(FunctionItems, prefix.clone(), Off),
             crate::run::concepts::evaluate::factory::new(Off),

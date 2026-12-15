@@ -7,7 +7,7 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// A single execution retains exclusive access to the worker up to publication or rollback.

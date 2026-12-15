@@ -62,7 +62,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
         .bench_local_refs(|inputs| {
             for (items, stop_policy) in inputs.drain(..) {
                 drop(std::hint::black_box(ryo_operators::run::factory::new(
-                    ryo_operators::run::concepts::run_driver::factory::new(
+                    ryo_operators::run_driver::factory::new(
                         items,
                         stop_policy,
                         ryo_operators::run::concepts::evaluate::factory::new(Off),

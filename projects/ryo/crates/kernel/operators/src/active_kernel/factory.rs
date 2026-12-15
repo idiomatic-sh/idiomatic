@@ -6,7 +6,7 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Open a single execution with the selected kernel's binding policy.
