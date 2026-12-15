@@ -1,5 +1,6 @@
 //! Replay the `query` inbound use case across all four corpora and measure paired N/4N growth.
 
+use crate::query_fixture::QueryScenario;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
@@ -116,19 +117,7 @@ pub(crate) struct QueryState<U> {
     /// Keep both observations on one on-disk cache for the entire sample.
     _cache_dir: TempDir,
     /// Scenario selected once from the capture mode.
-    scenario: QueryScenario<U>,
-}
-
-/// Each scenario owns exactly the callers it needs.
-enum QueryScenario<U> {
-    /// Reuse the on-disk cache with an independent caller.
-    WarmCache(QueryPair<U>),
-    /// Re-query after changing a source file.
-    EditInvalidation(QueryPair<U>),
-    /// Observe both rejected slots in one batch.
-    Refusal(QueryPass<U>),
-    /// Apply path globs to the cross-file query.
-    CrossFileGlobs(QueryPass<U>),
+    scenario: QueryScenario<QueryPass<U>, QueryPair<U>>,
 }
 
 /// Independent callers sharing the repository and cache directory.
@@ -345,17 +334,7 @@ where
             first: pass(build),
             second: pass(build),
         };
-        let scenario = match fixture.mode.as_str() {
-            "warm_cache" => QueryScenario::WarmCache(pair("replay-warm")),
-            "edit_invalidation" => QueryScenario::EditInvalidation(pair("replay-edit")),
-            "refusal" => QueryScenario::Refusal(pass("replay-refusal")),
-            "cross_file_globs" => QueryScenario::CrossFileGlobs(pass("replay-cross")),
-            mode => {
-                return Err(ReplayError::new(format!(
-                    "unknown query replay mode {mode:?}"
-                )));
-            }
-        };
+        let scenario = QueryScenario::prepare(&fixture.mode, pass, pair)?;
         Ok(Preparation {
             prepared: QueryState {
                 fixture,

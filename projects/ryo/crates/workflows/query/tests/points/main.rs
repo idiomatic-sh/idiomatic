@@ -294,6 +294,21 @@ impl Instruments for InnerOff {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+#[path = "../support/query/fixtures.rs"]
+mod query_fixture;
+
+#[test]
+fn unknown_query_mode_cannot_measure_a_different_graph() {
+    for mode in ["", "cross_file_glob"] {
+        let result = query_fixture::QueryScenario::<(), ()>::prepare(
+            mode,
+            |_| panic!("unexpected single query"),
+            |_| panic!("unexpected query pair"),
+        );
+        assert!(result.is_err());
+    }
+}
+
 #[path = "../support/tables/fake.rs"]
 mod fake_store;
 

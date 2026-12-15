@@ -6,6 +6,10 @@
     reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
 )]
 
+/// Strict selection of the query fixture and its callers.
+#[path = "../tests/support/query/fixtures.rs"]
+mod query_fixture;
+
 /// Inputs shared with the load adapter tests.
 #[path = "../tests/support/load/fixtures.rs"]
 pub(crate) mod load_queries;
