@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Query fixtures.** [#1051](https://github.com/idiomatic-sh/idiomatic/pull/1051) is the published table rule. The scoped query scan removed five closed-tree findings with no additions. Common support lives with each fixture group. The query load adapter owns the persisted-program replay.
+
+**Local verification.** Formatting, strict Clippy, 160 query tests and 14 behavior scenarios passed. All 3,411 audit lines matched the earlier output byte for byte. A sample passed 3,246 checks. Opus flagged possible stale imports. A repository search found no remaining old Rust paths. The replay still includes construction in its outer timer. The production load point starts inside the operation. Keep these measurements separate. The next full scan must include the fixture changes.
+
 **[Table ownership scan](https://github.com/idiomatic-sh/idiomatic/commit/4713ff0df).** TM reported **9,589 active and 30 suppressed** across 20 crates. The only change since the prior scan was 38 resolved cell ownership reports. Engine cleared 15, query nine, the language interface seven and operators seven. Five of 43 cell ownership reports remain. The narrow source copy reproduced 38 of 43 and cleared 33. It missed five query findings and could not establish the full result.
 
 **Evidence and follow-up.** [#1050](https://github.com/idiomatic-sh/idiomatic/pull/1050) is published. The table rule and its workspace owner passed local validation, as did all 395 versions. Opus asked for the actual API and lifetime-bound reader check. The table crate exposes the factory through TablesServicePort and the associated reader and writer through WorkerTablesServicePort. The new reader scenario passed. The scan predates this scenario-only change. Remote Ryo checks remain pending. Next, verify the query fixture moves and private reader proofs on an integrated snapshot.
