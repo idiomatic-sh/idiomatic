@@ -76,7 +76,7 @@ The lock resolves **537 zero-minimum placements and 56 conditional placements**.
 | [use-case@0.3.7](../../../../tastemaker/specs/use-case/0.3.7/spec.toml) | 3 | 3 | Construction, private implementation and proof for every discovered role |
 | [benchmark@0.2.21](../../../../projects/ryo/tastemaker/specs/benchmark/0.2.21/spec.toml) | 5 | 0 | Independent expectations and executable evidence for selected workloads |
 | [benchmark-linter@0.3.0](../../../../projects/ryo/tastemaker/specs/benchmark-linter/0.3.0/spec.toml) | 276 | 0 | Independent expectations and executable evidence for selected workloads |
-| [cli-crate@0.4.34](../../../../projects/ryo/tastemaker/specs/cli-crate/0.4.34/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
+| [cli-crate@0.4.35](../../../../projects/ryo/tastemaker/specs/cli-crate/0.4.35/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [cli-targets@0.1.7](../../../../projects/ryo/tastemaker/specs/cli-targets/0.1.7/spec.toml) | 0 | 0 | Discover each CLI target and its required build declarations. |
 | [collection-contracts@0.3.1](../../../../projects/ryo/tastemaker/specs/collection-contracts/0.3.1/spec.toml) | 0 | 0 | Independent expectations and executable evidence for selected workloads |
 | [compile-fail-suite@0.1.0](../../../../projects/ryo/tastemaker/specs/compile-fail-suite/0.1.0/spec.toml) | 1 | 0 | Independent expectations and executable evidence for selected workloads |

@@ -319,7 +319,7 @@ the-sdk-picks-nothing-below = "0.1.0"
 [packages."idiomatic.ryo".specs]
 benchmark = "0.2.21"
 benchmark-linter = "0.3.0"
-cli-crate = "0.4.34"
+cli-crate = "0.4.35"
 cli-targets = "0.1.7"
 collection-contracts = "0.3.1"
 compile-fail-suite = "0.1.0"
