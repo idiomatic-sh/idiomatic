@@ -8,6 +8,8 @@ pub(crate) mod validate;
 
 pub use crate::domain::capacity::types::Workers;
 pub use crate::domain::language::errors::RegistrationError;
+pub use cache::interface::CacheEntryServicePort;
+pub use cache::types::Cache;
 pub use run::connections::{DefaultScheduler, InstrumentsOff, SequentialScheduler};
 pub use run::interface::{LintEntryServicePort, RunEntryServicePort};
 pub use run::types::{Linter, Runner, WorkerPool};

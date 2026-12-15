@@ -1,143 +1,108 @@
-//! Public findings store wrapper types for `query cache`.
+//! SDK findings cache and the policy it supplies to query execution.
 
 use super::connections::QueryCacheConnections;
-use crate::domain::cache::types::{InProcessStore, KeptRun};
-use core::marker::PhantomData;
-use instrumentation::Instruments;
+use super::interface::CacheEntryServicePort;
+use crate::domain::cache::types::KeptRun;
 use ryo_language::RootPath;
-use ryo_query::outbound::cache::types::{CacheBuild, CachePersistence, Kept};
-use ryo_query::outbound::load::types::PackCachePolicy;
+use ryo_query::outbound::cache::types::{CacheBuild, CacheLocation, CachePersistence, Kept};
+use ryo_query::outbound::load::types::{
+    PackBuild, PackBuildIdentity, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
 use ryo_query::{CacheError, CacheOutboundPort, SkippedDirectories, WorkerCount};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// On-disk findings store retaining its native directory path so walks beneath the same root skip
-/// the store directory and closed spreads serialize to one worker.
+/// A findings store and its matching walk, worker and pack cache policies.
+///
+/// Select [`Cache::off`], [`Cache::memory`] or [`Cache::at`] before constructing the linter.
 #[derive(Debug)]
-pub(super) struct DiskStore<C> {
-    /// Edge filesystem path resolver opened by `connections::connect`.
-    pub(super) connections: QueryCacheConnections,
-    /// Native directory hosting the on-disk findings store.
-    pub(super) directory: PathBuf,
-    /// Build identity policy shared with the on-disk pack cache.
-    pub(super) build: CacheBuild,
-    /// Underlying file cache adapter.
-    pub(super) inner: C,
+pub struct Cache<C> {
+    /// Bound entry for findings operations.
+    pub(crate) entry: C,
+    /// Storage policy matching the bound entry.
+    pub(crate) inputs: CacheInputs,
 }
 
-/// Discard findings store keeping nothing between rounds.
-#[derive(Debug)]
-pub struct OffCache<I: Instruments, C> {
-    /// Underlying in-process discard store.
-    pub(super) inner: InProcessStore<C>,
-    /// Marker tying this store to its instrumentation kit type.
-    pub(super) kit: PhantomData<I>,
+/// Unchecked native directory and build identity selected at the SDK edge.
+pub(crate) struct CacheSettingsSchema {
+    /// Native store directory.
+    pub(crate) directory: PathBuf,
+    /// Identity of the binary that owns these findings.
+    pub(crate) build: CacheBuild,
 }
 
-impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for OffCache<I, C> {
+impl<C: CacheEntryServicePort> CacheOutboundPort for Cache<C> {
     fn persistence(&self) -> CachePersistence {
-        CachePersistence::Discard
+        self.entry.persistence()
     }
 
     fn read(&self) -> Result<Kept, CacheError> {
-        self.inner.read()
+        self.entry.cache()
     }
 
     fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
-        self.inner.keep(updates)
+        self.entry.keep(updates)
     }
 }
 
-impl<I: Instruments, C: CacheOutboundPort> KeptRun for OffCache<I, C> {
+impl<C: CacheEntryServicePort> KeptRun for Cache<C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
-        self.inner.skipped(root)
+        let CacheInputs::Disk {
+            connections,
+            location,
+        } = &self.inputs
+        else {
+            return SkippedDirectories(Vec::new());
+        };
+        SkippedDirectories(
+            connections
+                .store_skip(location.directory.as_ref(), Path::new(root.as_ref()))
+                .into_iter()
+                .collect(),
+        )
     }
 
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
-        self.inner.closed_workers(workers)
+        match self.inputs {
+            CacheInputs::InProcess => workers,
+            CacheInputs::Disk { .. } => WorkerCount::from(1_u32),
+        }
     }
 
     fn pack_cache(&self) -> PackCachePolicy {
-        self.inner.pack_cache()
+        let CacheInputs::Disk { location, .. } = &self.inputs else {
+            return PackCachePolicy::Disabled;
+        };
+        let build = match &location.build {
+            CacheBuild::Running => PackBuild::Running,
+            CacheBuild::Explicit(identity) => {
+                PackBuild::Explicit(PackBuildIdentity::from(identity.0.as_ref()))
+            }
+            CacheBuild::Unavailable(_) => return PackCachePolicy::Disabled,
+        };
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: PackCacheDirectory::from(location.directory.0.clone()),
+            build,
+        })
     }
 }
 
-/// In-process findings store reusing findings across repeated rounds on one `Linter`.
+/// Filesystem policy paired with the selected store.
 #[derive(Debug)]
-pub struct MemoryCache<I: Instruments, C> {
-    /// Underlying in-process memory store.
-    pub(super) inner: InProcessStore<C>,
-    /// Marker tying this store to its instrumentation kit type.
-    pub(super) kit: PhantomData<I>,
-}
-
-impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for MemoryCache<I, C> {
-    fn persistence(&self) -> CachePersistence {
-        self.inner.persistence()
-    }
-
-    fn read(&self) -> Result<Kept, CacheError> {
-        self.inner.read()
-    }
-
-    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
-        self.inner.keep(updates)
-    }
-}
-
-impl<I: Instruments, C: CacheOutboundPort> KeptRun for MemoryCache<I, C> {
-    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
-        self.inner.skipped(root)
-    }
-
-    fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
-        self.inner.closed_workers(workers)
-    }
-
-    fn pack_cache(&self) -> PackCachePolicy {
-        self.inner.pack_cache()
-    }
-}
-
-/// Persistent on-disk findings store scoped to the running binary's build identity.
-#[derive(Debug)]
-pub struct FileCache<I: Instruments, C> {
-    /// Underlying on-disk findings store.
-    pub(super) inner: DiskStore<C>,
-    /// Marker tying this store to its instrumentation kit type.
-    pub(super) kit: PhantomData<I>,
-}
-
-impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for FileCache<I, C> {
-    fn persistence(&self) -> CachePersistence {
-        self.inner.persistence()
-    }
-
-    fn read(&self) -> Result<Kept, CacheError> {
-        self.inner.read()
-    }
-
-    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
-        self.inner.keep(updates)
-    }
-}
-
-impl<I: Instruments, C: CacheOutboundPort> KeptRun for FileCache<I, C> {
-    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
-        self.inner.skipped(root)
-    }
-
-    fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
-        self.inner.closed_workers(workers)
-    }
-
-    fn pack_cache(&self) -> PackCachePolicy {
-        self.inner.pack_cache()
-    }
+pub(crate) enum CacheInputs {
+    /// Memory and discard stores need no disk coordination.
+    InProcess,
+    /// The pack and findings caches share a single checked location.
+    Disk {
+        /// Resolver opened at the SDK edge.
+        connections: QueryCacheConnections,
+        /// Directory and build identity used by the file adapter.
+        location: CacheLocation,
+    },
 }
 
 /// Instrumented SDK cache selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CachePoint {
+pub(crate) enum CachePoint {
     /// Construct the retained in-process store.
     Memory,
 }

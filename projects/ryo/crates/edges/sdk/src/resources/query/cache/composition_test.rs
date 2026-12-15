@@ -2,8 +2,9 @@
 //! empty-path, and real symlink canonicalization cases) and REQ-SDK-9 unidentified-build semantics.
 
 use super::super::types::LanguageRegistrations;
-use super::composition::{build_at, build_at_with_build, store_skip};
 use super::connections::connect;
+use super::interface::CacheEntryServicePort as _;
+use super::types::Cache;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::resources::query::run::types::{Linter, WorkerPool};
 use instrumentation::{
@@ -12,6 +13,7 @@ use instrumentation::{
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
+use ryo_query::outbound::cache::types::{CachePersistence, KeptEntry, KeptKey, KeptScope};
 use ryo_query::{
     CacheError, CacheOutboundPort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
     ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
@@ -35,10 +37,10 @@ enum CompositionInput {
     },
     /// Real symlinked root tested against a real store directory (both existing and non-existing).
     SymlinkedRootSkip,
-    /// Unidentified build identity passed into `build_at_with_build` and `Linter::new` with a real
+    /// Unidentified build identity passed into `Cache::at_with_build` and `Linter::new` with a real
     /// rule, verifying REQ-SDK-9 (`QueryError::Execution` on runnable requests, empty on empty).
     UnidentifiedBuild,
-    /// Empty path passed into `cache::at(PathBuf::new())`, verifying `CacheDirectorySchema` refusal.
+    /// Empty path passed into `Cache::at(PathBuf::new())`, verifying `CacheDirectorySchema` refusal.
     EmptyCacheDirectory,
     /// End-to-end cold run populating `.ryopack` -> delete `findings.bin` -> second `Linter` hits
     /// `.ryopack` and produces identical findings.
@@ -96,15 +98,15 @@ enum CompositionOutcome {
     },
 }
 
-/// Input type alias matching the `composition-test` template.
-type Input = CompositionInput;
-/// Output value type alias matching the `composition-test` template.
-type Value = CompositionOutcome;
-/// Failure type alias matching the `composition-test` template.
-type Failure = &'static str;
+/// Input to each storage policy regression.
+type PolicyInput = CompositionInput;
+/// Expected storage policy.
+type PolicyValue = CompositionOutcome;
+/// Storage policy error.
+type PolicyFailure = &'static str;
 
 /// Rows proving all `store_skip` normalization/symlink cases and REQ-SDK-9 unidentified-build behavior.
-const CASES: &[Case<Input, Value, Failure>] = &[
+const POLICY_CASES: &[Case<PolicyInput, PolicyValue, PolicyFailure>] = &[
     Case {
         name: CaseName("discard store reports empty reads and unchanged writes to the caller"),
         word: Word::Succeeds,
@@ -240,7 +242,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
     Case {
         name: CaseName(
-            "cache::at(empty path) is refused by CacheDirectorySchema as CacheError::Unidentified",
+            "Cache::at(empty path) is refused by CacheDirectorySchema as CacheError::Unidentified",
         ),
         word: Word::Succeeds,
         input: || CompositionInput::EmptyCacheDirectory,
@@ -305,8 +307,8 @@ fn real_rule_request(root: PathBuf) -> QueryRequest {
     }
 }
 
-/// Maps a skip path string into the closed static set expected by `CASES`.
-fn classify_skip(actual: Option<&str>) -> Result<Option<&'static str>, Failure> {
+/// Maps a skip path string into the closed static set expected by `POLICY_CASES`.
+fn classify_skip(actual: Option<&str>) -> Result<Option<&'static str>, PolicyFailure> {
     match actual {
         None => Ok(None),
         Some("./.ryo-cache") => Ok(Some("./.ryo-cache")),
@@ -317,7 +319,7 @@ fn classify_skip(actual: Option<&str>) -> Result<Option<&'static str>, Failure> 
 }
 
 /// Evaluates the symlinked-root canonicalization case.
-fn eval_symlinked_root_skip() -> Result<Value, Failure> {
+fn eval_symlinked_root_skip() -> Result<PolicyValue, PolicyFailure> {
     let base = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     let real_root = base.path().join("real-repo");
     let existing_store = real_root.join(".ryo-cache");
@@ -329,9 +331,11 @@ fn eval_symlinked_root_skip() -> Result<Value, Failure> {
     let link_root = real_root.clone();
 
     let connections = connect();
-    let existing_via_link =
-        store_skip(&connections, &existing_store, &link_root).map(|path| path.as_ref().to_owned());
-    let missing_via_real = store_skip(&connections, &link_root.join(".ryo-future"), &real_root)
+    let existing_via_link = connections
+        .store_skip(&existing_store, &link_root)
+        .map(|path| path.as_ref().to_owned());
+    let missing_via_real = connections
+        .store_skip(&link_root.join(".ryo-future"), &real_root)
         .map(|path| path.as_ref().to_owned());
     Ok(CompositionOutcome::SymlinkSkip {
         existing_store_via_symlink_root: classify_skip(existing_via_link.as_deref())?,
@@ -340,7 +344,7 @@ fn eval_symlinked_root_skip() -> Result<Value, Failure> {
 }
 
 /// Evaluates REQ-SDK-9 unidentified-build behavior over a real rule.
-fn eval_unidentified_build() -> Result<Value, Failure> {
+fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
     let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     fs::write(dir.path().join("hello.txt"), "hello").map_err(|_err| "write failed")?;
     let failure = CacheFailure::from("missing binary build id");
@@ -348,8 +352,7 @@ fn eval_unidentified_build() -> Result<Value, Failure> {
         reason: failure.clone(),
     }
     .to_string();
-    let store = build_at_with_build(
-        connect(),
+    let store = Cache::at_with_build(
         dir.path().join(".ryo-cache"),
         CacheBuild::Unavailable(failure),
         InstrumentsOff,
@@ -389,11 +392,11 @@ fn eval_unidentified_build() -> Result<Value, Failure> {
     })
 }
 
-/// Evaluates `cache::at(PathBuf::new())` schema refusal behavior.
-fn eval_empty_cache_directory() -> Result<Value, Failure> {
+/// Evaluates `Cache::at(PathBuf::new())` schema refusal behavior.
+fn eval_empty_cache_directory() -> Result<PolicyValue, PolicyFailure> {
     let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     fs::write(dir.path().join("hello.txt"), "hello").map_err(|_err| "write failed")?;
-    let store = build_at(connect(), PathBuf::new(), InstrumentsOff);
+    let store = Cache::at(PathBuf::new());
     let read_unidentified = matches!(
         store.read(),
         Err(CacheError::Unidentified { reason }) if reason.as_ref().contains("must not be empty")
@@ -461,7 +464,7 @@ impl Instruments for OutcomeSpy {
 }
 
 /// Evaluates end-to-end `.ryopack` cold miss -> delete `findings.bin` -> warm hit parity.
-fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
+fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
     let workspace = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     let repo = workspace.path().join("repo");
     let cache_dir = workspace.path().join("cache");
@@ -472,8 +475,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
     let build = CacheBuild::Explicit(BuildIdentity::from(String::from("sdk-e2e-build-v1")));
 
     let spy_one = OutcomeSpy::default();
-    let store_one =
-        build_at_with_build(connect(), cache_dir.clone(), build.clone(), spy_one.clone());
+    let store_one = Cache::at_with_build(cache_dir.clone(), build.clone(), spy_one.clone());
     let linter_one = Linter::instrumented(
         LanguageRegistrations::instrumented(spy_one.clone()),
         WorkerPool::current_thread(spy_one.clone()),
@@ -505,7 +507,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
     }
 
     let spy_two = OutcomeSpy::default();
-    let store_two = build_at_with_build(connect(), cache_dir, build, spy_two.clone());
+    let store_two = Cache::at_with_build(cache_dir, build, spy_two.clone());
     let linter_two = Linter::instrumented(
         LanguageRegistrations::instrumented(spy_two.clone()),
         WorkerPool::current_thread(spy_two.clone()),
@@ -542,15 +544,17 @@ fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
 }
 
 /// Evaluates one composition test input.
-fn subject(input: Input) -> Result<Value, Failure> {
+fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
     match input {
         CompositionInput::StoreSkip { store, root } => {
-            let actual = store_skip(&connect(), &store, &root).map(|path| path.as_ref().to_owned());
+            let actual = connect()
+                .store_skip(&store, &root)
+                .map(|path| path.as_ref().to_owned());
             Ok(CompositionOutcome::Skip(classify_skip(actual.as_deref())?))
         }
         CompositionInput::InstrumentedDiscard => {
             let spy = OutcomeSpy::default();
-            let store = super::composition::build_off_with(spy.clone());
+            let store = Cache::off_with(spy.clone());
             let _empty = store.read().map_err(|_err| "discard read failed")?;
             store
                 .keep(&Kept::default())
@@ -567,7 +571,68 @@ fn subject(input: Input) -> Result<Value, Failure> {
     }
 }
 
+/// A caller-selected store with independently observable retention behavior.
+struct Store(CachePersistence);
+
+impl ryo_query::CacheOutboundPort for Store {
+    fn persistence(&self) -> CachePersistence {
+        self.0
+    }
+
+    fn read(&self) -> Result<Kept, CacheError> {
+        Ok(match self.0 {
+            CachePersistence::Discard => Kept::default(),
+            CachePersistence::Active => Kept {
+                scopes: vec![KeptEntry {
+                    key: KeptKey::default(),
+                    scope: KeptScope::default(),
+                }],
+            },
+        })
+    }
+
+    fn keep(&self, _updates: &Kept) -> Result<(), CacheError> {
+        Ok(())
+    }
+}
+
+type Input = Store;
+type Value = CachePersistence;
+type Failure = CacheError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the supplied discard adapter exposes no retained scopes"),
+        word: Word::Succeeds,
+        input: || Store(CachePersistence::Discard),
+        expect: Expect::Value(CachePersistence::Discard),
+    },
+    Case {
+        name: CaseName("a replacement exposes its retained findings under the same policy"),
+        word: Word::Succeeds,
+        input: || Store(CachePersistence::Active),
+        expect: Expect::Value(CachePersistence::Active),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input);
+    let snapshot = entry.cache()?;
+    match entry.persistence() {
+        CachePersistence::Discard => assert_eq!(snapshot, Kept::default()),
+        CachePersistence::Active => assert_eq!(
+            snapshot.scopes,
+            [KeptEntry {
+                key: KeptKey::default(),
+                scope: KeptScope::default()
+            }]
+        ),
+    }
+    Ok(entry.persistence())
+}
+
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    run(POLICY_CASES, Word::Succeeds, policy);
 }

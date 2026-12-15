@@ -8,15 +8,15 @@ use instrumentation::{
 };
 use ryo::query::report::{RoundTally, SessionReportOutboundPort};
 use ryo::query::{
-    CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, ExecutablePermission,
-    FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostColumnName, HostKind,
-    HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff, LanguageName,
-    LanguageRegistrations, Linter, NamedQuery, ObservationBinding, ObservationName, ParameterCell,
-    ParameterName, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
-    ParameterValue, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope,
-    QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest, QueryText, QueryView,
-    RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
-    WrittenText, cache,
+    Cache, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
+    ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema,
+    HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
+    InstrumentsOff, LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding,
+    ObservationName, ParameterCell, ParameterName, ParameterNumber, ParameterNumbers,
+    ParameterTable, ParameterText, ParameterValue, ProducerSelection, ProjectAuthorityInputs,
+    ProjectSearchScope, QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest,
+    QueryText, QueryView, RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText,
+    WorkerPool, Workers, WrittenText,
 };
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings};
@@ -1033,14 +1033,14 @@ fn run_once<K: Instruments>(
             let linter = Linter::instrumented(
                 regs,
                 pool,
-                cache::at_with(dir.to_path_buf(), kit.clone()),
+                Cache::at_with(dir.to_path_buf(), kit.clone()),
                 collector.clone(),
             );
             linter.lint(requests)
         }
         None => {
             let linter =
-                Linter::instrumented(regs, pool, cache::off_with(kit.clone()), collector.clone());
+                Linter::instrumented(regs, pool, Cache::off_with(kit.clone()), collector.clone());
             linter.lint(requests)
         }
     };

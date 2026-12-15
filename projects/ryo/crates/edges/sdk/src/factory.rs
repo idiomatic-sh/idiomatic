@@ -221,3 +221,83 @@ where
     })
     .lower()
 }
+use crate::query::{Cache, CacheEntryServicePort};
+use crate::resources::query::cache::{
+    composition as cache_composition, connections as cache_connections,
+    types::{CacheInputs, CachePoint, CacheSettingsSchema},
+};
+use ryo_query::outbound::cache::{
+    factory as stores,
+    types::{CacheBuild, CacheLocation},
+};
+use std::path::PathBuf;
+
+impl Cache<()> {
+    /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn off() -> Cache<impl CacheEntryServicePort> {
+        Self::off_with(instrumentation::Off)
+    }
+
+    /// Returns a discard store reporting its cache operations on the caller's kit.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn off_with<I>(kit: I) -> Cache<impl CacheEntryServicePort>
+    where
+        I: Instruments,
+    {
+        Cache {
+            entry: cache_composition::build(stores::discard(kit)),
+            inputs: CacheInputs::InProcess,
+        }
+    }
+
+    /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn memory() -> Cache<impl CacheEntryServicePort> {
+        Self::memory_with(instrumentation::Off)
+    }
+
+    /// Returns an in-process findings store instrumented with `kit`.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn memory_with<I>(kit: I) -> Cache<impl CacheEntryServicePort>
+    where
+        I: Instruments,
+    {
+        kit.clone().measure(CachePoint::Memory.into(), || Cache {
+            entry: cache_composition::build(stores::memory(kit)),
+            inputs: CacheInputs::InProcess,
+        })
+    }
+
+    /// Returns a persistent store at `directory` scoped to the running binary's build identity.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn at(directory: PathBuf) -> Cache<impl CacheEntryServicePort> {
+        Self::at_with(directory, instrumentation::Off)
+    }
+
+    /// Returns a persistent store at `directory` instrumented with `kit`.
+    #[must_use = "pass the store into Linter::new or Linter::instrumented"]
+    pub fn at_with<I>(directory: PathBuf, kit: I) -> Cache<impl CacheEntryServicePort>
+    where
+        I: Instruments,
+    {
+        Self::at_with_build(directory, CacheBuild::Running, kit)
+    }
+
+    /// Resolve the build and directory once for both findings and pack storage.
+    pub(crate) fn at_with_build(
+        directory: PathBuf,
+        build: CacheBuild,
+        kit: impl Instruments,
+    ) -> Cache<impl CacheEntryServicePort> {
+        let connections = cache_connections::connect();
+        let location = CacheLocation::from(CacheSettingsSchema { directory, build });
+        Cache {
+            entry: cache_composition::build(stores::file(location.clone(), kit)),
+            inputs: CacheInputs::Disk {
+                connections,
+                location,
+            },
+        }
+    }
+}

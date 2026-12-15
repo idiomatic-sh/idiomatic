@@ -1,13 +1,14 @@
 //! Checked wire shapes for the `query cache` entry.
 
-use ryo_query::outbound::cache::types::CacheFailure;
+use super::types::CacheSettingsSchema;
+use ryo_query::outbound::cache::types::{CacheBuild, CacheDirectory, CacheLocation};
 use std::path::PathBuf;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// Diagnostic used when a caller passes an empty path to `cache::at` or `cache::at_with`.
+/// Diagnostic used when a caller passes an empty path to `Cache::at` or `Cache::at_with`.
 const EMPTY_CACHE_DIRECTORY_MESSAGE: &str = "cache directory path must not be empty";
 
 /// Caller-supplied cache directory path before emptiness validation.
@@ -35,12 +36,19 @@ impl TryFrom<CacheDirectorySchema> for PathBuf {
     }
 }
 
-/// Decodes a caller-supplied cache directory through [`CacheDirectorySchema`].
-pub(super) fn read(directory: PathBuf) -> Result<PathBuf, CacheFailure> {
-    match PathBuf::try_from(CacheDirectorySchema { path: directory }) {
-        Ok(valid_dir) => Ok(valid_dir),
-        Err(CacheDirectorySchemaError::Empty) => {
-            Err(CacheFailure::from(EMPTY_CACHE_DIRECTORY_MESSAGE))
+impl From<CacheSettingsSchema> for CacheLocation {
+    fn from(settings: CacheSettingsSchema) -> Self {
+        match PathBuf::try_from(CacheDirectorySchema {
+            path: settings.directory,
+        }) {
+            Ok(directory) => Self {
+                directory: CacheDirectory::from(directory),
+                build: settings.build,
+            },
+            Err(CacheDirectorySchemaError::Empty) => Self {
+                directory: CacheDirectory::from(PathBuf::new()),
+                build: CacheBuild::Unavailable(EMPTY_CACHE_DIRECTORY_MESSAGE.into()),
+            },
         }
     }
 }

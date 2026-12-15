@@ -577,7 +577,7 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(kit.clone()),
         pool,
-        crate::resources::query::cache::entry::off(),
+        crate::resources::query::Cache::off(),
         crate::resources::query::report::entry::off(),
     );
     assert_send_sync(&linter);
@@ -610,7 +610,7 @@ fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
     let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(kit.clone()),
         pool,
-        crate::resources::query::cache::entry::off(),
+        crate::resources::query::Cache::off(),
         crate::resources::query::report::entry::off(),
     );
     let answers = linter.lint(vec![empty_request(
@@ -636,7 +636,7 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
     let linter = Linter::instrumented(
         mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
-        crate::resources::query::cache::entry::off(),
+        crate::resources::query::Cache::off(),
         crate::resources::query::report::entry::off(),
     );
     let mut request = empty_request(
@@ -964,7 +964,7 @@ fn check_worker_pool_over() -> RunVerdict {
     let linter_a = Linter::new(
         LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::over(sched_a.clone(), WorkerCount::from(2_u32)),
-        crate::resources::query::cache::entry::off(),
+        crate::resources::query::Cache::off(),
     );
     let request = empty_request(
         dir.path().to_path_buf(),
@@ -978,7 +978,7 @@ fn check_worker_pool_over() -> RunVerdict {
     let linter_b = Linter::new(
         LanguageRegistrations::instrumented(instrumentation::Off),
         shared_pool,
-        crate::resources::query::cache::entry::off(),
+        crate::resources::query::Cache::off(),
     );
     let ans_b = linter_b.lint(vec![request]);
     assert_eq!(ans_b, vec![Ok(QueryReport::default())]);

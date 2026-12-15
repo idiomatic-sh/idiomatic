@@ -1,57 +1,33 @@
-//! Public cache store selectors for [`crate::resources::query::run::types::Linter`].
+//! Dispatch findings operations to the store bound at construction.
 
-use super::super::InstrumentsOff;
-use super::composition::{
-    build_at, build_at_silent, build_memory, build_memory_silent, build_off, build_off_with,
-};
-use super::connections::connect;
-use super::types::{CachePoint, FileCache, MemoryCache, OffCache};
-use instrumentation::Instruments;
+use super::interface::CacheEntryServicePort;
+use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
-use std::path::PathBuf;
+use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 
-/// Returns a store that keeps nothing between rounds; suitable for single-call processes.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn off() -> OffCache<InstrumentsOff, impl CacheOutboundPort> {
-    build_off()
+/// Store selected at construction.
+pub(super) struct CacheEntryService<C> {
+    /// Findings adapter shared by all queries using this entry.
+    store: C,
 }
 
-/// Returns a discard store reporting its cache operations on the caller's kit.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn off_with<I>(kit: I) -> OffCache<I, impl CacheOutboundPort>
-where
-    I: Instruments,
-{
-    build_off_with(kit)
+impl<C: CacheOutboundPort> CacheEntryService<C> {
+    /// Bind the adapter for the lifetime of the store.
+    pub(super) const fn new(store: C) -> Self {
+        Self { store }
+    }
 }
 
-/// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory() -> MemoryCache<InstrumentsOff, impl CacheOutboundPort> {
-    build_memory_silent()
-}
+impl<C: CacheOutboundPort> CacheEntryServicePort for CacheEntryService<C> {
+    fn persistence(&self) -> CachePersistence {
+        self.store.persistence()
+    }
 
-/// Returns an in-process findings store instrumented with `kit`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory_with<I>(kit: I) -> MemoryCache<I, impl CacheOutboundPort>
-where
-    I: Instruments,
-{
-    kit.clone()
-        .measure(CachePoint::Memory.into(), || build_memory(kit))
-}
+    fn cache(&self) -> Result<Kept, CacheError> {
+        self.store.read()
+    }
 
-/// Returns a persistent store at `directory` scoped to the running binary's build identity.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at(directory: PathBuf) -> FileCache<InstrumentsOff, impl CacheOutboundPort> {
-    build_at_silent(connect(), directory)
-}
-
-/// Returns a persistent store at `directory` instrumented with `kit`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at_with<I>(directory: PathBuf, kit: I) -> FileCache<I, impl CacheOutboundPort>
-where
-    I: Instruments,
-{
-    build_at(connect(), directory, kit)
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.store.keep(updates)
+    }
 }

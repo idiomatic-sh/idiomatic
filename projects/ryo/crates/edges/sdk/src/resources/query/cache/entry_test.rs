@@ -1,6 +1,6 @@
 //! Unit tests for `query cache` store selection, walk skips, and closed-worker limits.
 
-use super::entry::{at, at_with, memory, memory_with, off, off_with};
+use super::types::Cache;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::cache::types::{KeptRun, SharedKeptRun};
 use instrumentation::Off as InstrumentsOff;
@@ -17,17 +17,17 @@ use std::path::Path;
 /// Selector variant exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum CacheChoice {
-    /// Selects `cache::off()`.
+    /// Selects `Cache::off()`.
     Off,
     /// Selects the instrumented discard adapter.
     OffWith,
-    /// Selects `cache::memory()`.
+    /// Selects `Cache::memory()`.
     Memory,
-    /// Selects `cache::memory_with(InstrumentsOff)`.
+    /// Selects `Cache::memory_with(InstrumentsOff)`.
     MemoryWith,
-    /// Selects `cache::at(root/.ryo-cache)`.
+    /// Selects `Cache::at(root/.ryo-cache)`.
     AtBeneathRoot,
-    /// Selects `cache::at_with(root/.ryo-cache, InstrumentsOff)`.
+    /// Selects `Cache::at_with(root/.ryo-cache, InstrumentsOff)`.
     AtWithBeneathRoot,
 }
 
@@ -49,7 +49,7 @@ type Value = CacheBehavior;
 /// Failure type alias matching the `entry-test` template.
 type Failure = &'static str;
 
-/// Rows proving every public `cache::*` selector behaves as contracted.
+/// Rows proving every public `Cache::*` selector behaves as contracted.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("off reads empty, skips nothing, preserves workers"),
@@ -179,11 +179,15 @@ fn behavior(
 fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
     let root = Path::new("/workspace/repo");
     match choice {
-        CacheChoice::Off => observe(off(), root, &PackCachePolicy::Disabled),
-        CacheChoice::OffWith => observe(off_with(InstrumentsOff), root, &PackCachePolicy::Disabled),
-        CacheChoice::Memory => observe(memory(), root, &PackCachePolicy::Disabled),
+        CacheChoice::Off => observe(Cache::off(), root, &PackCachePolicy::Disabled),
+        CacheChoice::OffWith => observe(
+            Cache::off_with(InstrumentsOff),
+            root,
+            &PackCachePolicy::Disabled,
+        ),
+        CacheChoice::Memory => observe(Cache::memory(), root, &PackCachePolicy::Disabled),
         CacheChoice::MemoryWith => observe(
-            memory_with(InstrumentsOff),
+            Cache::memory_with(InstrumentsOff),
             root,
             &PackCachePolicy::Disabled,
         ),
@@ -195,9 +199,13 @@ fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
                 build: PackBuild::Running,
             });
             if matches!(choice, CacheChoice::AtBeneathRoot) {
-                observe(at(store_dir), dir.path(), &policy)
+                observe(Cache::at(store_dir), dir.path(), &policy)
             } else {
-                observe(at_with(store_dir, InstrumentsOff), dir.path(), &policy)
+                observe(
+                    Cache::at_with(store_dir, InstrumentsOff),
+                    dir.path(),
+                    &policy,
+                )
             }
         }
     }

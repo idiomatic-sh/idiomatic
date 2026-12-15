@@ -4,9 +4,9 @@
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo::query::{
-    ClosedInventory, Corpus, CorpusListing, GivenProjectInventory, LanguageRegistrations, Linter,
-    ProjectAuthorityInputs, ProjectSearchScope, QueryRequest, RepositorySource, SourceLanguage,
-    WorkerPool, cache, report,
+    Cache, ClosedInventory, Corpus, CorpusListing, GivenProjectInventory, LanguageRegistrations,
+    Linter, ProjectAuthorityInputs, ProjectSearchScope, QueryRequest, RepositorySource,
+    SourceLanguage, WorkerPool, report,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -111,7 +111,7 @@ fn sdk_enters_and_balances_linter_new_and_linter_lint_points() {
     let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
-        cache::off(),
+        Cache::off(),
         report::off(),
     );
 
