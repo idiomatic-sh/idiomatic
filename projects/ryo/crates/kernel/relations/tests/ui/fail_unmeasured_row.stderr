@@ -1,0 +1,30 @@
+error[E0277]: the trait bound `[CellWord; 5]: From<SyntaxChildRow>` is not satisfied
+ --> tests/ui/fail_unmeasured_row.rs:7:9
+  |
+7 |     row.into()
+  |         ^^^^ the trait `From<SyntaxChildRow>` is not implemented for `[CellWord; 5]`
+  |
+  = help: the following other types implement trait `From<T>`:
+            `&[u8]` implements `From<&winnow::BStr>`
+            `&[u8]` implements `From<&winnow::Bytes>`
+            `&[u8]` implements `From<ryo_tree::locate::types::PlaceBytes<'_>>`
+            `[CellWord; 1]` implements `From<CatalogMembership<AnalyzedSourceRow>>`
+            `[CellWord; 1]` implements `From<CatalogMembership<FilesystemFileRow>>`
+            `[T; 1]` implements `From<(T,)>`
+            `[T; 1]` implements `From<generic_array::GenericArray<T, typenum::UInt<typenum::UTerm, typenum::B1>>>`
+            `[CellWord; 2]` implements `From<CatalogMembership<FilePackageRow>>`
+          and $N others
+  = note: required for `SyntaxChildRow` to implement `Into<[CellWord; 5]>`
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail_unmeasured_row.rs:11:5
+   |
+11 |     CatalogMembership(row)
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = note: a struct named `CatalogMembership` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/catalog/types.rs
+   |
+   | pub struct CatalogMembership<Row = ()>(pub(crate) Row);
+   |                                        ^^^^^^^^^^^^^^ private field

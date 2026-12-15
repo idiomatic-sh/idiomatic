@@ -159,7 +159,6 @@ fn check(encoder: &impl CellsServicePort) {
     };
     let expected = [3_u64, 7, 8_589_934_603, 97].map(CellWord::from);
     assert_eq!(encoder.encode_row::<SourceDependency>(dependency), expected);
-    assert_eq!(<[CellWord; 4]>::from(dependency), expected);
 }
 
 /// Exercise the production encoder selected for this exact registered declaration.

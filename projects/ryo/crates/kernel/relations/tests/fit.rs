@@ -2,7 +2,11 @@
 #![cfg(test)]
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::{schema::SyntaxChildRow, types::Relation};
+use ryo_relations::catalog::{
+    schema::{SyntaxChild, SyntaxChildRow},
+    types::Relation,
+};
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, Integer};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_relations::rows::interface::{RowWriter, RowsServicePort};
@@ -68,7 +72,7 @@ fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
         .map(|column| <&str>::from(catalog.column_name(*column)))
         .collect();
     assert_eq!(names, ["parent", "child", "ordinal", "field", "file"]);
-    let words = <[CellWord; 5]>::from(SyntaxChildRow {
+    let words: [CellWord; 5] = catalog.cells().encode_row::<SyntaxChild>(SyntaxChildRow {
         parent: 31_u64.into(),
         child: 41_u64.into(),
         ordinal: (-3_i64).into(),

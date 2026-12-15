@@ -1,27 +1,28 @@
 //! Write real tree edges through a typed caller and report a token-kind partial.
 use super::catalog;
 use instrumentation::Instruments;
-use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::schema::SyntaxChildRow;
-use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::catalog::schema::{SyntaxChild, SyntaxChildRow};
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::table::types::CellWord;
 
 /// Stable row kind used for the independent partial-row check.
 const TOKEN: &str = "token";
 /// A consumer that retains only the emitted records, outside the production crate.
-pub(crate) struct Sink {
+pub(crate) struct Sink<C> {
+    /// Encodes each emitted row with the replay recorder.
+    cells: C,
     /// Encoded row words in column order.
     words: Vec<[u64; 5]>,
     /// Partial row kinds reported during the operation.
     reports: Vec<Missing>,
 }
-impl RowsServicePort<SyntaxChildRow> for Sink {
+impl<C: CellsServicePort> RowsServicePort<SyntaxChildRow> for Sink<C> {
     fn write(&mut self, row: SyntaxChildRow) {
-        self.words.push(<[CellWord; 5]>::from(row).map(u64::from));
+        self.words
+            .push(self.cells.encode_row::<SyntaxChild>(row).map(u64::from));
     }
     fn partial(&mut self, _report: ReportText<'_>, missing: Missing) {
         self.reports.push(missing);
@@ -34,24 +35,24 @@ impl RowsServicePort<SyntaxChildRow> for Sink {
 /// Replay workload for row writer.
 pub(crate) struct RowWriterReplay;
 /// Prepared workload and output storage for one measured sample.
-pub(crate) struct Input {
+pub(crate) struct Input<C> {
     /// The typed rows reconstructed from the reference edges.
     rows: Vec<SyntaxChildRow>,
     /// The caller that receives emitted rows and partials.
-    sink: Sink,
+    sink: Sink<C>,
 }
-impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
+impl<I: Instruments, C: CellsServicePort + 'static> ReplayCase<I, C> for RowWriterReplay {
     const OPERATION: OperationId = OperationId::new("relations.row_writer");
-    type Prepared = Input;
+    type Prepared = Input<C>;
     type Expected = Vec<[u64; 5]>;
-    type Output<'a> = &'a Sink;
+    type Output<'a> = &'a Sink<C>;
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: C,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let cells = ryo_relations::factory::new(kit).cells();
+        let cells = kit;
         let edges = catalog::edges(capture)?;
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, edges.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I, C>>::OPERATION, edges.len())?;
         let file = FileId::from(13);
         let rows = edges
             .iter()
@@ -78,8 +79,13 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
                 })
             })
             .collect::<Result<Vec<[u64; 5]>, _>>()?;
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
+        catalog::check_length(
+            capture,
+            <Self as ReplayCase<I, C>>::OPERATION,
+            expected.len(),
+        )?;
         let sink = Sink {
+            cells,
             words: Vec::with_capacity(edges.len()),
             reports: Vec::with_capacity(1),
         };

@@ -295,9 +295,10 @@ pub struct TreeColumn<C> {
 }
 each_relation!(catalog_types);
 
-/// Membership witness supplied by an admitted item.
+/// Membership witness for a declared item. Only the encoder admits a populated row.
+/// An external caller can obtain the empty witness, but cannot wrap a row for storage.
 #[derive(Clone, Copy, Debug)]
-pub struct CatalogMembership(pub(super) ());
+pub struct CatalogMembership<Row = ()>(pub(crate) Row);
 
 /// Capabilities that a language may elect to provide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

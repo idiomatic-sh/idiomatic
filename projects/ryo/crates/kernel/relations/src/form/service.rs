@@ -91,8 +91,9 @@ macro_rules! relation_row {
             }
         }
 
-        impl From<$crate::catalog::schema::$row> for [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
-            fn from(row: $crate::catalog::schema::$row) -> Self {
+        impl From<$crate::catalog::types::CatalogMembership<$crate::catalog::schema::$row>> for [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
+            fn from(admitted: $crate::catalog::types::CatalogMembership<$crate::catalog::schema::$row>) -> Self {
+                let row = admitted.0;
                 [ $( relation_row!(@word (row.$field) $kind $( $convert )?) ),* ]
             }
         }

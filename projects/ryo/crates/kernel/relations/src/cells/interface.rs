@@ -40,11 +40,11 @@ where
     CatalogMembership: From<[Self; 0]>,
 {
     /// The relation's row struct, one pub field per column.
-    type Row: Into<Self::Words>;
+    type Row;
     /// The relation's column enum, one unit variant per column.
     type Column: Copy + Into<ColumnNumber> + Into<CellKind>;
     /// A row's cells as table words (`[CellWord; N]` on the stack).
-    type Words: AsRef<[CellWord]>;
+    type Words: AsRef<[CellWord]> + From<CatalogMembership<Self::Row>>;
     /// The relation's class.
     const CLASS: Class;
     /// Per file or per project.

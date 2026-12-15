@@ -166,8 +166,9 @@ impl<I: Instruments> CellsServicePort for CellsService<I> {
         R: RelationsItem,
         CatalogMembership: From<[R; 0]>,
     {
-        self.instruments
-            .measure(EncodingPoint::Row.into(), || row.into())
+        self.instruments.measure(EncodingPoint::Row.into(), || {
+            R::Words::from(CatalogMembership(row))
+        })
     }
 }
 

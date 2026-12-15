@@ -123,7 +123,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<FormReplay, _>(&subject_dir, |kit| {
         ryo_relations::factory::new(kit)
     })?;
-    suite.run_corpus_matrix::<RowWriterReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<RowWriterReplay, _>(&subject_dir, |kit| {
+        ryo_relations::factory::new(kit).cells()
+    })?;
     suite.run_corpus_matrix_with::<TermsReplay, _>(&subject_dir, |kit| {
         ryo_relations::factory::new(kit).terms()
     })?;
@@ -137,7 +139,8 @@ fn replay() -> Result<(), ReplayError> {
         ryo_relations::factory::new(kit.at_batch_point(ProjectReplay::POINT)).form()
     })?;
     suite.run_with::<PartialReplay, _>(&project, |kit| {
-        ryo_relations::factory::new(kit.at_point(PartialReplay::POINT)).row_writer()
+        let catalog = ryo_relations::factory::new(kit.at_point(PartialReplay::POINT));
+        (catalog.row_writer(), catalog.cells())
     })?;
     let schemas = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),

@@ -70,6 +70,12 @@ path = "declared-terms.capture"
 roles = ["expected"]
 sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"
 
+[[points]]
+operation = "relations.row_writer"
+point = "relations.cells.encode-row"
+calls = 1024
+counts = {}
+
 [expected_outputs]
 "relations.catalog" = ["ordered-column-names"]
 "relations.cells" = ["stored-span-words"]

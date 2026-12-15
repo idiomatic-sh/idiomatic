@@ -367,28 +367,33 @@ impl PartialReplay {
     /// The production point sampled for this operation.
     pub(crate) const POINT: &'static str = "relations.row_writer.partial";
 }
-impl<W: RowWriterServicePort + 'static> ReplayCase<RecordingKit, W> for PartialReplay {
+impl<W: RowWriterServicePort + 'static, C: CellsServicePort + 'static>
+    ReplayCase<RecordingKit, (W, C)> for PartialReplay
+{
     const OPERATION: OperationId = OperationId::new(Self::POINT);
-    type Prepared = (W, Batch);
+    type Prepared = ((W, C), Batch);
     type Expected = Vec<String>;
     type Output<'a> = Events<'a>;
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: (W, C),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (batch, expected) =
-            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
+        let (batch, expected) = project_input(
+            capture,
+            <Self as ReplayCase<RecordingKit, (W, C)>>::OPERATION,
+            1,
+        )?;
         Ok(Preparation {
             prepared: (kit, batch),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (worker, batch) = state;
+        let ((worker, cells), batch) = state;
         let row = batch
             .row
             .take()
-            .map(|row| EncodedEntry::SourceDependency(row.into()));
+            .map(|row| EncodedEntry::SourceDependency(cells.encode_row::<SourceDependency>(row)));
         let partial = worker.deliver(
             ReportScope::File(batch.file),
             batch.report.as_str().into(),
