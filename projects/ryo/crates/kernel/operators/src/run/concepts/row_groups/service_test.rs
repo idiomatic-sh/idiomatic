@@ -1,16 +1,11 @@
-//! Verify capture path wrapping, native byte borrowing, and bijective 1-column distinct hashing.
+//! Verify distinct hashing for one-column projections.
 use super::service::{ODD_K_64, first};
-use super::types::CapturePath;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellWord, DirectSlice, RowNumber};
-use std::path::Path;
-use std::ptr;
-use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct SliceColumn<'a>(&'a [CellWord]);
@@ -26,24 +21,6 @@ impl ColumnRead for SliceColumn<'_> {
     fn direct_slice(&self) -> DirectSlice<'_> {
         DirectSlice::Contiguous(self.0)
     }
-}
-
-#[test]
-fn preserves_native_capture_path_bytes() {
-    let supplied: Arc<Path> = Arc::from(Path::new("dir/file"));
-    let handle = Arc::downgrade(&supplied);
-    let path = CapturePath::from(supplied);
-    assert_eq!(handle.strong_count(), 1);
-    let retained = handle
-        .upgrade()
-        .expect("capture retains the supplied allocation");
-    let actual = <&[u8]>::from(TextBytes::from(&path));
-    assert_eq!(actual, b"dir/file");
-    assert!(ptr::eq(actual, retained.as_os_str().as_encoded_bytes()));
-    drop(path);
-    assert_eq!(handle.strong_count(), 1);
-    drop(retained);
-    assert_eq!(handle.strong_count(), 0);
 }
 
 #[test]
@@ -73,13 +50,13 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
     );
     assert_eq!(out, vec![RowNumber::from(0), RowNumber::from(1)]);
     let snapshot = kit.snapshot().expect("duplicate removal closed");
-    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::resources::service::first_rows"];
+    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
     assert_eq!(measured.calls, 1);
     assert_eq!(measured.counts["rows_out"], 2);
     kernels.first_rows(&mut keys, &[col], std::iter::empty(), &mut out);
     assert_eq!(out, Vec::<RowNumber>::new());
     let empty_snapshot = kit.snapshot().expect("empty input closed");
-    let empty_measurement = &empty_snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::resources::service::first_rows"];
+    let empty_measurement = &empty_snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
     assert_eq!(empty_measurement.calls, 2);
     assert_eq!(empty_measurement.counts["rows_out"], 2);
 }

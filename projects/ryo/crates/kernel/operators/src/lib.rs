@@ -18,6 +18,8 @@ pub mod compare;
 /// Sensitivity of operator results to incomplete inputs.
 pub mod completeness;
 pub mod factory;
+/// File bytes, path handles and dictionary access for a worker.
+pub mod file_resources;
 /// Bind and execute operator kernels.
 pub mod kernel_prepare;
 /// Execute prepared steps against the worker store.
@@ -30,6 +32,8 @@ pub mod operands;
 pub mod operator_catalog;
 /// Resolve the logical graph and its demands.
 pub mod prepare;
+/// Syntax rendering requests and outcomes.
+pub mod render_rows;
 /// Evaluate the graph on a worker.
 pub mod run;
 /// Test bound predicates using the current file dictionary.

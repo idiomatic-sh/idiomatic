@@ -1,6 +1,7 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use super::types::{UnaryContext, UnaryScratch};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort as _;
 use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort as _;
@@ -29,7 +30,6 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, RunPhase};
@@ -227,7 +227,7 @@ impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan
 where
     Worker: ObservationServicePort + BindingWordsServicePort,
     Source: TableReadServicePort,
-    File: Resources,
+    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
     type Worker = Worker;

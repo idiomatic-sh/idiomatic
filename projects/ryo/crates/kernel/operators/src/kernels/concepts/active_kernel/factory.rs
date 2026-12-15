@@ -1,11 +1,12 @@
 //! Select an active execution of the configured worker.
 use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use super::service::ActiveKernelService;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::{PlanInputs, Resources};
+use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Open a single execution with the selected kernel's binding policy.
@@ -20,7 +21,7 @@ where
     K: ActiveKernelFactory<S>,
     D: RunDriverServicePort<S>,
     P: PlanInputs<S>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     K::bind(kernels, driver, inputs, resources)
 }
@@ -40,7 +41,7 @@ where
         S: 'a,
         D: RunDriverServicePort<S>,
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         ActiveKernelService::new(
             kernels.operation_observer(),

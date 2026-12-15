@@ -1,13 +1,13 @@
 //! Operations that publish materialized syntax matches.
 use super::types::{MatchSource, PendingMatcher, ProjectedWord, WriteSpec};
 use crate::compare::types::LiteralWord;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::MatcherFileState;
 use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixMatcher, PrefixOutCol};
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling};
 use crate::steps::types::PlanNodeId;
@@ -24,7 +24,7 @@ pub trait PrefixMaterializeServicePort {
         state: MatcherFileState,
         buffers: &mut WorkerStorage<T, Prepared>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Option<MatcherFileState>;
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     ///
@@ -47,7 +47,7 @@ pub trait PrefixMaterializeServicePort {
         &self,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
         spec: &WriteSpec<'_>,
         positions: &[Position],
     ) -> Result<NodeTable<S::Table>, OperatorFault>
@@ -61,7 +61,7 @@ pub trait PrefixMaterializeServicePort {
         &self,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
         spec: &WriteSpec<'_>,
@@ -79,7 +79,7 @@ pub trait PrefixMaterializeServicePort {
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;
@@ -93,7 +93,7 @@ pub trait PrefixMaterializeServicePort {
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         source: MatchSource<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;

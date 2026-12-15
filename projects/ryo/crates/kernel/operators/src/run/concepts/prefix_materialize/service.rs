@@ -1,6 +1,8 @@
 //! Lazy on-demand table materialization from `PrefixScratch` hit positions (single- and multi-register).
 use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::OpenFileBytes;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
@@ -15,8 +17,6 @@ use crate::run::concepts::prefix_match::types::{ChildCountOutcome, GuardEvalCtx}
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
@@ -124,7 +124,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
             .count_matching_children(&guard_ctx, at, count_spec)
         {
             ChildCountOutcome::Count(count) => {
-                Ok(crate::run::concepts::resources::service::count_word(
+                Ok(crate::run::concepts::row_groups::service::count_word(
                     RowCount::from(usize::from(count)),
                 ))
             }
@@ -248,7 +248,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         mut state: MatcherFileState,
         buffers: &mut WorkerStorage<T, Prepared>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Option<MatcherFileState> {
         let PendingMatcher {
             program,
@@ -329,7 +329,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         &self,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
         spec: &WriteSpec<'_>,
         positions: &[Position],
     ) -> Result<NodeTable<S::Table>, OperatorFault>
@@ -412,7 +412,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         &self,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
         spec: &WriteSpec<'_>,
@@ -467,7 +467,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
@@ -528,7 +528,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         source: MatchSource<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,

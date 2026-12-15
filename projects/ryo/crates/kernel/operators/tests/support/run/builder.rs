@@ -13,24 +13,43 @@ use ops::run::concepts::{
 use ops::run::interface::RunServicePort;
 use ryo_operators as ops;
 use ryo_operators::compare::collections::functions::interface::ScalarFamily;
+use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::file_resources::types::CapturePath;
+use ryo_operators::file_resources::types::OpenFileBytes;
 use ryo_operators::kernels::interface::KernelsServicePort;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorItems;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::BoundObservationPlace;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::render_rows::interface::RenderRowsServicePort;
+use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::interface::PlanInputs;
+use ryo_operators::run::types::AdmittedSubjects;
+use ryo_operators::run::types::FactRows;
+use ryo_operators::run::types::FieldWords;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::run::types::HeldRows;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::RunPhase;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort;
-use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    prepare::interface::PrepareServicePort as _, prepare::types::BoundObservationPlace,
-    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
-    prepare::types::InputNumber, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    run::interface::PlanInputs, run::interface::RenderRows, run::interface::Resources,
-    run::types::AdmittedSubjects, run::types::CapturePath, run::types::FactRows,
-    run::types::FieldWords, run::types::FileBuffers, run::types::HeldRows,
-    run::types::NativeExtent, run::types::NodeTable, run::types::OpenFileBytes,
-    run::types::RenderOutcome, run::types::RenderRequest, run::types::RunPhase,
-    run::types::TextCarriage, steps::types::PlanNodeId, steps::types::RelationInput,
-};
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::terms::collections::vocabularies;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -212,7 +231,7 @@ pub(crate) struct Context<Words> {
     /// Contents of the open source file.
     pub bytes: Vec<u8>,
 }
-impl<Words: InternServicePort> RenderRows for &mut Context<Words> {
+impl<Words: InternServicePort> RenderRowsServicePort for &mut Context<Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -235,7 +254,7 @@ impl<Words: InternServicePort> RenderRows for &mut Context<Words> {
         Ok(())
     }
 }
-impl<Words: InternServicePort> Resources for Context<Words> {
+impl<Words: InternServicePort> FileResourcesServicePort for Context<Words> {
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.dictionary, text)
     }

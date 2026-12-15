@@ -2,6 +2,7 @@
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::interface::PrefixServicePort;
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
@@ -14,7 +15,6 @@ use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::{prefix_eval, prefix_pattern_eval, prefix_union};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{
@@ -382,7 +382,7 @@ impl<
         node: PlanNodeId,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Presence
     where
         S: Tables,
@@ -470,7 +470,7 @@ impl<
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,

@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the prefixes operator.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -9,7 +10,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::PrefixesArguments;
-use crate::run::concepts::resources::interface::Resources as _;
 use instrumentation::Instruments as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::TextBytes;

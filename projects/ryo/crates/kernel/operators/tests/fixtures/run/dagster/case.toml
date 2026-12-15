@@ -241,19 +241,19 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "run.first-rows"
-point = "ryo_operators::run::concepts::resources::service::first_rows"
+point = "ryo_operators::run::concepts::row_groups::service::first_rows"
 calls = 1
 counts = { rows_out = 9 }
 
 [[points]]
 operation = "project"
-point = "ryo_operators::run::concepts::resources::service::first_rows"
+point = "ryo_operators::run::concepts::row_groups::service::first_rows"
 calls = 1
 counts = { rows_out = 9 }
 
 [[points]]
 operation = "item.project"
-point = "ryo_operators::run::concepts::resources::service::first_rows"
+point = "ryo_operators::run::concepts::row_groups::service::first_rows"
 calls = 1
 counts = { rows_out = 9 }
 

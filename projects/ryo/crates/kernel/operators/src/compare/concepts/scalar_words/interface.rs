@@ -1,5 +1,5 @@
 //! The text dictionary and path capabilities used while evaluating scalars.
-use crate::run::concepts::resources::interface::Resources;
+use crate::file_resources::interface::FileResourcesServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::CellWord;
@@ -14,14 +14,14 @@ pub(crate) trait ScalarWordsServicePort {
     fn symbols(&self) -> &Dictionary;
 }
 
-impl<R: Resources> ScalarWordsServicePort for R {
+impl<R: FileResourcesServicePort> ScalarWordsServicePort for R {
     fn path(&self, file: CellWord) -> TextBytes<'_> {
-        Resources::path(self, file)
+        FileResourcesServicePort::path(self, file)
     }
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
-        Resources::intern_word(self, text)
+        FileResourcesServicePort::intern_word(self, text)
     }
     fn symbols(&self) -> &Dictionary {
-        Resources::words(self)
+        FileResourcesServicePort::words(self)
     }
 }

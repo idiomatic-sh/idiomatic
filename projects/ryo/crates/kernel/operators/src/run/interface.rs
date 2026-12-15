@@ -1,12 +1,12 @@
 //! Worker data loans and kernel invocation.
 use super::types::FrameLoan;
 use super::types::PrefixPassInput;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::{
     BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber, PreparedProgram,
 };
-pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::types::{
     FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
@@ -50,7 +50,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault>;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
     ///
@@ -62,7 +62,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
         node: PlanNodeId,
         excluded_files: &[CellWord],
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault>;
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
     fn begin_active_selection(&mut self);
@@ -93,7 +93,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Presence;
     /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
     ///
@@ -104,7 +104,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>;
     /// Consult this worker's early-stop policy before pulling producers.
     fn stopped<P, R>(
@@ -116,7 +116,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
     ) -> StopAnswer
     where
         P: PlanInputs<S>,
-        R: Resources;
+        R: FileResourcesServicePort;
 }
 
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.

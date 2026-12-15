@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the source-matches operator.
 use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
@@ -10,7 +11,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SourceMatchesArguments;
-use crate::run::concepts::resources::interface::Resources;
 use instrumentation::Instruments as _;
 use regex::bytes::Regex;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -111,7 +111,7 @@ where
                     let Some(interval) = bytes.get(start..end) else {
                         return Err(OperatorFault::InvalidSourceMatchSpan);
                     };
-                    // Resources lends source bytes and the mutable dictionary through the same owner.
+                    // FileResourcesServicePort lends source bytes and the mutable dictionary through the same owner.
                     text.clear();
                     text.extend_from_slice(interval);
                     let line = base_line
@@ -193,7 +193,7 @@ pub(super) fn occurrences(
     regex: &Regex,
     search: Search<'_>,
     row: OccurrenceRow<'_>,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     mut emit: impl FnMut(&[CellWord]) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault> {
     let OccurrenceRow {

@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the span-between operator.
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -7,7 +8,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBetweenArguments;
-use crate::run::concepts::resources::interface::Resources as _;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};

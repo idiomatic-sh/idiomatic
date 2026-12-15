@@ -1,14 +1,19 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
+use crate::compare::types::FunctionItems;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
 };
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::CapturePath;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::{
     CountMark, OptionalColumn, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::WithheldInput;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, ProjectArguments, SelectArguments, SourceMatchesArguments,
 };
@@ -16,28 +21,31 @@ use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::service as preparing;
+use crate::prepare::types::BoundObservationPlace;
+use crate::prepare::types::Demand;
+use crate::prepare::types::FrontierPlace;
+use crate::prepare::types::HostedNumber;
+use crate::prepare::types::InputNumber;
 use crate::prepare::types::{
     LogicalNode, LogicalProgram, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm,
     TreeInput,
 };
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::render_rows::interface::RenderRowsServicePort;
+use crate::render_rows::types::RenderOutcome;
+use crate::render_rows::types::RenderRequest;
 use crate::run::interface::FrameAccess as _;
+use crate::run::interface::PlanInputs;
+use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
+use crate::run::types::FileBuffers;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
-use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::WithheldInput,
-    prepare::types::BoundObservationPlace, prepare::types::Demand, prepare::types::FrontierPlace,
-    prepare::types::HostedNumber, prepare::types::InputNumber, run::types::CapturePath,
-    run::types::FileBuffers, run::types::RenderOutcome, run::types::RenderRequest,
-    steps::types::RelationInput, test_worker as builder,
-};
+use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -108,7 +116,7 @@ impl Rng {
 /// Minimal no-op renderer for synthetic resources.
 struct NoopRender;
 
-impl RenderRows for NoopRender {
+impl RenderRowsServicePort for NoopRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -121,7 +129,7 @@ impl RenderRows for NoopRender {
     }
 }
 
-/// Minimal `Resources` wrapper holding a synthetic source buffer and dictionary.
+/// Minimal `FileResourcesServicePort` wrapper holding a synthetic source buffer and dictionary.
 struct SynthResources<Words> {
     /// Injected word operations.
     dictionaries: Words,
@@ -131,7 +139,7 @@ struct SynthResources<Words> {
     symbols: Dictionary,
 }
 
-impl<Words: InternServicePort> Resources for SynthResources<Words> {
+impl<Words: InternServicePort> FileResourcesServicePort for SynthResources<Words> {
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.symbols, text)
     }

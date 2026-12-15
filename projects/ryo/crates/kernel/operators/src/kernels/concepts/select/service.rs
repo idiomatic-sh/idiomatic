@@ -307,7 +307,7 @@ where
     let [one] = current else {
         return Err(OperatorFault::ShapeMismatch);
     };
-    Ok(crate::run::concepts::resources::service::first(
+    Ok(crate::run::concepts::row_groups::service::first(
         seen, keys, *one,
     ))
 }

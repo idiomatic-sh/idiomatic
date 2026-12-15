@@ -4,6 +4,7 @@ use super::interface::PrefixMatchServicePort;
 use super::service::{SpanBytes, eval_condition, resolve_span};
 use super::types::{AnchorChoice, ChildCountOutcome, GuardEvalCtx};
 use crate::compare::types::LiteralWord;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -15,7 +16,6 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;

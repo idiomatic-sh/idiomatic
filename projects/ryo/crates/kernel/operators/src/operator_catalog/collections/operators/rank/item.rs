@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the rank operator.
 use super::types::{RankLayers, RankSpelling};
 use crate::compare::types::PlanConstant;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -10,7 +11,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RankArguments;
-use crate::run::concepts::resources::interface::Resources as _;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;

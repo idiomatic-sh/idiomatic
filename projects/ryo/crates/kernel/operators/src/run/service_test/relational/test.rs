@@ -1,7 +1,7 @@
 //! Group aggregation in the operator worker.
 #![cfg(test)]
-use crate::run::concepts::resources::service as groups;
 use crate::run::concepts::row_groups::schema::Groups;
+use crate::run::concepts::row_groups::service as groups;
 use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
 use crate::{

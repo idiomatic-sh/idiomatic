@@ -1,14 +1,16 @@
 //! Literal rows retain dictionary identity, declared column order and zero-width multiplicity.
 use super::super::interface::OperatorsItem;
 use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::ConstantRow;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{RowsArguments, SelectedRecipe, SharedRows};
-use crate::{
-    operands::types::ConstantRow, operands::types::StepInputs,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, run::interface::Resources as _, run::types::NodeTable,
-    test_worker,
-};
+use crate::run::types::NodeTable;
+use crate::test_worker;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;

@@ -1,26 +1,39 @@
 //! Compare file-decided stops with the actual prepared worker execution.
+use crate::compare::types::Comparator;
+use crate::compare::types::ExpressionColumn;
+use crate::compare::types::ExpressionPair;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::RowComparison;
+use crate::compare::types::SourceAlias;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::operands::types::CountMark;
+use crate::operands::types::ProbeMark;
+use crate::operands::types::RowCondition;
+use crate::operands::types::SelectSource;
+use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::ProjectArguments;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::StepScope;
+use crate::prepare::types::TreeInput;
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::FrameAccountingServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{FrameAccess as _, RunServicePort};
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
+use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
+use crate::test_worker as worker;
 use crate::test_worker::Work;
-use crate::{
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::StepScope,
-    prepare::types::TreeInput, run::interface::Resources, run::types::NativeExtent,
-    run::types::NodeTable, stops::types::StopAnswer, test_worker as worker,
-};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -261,7 +274,7 @@ fn stops_kinds_absent() {
     )
     .unwrap();
     work.input.extent = NativeExtent::Whole;
-    let id = Resources::intern_word(&mut work.context, b"Class".as_slice().into());
+    let id = FileResourcesServicePort::intern_word(&mut work.context, b"Class".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(id)).into()]);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
     let write = work.input.tree.writer(1.into());
@@ -379,7 +392,10 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     )
     .unwrap();
     work_absent.input.extent = NativeExtent::Whole;
-    let rare_id = Resources::intern_word(&mut work_absent.context, b"RareKind".as_slice().into());
+    let rare_id = FileResourcesServicePort::intern_word(
+        &mut work_absent.context,
+        b"RareKind".as_slice().into(),
+    );
     work_absent.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(rare_id)).into()]);
     work_absent.input.fail_next_fill = true;
     assert_eq!(stop(&mut work_absent), StopAnswer::Empty);
@@ -419,8 +435,10 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     )
     .unwrap();
     work_runtime.input.extent = NativeExtent::Whole;
-    let present_id =
-        Resources::intern_word(&mut work_runtime.context, b"PresentKind".as_slice().into());
+    let present_id = FileResourcesServicePort::intern_word(
+        &mut work_runtime.context,
+        b"PresentKind".as_slice().into(),
+    );
     work_runtime.input.grammar_kinds =
         TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
     work_runtime.context.bytes = b"other_word".to_vec();
@@ -618,7 +636,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Unqualified Relation input is FileDomain::General -> STOP_FLAG_FILE must NOT be set,
     // and rows carrying foreign file words must not be rejected before reading rows.
-    let foreign_word = Resources::intern_word(
+    let foreign_word = FileResourcesServicePort::intern_word(
         &mut clean_work.context,
         TextBytes::from(b"other.py".as_slice()),
     );
@@ -702,8 +720,10 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     );
     // Set Whole native extent and grammar_kinds vocabulary (only "other" present, none of call/import/class).
     work.input.extent = NativeExtent::Whole;
-    let call_id = Resources::intern_word(&mut work.context, b"call".as_slice().into());
-    let other_id = Resources::intern_word(&mut work.context, b"other".as_slice().into());
+    let call_id =
+        FileResourcesServicePort::intern_word(&mut work.context, b"call".as_slice().into());
+    let other_id =
+        FileResourcesServicePort::intern_word(&mut work.context, b"other".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([
         u64::from(u32::from(other_id)).into(),
         u64::from(u32::from(call_id)).into(),

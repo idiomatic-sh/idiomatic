@@ -7,20 +7,35 @@ use instrumentation::Off;
 use ops::prepare::interface::PrepareServicePort as _;
 use ops::prepare::service as preparing;
 use ryo_operators as ops;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::CaptureArguments;
+use ryo_operators::operator_catalog::types::GroupCountArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::{
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
-    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
-    compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
-    operands::types::CountedRows, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectedColumns, operator_catalog::types::AntijoinArguments,
-    operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
-    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::interface::Resources, run::types::NativeExtent,
-    run::types::NodeTable, steps::types::PlanNodeId,
-};
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -336,7 +351,11 @@ fn build_declared_work<'plan>(
         builder::relation_catalog(Off),
         Off,
     )
-    .prepare(&logical, &[], Resources::symbols(&mut context))
+    .prepare(
+        &logical,
+        &[],
+        FileResourcesServicePort::symbols(&mut context),
+    )
     .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
     Work {

@@ -6,12 +6,13 @@ use super::super::test::Cell::{Text, Whole};
 use crate::compare::concepts::binding::service_test::PureBinder;
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Comparator::{Equal, NotEqual};
+use crate::compare::types::Function;
+use crate::compare::types::FunctionItems;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
 use crate::compare::types::Scalar;
-use crate::{
-    compare::types::Function, compare::types::FunctionItems, compare::types::PlanConstant,
-    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
-    run::interface::Resources as _,
-};
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
 use ryo_table::table::types::CellKind;
 use std::sync::Arc;

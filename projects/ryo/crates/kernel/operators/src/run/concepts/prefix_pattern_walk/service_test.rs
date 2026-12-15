@@ -3,6 +3,7 @@
 use super::interface::{PatternCursorServicePort as _, PrefixPatternWalkServicePort as _};
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::{Comparator, LiteralWord};
+use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
@@ -10,7 +11,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixDispatchOffset, PrefixReg, SyntaxPrefixProgram,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

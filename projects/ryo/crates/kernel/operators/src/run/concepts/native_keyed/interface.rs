@@ -1,9 +1,9 @@
 //! Use indexed syntax rows for a bound select.
 use super::schema::BucketedScan;
 use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -22,5 +22,5 @@ pub(crate) trait NativeKeyedServicePort {
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources;
+        R: FileResourcesServicePort;
 }

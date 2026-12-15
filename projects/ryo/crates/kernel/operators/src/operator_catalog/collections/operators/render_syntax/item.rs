@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the render-syntax operator.
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -8,8 +9,9 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
 use crate::operator_catalog::types::RenderSyntaxArguments;
-use crate::run::concepts::resources::interface::{RenderRows as _, Resources as _};
-use crate::run::types::{RenderOutcome, RenderRequest};
+use crate::render_rows::interface::RenderRowsServicePort as _;
+use crate::render_rows::types::RenderOutcome;
+use crate::render_rows::types::RenderRequest;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

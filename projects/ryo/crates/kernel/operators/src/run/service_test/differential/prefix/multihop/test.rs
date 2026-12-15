@@ -1,14 +1,19 @@
 //! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
 #![cfg(test)]
+use crate::compare::types::FunctionItems;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
 };
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::CapturePath;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::{
     CountMark, CountedRows, Direction, ExistsMark, ExtendedValue, OptionalColumn, ProbeMark,
     RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::WithheldInput;
 use crate::operator_catalog::types::{
     AntijoinArguments, AxisArguments, ExtendArguments, GroupCountArguments, OperatorCall,
     ProjectArguments, SelectArguments, SourceMatchesArguments, UnionArguments,
@@ -16,26 +21,29 @@ use crate::operator_catalog::types::{
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
+use crate::prepare::types::BoundObservationPlace;
+use crate::prepare::types::Demand;
+use crate::prepare::types::FrontierPlace;
+use crate::prepare::types::HostedNumber;
+use crate::prepare::types::InputNumber;
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::render_rows::interface::RenderRowsServicePort;
+use crate::render_rows::types::RenderOutcome;
+use crate::render_rows::types::RenderRequest;
+use crate::run::interface::PlanInputs;
+use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
+use crate::run::types::FileBuffers;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
-use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::WithheldInput,
-    prepare::types::BoundObservationPlace, prepare::types::Demand, prepare::types::FrontierPlace,
-    prepare::types::HostedNumber, prepare::types::InputNumber, run::types::CapturePath,
-    run::types::FileBuffers, run::types::RenderOutcome, run::types::RenderRequest,
-    steps::types::RelationInput, test_worker as builder,
-};
+use crate::test_worker as builder;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
@@ -89,7 +97,7 @@ impl Rng {
 /// No-op renderer for synthetic test resources.
 struct NoopRender;
 
-impl RenderRows for NoopRender {
+impl RenderRowsServicePort for NoopRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -102,7 +110,7 @@ impl RenderRows for NoopRender {
     }
 }
 
-/// Synthetic `Resources` holding source bytes and a worker dictionary layer.
+/// Synthetic `FileResourcesServicePort` holding source bytes and a worker dictionary layer.
 struct MultiResources<Words> {
     /// Injected word operations.
     dictionaries: Words,
@@ -110,7 +118,7 @@ struct MultiResources<Words> {
     symbols: Dictionary,
 }
 
-impl<Words: InternServicePort> Resources for MultiResources<Words> {
+impl<Words: InternServicePort> FileResourcesServicePort for MultiResources<Words> {
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.symbols, text)
     }

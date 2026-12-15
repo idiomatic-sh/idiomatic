@@ -2,12 +2,12 @@
 use super::interface::NativeTablesServicePort;
 use super::schema::Projection;
 use crate::compare::types::{LiteralWord, Scalar};
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::types::WorkerStorage;
@@ -65,7 +65,7 @@ fn location(
 }
 
 /// Intern one source spelling and return its table word.
-fn symbol(resources: &mut impl Resources, bytes: TextBytes<'_>) -> CellWord {
+fn symbol(resources: &mut impl FileResourcesServicePort, bytes: TextBytes<'_>) -> CellWord {
     u64::from(u32::from(resources.intern_word(bytes))).into()
 }
 
@@ -101,7 +101,7 @@ pub(crate) struct BucketScan<'a> {
 /// Collect the matching ordered tree position slices for a kind or field bucket scan.
 fn bucket_slices<'a, S, P>(
     inputs: &'a P,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     form: TreeForm,
     extent: NativeExtent,
     required: &[LiteralWord],
@@ -215,7 +215,7 @@ pub(crate) fn validate_projection(projection: Projection<'_>) -> Result<Count, O
 pub(crate) fn materialize_bucket<S>(
     buffers: &mut FileBuffers<S>,
     inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     scan: BucketScan<'_>,
 ) -> Result<BucketMaterialize<S::Table>, OperatorFault>
 where
@@ -323,7 +323,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
         &self,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
         projection: Projection<'_>,
         extent: NativeExtent,
         file: CellWord,
@@ -364,7 +364,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
 pub(crate) fn project<S>(
     buffers: &mut FileBuffers<S>,
     inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     projection: Projection<'_>,
     file: CellWord,
     positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,
@@ -443,7 +443,7 @@ where
 fn native_word<S>(
     buffers: &mut WorkerStorage<S::Table, S::Prepared>,
     inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     form: TreeForm,
     at: Position,
     physical: ColumnNumber,

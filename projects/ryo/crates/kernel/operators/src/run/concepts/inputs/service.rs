@@ -1,12 +1,12 @@
 //! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
 use super::interface::InputsServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
@@ -163,7 +163,7 @@ pub(crate) fn clear_known(known: &mut [KnownStop], epoch: &mut StopEpoch) {
 pub(crate) fn fill_and_read_fact<'t, S, P>(
     buffers: &mut FileBuffers<S>,
     inputs: &mut P,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
     source: FactSource<'_>,
     slot: &'t OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
@@ -247,7 +247,7 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::resolve_input)).into(),

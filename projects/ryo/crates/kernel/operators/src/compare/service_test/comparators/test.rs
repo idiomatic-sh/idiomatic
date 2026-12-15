@@ -2,14 +2,17 @@
 #![cfg(test)]
 use super::fixtures::{Unread, Worker};
 use crate::compare::concepts::binding::service_test::PureBinder;
+use crate::compare::interface::CompareServicePort as _;
 use crate::compare::service_test::comparators::fixtures::PureComparison;
+use crate::compare::types::Comparator;
+use crate::compare::types::Function;
+use crate::compare::types::FunctionItems;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::PlanNumber;
+use crate::compare::types::PredicateOutcome;
 use crate::compare::types::{Membership, Scalar};
-use crate::{
-    compare::interface::CompareServicePort as _, compare::types::Comparator,
-    compare::types::Function, compare::types::FunctionItems, compare::types::PlanConstant,
-    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::PredicateOutcome,
-    run::interface::Resources as _,
-};
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use Cell::{Flag, Text, Whole};
 use Comparator::{Equal, Greater, GreaterOrEqual, Less, NotEqual};
 use instrumentation::Off;

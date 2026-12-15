@@ -1,10 +1,10 @@
 //! Operations that combine matching syntax alternatives.
 use super::types::{ResolvedUnion, UnionMaterialize};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixScratch;
 use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::{FileBuffers, NodeTable, PrefixPassInput};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
@@ -19,7 +19,7 @@ pub trait PrefixUnionServicePort {
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Option<ResolvedUnion>
     where
         S: Tables;
@@ -47,7 +47,7 @@ pub trait PrefixUnionServicePort {
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;

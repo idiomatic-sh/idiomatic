@@ -1,22 +1,26 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::service::node_lifetime;
+use crate::compare::types::FunctionItems;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
+use crate::prepare::types::PreparedProgram;
+use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase};
+use crate::steps::types::PlanNodeId;
+use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
+use crate::test_worker;
 use crate::test_worker::{Context, Inputs};
-use crate::{
-    compare::types::FunctionItems, operator_catalog::types::OperatorName,
-    prepare::interface::PrepareServicePort as _, prepare::types::PreparedProgram,
-    prepare::types::StepScope, run::interface::Resources as _, run::types::NativeExtent,
-    steps::types::PlanNodeId, test_operations, test_worker,
-};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;

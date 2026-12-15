@@ -1,7 +1,7 @@
 //! Bind the worker, primary reader and destination once before dispatch.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::run::concepts::resources::interface::Resources;
 use ryo_table::table_read::interface::TableReadServicePort;
 /// Loan a worker to the current unary operation.
 pub(crate) trait UnaryBindingServicePort {
@@ -14,6 +14,6 @@ pub(crate) trait UnaryBindingServicePort {
     ) -> impl UnaryServicePort<'scan, Writer = Writer> + 'scan
     where
         Source: TableReadServicePort,
-        File: Resources,
+        File: FileResourcesServicePort,
         Writer: RowWriteServicePort;
 }

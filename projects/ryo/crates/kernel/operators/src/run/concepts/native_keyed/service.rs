@@ -2,6 +2,7 @@
 use super::interface::NativeKeyedServicePort;
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::{Comparator, Scalar};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
@@ -11,7 +12,6 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::native_tables::service::{BucketMaterialize, BucketScan, BucketedTable};
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, RunPhase, WriterSlot};
 use crate::steps::types::{RelationInput, SourceOrdinal};
@@ -354,7 +354,7 @@ pub(crate) fn partner<'t, D, S, P, R>(
 where
     S: Tables + 't,
     P: PlanInputs<S>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     let Some(node) = run
         .program
@@ -466,7 +466,7 @@ impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<'_, I> {
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
@@ -494,7 +494,7 @@ fn read_bucket<'t, D, S, P, R>(
 where
     S: Tables + 't,
     P: PlanInputs<S>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     let Some(node) = run
         .program

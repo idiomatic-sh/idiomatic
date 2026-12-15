@@ -1,10 +1,11 @@
 //! Activate the configured worker for a single prepared step.
 use super::interface::ActiveKernelServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
 use crate::kernels::types::{Evaluation, KernelOutcome, KernelRun, PreparedStep};
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::{PlanInputs, Resources};
+use crate::run::interface::PlanInputs;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Exclusive resources for a single operation.
@@ -47,7 +48,7 @@ where
     K: ExecutionBindingServicePort,
     D: RunDriverServicePort<S>,
     P: PlanInputs<S>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {
         let mut frame = Evaluation {

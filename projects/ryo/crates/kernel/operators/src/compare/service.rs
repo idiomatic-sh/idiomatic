@@ -25,8 +25,8 @@ use crate::compare::types::{Function, LiteralText, PredicateOutcome};
 use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::interface::Resources;
 use crate::run::types::OperatorsPoint;
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::steps::types::SourceOrdinal;
@@ -215,7 +215,10 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
 impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
     for CompareService<I, F>
 {
-    fn matcher<'a>(&'a self, file: &'a mut impl Resources) -> impl ScalarMatchServicePort + 'a {
+    fn matcher<'a>(
+        &'a self,
+        file: &'a mut impl FileResourcesServicePort,
+    ) -> impl ScalarMatchServicePort + 'a {
         EvaluationBindingServicePort::evaluation(self, file)
     }
 }

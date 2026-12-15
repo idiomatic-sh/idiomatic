@@ -12,6 +12,7 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::{glob_matching, glob_pattern};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
@@ -45,7 +46,7 @@ use crate::prepare::concepts::{
 };
 use crate::prepare::service::PrepareService;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::{PlanInputs, Resources};
+use crate::run::interface::PlanInputs;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -129,7 +130,7 @@ where
     ) -> impl UnaryServicePort<'scan, Writer = Writer> + 'scan
     where
         Source: TableRead,
-        File: Resources,
+        File: FileResourcesServicePort,
         Writer: RowWriteServicePort,
     {
         crate::kernels::concepts::unary::factory::new(self, source, file, writer)
@@ -227,7 +228,7 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
     where
         S: TableRead,
         W: ProjectionWriterServicePort,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         crate::kernels::concepts::selection_scan::factory::new(
             self, inputs, resources, writer, scratch,
@@ -251,7 +252,7 @@ where
         Store: Tables + 'r,
         D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         let kit = self.operation_observer();
         let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());

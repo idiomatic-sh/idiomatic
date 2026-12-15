@@ -1,8 +1,8 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
-use crate::run::concepts::resources::service as resources;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
+use crate::run::concepts::row_groups::service as groups;
 use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
@@ -109,7 +109,7 @@ fn stored_side() {
         &mut retained,
     );
     let answers = (0..4_u32)
-        .map(|n| resources::membership(&keys, &left, &right, n.into()))
+        .map(|n| groups::membership(&keys, &left, &right, n.into()))
         .collect::<Vec<_>>();
     cases::check(
         SET,

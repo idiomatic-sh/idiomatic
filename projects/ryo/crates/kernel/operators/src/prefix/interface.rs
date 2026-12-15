@@ -1,8 +1,8 @@
 //! Operations that evaluate a prepared syntax prefix.
 
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::NodeTable;
 use crate::run::types::WorkerStorage;
@@ -64,7 +64,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         node: PlanNodeId,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Presence
     where
         S: Tables;
@@ -78,7 +78,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;

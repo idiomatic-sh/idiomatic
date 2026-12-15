@@ -1,12 +1,15 @@
 //! Compare actual UTF-8 ranges and slash policy with the original capture cases.
 use super::types::{PathFragment, PatternFragment};
 use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::CaptureSeparator;
+use crate::operator_catalog::types::CaptureArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::PlanInput;
+use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
-use crate::{
-    operands::types::CaptureSeparator, operator_catalog::types::CaptureArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
-};
+use crate::test_worker;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;

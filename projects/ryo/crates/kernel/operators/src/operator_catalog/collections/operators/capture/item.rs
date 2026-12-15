@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the capture operator.
 use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{CaptureSeparator, StepInputs};
@@ -9,7 +10,6 @@ use crate::operator_catalog::concepts::columns::service as columns_service;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::CaptureArguments;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 use rustc_hash::FxHashMap;
@@ -151,7 +151,7 @@ fn match_groups(
     text: PathFragment<'_>,
     captures: &[Option<SlotOrdinal>],
     slots: &mut Vec<SlotRange>,
-    resources: &mut impl Resources,
+    resources: &mut impl FileResourcesServicePort,
 ) -> CapturedGroups {
     let mut ids = Vec::new();
     let mut count = 0;

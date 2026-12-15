@@ -1,20 +1,28 @@
 //! Exercise the historical dependency topologies with the whole-node planner and worker.
 #![cfg(test)]
+use crate::cases;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::CaptureSeparator;
+use crate::operands::types::CountedRows;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::CaptureArguments;
+use crate::operator_catalog::types::GroupCountArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::SetArguments;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalNode;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::PlanInputList;
+use crate::prepare::types::StepScope;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NodeTable;
+use crate::test_streams;
 use crate::test_streams::node;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
-use crate::{
-    cases, operands::types::CaptureSeparator, operands::types::CountedRows,
-    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::SetArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::interface::Resources as _, run::types::NodeTable, test_streams,
-};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;

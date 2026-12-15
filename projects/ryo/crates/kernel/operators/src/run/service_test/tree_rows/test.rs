@@ -1,16 +1,22 @@
 //! Native tree rows decoded against the current file resources.
 #![cfg(test)]
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::TreeForm;
+use crate::prepare::types::TreeInput;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
+use crate::run::types::TextCarriage;
+use crate::test_probes;
+use crate::test_streams;
 use crate::test_tables::TestTable;
+use crate::test_worker as builder;
 use crate::test_worker::Work;
-use crate::{
-    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
-    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
-    run::types::NodeTable, run::types::TextCarriage, test_probes, test_streams,
-    test_worker as builder,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;

@@ -42,6 +42,7 @@ use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use instrumentation::MeasurementCount;
 
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
@@ -88,7 +89,6 @@ use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service::NativePartner;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
 use crate::run::interface::FrameAccountingServicePort as _;
@@ -569,7 +569,7 @@ where
     O: ObservationServicePort<Kit = I>,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     fn take_primary(&mut self) -> Result<Store::Reader<'r>, OperatorFault> {
         self.run
@@ -705,7 +705,7 @@ where
     O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Run a restricted select for keyed antijoin probing over already-opened source readers.
     fn finish_restricted_select(
@@ -869,7 +869,7 @@ where
         + SelectionBindingServicePort,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Descend one `Form::Anti` node during two-source `Select` keyed partner restriction.
     fn descend_pair_anti(
@@ -1297,7 +1297,7 @@ where
         + SelectionBindingServicePort,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
     fn run_partition_entry_select(
@@ -1745,7 +1745,7 @@ where
     D: RunDriverServicePort<Store>,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
     fn step_select_pair(
@@ -2319,7 +2319,7 @@ where
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     type Worker = O;
     type Store = Store;

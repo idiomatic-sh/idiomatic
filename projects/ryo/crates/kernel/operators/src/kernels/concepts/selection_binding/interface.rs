@@ -1,8 +1,8 @@
 //! Borrow the complete worker selection for a single scan.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::schema::SelectScratch;
-use crate::run::concepts::resources::interface::Resources;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 /// Bind the file-owned evaluator, reader set and projection state.
@@ -18,5 +18,5 @@ pub(crate) trait SelectionBindingServicePort {
     where
         S: TableRead,
         W: ProjectionWriterServicePort,
-        R: Resources;
+        R: FileResourcesServicePort;
 }

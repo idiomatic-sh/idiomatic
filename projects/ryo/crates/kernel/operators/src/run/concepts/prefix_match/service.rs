@@ -4,6 +4,7 @@ use super::types::{
     AnchorChoice, AnchorSource, ChildCountOutcome, EvalOutcome, GuardEvalCtx, SeedStatus,
 };
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
@@ -14,7 +15,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;

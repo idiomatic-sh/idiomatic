@@ -2,6 +2,7 @@
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, PairContext, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
@@ -23,9 +24,8 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{ColumnWordsMatch, Fallibility};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::service as resources;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::run::concepts::row_groups::service as groups;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -124,7 +124,7 @@ impl SeenState {
     fn ensure_clear(&mut self, seen: &mut DistinctRows) {
         if *self == Self::Dirty {
             *self = Self::Cleared;
-            crate::run::concepts::resources::service::clear(seen);
+            crate::run::concepts::row_groups::service::clear(seen);
         }
     }
 }
@@ -222,7 +222,7 @@ where
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Bind dependencies before candidate selection.
     pub(super) fn new(
@@ -286,7 +286,7 @@ where
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
     #[inline(never)]
@@ -337,7 +337,7 @@ where
                 }
                 if !seen_cleared {
                     seen_cleared = true;
-                    crate::run::concepts::resources::service::clear(seen);
+                    crate::run::concepts::row_groups::service::clear(seen);
                 }
                 let projs = projections.get_or_insert_with(|| {
                     self.owner.compile_projections(&select.values, &columns)
@@ -358,8 +358,7 @@ where
                 let next_row = RowNumber::from(
                     u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
                 );
-                let dup =
-                    resources::first_output_fields(seen, &fields, active.as_slice(), next_row);
+                let dup = groups::first_output_fields(seen, &fields, active.as_slice(), next_row);
                 if dup == Occurrence::Repeated {
                     for field in &mut fields {
                         let _discarded = field.pop();
@@ -528,12 +527,8 @@ where
                     let next = RowNumber::from(
                         u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                     );
-                    if resources::first_output_fields(
-                        scratch.seen,
-                        &fields,
-                        active.as_slice(),
-                        next,
-                    ) == Occurrence::Repeated
+                    if groups::first_output_fields(scratch.seen, &fields, active.as_slice(), next)
+                        == Occurrence::Repeated
                     {
                         for field in &mut fields {
                             let _discarded = field.pop();
@@ -562,7 +557,7 @@ where
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     type Kit = I;
     fn observer(&self) -> &'scan Self::Kit {

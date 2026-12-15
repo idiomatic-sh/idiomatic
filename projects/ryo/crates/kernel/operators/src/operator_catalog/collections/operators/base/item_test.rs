@@ -1,12 +1,17 @@
 //! The historical file-three fixture using the worker's physical native table reader.
 use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::TreeForm;
+use crate::prepare::types::TreeInput;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
+use crate::run::types::TextCarriage;
 use crate::test_tables::TestTable;
-use crate::{
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
-    run::types::NodeTable, run::types::TextCarriage, test_worker,
-};
+use crate::test_worker;
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{FactForm, Relation};

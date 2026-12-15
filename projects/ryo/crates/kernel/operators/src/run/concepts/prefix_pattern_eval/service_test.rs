@@ -2,6 +2,7 @@
 #![cfg(test)]
 use super::interface::PrefixPatternEvalServicePort as _;
 use crate::compare::types::LiteralWord;
+use crate::file_resources::types::OpenFileBytes;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
@@ -12,7 +13,6 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};

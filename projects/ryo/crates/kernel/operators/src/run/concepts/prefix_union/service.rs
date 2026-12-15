@@ -1,6 +1,7 @@
 //! Runtime prescreening, lazy stop checks, and materialization for [`MatcherPlan::Union`].
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
@@ -14,7 +15,6 @@ use crate::run::concepts::prefix_materialize::types::{
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, WriterSlot};
 use crate::steps::types::RelationInput;
@@ -294,7 +294,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Option<ResolvedUnion>
     where
         S: Tables,
@@ -416,7 +416,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,

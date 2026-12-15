@@ -1,14 +1,20 @@
 //! Ordered output and refusal at the actual prepare and run boundaries of each stage.
 #![cfg(test)]
+use crate::compare::types::Function;
+use crate::compare::types::FunctionCall;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::TreeForm;
+use crate::prepare::types::TreeInput;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
+use crate::test_streams;
 use crate::test_streams::{number, relation};
 use crate::test_tables::TestTable;
-use crate::{
-    compare::types::Function, compare::types::FunctionCall, compare::types::PlanConstant,
-    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
-    run::types::NodeTable, test_streams,
-};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextLookup;

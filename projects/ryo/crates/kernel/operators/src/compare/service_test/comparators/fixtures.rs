@@ -8,12 +8,14 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::service;
 use crate::compare::types::Membership;
 use crate::compare::types::{AnswerBank, Function, PredicateOutcome, Scalar};
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::CapturePath;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::InvalidPatternFault;
-use crate::{
-    operator_catalog::errors::OperatorFault, run::interface::RenderRows, run::interface::Resources,
-    run::types::CapturePath, run::types::OpenFileBytes, run::types::RenderOutcome,
-    run::types::RenderRequest,
-};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::render_rows::interface::RenderRowsServicePort;
+use crate::render_rows::types::RenderOutcome;
+use crate::render_rows::types::RenderRequest;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
@@ -32,7 +34,7 @@ impl ColumnRead for Unread {
         DirectSlice::Translated
     }
 }
-impl RenderRows for Unread {
+impl RenderRowsServicePort for Unread {
     fn render<'a>(
         &mut self,
         _requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -52,7 +54,7 @@ impl<Words: InternServicePort> Worker<Words> {
         )
     }
 }
-impl<Words: InternServicePort> Resources for Worker<Words> {
+impl<Words: InternServicePort> FileResourcesServicePort for Worker<Words> {
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.1.find(&self.0, text)
     }

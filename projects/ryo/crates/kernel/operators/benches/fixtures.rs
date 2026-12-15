@@ -7,6 +7,17 @@ use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::service as plan;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
+use ryo_operators::compare::collections::functions::interface::ScalarFamily;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::concepts::active_kernel;
 use ryo_operators::kernels::concepts::active_kernel::interface::{
@@ -14,25 +25,31 @@ use ryo_operators::kernels::concepts::active_kernel::interface::{
 };
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::PreparedStep;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::collections::operators::interface::OperatorShape;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OrderArguments;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::UnionArguments;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
+use ryo_operators::run::interface::PlanInputs;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::{
-    compare::collections::functions::interface::ScalarFamily, compare::types::Comparator,
-    compare::types::ExpressionColumn, compare::types::ExpressionPair,
-    compare::types::FunctionItems, compare::types::PlanExpression, compare::types::PlanNumber,
-    compare::types::RowComparison, compare::types::SourceAlias, compare::types::WholeNumber,
-    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectItem, operands::types::SelectedColumns,
-    operator_catalog::collections::operators::interface::OperatorShape,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OrderArguments,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
-    operator_catalog::types::UnionArguments, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
-    prepare::types::StepScope, run::interface::PlanInputs, run::interface::Resources,
-    run::types::NativeExtent, run::types::NodeTable, steps::types::PlanNodeId,
-};
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -869,7 +886,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S
         S: 'a,
         D: RunDriverServicePort<S>,
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         active_kernel::factory::new(&kernels.0, driver, inputs, resources)
     }

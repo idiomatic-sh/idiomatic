@@ -4,8 +4,8 @@ use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::run::concepts::resources::service as resources;
-use crate::run::concepts::resources::service::first;
+use crate::run::concepts::row_groups::service as groups;
+use crate::run::concepts::row_groups::service::first;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator, compare::types::FunctionItems,
@@ -42,7 +42,7 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| resources::row_hash(&cols, at.into()).0);
+    let hashes = [0, 1, 2].map(|at| groups::row_hash(&cols, at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
@@ -59,7 +59,7 @@ fn posting_rows() {
     }
     let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
-    resources::clear(&mut scratch);
+    groups::clear(&mut scratch);
     assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
     crate::cases::check(
         EQUALITY,
@@ -143,14 +143,14 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &resources::row_hash(&[flag], 0.into()).0,
+        &groups::row_hash(&[flag], 0.into()).0,
     );
     let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &resources::row_hash(&all, 0.into()).0,
-        &resources::row_hash(&[number, flag], 0.into()).0,
+        &groups::row_hash(&all, 0.into()).0,
+        &groups::row_hash(&[number, flag], 0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all[..0];
@@ -165,7 +165,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &resources::row_hash(empty, 0.into()).0,
+        &groups::row_hash(empty, 0.into()).0,
     );
     Ok(())
 }

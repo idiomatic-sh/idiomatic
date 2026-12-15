@@ -1,4 +1,5 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -23,7 +24,6 @@ use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::resources::interface::Resources as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::interface::PlanInputs as _;

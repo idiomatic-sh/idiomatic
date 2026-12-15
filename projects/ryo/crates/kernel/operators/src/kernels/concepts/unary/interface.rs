@@ -1,12 +1,12 @@
 //! Execute the worker's bound unary operations over one live source and sink.
 use super::types::{UnaryContext, UnaryScratch};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::run::concepts::resources::interface::Resources;
 use ryo_table::table::schema::Shape;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -15,7 +15,7 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 pub(crate) struct UnaryIo<
     'a,
     Source: TableReadServicePort,
-    File: Resources,
+    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 > {
     /// Primary table, shared for reads.
@@ -33,7 +33,7 @@ pub(crate) trait UnaryServicePort<'scan> {
     /// Primary table selected for this invocation.
     type Source: TableReadServicePort;
     /// Live render and text operations.
-    type File: Resources;
+    type File: FileResourcesServicePort;
     /// Output sink, including lazily opened writers.
     type Writer: RowWriteServicePort;
     /// The worker and its instruments outlive the dispatch.

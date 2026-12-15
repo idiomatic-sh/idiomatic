@@ -1,11 +1,11 @@
 //! A single execution retains exclusive access to the worker up to publication or rollback.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -19,7 +19,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     /// Input relations selected by the driver.
     type Inputs: PlanInputs<Self::Store> + 'frame;
     /// File symbols and rendering state.
-    type File: Resources + 'frame;
+    type File: FileResourcesServicePort + 'frame;
     /// Selected implementations available to the physical operators.
     type Worker: ObservationServicePort
         + UnaryBindingServicePort

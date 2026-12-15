@@ -12,8 +12,8 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
-use crate::run::concepts::resources::service as resources;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::run::concepts::row_groups::service as groups;
 use core::ops::Index;
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
@@ -319,16 +319,15 @@ where
         let left_columns = left.all_columns()?;
         let mut members = DistinctRows::default();
         for row in row_numbers(right.rows())? {
-            let _new_member = resources::first(&mut members, &right_columns, row);
+            let _new_member = groups::first(&mut members, &right_columns, row);
         }
         let mut emitted = DistinctRows::default();
         kit.measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in row_numbers(left.rows())? {
-                    if resources::membership(&members, &right_columns, &left_columns, row)
-                        == expected
-                        && resources::first(&mut emitted, &left_columns, row) == Occurrence::First
+                    if groups::membership(&members, &right_columns, &left_columns, row) == expected
+                        && groups::first(&mut emitted, &left_columns, row) == Occurrence::First
                     {
                         RowWriteServicePort::append(writer, &left.selected(&left_columns, row));
                     }
@@ -422,7 +421,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     ) -> impl TableColumns {
         debug_assert_eq!(keys.len(), cursors.len(), "one cursor per group key");
         let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let count = crate::run::concepts::resources::service::count_word(count);
+        let count = crate::run::concepts::row_groups::service::count_word(count);
         projected_row(
             (keys.len() + 1 + usize::from(digest.is_some())).into(),
             move |field| {

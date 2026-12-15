@@ -7,21 +7,35 @@ use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::compare::types::SharedExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::CaptureArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::interface::PrepareServicePort;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
-use ryo_operators::{
-    compare::types::Comparator, compare::types::FunctionItems, compare::types::SharedExpression,
-    compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
-    operands::types::Direction, operands::types::ExistsMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectedColumns, operands::types::SharedItems,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
-    operator_catalog::types::AxisArguments, operator_catalog::types::CaptureArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::SelectArguments, prepare::interface::PrepareServicePort,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::interface::Resources, run::types::NativeExtent,
-    run::types::NodeTable,
-};
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
@@ -247,8 +261,12 @@ impl SelectGraph {
             builder::relation_catalog(kit.clone()),
             kit,
         );
-        let plan =
-            PrepareServicePort::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;
+        let plan = PrepareServicePort::prepare(
+            &prepare,
+            &logical,
+            &[],
+            FileResourcesServicePort::symbols(&mut context),
+        )?;
         let prepared = Work {
             worker,
             plan,
@@ -921,7 +939,7 @@ physical_operation!(
     FirstRows,
     ProjectReplay,
     "run.first-rows",
-    "ryo_operators::run::concepts::resources::service::first_rows"
+    "ryo_operators::run::concepts::row_groups::service::first_rows"
 );
 physical_operation!(
     AxisWalk,

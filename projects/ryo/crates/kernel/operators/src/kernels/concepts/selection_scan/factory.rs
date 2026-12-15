@@ -1,11 +1,11 @@
 //! Construct an opened selection over the current worker.
 use super::service::SelectionScanService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::run::concepts::resources::interface::Resources;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -22,7 +22,7 @@ where
     O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     SelectionScanService::new(
         owner.operation_observer(),

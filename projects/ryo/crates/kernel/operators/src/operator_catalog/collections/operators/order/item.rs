@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the order operator.
 use super::types::{Key, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
@@ -10,9 +11,8 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::resources::service as groups;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
+use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -79,7 +79,12 @@ fn compare(left: &Key, right: &Key) -> Ordering {
 }
 
 /// Resolve a non-identical word with the formatting rules of its declared sort mode.
-fn prepared(resources: &mut impl Resources, kind: CellKind, how: OrderKind, word: CellWord) -> Key {
+fn prepared(
+    resources: &mut impl FileResourcesServicePort,
+    kind: CellKind,
+    how: OrderKind,
+    word: CellWord,
+) -> Key {
     let number = u64::from(word);
     if number == u64::MAX {
         return Key::Null;

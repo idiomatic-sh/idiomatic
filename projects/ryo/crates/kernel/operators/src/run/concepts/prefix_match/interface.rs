@@ -1,5 +1,6 @@
 //! Choose a pattern anchor using the active seed states and native posting counts.
 use super::types::{AnchorChoice, ChildCountOutcome, EvalOutcome, GuardEvalCtx};
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch};
@@ -7,7 +8,6 @@ use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, NodeCheck, PatternGuard, PrefixReg, TreePattern,
 };
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{Count, Position};

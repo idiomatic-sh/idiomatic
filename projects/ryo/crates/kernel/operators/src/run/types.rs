@@ -1,5 +1,6 @@
 //! Input refusal and rendering details returned by the worker.
 use crate::compare::types::{AnswerBank, Function};
+use crate::file_resources::types::OpenFileBytes;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
@@ -7,9 +8,6 @@ use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::errors::{OperatorFault, WithheldInput};
 use crate::operator_catalog::types::OperatorName;
 use crate::prefix::types::PrefixScratch;
-pub use crate::run::concepts::resources::types::{
-    CapturePath, OpenFileBytes, RenderOutcome, RenderRequest,
-};
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use crate::stops::types::StopAnswer;

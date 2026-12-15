@@ -1,8 +1,9 @@
 //! Execute a producer in the calling node's frame.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::interface::{PlanInputs, Resources};
+use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
@@ -24,7 +25,7 @@ pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault>;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
     ///
@@ -37,7 +38,7 @@ pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault>;
     /// Check whether a producer can stop without demanding its inputs.
     fn stopped(
@@ -46,6 +47,6 @@ pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer;
 }

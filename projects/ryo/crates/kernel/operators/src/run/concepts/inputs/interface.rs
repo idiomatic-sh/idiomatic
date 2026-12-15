@@ -1,7 +1,7 @@
 //! Resolve one physical source through the installed worker.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::ResolvedInput;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -21,5 +21,5 @@ pub(crate) trait InputsServicePort {
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources;
+        R: FileResourcesServicePort;
 }

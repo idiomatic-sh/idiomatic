@@ -8,6 +8,7 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::{BoundComparison, Comparator, Function, Membership, Scalar, SymbolSet};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -22,7 +23,6 @@ use crate::prepare::types::{
     StopFlags, TreeForm,
 };
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
 use crate::run::types::WorkerStorage;
@@ -103,7 +103,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         file: CellWord,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
         S: Tables,
@@ -236,7 +236,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         file: CellWord,
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
         S: Tables,
@@ -589,7 +589,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         select: Option<&Scalar>,
         buffers: &FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
         S: Tables,
@@ -655,7 +655,7 @@ impl<
     ) -> StopAnswer
     where
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         let start = self
             .operation_observer()

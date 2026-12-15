@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the group-digest operator.
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -8,9 +9,8 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
-use crate::run::concepts::resources::interface::Resources as _;
-use crate::run::concepts::resources::service as groups;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
+use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::row_writer::types::ReportText;

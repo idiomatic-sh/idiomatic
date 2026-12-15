@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the words operator.
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort;
 use crate::operands::types::StepInputs;
@@ -8,7 +9,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WordsArguments;
-use crate::run::concepts::resources::interface::Resources as _;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;

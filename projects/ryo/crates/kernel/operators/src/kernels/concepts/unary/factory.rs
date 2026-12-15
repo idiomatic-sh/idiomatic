@@ -2,9 +2,9 @@
 use super::interface::UnaryServicePort;
 use super::service::UnaryService;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::run::concepts::resources::interface::Resources;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort;
 
@@ -19,7 +19,7 @@ where
     I: Instruments,
     Worker: ObservationServicePort<Kit = I> + BindingWordsServicePort,
     Source: TableReadServicePort,
-    File: Resources,
+    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
     UnaryService::new(owner.operation_observer(), owner, source, file, writer)

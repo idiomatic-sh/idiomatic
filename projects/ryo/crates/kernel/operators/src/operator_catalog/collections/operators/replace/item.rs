@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the replace operator.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{LiteralText, MadeText};
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -8,7 +9,6 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ReplaceArguments;
-use crate::run::concepts::resources::interface::Resources as _;
 use instrumentation::Instruments as _;
 use regex::bytes::Regex;
 use ryo_symbols::intern::interface::InternServicePort as _;

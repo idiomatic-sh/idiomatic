@@ -1,9 +1,7 @@
-//! Captured file paths, borrowed bytes and renderer arguments.
-use crate::operator_catalog::errors::{RenderContext, RenderReason};
-use ::std::path::Path;
-use ::std::sync::Arc;
-use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::table::types::Position;
+//! Retained and borrowed file contents.
+use ryo_symbols::lookup::types::TextBytes;
+use std::path::Path;
+use std::sync::Arc;
 
 /// Retain the caller's path allocation across capture operations.
 ///
@@ -12,7 +10,7 @@ use ryo_table::table::types::Position;
 /// ```compile_fail,E0277
 /// use std::{path::Path, sync::Arc};
 /// let original = Arc::<Path>::from(Path::new("source"));
-/// let captured = ryo_operators::run::types::CapturePath::from(original);
+/// let captured = ryo_operators::file_resources::types::CapturePath::from(original);
 /// let _: Arc<Path> = captured.into();
 /// ```
 ///
@@ -21,13 +19,13 @@ use ryo_table::table::types::Position;
 /// ```compile_fail,E0277
 /// use std::{ops::Deref, path::Path, sync::Arc};
 /// fn pointer<T: Deref<Target = Arc<Path>>>() {}
-/// pointer::<ryo_operators::run::types::CapturePath>();
+/// pointer::<ryo_operators::file_resources::types::CapturePath>();
 /// ```
 ///
 /// ```compile_fail,E0277
 /// use std::{path::Path, sync::Arc};
 /// fn shared<T: AsRef<Arc<Path>>>() {}
-/// shared::<ryo_operators::run::types::CapturePath>();
+/// shared::<ryo_operators::file_resources::types::CapturePath>();
 /// ```
 #[derive(Clone, Debug)]
 pub struct CapturePath(Arc<Path>);
@@ -42,18 +40,6 @@ impl<'a> From<&'a CapturePath> for TextBytes<'a> {
     }
 }
 
-/// Outcome for one syntax rendering request.
-/// Rendered identifiers compare by slot in the same dictionary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RenderOutcome {
-    /// This node does not render in this context.
-    NotApplicable,
-    /// ID of the rendered spelling.
-    Rendered(TextId),
-    /// The renderer rejected this context.
-    Unsupported(RenderReason),
-}
-
 /// The bytes of the open file.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenFileBytes<'a>(&'a [u8]);
@@ -66,13 +52,4 @@ impl<'a> From<OpenFileBytes<'a>> for &'a [u8] {
     fn from(value: OpenFileBytes<'a>) -> Self {
         value.0
     }
-}
-
-/// One node and the syntax context for rendering it.
-#[derive(Debug)]
-pub struct RenderRequest<'a> {
-    /// Element position in the current tree.
-    pub node: Position,
-    /// Syntax rendering context.
-    pub context: &'a RenderContext,
 }

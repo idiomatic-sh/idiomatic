@@ -1,16 +1,21 @@
 //! Original rendered, inapplicable, empty, and refused worker batches.
 #![cfg(test)]
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::types::CapturePath;
+use crate::file_resources::types::OpenFileBytes;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::RenderSyntaxArguments;
+use crate::prepare::types::PlanInput;
+use crate::render_rows::interface::RenderRowsServicePort;
+use crate::render_rows::types::RenderOutcome;
+use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
+use crate::test_worker;
 use crate::test_worker::Context;
-use crate::{
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::RenderSyntaxArguments, prepare::types::PlanInput,
-    run::interface::RenderRows, run::interface::Resources, run::types::CapturePath,
-    run::types::NodeTable, run::types::OpenFileBytes, run::types::RenderOutcome,
-    run::types::RenderRequest, test_worker,
-};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -33,7 +38,7 @@ enum Script<'a> {
     RefuseAt { at: u32, message: &'a str },
     UnsupportedAt(u32),
 }
-impl<Words: InternServicePort> RenderRows for &mut File<'_, Words> {
+impl<Words: InternServicePort> RenderRowsServicePort for &mut File<'_, Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -66,7 +71,7 @@ impl<Words: InternServicePort> RenderRows for &mut File<'_, Words> {
         result
     }
 }
-impl<Words: InternServicePort> Resources for File<'_, Words> {
+impl<Words: InternServicePort> FileResourcesServicePort for File<'_, Words> {
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.context
             .dictionaries

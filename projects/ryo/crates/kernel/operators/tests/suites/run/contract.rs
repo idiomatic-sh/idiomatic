@@ -11,10 +11,10 @@ use ops::{
     prepare::interface::PrepareServicePort as _,
 };
 use ryo_operators as ops;
+use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::CapturePath;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,

@@ -1,14 +1,16 @@
 //! Read-only file data, per-file rendering and worker symbol access.
-use super::types::{CapturePath, OpenFileBytes, RenderOutcome, RenderRequest};
+use crate::file_resources::types::CapturePath;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::render_rows::interface::RenderRowsServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::CellWord;
 
 /// What a kernel borrows from the engine besides rows: the complete inventory.
-pub trait Resources {
+pub trait FileResourcesServicePort {
     /// Renderer borrowed for one batch of rows.
-    type Render<'a>: RenderRows
+    type Render<'a>: RenderRowsServicePort
     where
         Self: 'a;
     /// Borrow the spelling of a file identifier.
@@ -32,16 +34,4 @@ pub trait Resources {
     fn words(&self) -> &Dictionary;
     /// Borrow the dictionary for preparing a kernel.
     fn symbols(&mut self) -> &mut Dictionary;
-}
-/// Renders syntax with the caller’s per-file resources.
-pub trait RenderRows {
-    /// Supply each request’s outcome in the submitted order.
-    ///
-    /// # Errors
-    /// Returns an error if rendering fails or the row consumer rejects a result.
-    fn render<'a>(
-        &mut self,
-        requests: impl Iterator<Item = RenderRequest<'a>>,
-        each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault>;
 }

@@ -1,15 +1,22 @@
 //! Run and observe the physical operator selected for historical inputs.
+use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::compare::types::FunctionItems;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::operands::types::CountedRows;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::GroupCountArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::UnionArguments;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::PreparedProgram;
+use crate::run::interface::PlanInputs;
+use crate::run::types::FileBuffers;
+use crate::run::types::NodeTable;
+use crate::steps::types::PlanNodeId;
+use crate::stops::interface::StopsServicePort;
+use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
-use crate::{
-    compare::collections::functions::interface::ScalarFamily, compare::types::FunctionItems,
-    operands::types::CountedRows, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::GroupCountArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::UnionArguments, prepare::types::PlanInput,
-    prepare::types::PreparedProgram, run::interface::PlanInputs, run::interface::Resources,
-    run::types::FileBuffers, run::types::NodeTable, steps::types::PlanNodeId,
-    stops::interface::StopsServicePort, stops::types::StopAnswer,
-};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -248,7 +255,7 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     ) -> StopAnswer
     where
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         StopAnswer::Proceed
     }

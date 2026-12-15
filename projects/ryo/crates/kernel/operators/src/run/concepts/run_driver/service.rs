@@ -1,5 +1,6 @@
 //! Evaluate demanded producers in dependency order.
 use super::interface::RunDriverServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
@@ -15,8 +16,9 @@ use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held,
 };
+use crate::run::interface::FrameAccountingServicePort as _;
+use crate::run::interface::PlanInputs;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{FrameAccountingServicePort as _, PlanInputs, Resources};
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
@@ -351,7 +353,7 @@ where
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
         inputs: &mut impl PlanInputs<Store>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
     }
@@ -363,7 +365,7 @@ where
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<Store>,
         inputs: &mut impl PlanInputs<Store>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         if !matches!(
             crate::prepare::service::call(program, node),
@@ -388,7 +390,7 @@ where
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
         inputs: &mut impl PlanInputs<Store>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer {
         self.stops
             .stopped(program, node, buffers, inputs, resources)

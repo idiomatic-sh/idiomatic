@@ -1,6 +1,7 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::KernelPrepareServicePort;
 use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
@@ -11,7 +12,6 @@ use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::PlanInputs;
 use crate::steps::types::PlanNodeId;
@@ -124,7 +124,7 @@ where
     I: Instruments,
     D: RunDriverServicePort<S>,
     P: PlanInputs<S>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();

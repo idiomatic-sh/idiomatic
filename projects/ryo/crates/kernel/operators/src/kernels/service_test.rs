@@ -1,7 +1,10 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
+use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::compare::types::FunctionItems;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
@@ -14,27 +17,34 @@ use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
+use crate::kernels::types::KernelRun;
+use crate::kernels::types::PreparedStep;
 use crate::kernels::types::{Evaluation, KernelOutcome};
+use crate::operator_catalog::collections::operators::interface::OperatorShape;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
+use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::ProjectArguments;
+use crate::operator_catalog::types::UnionArguments;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as prepare;
+use crate::prepare::types::LogicalNode;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::PlanInputList;
+use crate::prepare::types::PreparedProgram;
+use crate::prepare::types::StepScope;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
+use crate::run::interface::PlanInputs;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NodeTable;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
-use crate::{
-    compare::collections::functions::interface::ScalarFamily, compare::types::FunctionItems,
-    kernels::types::KernelRun, kernels::types::PreparedStep,
-    operator_catalog::collections::operators::interface::OperatorShape,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::UnionArguments, prepare::interface::PrepareServicePort as _,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::PreparedProgram, prepare::types::StepScope, run::interface::PlanInputs,
-    run::interface::Resources, run::types::NodeTable, steps::types::PlanNodeId, test_worker,
-};
+use crate::test_worker;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -125,7 +135,7 @@ impl ActiveKernelFactory<Store> for ProjectOverride {
     where
         D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: FileResourcesServicePort,
         Store: 'a,
     {
         kernels.clone()

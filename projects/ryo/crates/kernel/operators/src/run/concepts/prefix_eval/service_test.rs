@@ -3,13 +3,13 @@
 use super::interface::PrefixEvalServicePort as _;
 use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
+use crate::file_resources::types::OpenFileBytes;
 use crate::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, MatcherPlan, PatternKindDispatch, PrefixAtom, PrefixCondition,
     PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId,
     SyntaxPrefixProgram,
 };
-use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};

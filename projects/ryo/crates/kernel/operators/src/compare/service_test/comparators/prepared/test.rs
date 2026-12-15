@@ -1,24 +1,37 @@
 //! The original request's finite literals under the signed shared-owner and per-worker lifetime.
 #![cfg(test)]
 use super::super::worker::test;
+use crate::compare::interface::CompareServicePort as _;
 use crate::compare::service as compare;
+use crate::compare::types::ExpressionColumn;
+use crate::compare::types::Function;
+use crate::compare::types::FunctionCall;
+use crate::compare::types::FunctionItems;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::PredicateOutcome;
+use crate::compare::types::SourceAlias;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::CountMark;
+use crate::operands::types::Direction;
+use crate::operands::types::ExistsMark;
+use crate::operands::types::ProbeMark;
+use crate::operands::types::RowCondition;
+use crate::operands::types::SelectSource;
+use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AxisArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::ReplaceArguments;
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::PlanInput;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
-use crate::{
-    compare::interface::CompareServicePort as _, compare::types::ExpressionColumn,
-    compare::types::Function, compare::types::FunctionCall, compare::types::FunctionItems,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::PredicateOutcome,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::Direction,
-    operands::types::ExistsMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectSource, operands::types::SelectedColumns,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::AxisArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ReplaceArguments,
-    operator_catalog::types::SelectArguments, prepare::types::PlanInput,
-    run::interface::Resources as _, run::types::NodeTable, test_worker,
-};
+use crate::test_worker;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::schema::Shape;

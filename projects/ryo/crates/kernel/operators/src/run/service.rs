@@ -1,14 +1,16 @@
 //! Lifetime and access of a worker's table handles.
-use super::interface::{
-    FrameAccess as _, FrameAccountingServicePort, PlanInputs, Resources, RunServicePort,
-    WorkerFrameServicePort,
-};
+use super::interface::FrameAccess as _;
+use super::interface::FrameAccountingServicePort;
+use super::interface::PlanInputs;
+use super::interface::RunServicePort;
+use super::interface::WorkerFrameServicePort;
 use super::interface::{FrameOwner, RunOwner};
 use super::types::FrameLoan;
 use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::schema::GraphScratch;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
@@ -216,8 +218,8 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
         shrink_vec(&mut state.numbers, Count::from(SOFT_CAP_NUMBERS));
         shrink_vec(&mut state.frame_dirty, Count::from(SOFT_CAP_FRAME_DIRTY));
         shrink_vec(&mut state.temporaries, Count::from(SOFT_CAP_TEMPORARIES));
-        crate::run::concepts::resources::service::clear(&mut state.projected);
-        crate::run::concepts::resources::service::shrink_graph_scratch(&mut state.graph);
+        crate::run::concepts::row_groups::service::clear(&mut state.projected);
+        crate::run::concepts::row_groups::service::shrink_graph_scratch(&mut state.graph);
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
@@ -533,7 +535,7 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         let start = self
             .instruments
@@ -549,7 +551,7 @@ where
         node: PlanNodeId,
         excluded_files: &[CellWord],
         inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         self.driver.as_of_excluding(
             program,
@@ -569,7 +571,7 @@ where
     ) -> StopAnswer
     where
         P: PlanInputs<S>,
-        R: Resources,
+        R: FileResourcesServicePort,
     {
         self.driver
             .stopped(program, node, &mut self.frame, inputs, resources)
@@ -617,7 +619,7 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Presence {
         self.driver.prefix().is_known_empty(
             program,
@@ -632,7 +634,7 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
         inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault> {
         self.driver
             .prefix()

@@ -1,4 +1,5 @@
 //! Construct a kernel execution with the selected worker and its recorder.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -11,7 +12,6 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
-use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::PlanInputs;
 use instrumentation::Instruments;
@@ -36,7 +36,7 @@ where
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
     P: PlanInputs<Store>,
-    R: Resources,
+    R: FileResourcesServicePort,
 {
     let kit = owner.operation_observer();
     KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
