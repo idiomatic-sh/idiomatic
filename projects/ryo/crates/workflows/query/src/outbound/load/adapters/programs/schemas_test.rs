@@ -30,7 +30,6 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};
-use ryo_symbols::lookup::interface::LookupServicePort as _;
 
 /// Concrete test `SyntaxEnv` and `LowerEnv` for schema round-trip proofs.
 struct SchemaTestEnv {
@@ -97,13 +96,15 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for SchemaTestEnv {
 }
 
 /// Concrete test `LoadEnv` for schema round-trip proofs.
-struct SchemaLoadEnv;
+struct SchemaLoadEnv<D>(std::marker::PhantomData<fn() -> D>);
 
-impl LoadEnv for SchemaLoadEnv {
-    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
+    for SchemaLoadEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<SchemaTestEnv>, Off>;
     type Lower = LowerService<SchemaTestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
     type Instruments = Off;
 }
@@ -183,11 +184,13 @@ fn sample_programs() -> Programs {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare,
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
-    let loader = LoadService::<SchemaLoadEnv>::new(
+    let loader = LoadService::<SchemaLoadEnv<_>>::new(
         parse,
         lower,
         prepare,
@@ -252,6 +255,7 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             );
             move |snapshot| snapshots.restore_programs(snapshot)
@@ -418,6 +422,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             );
             move |snapshot| snapshots.restore_programs(snapshot)
@@ -426,7 +431,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
     )
     .decode_pack(EncodedPack(bytes), &build, key)?;
     Ok(DecodedPackSummary {
-        symbol_count: u64::from(ryo_programs::symbols(&programs).count()),
+        symbol_count: u64::from(ryo_symbols::lookup::types::TextCount::from(
+            ryo_programs::symbols(&programs),
+        )),
         absent_raw: u32::from(ryo_programs::absent_word(&programs)),
     })
 }

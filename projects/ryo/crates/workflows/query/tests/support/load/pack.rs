@@ -28,7 +28,7 @@ use ryo_replay::{
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{QueryText, RuleText};
-use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::CellKind;
 use ryo_tree::Presence;
 use std::marker::PhantomData;
@@ -306,6 +306,7 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     };
     let snapshot = ryo_programs::ProgramSnapshotService::new(
         prepared_snapshots(instrumentation::Off),
+        ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
     .snapshot_programs(&group.programs)
@@ -337,9 +338,7 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
         needs_text: Presence::Absent,
         needs_span: Presence::Absent,
     };
-    let spelling: &[u8] = ryo_programs::symbols(&group.programs)
-        .text(TextId::from(ENTRY))
-        .into();
+    let spelling: &[u8] = &ryo_programs::symbols(&group.programs)[TextId::from(ENTRY)];
     if spelling != b"entry"
         || !matches!(
             plan.calls.as_slice(),
@@ -367,6 +366,7 @@ where
         ryo_relations::CatalogService,
         ryo_programs::ProgramSnapshotService::new(
             prepared_snapshots(state.kit.clone()),
+            ryo_symbols::factory::new(state.kit.clone()),
             state.kit.clone(),
         ),
         PackCachePolicy::Enabled(PackCacheLocation {

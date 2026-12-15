@@ -50,9 +50,13 @@ type RowsEnvMarker<L, C, G, K, R, F, S, M, H, I> =
     PhantomData<(fn() -> (L, C, G, K, R), fn() -> (F, S, M, H, I))>;
 
 /// Concrete `RowsEnv` over replay doubles and real adapters.
-struct ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>(RowsEnvMarker<L, C, G, K, R, F, S, M, H, I>);
+struct ReplayRowsEnv<D, L, C, G, K, R, F, S, M, H, I>(
+    RowsEnvMarker<L, C, G, K, R, F, S, M, H, I>,
+    PhantomData<fn() -> D>,
+);
 
-impl<L, C, G, K, R, F, S, M, H, I> RowsEnv for ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>
+impl<D: ryo_language::Dictionaries<Instruments = I>, L, C, G, K, R, F, S, M, H, I> RowsEnv
+    for ReplayRowsEnv<D, L, C, G, K, R, F, S, M, H, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -65,8 +69,8 @@ where
     H: QueryHeadingsOutboundPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan<I>;
-    type CrossFile = ReplayCrossFile<I>;
+    type Scan = ReplayScan<I, D>;
+    type CrossFile = ReplayCrossFile<I, D>;
     type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
@@ -92,9 +96,9 @@ where
     let root_str = root.to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
     ryo_query::factory::new((
-        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile(kit.clone()),
+            cross_file: ReplayCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 kit.clone(),
@@ -268,9 +272,9 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     let root_str = dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
     let uc = ryo_query::factory::new((
-        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile(InnerOff),
+            cross_file: ReplayCrossFile::new(InnerOff, ryo_symbols::factory::new(InnerOff)),
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
