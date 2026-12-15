@@ -1,10 +1,12 @@
 //! Multi-hop 2-source `Select` compilation (register unification, sibling joins, and probed semijoins).
-
+use super::interface::PrefixJoinsServicePort;
 use super::schema::{InnerJoinInputs, PairSelectCtx};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
@@ -13,20 +15,18 @@ use crate::prepare::concepts::prefix::types::{
     ChildCountIdx, ChildCountSpec, ExistentialCheck, PatternGuard, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service::{
-    TextBucketSink, and_field, collect_chain_text_buckets, field_always, field_is_false,
-};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
-use crate::prepare::concepts::prefix_patterns::service::{
-    finalize_multiplicity, is_connected, merge_opt_rel, merged_rel_option, resolve_out_col,
-};
-use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col_map};
+use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort as _;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
-use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
+use crate::prepare::concepts::prefix_semijoins::service as prefix_semijoins;
 use crate::steps::types::SourceOrdinal;
-
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 
@@ -104,8 +104,8 @@ fn extract_cross_id_eq(
         cols: right_cols,
     };
     match (
-        resolve_out_col(l_expr, left_map),
-        resolve_out_col(r_expr, right_map),
+        prefix_patterns::resolve_out_col(l_expr, left_map),
+        prefix_patterns::resolve_out_col(r_expr, right_map),
     ) {
         (
             Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -115,8 +115,8 @@ fn extract_cross_id_eq(
             right: RawRegIdx(base + usize::from(rr.0)),
         }),
         _ => match (
-            resolve_out_col(r_expr, left_map),
-            resolve_out_col(l_expr, right_map),
+            prefix_patterns::resolve_out_col(r_expr, left_map),
+            prefix_patterns::resolve_out_col(l_expr, right_map),
         ) {
             (
                 Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -288,7 +288,7 @@ fn build_unified_regs(
             *rep_entry = id;
             merged_regs.push(RegState {
                 expr: CompiledExpr::True,
-                field: field_always(),
+                field: prefix_fields::field_always(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
@@ -304,9 +304,10 @@ fn build_unified_regs(
             right.regs.get(raw_idx - left_len)?
         };
         let dst = merged_regs.get_mut(usize::from(dense))?;
-        dst.expr = and_expr(dst.expr.clone(), src_reg.expr.clone(), Presence::Absent);
-        dst.field = and_field(dst.field.clone(), src_reg.field.clone());
-        if field_is_false(&dst.field) == Presence::Present {
+        dst.expr =
+            prefix_predicates::and_expr(dst.expr.clone(), src_reg.expr.clone(), Presence::Absent);
+        dst.field = prefix_fields::and_field(dst.field.clone(), src_reg.field.clone());
+        if prefix_fields::field_is_false(&dst.field) == Presence::Present {
             return None;
         }
         if src_reg.must_have_parent == Presence::Present {
@@ -432,7 +433,9 @@ fn project_pair_outputs(
     let mut output_cols = Vec::with_capacity(selection.values.len());
     for value in &selection.values {
         match value {
-            Scalar::Column(src, col, _) => output_cols.push(resolve_col_map(pair_map, *src, *col)?),
+            Scalar::Column(src, col, _) => {
+                output_cols.push(prefix_predicates::resolve_col_map(pair_map, *src, *col)?);
+            }
             Scalar::Value(kind, word) => output_cols.push(PrefixOutCol::Const(*kind, *word)),
             Scalar::Compare(..)
             | Scalar::And(..)
@@ -452,7 +455,7 @@ fn project_pair_outputs(
 /// (`resolve_input_chain` already marks any unfiltered base-text source as non-direct.)
 fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut ChainState) {
     if inputs.left_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             inputs.left,
             &mut TextBucketSink {
                 kinds: &mut merged.upstream_text_kinds,
@@ -462,7 +465,7 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
         );
     }
     if inputs.right_direct == Presence::Absent {
-        collect_chain_text_buckets(
+        prefix_fields::collect_chain_text_buckets(
             inputs.right,
             &mut TextBucketSink {
                 kinds: &mut merged.upstream_text_kinds,
@@ -473,16 +476,12 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
     }
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::interface::PrefixJoinsServicePort for Owner
-{
+impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsServicePort for Owner {
     /// Finish compiling an inner 2-source `Select` join via register unification.
     fn compile_inner_join_pair(
         &self,
         inputs: &InnerJoinInputs<'_>,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         let left = inputs.left;
@@ -494,7 +493,7 @@ impl<
         }
         let mut uf = uf_init(Count::from(total_raw));
         let mut conjuncts = Vec::new();
-        flatten_conjuncts(&inputs.selection.condition, &mut conjuncts);
+        select_execution::flatten_conjuncts(&inputs.selection.condition, &mut conjuncts);
         let mut join_unifications = 0_usize;
         let mut residual_conjuncts: Vec<&Scalar> = Vec::with_capacity(conjuncts.len());
         for conjunct in conjuncts {
@@ -525,23 +524,15 @@ impl<
         let unified = build_unified_regs(left, right, &raw_links, &mut uf)?;
         let parts = remap_structural_parts(left, right, raw_links, unified.raw_to_dense)?;
         let left_count_len = Count::from(left.child_counts.len());
+        let slots = unified.raw_to_dense;
+        let zero = Count::from(0_usize);
         let mut left_mapped = Vec::with_capacity(left.output_cols.len());
         for &col in &left.output_cols {
-            left_mapped.push(remap_out_col(
-                col,
-                unified.raw_to_dense,
-                Count::from(0_usize),
-                Count::from(0_usize),
-            )?);
+            left_mapped.push(remap_out_col(col, slots, zero, zero)?);
         }
         let mut right_mapped = Vec::with_capacity(right.output_cols.len());
         for &col in &right.output_cols {
-            right_mapped.push(remap_out_col(
-                col,
-                unified.raw_to_dense,
-                left_reg_count,
-                left_count_len,
-            )?);
+            right_mapped.push(remap_out_col(col, slots, left_reg_count, left_count_len)?);
         }
         let pair_map = PrefixColMap::Pair {
             left: &left_mapped,
@@ -570,9 +561,9 @@ impl<
             self.apply_one_conjunct(&mut merged, conjunct, pair_map, symbols, compiler)?;
         }
         for reg in &mut merged.regs {
-            refresh_unfiltered_text(reg);
+            prefix_semijoins::refresh_unfiltered_text(reg);
         }
-        if is_connected(&merged) == Presence::Absent {
+        if prefix_patterns::is_connected(&merged) == Presence::Absent {
             return None;
         }
         merged.output_cols = project_pair_outputs(inputs.selection, pair_map)?;
@@ -582,17 +573,20 @@ impl<
             } else {
                 PrefixDedup::None
             };
-        finalize_multiplicity(&mut merged, inputs.selection.multiplicity, prev_dedup);
+        prefix_patterns::finalize_multiplicity(
+            &mut merged,
+            inputs.selection.multiplicity,
+            prev_dedup,
+        );
         Some(merged)
     }
 
     fn compile_select_pair(
         &self,
         ctx: &PairSelectCtx<'_>,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
         let start = kit.enter(point);
@@ -617,7 +611,7 @@ impl<
         &self,
         ctx: &PairSelectCtx<'_>,
         [left_res, right_res]: [ResolvedInputChain; 2],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         let left = left_res.chain;
@@ -626,8 +620,14 @@ impl<
         {
             return None;
         }
-        let elements_rel = merged_rel_option(merge_opt_rel(left.elements_rel, right.elements_rel)?);
-        let edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, right.edges_rel)?);
+        let elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.elements_rel,
+            right.elements_rel,
+        )?);
+        let edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.edges_rel,
+            right.edges_rel,
+        )?);
 
         let probed_side = match ctx.args.probe {
             ProbeMark::Probed(ord) if usize::from(ord) < 2 => Some(ord),

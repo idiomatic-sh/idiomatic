@@ -1,17 +1,23 @@
 //! Build the original whole-node streams and read their actual worker results.
 #![cfg(test)]
 use crate::test_tables::TestTable;
-use crate::test_worker::{self, Work};
+use crate::test_worker::Work;
 use crate::{
-    Comparator, ExpressionColumn, ExtendedValue, OperatorCall, OperatorFault, PlanConstant,
-    PlanExpression, PlanInput, RowComparison, RowCondition, SourceAlias,
+    CaptureArguments, CaptureSeparator, Comparator, CountMark, ExpressionColumn, ExtendArguments,
+    ExtendedValue, Function, FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanConstant,
+    PlanExpression, PlanInput, PlanNumber, ProbeMark, ProjectArguments, RowComparison,
+    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
+    SpanBetweenArguments, test_worker,
 };
-use instrumentation::Instruments;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// The first relation and a dependency on a prior node in the restored graph.
 pub(crate) fn relation() -> PlanInput<'static> {
@@ -29,20 +35,12 @@ pub(crate) fn file<'a, Tree, I, Words, Rows>(
     vocabulary: &[&str],
     rows: Rows,
     kit: I,
-) -> Result<
-    Work<
-        I,
-        Tree,
-        Words,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words, Rows>,
-    >,
-    OperatorFault,
->
+) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words, Rows>>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     Rows: IntoIterator<Item = (&'a str, u64)>,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let (physical, dictionary) = definitions(&fixture_words, vocabulary, rows);
     with_definitions(file_tree, fixture_words, calls, &physical, kit, dictionary)
@@ -50,12 +48,11 @@ where
 
 /// Encode rows while the caller's vocabulary is borrowed.
 pub(crate) fn definitions<'a>(
-    fixture_words: &impl ryo_symbols::intern::interface::InternServicePort,
+    fixture_words: &impl InternServicePort,
     vocabulary: &[&str],
     rows: impl IntoIterator<Item = (&'a str, u64)>,
-) -> (Vec<[u64; 7]>, ryo_symbols::intern::types::Dictionary) {
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+) -> (Vec<[u64; 7]>, Dictionary) {
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     for word in vocabulary {
         let _id = fixture_words.intern(&mut dictionary, word.as_bytes().into());
     }
@@ -79,20 +76,12 @@ pub(crate) fn with_definitions<Tree, I, Words>(
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     physical: &[[u64; 7]],
     kit: I,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<
-    Work<
-        I,
-        Tree,
-        Words,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
-    >,
-    OperatorFault,
->
+    dictionary: Dictionary,
+) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let shape = defines_shape();
     let table = TestTable::from_rows(
@@ -135,12 +124,12 @@ pub(crate) fn defines_shape() -> Shape {
 }
 
 pub(crate) fn capture() -> OperatorCall {
-    OperatorCall::Capture(crate::CaptureArguments {
+    OperatorCall::Capture(CaptureArguments {
         from: 0.into(),
         path: "name".to_owned().into(),
         pattern: "{a}{b}".to_owned().into(),
         captures: ["a", "b"].map(|n| n.to_owned().into()).to_vec(),
-        separator: crate::CaptureSeparator::Unwritten,
+        separator: CaptureSeparator::Unwritten,
     })
 }
 pub(crate) fn column(name: &str) -> PlanExpression {
@@ -167,13 +156,13 @@ pub(crate) fn equals(col: &str, text: &str) -> OperatorCall {
     }))
 }
 pub(crate) fn project(names: &[&str]) -> OperatorCall {
-    OperatorCall::Project(crate::ProjectArguments {
+    OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: names.iter().map(|n| (*n).to_owned().into()).collect(),
     })
 }
 pub(crate) fn extend(fields: Vec<(&str, PlanConstant)>) -> OperatorCall {
-    OperatorCall::Extend(crate::ExtendArguments {
+    OperatorCall::Extend(ExtendArguments {
         from: 0.into(),
         values: fields
             .into_iter()
@@ -185,10 +174,10 @@ pub(crate) fn extend(fields: Vec<(&str, PlanConstant)>) -> OperatorCall {
     })
 }
 pub(crate) fn number(n: i64) -> PlanConstant {
-    PlanConstant::Number(crate::PlanNumber::Whole(n.into()))
+    PlanConstant::Number(PlanNumber::Whole(n.into()))
 }
 pub(crate) fn between() -> OperatorCall {
-    OperatorCall::SpanBetween(crate::SpanBetweenArguments {
+    OperatorCall::SpanBetween(SpanBetweenArguments {
         from: 0.into(),
         start: "span".to_owned().into(),
         end: "span".to_owned().into(),
@@ -199,12 +188,7 @@ pub(crate) fn faulting(
     total: usize,
     map_fault: usize,
     filter_fault: usize,
-) -> Work<
-    instrumentation::recording::Recorder,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-> {
+) -> Work<Recorder, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
     fault_program(total, map_fault, filter_fault, false)
 }
 
@@ -213,14 +197,9 @@ pub(crate) fn fault_program(
     map_fault: usize,
     filter_fault: usize,
     has_tail: bool,
-) -> Work<
-    instrumentation::recording::Recorder,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_operators::prefix::interface::PrefixServicePort,
-> {
-    let filter = select(PlanExpression::Call(crate::FunctionCall {
-        function: crate::Function::Matches,
+) -> Work<Recorder, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+    let filter = select(PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
         arguments: vec![column("name"), column("name")],
     }));
     let mut calls = vec![(between(), vec![relation()]), (filter, vec![node(0)])];
@@ -229,7 +208,7 @@ pub(crate) fn fault_program(
     }
     file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &calls,
         &["a", "["],
         (0..total).map(move |i| {
@@ -242,43 +221,31 @@ pub(crate) fn fault_program(
                 },
             )
         }),
-        instrumentation::recording::Recorder::default(),
+        Recorder::default(),
     )
     .unwrap()
 }
 pub(crate) fn output<I>(
-    work: &mut Work<
-        I,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     ordinal: u32,
 ) -> Result<Vec<Vec<u64>>, OperatorFault>
 where
     I: Instruments,
 {
     match test_worker::at(work, ordinal.into())? {
-        crate::NodeTable::Materialized(table) => Ok(table.rows_as_words()),
-        crate::NodeTable::Empty => Ok(Vec::new()),
-        crate::NodeTable::Absent => Err(OperatorFault::NotRun),
+        NodeTable::Materialized(table) => Ok(table.rows_as_words()),
+        NodeTable::Empty => Ok(Vec::new()),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 pub(crate) fn text<I>(
-    work: &mut Work<
-        I,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     id: u64,
 ) -> Vec<u8>
 where
     I: Instruments,
 {
-    let bytes = ryo_symbols::lookup::types::TextBytes::from(
-        &work.context.dictionary[u32::try_from(id).unwrap().into()],
-    );
+    let bytes = TextBytes::from(&work.context.dictionary[u32::try_from(id).unwrap().into()]);
     <&[u8]>::from(bytes).to_vec()
 }
 
@@ -292,11 +259,11 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
     ];
     let mut work = file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &calls,
         &names,
         (0..size).map(|i| (names[i % 3], 1)),
-        instrumentation::Off,
+        Off,
     )
     .unwrap();
     let rows = output(&mut work, 2).unwrap();
@@ -321,15 +288,15 @@ pub(crate) fn join(left: &str, right: &str, outputs: &[(&str, &str, &str)]) -> O
     args.sources = ["l", "r"]
         .into_iter()
         .enumerate()
-        .map(|(i, n)| crate::SelectSource {
+        .map(|(i, n)| SelectSource {
             step: i.into(),
             alias: alias(n),
         })
         .collect();
-    args.columns = crate::SelectedColumns::Items(
+    args.columns = SelectedColumns::Items(
         outputs
             .iter()
-            .map(|&(result, side, name)| crate::SelectItem {
+            .map(|&(result, side, name)| SelectItem {
                 name: result.to_owned().into(),
                 value: field(side, name),
             })
@@ -364,15 +331,15 @@ pub(crate) fn check_pattern_site(total: usize, at: usize) {
 
 /// Selects every physical row and column from an input.
 pub(crate) fn all_selected() -> OperatorCall {
-    OperatorCall::Select(crate::SelectArguments {
-        sources: vec![crate::SelectSource {
+    OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
             alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],
-        columns: crate::SelectedColumns::All,
+        columns: SelectedColumns::All,
         condition: RowCondition::Every,
-        probe: crate::ProbeMark::Unmarked,
-        count: crate::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     })
 }
 
@@ -381,11 +348,8 @@ pub(crate) fn relational(
     steps: &[(OperatorCall, Vec<PlanInput<'static>>)],
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let mut identifier = |text: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, text.as_bytes().into()),
@@ -427,11 +391,11 @@ pub(crate) fn relational(
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &calls,
         &[shape],
         vec![table],
-        instrumentation::Off,
+        Off,
         dictionary,
     )?;
     output(&mut work, u32::try_from(steps.len() - 1).unwrap())

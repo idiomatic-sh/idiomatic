@@ -2,6 +2,7 @@
 use super::interface::OperatorCatalog as _;
 use super::service::OperatorCatalogService;
 use super::types::{OperatorLookup, OperatorName, OperatorWord};
+use crate::OperatorItems;
 use instrumentation::Off;
 
 #[test]
@@ -11,7 +12,7 @@ fn lookup_borrows_the_exact_word_from_the_query_source() {
     let word = OperatorWord::from(spelling);
     let borrowed = <&str>::from(word);
     assert!(std::ptr::eq(borrowed, spelling));
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     assert!(matches!(
         catalog.find(borrowed.into()),
         OperatorLookup::Named(OperatorName::OrderedMatch)

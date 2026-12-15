@@ -1,6 +1,24 @@
 //! Input refusal and rendering details returned by the worker.
-
-use crate::operator_catalog::errors::WithheldInput;
+use crate::compare::types::{AnswerBank, Function};
+use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::schema::GraphScratch;
+use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
+use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use crate::operator_catalog::errors::{OperatorFault, WithheldInput};
+use crate::operator_catalog::types::OperatorName;
+use crate::prefix::types::PrefixScratch;
+pub use crate::run::concepts::resources::types::{
+    CapturePath, OpenFileBytes, RenderOutcome, RenderRequest,
+};
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::steps::types::{PlanNodeId, RelationInput};
+use crate::stops::types::StopAnswer;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_table::table::types::{CellWord, Count, RowNumber, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Worker counters across operator evaluations.
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +53,7 @@ impl From<StepCount> for u64 {
 }
 
 /// A node's rows in a file's buffers.
-pub enum NodeRows<'b, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'b> {
+pub enum NodeRows<'b, S: WorkerTablesServicePort + 'b> {
     /// The node was not run in this file, or its rows were released.
     Absent,
     /// The node was determined to have no rows.
@@ -59,22 +77,22 @@ pub enum NodeTable<T> {
 #[derive(Debug)]
 pub enum RunPhase<'a> {
     /// The worker is evaluating rows for this open file.
-    File(ryo_table::table::types::CellWord),
+    File(CellWord),
     /// All file handoffs are available.
     AfterLastFile(AdmittedSubjects<'a>),
 }
 
 /// Subjects admitted by the cross-file owner.
 #[derive(Debug)]
-pub struct AdmittedSubjects<'a>(pub &'a [ryo_table::table::types::CellWord]);
+pub struct AdmittedSubjects<'a>(pub &'a [CellWord]);
 
 /// Field words supplied for the current traversal.
 #[derive(Debug)]
 pub enum FieldWords<'a> {
     /// Words common to all files.
-    Fixed(&'a [ryo_table::table::types::CellWord]),
+    Fixed(&'a [CellWord]),
     /// Field words allocated in the current file dictionary.
-    File(&'a [ryo_table::table::types::CellWord]),
+    File(&'a [CellWord]),
 }
 
 /// Native coverage of a catalog relation.
@@ -101,13 +119,13 @@ pub enum TextCarriage {
 #[derive(Clone, Copy, Debug)]
 pub struct PrefixPassInput<'a> {
     /// Finished syntax tree for the open file.
-    pub tree: &'a ryo_tree::tree_read::types::FileColumns,
+    pub tree: &'a FileColumns,
     /// Raw UTF-8 source bytes of the open file.
     pub source: OpenFileBytes<'a>,
     /// Dictionary words indexed by grammar `KindBits`.
-    pub kind_words: &'a [ryo_table::table::types::CellWord],
+    pub kind_words: &'a [CellWord],
     /// Dictionary words indexed by grammar `FieldCode`.
-    pub field_words: &'a [ryo_table::table::types::CellWord],
+    pub field_words: &'a [CellWord],
     /// Per-kind text carriage flags indexed by `KindBits`.
     pub text_kinds: &'a [TextCarriage],
 }
@@ -118,7 +136,7 @@ pub enum FactRows<R> {
     /// Borrowed fact rows.
     Lent(R),
     /// Original error from the relation provider.
-    Refused(crate::operator_catalog::errors::OperatorFault),
+    Refused(OperatorFault),
 }
 
 /// Result of reading a held cross-file input.
@@ -146,7 +164,7 @@ pub struct SlotColoring {
     /// Dense mapping indexed by `PlanNodeId` ordinal (`u32::MAX` sentinel means uncolored).
     pub node_to_slot: Box<[FrameSlot]>,
     /// Number of physical frame slots required across all colored per-file nodes.
-    pub slot_count: ryo_table::table::types::Count,
+    pub slot_count: Count,
 }
 
 /// Whether a worker frame uses static slot coloring or identity `PlanNodeId` indexing.
@@ -156,7 +174,7 @@ pub enum FrameColoring {
     #[default]
     Identity,
     /// Shared static liveness slot coloring for canonical binding order.
-    Colored(std::sync::Arc<SlotColoring>),
+    Colored(Arc<SlotColoring>),
 }
 
 /// Whether a physical frame slot is already queued in `WorkerStorage::frame_dirty` for the active file.
@@ -172,7 +190,7 @@ pub(crate) enum SlotDirty {
 #[derive(Debug)]
 pub(crate) struct FrameSlotEntry<T> {
     /// Plan node that last populated this slot (`PlanNodeId::from(u32::MAX)` when empty).
-    pub owner: crate::steps::types::PlanNodeId,
+    pub owner: PlanNodeId,
     /// Stored table or empty marker for `owner`.
     pub value: NodeTable<TableHandle<T>>,
     /// Whether this physical slot is already tracked in `frame_dirty`.
@@ -192,7 +210,7 @@ pub(crate) struct FrameSlotEntry<T> {
 /// `same_rows`. These may warm indexes or retain table handles. The selected
 /// store must preserve existing bindings across shared calls. Only
 /// `run::service::bind_words` installs a worker's word map.
-pub struct FileBuffers<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
+pub struct FileBuffers<S: WorkerTablesServicePort> {
     /// The selected store, opened once on this worker thread.
     pub(crate) store: S,
     /// Retained data and scratch belonging to this store.
@@ -216,7 +234,7 @@ pub(crate) struct SourceSpelling(pub Vec<u8>);
 #[derive(Clone, Copy)]
 pub(crate) enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
-    Output(crate::steps::types::PlanNodeId),
+    Output(PlanNodeId),
     /// A source projection deduplicated by canonical `Shape`.
     Source,
 }
@@ -243,7 +261,7 @@ pub(crate) struct KnownStop {
     /// Snapshot of `WorkerStorage::empty_fills_overflow` observed when caching `Proceed`.
     pub seen_overflow: OverflowEpoch,
     /// Cached stop decision for this node.
-    pub answer: crate::stops::types::StopAnswer,
+    pub answer: StopAnswer,
 }
 
 /// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
@@ -260,7 +278,7 @@ pub(crate) struct WorkerStorage<T, P> {
     pub coloring: FrameColoring,
     /// Debug-only tracker catching any use-after-release of a statically released per-file node.
     #[cfg(debug_assertions)]
-    pub released_nodes: rustc_hash::FxHashSet<crate::steps::types::PlanNodeId>,
+    pub released_nodes: FxHashSet<PlanNodeId>,
     /// Epoch-stamped row-free stop answers by plan node.
     pub known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
@@ -270,51 +288,45 @@ pub(crate) struct WorkerStorage<T, P> {
     /// Generation bumped whenever a `RelationInput` ordinal `>= 64` fills with zero rows in this file.
     pub empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
-    pub fills: rustc_hash::FxHashSet<crate::steps::types::RelationInput>,
+    pub fills: FxHashSet<RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
-    pub constants:
-        std::collections::BTreeMap<crate::steps::types::PlanNodeId, NodeTable<TableHandle<T>>>,
+    pub constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).
-    pub protected: rustc_hash::FxHashSet<crate::steps::types::PlanNodeId>,
+    pub protected: FxHashSet<PlanNodeId>,
     /// Observable node and kernel execution totals.
     pub counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.
     pub made: Vec<Materialization>,
     /// Worker-local forks of prepared matchers, retained between files.
-    pub steps: Vec<Option<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>>>,
+    pub steps: Vec<Option<Arc<PreparedStep>>>,
     /// Lock-free 2-bit-per-`TextId` answer pages for worker-retained regex and glob matchers.
-    pub answers: crate::compare::types::AnswerBank,
+    pub answers: AnswerBank,
     /// Lazy byte offsets of physical line starts in this file.
-    pub lines: Vec<ryo_table::table::types::Count>,
+    pub lines: Vec<Count>,
     /// Reusable physical source bytes for native text extraction.
     pub spelling: SourceSpelling,
     /// Project compares its column keys against the original rows.
-    pub projected: crate::run::concepts::row_groups::schema::DistinctRows,
+    pub projected: DistinctRows,
     /// Scratch row ordinals for indexed gathers.
-    pub numbers: Vec<ryo_table::table::types::RowNumber>,
+    pub numbers: Vec<RowNumber>,
     /// Reusable finite-lattice evaluation scratch.
-    pub worklist: crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
+    pub worklist: WorkQueue,
     /// Reusable depth-first traversal scratch.
-    pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::types::Walk,
+    pub ordered_walk: Walk,
     /// Worker-local adjacency and reachability scratch.
-    pub graph: crate::kernels::schema::GraphScratch,
+    pub graph: GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
     pub prepared_shapes: Vec<P>,
     /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
-    pub shape_index:
-        rustc_hash::FxHashMap<Box<[ryo_table::table::types::ShapeColumn]>, PreparedShapeId>,
+    pub shape_index: FxHashMap<Box<[ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
-    pub prepared: rustc_hash::FxHashMap<crate::steps::types::PlanNodeId, PreparedShapeId>,
+    pub prepared: FxHashMap<PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<T>,
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
     /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
-    pub prefix: Option<Box<crate::prefix::types::PrefixScratch>>,
+    pub prefix: Option<Box<PrefixScratch>>,
 }
-
-pub use crate::run::concepts::resources::types::{
-    CapturePath, OpenFileBytes, RenderOutcome, RenderRequest,
-};
 
 /// Closed set of measurement points emitted by the operators crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -322,9 +334,9 @@ pub(crate) enum OperatorsPoint {
     /// Around one `prepare` call.
     Prepare,
     /// Preparing one operator step.
-    PrepareStep(crate::operator_catalog::types::OperatorName),
+    PrepareStep(OperatorName),
     /// Binding one scalar comparison function.
-    Bind(crate::compare::types::Function),
+    Bind(Function),
     /// Deriving an operator's output shape.
     Shape,
     /// Around a node asked of `run`.
@@ -334,7 +346,7 @@ pub(crate) enum OperatorsPoint {
     /// Around `PlanInputs::fill`.
     Fill,
     /// Executing one kernel.
-    Kernel(crate::operator_catalog::types::OperatorName),
+    Kernel(OperatorName),
     /// Probing the keyed partner of an antijoin.
     Probe,
     /// Probing a partner during select.

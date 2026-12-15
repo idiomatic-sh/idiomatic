@@ -1,41 +1,29 @@
 //! Verify interpreted glob matching across wildcards, classes, braces, and escapes.
 use super::interface::GlobPatternServicePort;
-use super::service::class_close;
+use super::service;
+use super::types::{AuthoredGlob, OwnedGlobText};
 use crate::compare::concepts::glob_pattern::types::{
     Alternated, GlobIndex, GlobMatch, GlobPiece, GlobText, Negation, Subject,
 };
+use GlobMatch::{Differs, Matches};
+use instrumentation::recording::Recorder;
 
 #[test]
 fn interprets_wildcards_classes_braces_and_escapes() {
     assert_eq!(
         GlobText("src/**/lib.rs").matches(Subject("src/lib.rs")),
-        GlobMatch::Matches
+        Matches
     );
     assert_eq!(
         GlobText("src/**/lib.rs").matches(Subject("src/a/b/lib.rs")),
-        GlobMatch::Matches
+        Matches
     );
-    assert_eq!(
-        GlobText("a[!0-9]c").matches(Subject("abc")),
-        GlobMatch::Matches
-    );
-    assert_eq!(
-        GlobText("a[!0-9]c").matches(Subject("a5c")),
-        GlobMatch::Differs
-    );
-    assert_eq!(
-        GlobText("pre{,é}post").matches(Subject("prepost")),
-        GlobMatch::Matches
-    );
-    assert_eq!(
-        GlobText(r"a\*b").matches(Subject("a*b")),
-        GlobMatch::Matches
-    );
-    assert_eq!(
-        GlobText(r"a\*b").matches(Subject("axb")),
-        GlobMatch::Differs
-    );
-    let close = class_close(
+    assert_eq!(GlobText("a[!0-9]c").matches(Subject("abc")), Matches);
+    assert_eq!(GlobText("a[!0-9]c").matches(Subject("a5c")), Differs);
+    assert_eq!(GlobText("pre{,é}post").matches(Subject("prepost")), Matches);
+    assert_eq!(GlobText(r"a\*b").matches(Subject("a*b")), Matches);
+    assert_eq!(GlobText(r"a\*b").matches(Subject("axb")), Differs);
+    let close = service::class_close(
         Alternated {
             before: GlobPiece("[!a-z]"),
             alternative: GlobPiece::default(),
@@ -50,7 +38,7 @@ fn interprets_wildcards_classes_braces_and_escapes() {
 
 #[test]
 fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let owner = super::factory::new(&kit);
     for (text, expected) in [
         ("a?c", "a"),
@@ -78,7 +66,6 @@ fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
 
 #[test]
 fn classes_match_unicode_scalars_in_literals_and_ranges() {
-    use GlobMatch::{Differs, Matches};
     for (pattern, subject, expected) in [
         ("[é]", "é", Matches),
         ("[é]", "Ã", Differs),
@@ -109,7 +96,6 @@ fn classes_match_unicode_scalars_in_literals_and_ranges() {
 
 #[test]
 fn star_retries_only_at_character_boundaries_and_respects_escapes() {
-    use GlobMatch::{Differs, Matches};
     for (pattern, subject, expected) in [
         ("*a[é]", "a中aaé", Matches),
         ("*a[!é]", "aé", Differs),
@@ -133,13 +119,10 @@ fn star_retries_only_at_character_boundaries_and_respects_escapes() {
 
 #[test]
 fn prepared_glob_contract() {
-    check(&super::factory::new(
-        &instrumentation::recording::Recorder::default(),
-    ));
+    check(&super::factory::new(&Recorder::default()));
 }
 
 fn check(service: &impl GlobPatternServicePort) {
-    use super::types::{AuthoredGlob, OwnedGlobText};
     let expected = OwnedGlobText {
         pattern: AuthoredGlob("[ab]*tail?".into()),
         required: GlobIndex(5)..GlobIndex(9),

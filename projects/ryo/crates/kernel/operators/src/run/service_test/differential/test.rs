@@ -1,36 +1,44 @@
 //! Deterministic seeded differential reference oracle comparing `PrepareService` + `RunService`
 //! against a straightforward naive nested-loop reference evaluator.
 #![cfg(test)]
-
-use crate::NodeTable;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, SourceAlias,
 };
 use crate::operands::types::{
-    CaptureSeparator, CountMark, CountedRows, OrderComparison, OrderKind, ProbeMark, RowCondition,
-    SelectItem, SelectSource, SelectedColumns, SortDirection,
+    CaptureSeparator, CountMark, CountedRows, FileDomain, OrderComparison, OrderKind, ProbeMark,
+    RowCondition, SelectItem, SelectSource, SelectedColumns, SortDirection,
 };
 use crate::operator_catalog::types::{
     AntijoinArguments, CaptureArguments, GroupCountArguments, GroupOrderArguments, OperatorCall,
     OrderArguments, ProjectArguments, SelectArguments, UnionArguments,
 };
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{self as preparing, PrepareService};
-use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::{
+    LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
+};
 use crate::run::interface::Run as _;
-use crate::run::service::{self as running, RunService};
+use crate::run::service as running;
+use crate::run::service::RunService;
 use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
-use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
+use crate::test_worker::{Context, Inputs};
+use crate::{
+    FileBuffers, FunctionItems, NativeExtent, NodeTable, PreparedProgram, test_worker as builder,
 };
+use instrumentation::Off;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::io::Write;
 
 /// Deterministic xorshift64 seed for the differential oracle.
 const SEED: u64 = 0x5EED_C2A0_0000_0001;
@@ -192,7 +200,7 @@ fn find_col(shape: &Shape, name: &ColumnName) -> (usize, CellKind) {
 fn ref_cmp_cells(
     left: (CellKind, u64),
     right: (CellKind, u64),
-    dict: &ryo_symbols::intern::types::Dictionary,
+    dict: &Dictionary,
 ) -> Option<Ordering> {
     if left.1 == u64::MAX || right.1 == u64::MAX {
         return None;
@@ -205,10 +213,8 @@ fn ref_cmp_cells(
             }
             let lhs_id = u32::try_from(left.1).ok()?;
             let rhs_id = u32::try_from(right.1).ok()?;
-            let lhs_bytes: &[u8] =
-                ryo_symbols::lookup::types::TextBytes::from(&dict[lhs_id.into()]).into();
-            let rhs_bytes: &[u8] =
-                ryo_symbols::lookup::types::TextBytes::from(&dict[rhs_id.into()]).into();
+            let lhs_bytes: &[u8] = TextBytes::from(&dict[lhs_id.into()]).into();
+            let rhs_bytes: &[u8] = TextBytes::from(&dict[rhs_id.into()]).into();
             lhs_bytes.cmp(rhs_bytes)
         }
         _ => left.1.cmp(&right.1),
@@ -219,7 +225,7 @@ fn ref_cmp_cells(
 fn eval_expr(
     expr: &PlanExpression,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
 ) -> (CellKind, u64) {
     let fixture_words = ryo_symbols::factory::new(Off);
     match expr {
@@ -316,7 +322,7 @@ fn eval_expr(
 fn eval_cond(
     cond: &RowCondition,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
 ) -> bool {
     match cond {
         RowCondition::Every => true,
@@ -330,7 +336,7 @@ fn eval_cond(
 fn project_select_row(
     args: &SelectArguments,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
 ) -> Vec<u64> {
     match &args.columns {
         SelectedColumns::All => {
@@ -498,11 +504,7 @@ fn walk_capture_slots<'a>(
 ///   matching row of side `p` per kept row; generated projections read only kept-side columns.
 /// - `CountMark::Counted` (`binding::service::consumer_multiplicity_view`, `keyed::service::form`): planner
 ///   hint disabling pushdown and multiplicity-blind dedup without altering logical row semantics.
-fn ref_select(
-    args: &SelectArguments,
-    inputs: &[&RefTable],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
-) -> RefTable {
+fn ref_select(args: &SelectArguments, inputs: &[&RefTable], dict: &mut Dictionary) -> RefTable {
     let shape = select_output_shape(args, inputs);
     let aliases: Vec<Option<&str>> = args
         .sources
@@ -766,7 +768,7 @@ fn ref_order_cmp(
     rhs: u64,
     kind: CellKind,
     mode: OrderKind,
-    dict: &ryo_symbols::intern::types::Dictionary,
+    dict: &Dictionary,
 ) -> Ordering {
     if lhs == rhs {
         return Ordering::Equal;
@@ -785,10 +787,7 @@ fn ref_order_cmp(
                     CellKind::Symbol => {
                         let [b0, b1, b2, b3, ..] = word.to_le_bytes();
                         let id = u32::from_le_bytes([b0, b1, b2, b3]);
-                        <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-                            &dict[id.into()],
-                        ))
-                        .to_vec()
+                        <&[u8]>::from(TextBytes::from(&dict[id.into()])).to_vec()
                     }
                     CellKind::Number => word.cast_signed().to_string().into_bytes(),
                     CellKind::File => b"django/input.py".to_vec(),
@@ -806,11 +805,7 @@ fn ref_order_cmp(
 }
 
 /// Evaluate `OperatorCall::Order` with plain per-partition sorting.
-fn ref_order(
-    args: &OrderArguments,
-    src: &RefTable,
-    dict: &ryo_symbols::intern::types::Dictionary,
-) -> RefTable {
+fn ref_order(args: &OrderArguments, src: &RefTable, dict: &Dictionary) -> RefTable {
     let mut out_cols = src.shape.as_ref().to_vec();
     out_cols.push(ShapeColumn {
         name: args.rank.clone(),
@@ -896,11 +891,7 @@ fn ref_order(
 }
 
 /// Evaluate `OperatorCall::Capture` with plain uncached recursive slot matching.
-fn ref_capture(
-    args: &CaptureArguments,
-    src: &RefTable,
-    dict: &mut ryo_symbols::intern::types::Dictionary,
-) -> RefTable {
+fn ref_capture(args: &CaptureArguments, src: &RefTable, dict: &mut Dictionary) -> RefTable {
     let fixture_words = ryo_symbols::factory::new(Off);
     let mut out_cols = src.shape.as_ref().to_vec();
     for cap in &args.captures {
@@ -940,10 +931,7 @@ fn ref_capture(
         if id == u32::MAX {
             continue;
         }
-        let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-            &dict[id.into()],
-        ))
-        .to_vec();
+        let bytes = <&[u8]>::from(TextBytes::from(&dict[id.into()])).to_vec();
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
@@ -969,11 +957,7 @@ fn ref_capture(
 }
 
 /// Evaluate one `OperatorCall` through the naive reference evaluator.
-fn eval_operator(
-    call: &OperatorCall,
-    inputs: &[&RefTable],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
-) -> RefTable {
+fn eval_operator(call: &OperatorCall, inputs: &[&RefTable], dict: &mut Dictionary) -> RefTable {
     match call {
         OperatorCall::Select(args) => ref_select(args, inputs, dict),
         OperatorCall::Antijoin(args) => ref_antijoin(args, inputs),
@@ -1018,7 +1002,7 @@ fn eval_operator(
 fn eval_plan_reference(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
 ) -> RefTable {
     let mut results: Vec<RefTable> = Vec::with_capacity(steps.len());
     for step in steps {
@@ -1052,7 +1036,7 @@ enum CanonicalCell {
 fn canonicalize_rows(
     shape: &Shape,
     rows: &[Vec<u64>],
-    dict: &ryo_symbols::intern::types::Dictionary,
+    dict: &Dictionary,
 ) -> Vec<Vec<CanonicalCell>> {
     let cols = shape.as_ref();
     let mut out: Vec<Vec<CanonicalCell>> = rows
@@ -1066,9 +1050,7 @@ fn canonicalize_rows(
                             CanonicalCell::NullSymbol
                         } else {
                             let id = u32::try_from(word).expect("valid symbol id");
-                            let bytes: &[u8] =
-                                ryo_symbols::lookup::types::TextBytes::from(&dict[id.into()])
-                                    .into();
+                            let bytes: &[u8] = TextBytes::from(&dict[id.into()]).into();
                             CanonicalCell::SymbolBytes(bytes.to_vec())
                         }
                     } else {
@@ -1104,14 +1086,12 @@ fn reachable_step_mask(steps: &[GenStep], root: PlanNodeId) -> Vec<bool> {
 
 /// Mark every DAG step reachable from the emitted `root` node and update `Coverage` from the real `PreparedProgram`.
 fn record_reachable_coverage(
-    plan: &crate::PreparedProgram,
+    plan: &PreparedProgram,
     steps: &[GenStep],
     root: PlanNodeId,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
 ) {
-    use crate::operands::types::FileDomain;
-    use crate::prepare::types::{MultiplicityBlindness, ProbeReachability};
     let reachable = reachable_step_mask(steps, root);
     let root_idx = usize::try_from(u32::from(root)).unwrap();
     let nodes = &plan.as_ref().nodes;
@@ -1209,10 +1189,10 @@ fn record_reachable_coverage(
 fn prepare_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
-) -> (crate::PreparedProgram, PlanNodeId) {
+) -> (PreparedProgram, PlanNodeId) {
     let mut logical = preparing::logical_program();
     let mut registered_inputs: Vec<PlanInput<'static>> = Vec::new();
     let step_inputs: Vec<Vec<PlanInput<'static>>> = steps
@@ -1224,7 +1204,7 @@ fn prepare_real_plan(
                     GenInput::Catalog(idx) => {
                         let plan_input = PlanInput::Catalog {
                             input: idx.into(),
-                            relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+                            relation: Relation::SyntaxTree,
                             slot: usize::try_from(idx).unwrap().into(),
                         };
                         if !registered_inputs.contains(&plan_input) {
@@ -1285,7 +1265,7 @@ fn make_file_inputs<Tree>(
     tree: Tree,
     tables: &[RefTable],
     empty_vocab: &TestTable,
-) -> builder::Inputs<Tree> {
+) -> Inputs<Tree> {
     let test_tables = tables
         .iter()
         .map(|tbl| {
@@ -1293,7 +1273,7 @@ fn make_file_inputs<Tree>(
             TestTable::from_rows(&tbl.shape, &slices)
         })
         .collect();
-    builder::Inputs {
+    Inputs {
         tables: test_tables,
         hosted: Vec::new(),
         closed: false,
@@ -1303,7 +1283,7 @@ fn make_file_inputs<Tree>(
         grammar_kinds: empty_vocab.clone(),
         grammar_fields: empty_vocab.clone(),
         text_policy: Vec::new(),
-        extent: crate::NativeExtent::Filled,
+        extent: NativeExtent::Filled,
     }
 }
 
@@ -1313,26 +1293,22 @@ fn run_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
     warmup_tables: Option<&[RefTable]>,
-    mut dict: ryo_symbols::intern::types::Dictionary,
+    mut dict: Dictionary,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
-) -> (Shape, Vec<Vec<u64>>, ryo_symbols::intern::types::Dictionary) {
+) -> (Shape, Vec<Vec<u64>>, Dictionary) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
     let driver = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(
-            crate::FunctionItems::all(),
-            builder::prefix(Off, &tree),
-            Off,
-        ),
+        StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
         Off,
     );
-    let mut worker = crate::FileBuffers::from(Store::<false>::default());
-    let mut context = builder::Context {
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         dictionary: dict,
         bytes: b"fixture text".to_vec(),
     };
@@ -1369,9 +1345,9 @@ fn run_real_plan(
 }
 
 /// Build a fresh dictionary pre-interned with `VOCAB`.
-fn base_dictionary() -> (ryo_symbols::intern::types::Dictionary, Vec<u64>) {
+fn base_dictionary() -> (Dictionary, Vec<u64>) {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let ids = VOCAB
         .iter()
         .map(|text| {
@@ -2537,7 +2513,7 @@ fn seeded_differential_reference_oracle() {
         "oracle must produce substantial non-empty outputs: {}",
         coverage.non_empty_outputs
     );
-    std::io::Write::write_fmt(
+    Write::write_fmt(
         &mut std::io::stderr().lock(),
         format_args!(
             "differential oracle: 400 plans verified (non_empty={}, blind={}, heavy_part={}, clean={}, general={})\n",

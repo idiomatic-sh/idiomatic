@@ -1,33 +1,25 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
-
-use super::interface::PatternCursorServicePort as _;
+use super::interface::{PatternCursorServicePort, PrefixPatternWalkServicePort};
 use super::types::{AxisRequest, PatternEvalCtx, ProbeOutcome, WalkOutcome};
-use crate::compare::types::LiteralWord;
+use crate::compare::types::{Comparator, LiteralWord};
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,
+    AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, FieldCondition, NodeCheck,
     PatternChildOrdinal, PatternGuard, PatternKindDispatch, PrefixMatcherId, PrefixReg, ProbeStep,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_anchors::service::{
-    build_kind_dispatch, build_pattern_dispatch,
-};
-use crate::prepare::concepts::prefix_fields::service::field_is_always;
+use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-use crate::run::concepts::prefix_match::service::{
-    eval_field_condition, eval_ordinal_cmp, inspect_seed,
-};
-use crate::run::concepts::prefix_match::types::SeedStatus;
-use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx};
+use crate::run::concepts::prefix_match::service as prefix_match;
+use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx, SeedStatus};
 use crate::run::types::TextCarriage;
-
+use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::FileSummary;
-use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
+use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Borrow the pre-resolved `KindBits` slice for register `reg` of `mid` in `dispatch`.
@@ -80,15 +72,15 @@ pub(super) struct PrefixPatternWalkService<I, M> {
 }
 impl<I, M> PrefixPatternWalkService<I, M>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, pass: M) -> Self {
         Self { instruments, pass }
     }
 }
-impl<I: instrumentation::Instruments, M: PrefixMatchServicePort>
-    super::interface::PrefixPatternWalkServicePort for PrefixPatternWalkService<I, M>
+impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
+    for PrefixPatternWalkService<I, M>
 {
     fn resolve_pattern_dispatch<'a>(
         &self,
@@ -116,24 +108,22 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort>
                         cache
                             .kind_words
                             .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-                        build_kind_dispatch(
+                        prefix_anchors::build_kind_dispatch(
                             &program.matchers,
                             kind_words,
                             &mut cache.kind_offsets,
                             &mut cache.kind_entries,
                         );
                     }
-                    cache.pattern_dispatch = build_pattern_dispatch(&program.matchers, kind_words);
+                    cache.pattern_dispatch =
+                        prefix_anchors::build_pattern_dispatch(&program.matchers, kind_words);
                 }
                 &cache.pattern_dispatch
             },
         )
     }
 
-    fn walk<'a>(
-        &'a self,
-        frame: PatternEvalCtx<'a>,
-    ) -> impl super::interface::PatternCursorServicePort + 'a {
+    fn walk<'a>(&'a self, frame: PatternEvalCtx<'a>) -> impl PatternCursorServicePort + 'a {
         PatternCursor {
             pass: &self.pass,
             frame,
@@ -216,9 +206,12 @@ impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
                     return ProbeOutcome::NotFound;
                 }
                 let row = Element::from((self.frame.input.tree, cur));
-                if field_is_always(child_field) == Presence::Absent
-                    && eval_field_condition(child_field, row.field, self.frame.input.field_words)
-                        == Presence::Absent
+                if prefix_fields::field_is_always(child_field) == Presence::Absent
+                    && prefix_match::eval_field_condition(
+                        child_field,
+                        row.field,
+                        self.frame.input.field_words,
+                    ) == Presence::Absent
                 {
                     return ProbeOutcome::NotFound;
                 }
@@ -302,8 +295,8 @@ impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
     /// Evaluate a `ProbeStep::ToSibling` witness step starting from `cur`.
     fn eval_sibling_probe(
         &self,
-        self_field: &crate::prepare::concepts::prefix::types::FieldCondition,
-        ordinal_cmp: Option<crate::compare::types::Comparator>,
+        self_field: &FieldCondition,
+        ordinal_cmp: Option<Comparator>,
         target: &NodeCheck,
         rest: &[ProbeStep],
         cur: Position,
@@ -313,8 +306,8 @@ impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
         if u32::from(cur) == 0 || cur >= self.frame.limit {
             return ProbeOutcome::NotFound;
         }
-        if field_is_always(self_field) == Presence::Absent
-            && eval_field_condition(
+        if prefix_fields::field_is_always(self_field) == Presence::Absent
+            && prefix_match::eval_field_condition(
                 self_field,
                 Element::from((tree, cur)).field,
                 self.frame.input.field_words,
@@ -333,7 +326,7 @@ impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
                 return ControlFlow::Continue(());
             }
             if let Some(op) = ordinal_cmp
-                && eval_ordinal_cmp(
+                && prefix_match::eval_ordinal_cmp(
                     PatternChildOrdinal(u32::from(Element::from((tree, sib)).ordinal)),
                     PatternChildOrdinal(self_ord),
                     op,
@@ -388,9 +381,7 @@ impl<M: PrefixMatchServicePort> PatternCursor<'_, M> {
     }
 }
 
-impl<M: PrefixMatchServicePort> super::interface::PatternCursorServicePort
-    for PatternCursor<'_, M>
-{
+impl<M: PrefixMatchServicePort> PatternCursorServicePort for PatternCursor<'_, M> {
     /// The active limits and borrowed file data.
     fn frame(&self) -> &PatternEvalCtx<'_> {
         &self.frame
@@ -424,7 +415,12 @@ impl<M: PrefixMatchServicePort> super::interface::PatternCursorServicePort
         states: &[MatcherFileState],
     ) -> Presence {
         for (reg_idx, node) in pattern.nodes.iter().enumerate() {
-            match inspect_seed(node.seed, states, self.frame.file_epoch, self.frame.is_own) {
+            match prefix_match::inspect_seed(
+                node.seed,
+                states,
+                self.frame.file_epoch,
+                self.frame.is_own,
+            ) {
                 SeedStatus::Empty => return Presence::Present,
                 SeedStatus::Hits(..) => continue,
                 SeedStatus::Unavailable => {}

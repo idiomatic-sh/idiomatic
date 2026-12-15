@@ -1,10 +1,19 @@
 //! The hot path must reuse its compiled regular expression and interpreter program.
+use crate::builder::Context;
+use dhat::{HeapStats, Profiler};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_operators::compare::service as compare;
+use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
+use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators::{
-    CompareService, CompareServicePort as _, FunctionItems, PredicateOutcome,
-    compare::service::holds,
+    CompareService, CompareServicePort as _, Function, FunctionItems, PredicateOutcome,
 };
-use std::hint::black_box;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::CellKind;
+use std::collections::BTreeMap;
+use std::hint;
 
 #[test]
 fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
@@ -14,7 +23,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let program = compare
@@ -33,7 +42,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     );
     let workload = || {
         [b"src/file.rs".as_slice(), b"case3", b"case4"]
-            .map(|path| holds(black_box(&program), black_box(path).into()))
+            .map(|path| compare::holds(hint::black_box(&program), hint::black_box(path).into()))
     };
     let expected = [
         PredicateOutcome::Holds,
@@ -41,62 +50,56 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
         PredicateOutcome::Fails,
     ];
     assert_eq!(workload(), expected);
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for _ in 0_usize..128 {
         assert_eq!(workload(), expected);
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);
     assert_eq!(after.curr_bytes, before.curr_bytes);
 }
 
 #[test]
 fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
-    use ryo_operators::{
-        match_binding::interface::MatchBindingServicePort as _,
-        scalar_match::interface::ScalarMatchServicePort as _,
-    };
-    use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::table::types::CellKind;
     if !crate::isolated(concat!(
         module_path!(),
         "::borrowing_a_worker_and_matching_symbol_cells_allocates_nothing"
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let predicate = compare
-        .bind(
-            ryo_operators::Function::StartsWith,
-            b"data/".as_slice().into(),
-        )
+        .bind(Function::StartsWith, b"data/".as_slice().into())
         .expect("prefix");
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dictionary =
-        dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let cells = [b"data/input".as_slice(), b"other/input"].map(|path| {
         let id = dictionaries.intern(&mut dictionary, path.into());
         u64::from(u32::from(id)).into()
     });
-    let mut file = crate::builder::Context {
+    let mut file = Context {
         dictionaries,
         dictionary,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: Vec::new(),
     };
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     {
         let matcher = compare.matcher(&mut file);
         for _ in 0_usize..128 {
             assert_eq!(
-                cells.map(|word| matcher.matched(CellKind::Symbol, black_box(word), &predicate)),
+                cells.map(|word| matcher.matched(
+                    CellKind::Symbol,
+                    hint::black_box(word),
+                    &predicate
+                )),
                 [PredicateOutcome::Holds, PredicateOutcome::Fails]
             );
         }
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     let snapshot = kit.snapshot().expect("no open worker spans");

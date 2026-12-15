@@ -1,6 +1,5 @@
 //! Unit proofs for `run::concepts::prefix_pattern_eval::service` rarest-kind anchor execution.
 #![cfg(test)]
-
 use super::interface::PrefixPatternEvalServicePort as _;
 use crate::compare::types::LiteralWord;
 use crate::prefix::types::{
@@ -11,12 +10,15 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
+use ryo_tree::tree_read::types::Presence;
 
 fn build_parent_child_pattern() -> TreePattern {
     TreePattern {
@@ -24,7 +26,7 @@ fn build_parent_child_pattern() -> TreePattern {
             NodeCheck {
                 required_kinds: Box::from([LiteralWord(101)]),
                 condition: PrefixCondition::Always,
-                field: field_always(),
+                field: prefix_fields::field_always(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 needs_text: Presence::Absent,
@@ -128,7 +130,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Omitted,
         TextCarriage::Carries,
     ];
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let owner = super::factory::new(kit.clone(), pass.clone(), walk);
@@ -164,8 +166,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
 
 #[test]
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
-    use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let tree = crate::builder::empty_tree();
     let owner =
         crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());

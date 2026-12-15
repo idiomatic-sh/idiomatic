@@ -1,10 +1,10 @@
 //! Reusable worker-local scratch types for fused single-pass syntax prefix execution.
-
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
 };
 use crate::steps::types::PlanNodeId;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::types::Position;
 
 /// Generation stamp invalidating worker-local per-file or active-set prefix slots in O(1).
@@ -122,11 +122,11 @@ pub(crate) struct PrefixScratch {
     /// Fingerprint of the program cached inside `root_matchers`.
     pub root_cache_fp: PrefixFingerprint,
     /// Cross-file worker cache mapping each rule root `PlanNodeId` to its frontier `PrefixMatcherId`s.
-    pub root_matchers: rustc_hash::FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
+    pub root_matchers: FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
     /// Reusable DFS stack for lazy root-matcher discovery.
     pub walk_stack: Vec<PlanNodeId>,
     /// Reusable visited set for lazy root-matcher discovery.
-    pub walk_visited: rustc_hash::FxHashSet<PlanNodeId>,
+    pub walk_visited: FxHashSet<PlanNodeId>,
 }
 
 /// Validity epochs of the text spans observed at each syntax extent.

@@ -1,24 +1,32 @@
 //! Catalog and execution behavior for the extend operator.
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{PlanConstant, PlanNumber};
-use crate::kernels::concepts::unary::interface::UnaryIo;
+use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ExtendArguments;
+use crate::run::concepts::resources::interface::Resources as _;
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &ExtendArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
+    Ok(columns::append(
+        columns::first(shapes)?,
         arguments.values.iter().map(|value| {
-            field(
+            columns::field(
                 &value.name,
                 match &value.value {
                     PlanConstant::Number(_) => CellKind::Number,
@@ -35,22 +43,14 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
     ))
 }
 
-use ryo_symbols::intern::interface::InternServicePort as _;
-impl<'scan, Session> crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort
-    for Session
+impl<'scan, Session> ExtendKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
-    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
+    Session: UnaryServicePort<'scan>,
+    Session::Writer: TableWriteServicePort,
 {
     type Arguments = ExtendArguments;
     /// Append authored constants to the existing row columns.
     fn extend(&mut self, arguments: &ExtendArguments) -> Result<(), OperatorFault> {
-        use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
-        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-        use crate::run::concepts::resources::interface::Resources as _;
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
-        use ryo_table::table_write::interface::TableWriteServicePort as _;
         let owner = self.worker();
         let UnaryIo {
             source,

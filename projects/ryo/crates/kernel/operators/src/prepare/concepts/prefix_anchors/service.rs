@@ -1,6 +1,7 @@
 //! Build canonical [`TreePattern`]s with all valid rarest-kind [`AnchorPlan`]s and emitted register mappings.
-
+use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
@@ -8,13 +9,16 @@ use crate::prepare::concepts::prefix::schema::{
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
     PatternAxisSpec, PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher,
-    PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixReg,
-    SyntaxPrefixProgram, TreePattern,
+    PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId,
+    PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort as _;
 use crate::prepare::types::{BoundGraph, BoundNode};
+use instrumentation::{Instruments as _, MeasurementCount};
+use rustc_hash::{FxHashMap, FxHasher};
 use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::{KindBits, Presence};
+use std::hash::{Hash as _, Hasher as _};
 
 /// Emitted register list paired with output columns remapped into `0..emit_regs.len()`.
 struct EmitMapping {
@@ -323,7 +327,7 @@ fn assemble_pattern(chain: &ChainState, nodes: Vec<NodeCheck>) -> Option<BuiltPa
 /// Append all resolved `KindBits` for `required` into `out`, deduplicated in ascending order.
 fn push_resolved_codes(
     required: &[LiteralWord],
-    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    word_to_codes: &FxHashMap<LiteralWord, Vec<KindBits>>,
     out: &mut Vec<KindBits>,
 ) {
     let mut local: Vec<KindBits> = Vec::new();
@@ -340,7 +344,7 @@ fn push_resolved_codes(
 /// Build [`PatternKindDispatch`] from a pre-computed kind-word-to-codes map.
 fn build_pattern_dispatch_from_map(
     matchers: &[PrefixMatcher],
-    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    word_to_codes: &FxHashMap<LiteralWord, Vec<KindBits>>,
 ) -> PatternKindDispatch {
     let mut matcher_node_base = Vec::with_capacity(matchers.len());
     let mut matcher_text_base = Vec::with_capacity(matchers.len());
@@ -423,11 +427,8 @@ pub(crate) fn build_pattern_dispatch_words(
 }
 
 /// Map each interned [`LiteralWord`] kind word to the grammar codes that carry it.
-fn map_literal_word_codes(
-    kind_words: &[LiteralWord],
-) -> rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> {
-    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
-        rustc_hash::FxHashMap::default();
+fn map_literal_word_codes(kind_words: &[LiteralWord]) -> FxHashMap<LiteralWord, Vec<KindBits>> {
+    let mut word_to_codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
     for (code_idx, &word) in kind_words.iter().enumerate() {
         if let Ok(code) = u16::try_from(code_idx) {
             word_to_codes
@@ -440,11 +441,8 @@ fn map_literal_word_codes(
 }
 
 /// Map each dictionary kind word in `kind_words` to the grammar codes that carry it.
-fn map_kind_word_codes(
-    kind_words: &[CellWord],
-) -> rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> {
-    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
-        rustc_hash::FxHashMap::default();
+fn map_kind_word_codes(kind_words: &[CellWord]) -> FxHashMap<LiteralWord, Vec<KindBits>> {
+    let mut word_to_codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
     for (code_idx, &word) in kind_words.iter().enumerate() {
         if let Ok(code) = u16::try_from(code_idx) {
             word_to_codes
@@ -460,7 +458,7 @@ fn map_kind_word_codes(
 fn scatter_matcher(
     id: PrefixMatcherId,
     required_kinds: &[LiteralWord],
-    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    word_to_codes: &FxHashMap<LiteralWord, Vec<KindBits>>,
     cursor: &mut [PrefixDispatchOffset],
     entries: &mut [PrefixMatcherId],
 ) {
@@ -485,7 +483,7 @@ fn scatter_matcher(
 fn build_kind_dispatch_from_map(
     matchers: &[PrefixMatcher],
     kind_count: Count,
-    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    word_to_codes: &FxHashMap<LiteralWord, Vec<KindBits>>,
     offsets: &mut Vec<PrefixDispatchOffset>,
     entries: &mut Vec<PrefixMatcherId>,
 ) {
@@ -585,14 +583,12 @@ pub(crate) fn build_kind_dispatch_words(
 
 /// Hash the shared texts, matchers, and node topology tail of a prefix fingerprint.
 fn hash_fingerprint_tail(
-    hasher: &mut rustc_hash::FxHasher,
+    hasher: &mut FxHasher,
     nodes: &[BoundNode],
     texts: &[PrefixPatternBytes],
     matchers: &[PrefixMatcher],
     node_to_matcher: &[Option<PrefixMatcherId>],
 ) -> PrefixFingerprint {
-    use std::hash::{Hash as _, Hasher as _};
-
     texts.len().hash(hasher);
     for text in texts {
         text.hash(hasher);
@@ -640,17 +636,12 @@ fn byte_predicate_key(predicate: &BytePredicate) -> PredKey {
 /// Compute a deterministic 64-bit fingerprint over predicates, full matchers, bindings, and graph topology.
 fn compute_fingerprint(
     graph: &BoundGraph,
-    pred_keys: &rustc_hash::FxHashMap<
-        PredKey,
-        crate::prepare::concepts::prefix::types::PrefixPredicateId,
-    >,
+    pred_keys: &FxHashMap<PredKey, PrefixPredicateId>,
     texts: &[PrefixPatternBytes],
     matchers: &[PrefixMatcher],
     node_to_matcher: &[Option<PrefixMatcherId>],
 ) -> PrefixFingerprint {
-    use std::hash::Hash as _;
-
-    let mut hasher = rustc_hash::FxHasher::default();
+    let mut hasher = FxHasher::default();
     pred_keys.len().hash(&mut hasher);
     let mut ordered_preds: Vec<(u32, &PredKey)> =
         pred_keys.iter().map(|(key, id)| (id.0, key)).collect();
@@ -671,12 +662,10 @@ pub(crate) fn compute_fingerprint_from_parts(
     matchers: &[PrefixMatcher],
     node_to_matcher: &[Option<PrefixMatcherId>],
 ) -> PrefixFingerprint {
-    use std::hash::Hash as _;
-
     if matchers.is_empty() {
         return PrefixFingerprint(0);
     }
-    let mut hasher = rustc_hash::FxHasher::default();
+    let mut hasher = FxHasher::default();
     predicates.len().hash(&mut hasher);
     for (idx, pred) in predicates.iter().enumerate() {
         let id = u32::try_from(idx).unwrap_or(u32::MAX);
@@ -686,9 +675,7 @@ pub(crate) fn compute_fingerprint_from_parts(
     hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PrefixAnchorsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> PrefixAnchorsServicePort for Owner {
     fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {
         if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
             return None;
@@ -704,7 +691,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         node_to_binding: Vec<Option<PrefixNodeBinding>>,
         node_to_matcher: Vec<Option<PrefixMatcherId>>,
     ) -> SyntaxPrefixProgram {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::finalize_program)).into();
         let start = kit.enter(point);
@@ -753,11 +739,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         kit.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
                     value: u64::try_from(kind_words.len()).unwrap_or(u64::MAX).into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(program.kind_entries.len())
                         .unwrap_or(u64::MAX)

@@ -1,18 +1,22 @@
 //! Column-backed tables for exercising the real operator kernels at their port.
-mod builder;
-
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, Count, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_write::interface::TableWriteServicePort as TableWrite,
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::tables::types::WorkerShare;
+use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
+mod builder;
 
 /// Fail the fixture immediately when an infallible table-port operation asks for
 /// a nonexistent row, column, identity or an exclusively retained allocation.
@@ -50,7 +54,7 @@ fn coordinate(value: usize) -> u32 {
 }
 
 /// Original row positions indexed by exact cell word.
-type Postings = std::collections::HashMap<CellWord, Vec<RowNumber>>;
+type Postings = HashMap<CellWord, Vec<RowNumber>>;
 
 /// Immutable column data whose clones preserve the original cells.
 #[derive(Clone)]
@@ -167,8 +171,8 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 /// Reader passed straight to real operators.
@@ -321,11 +325,6 @@ impl TableFill for TestWriter {
     }
 }
 
-use ryo_table::{
-    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
-    table::types::{AnswerLocation, MatchedRows},
-    table_read::interface::TableReadServicePort as TableRead,
-};
 impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
@@ -378,7 +377,7 @@ pub(crate) struct Store<const COUNTED: bool = false> {
     /// Uniquely owned table buffers available for the next writer.
     free: Vec<Arc<Contents>>,
     /// Number of requests for the distinct key list.
-    key_reads: std::sync::atomic::AtomicUsize,
+    key_reads: AtomicUsize,
 }
 /// Build one column's equality postings in encounter order.
 fn index(column: &[CellWord]) -> Postings {
@@ -399,16 +398,16 @@ pub(crate) struct DistinctKeys {
     /// Next value yielded to the caller.
     offset: usize,
 }
-impl<const COUNTED: bool> ryo_table::tables::interface::TablesServicePort for Store<COUNTED> {
+impl<const COUNTED: bool> TablesServicePort for Store<COUNTED> {
     type Store = Self;
     fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
     where
         Self: 'a,
     {
-        ryo_table::pack_tables::interface::PackTablesServicePort::packed(self, packed)
+        PackTablesServicePort::packed(self, packed)
     }
 
-    fn worker(&self, _: ryo_table::tables::types::WorkerShare) -> Self {
+    fn worker(&self, _: WorkerShare) -> Self {
         Self::default()
     }
 }

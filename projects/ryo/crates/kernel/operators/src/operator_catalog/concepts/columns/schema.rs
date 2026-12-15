@@ -1,11 +1,11 @@
 //! Resolve the authored source order and derive the checked alignment of both input schemas.
-use super::service::ordinal;
+use super::service;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::{SourceOrdinal, StepNumber};
-use ryo_table::table::schema::Shape;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Step identity in the context of one operator's authored sequence.
 pub(crate) struct WrittenStep {
@@ -48,7 +48,7 @@ impl<'a> TryFrom<StepShape<'_, 'a>> for &'a Shape {
 
 /// Column order of a compatible right-hand input, indexed by the left schema.
 #[derive(Debug)]
-pub(crate) struct SetAlignment(Box<[ryo_table::table::schema::ColumnNumber]>);
+pub(crate) struct SetAlignment(Box<[ColumnNumber]>);
 impl From<SetAlignment> for BoundOperation {
     fn from(SetAlignment(order): SetAlignment) -> Self {
         Self::Columns(order)
@@ -71,7 +71,7 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| ordinal(right, &field.name))
+            .map(|field| service::ordinal(right, &field.name))
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {

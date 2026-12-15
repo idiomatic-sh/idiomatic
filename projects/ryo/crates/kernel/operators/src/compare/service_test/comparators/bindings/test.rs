@@ -1,58 +1,52 @@
 //! Original refusal and missing-word outcomes at the typed scalar boundary.
 #![cfg(test)]
-use super::super::{
-    fixtures::Worker,
-    test::{
-        Cell::{Text, Whole},
-        operand, verdict,
-    },
-};
+use super::super::fixtures::Worker;
+use super::super::test;
+use super::super::test::Cell::{Text, Whole};
+use crate::Comparator::{Equal, NotEqual};
+use crate::compare::concepts::binding::service_test::PureBinder;
 use crate::compare::types::Scalar;
-use crate::{
-    Comparator::{Equal, NotEqual},
-    Function, OperatorFault, Resources as _,
-};
+use crate::{Function, OperatorFault, PlanConstant, PlanExpression, Resources as _};
+use instrumentation::Off;
 use ryo_table::table::types::CellKind;
+use std::sync::Arc;
+
 /// Unbound query parameters and a collection supplied as a scalar fail during binding.
 #[test]
 fn rejects_absent_and_list_comparison_operands() {
     const SERVICE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
     const OPERANDS: &str = "crates/ryo/crates/operators/src/domain/operands/service_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     for (source, name, literal) in [
         (
             SERVICE,
             "an_unbound_parameter_is_refused",
-            crate::PlanConstant::Absent,
+            PlanConstant::Absent,
         ),
         (
             SERVICE,
             "a_parameter_bound_to_sets_of_text_is_refused",
-            crate::PlanConstant::List(vec![]),
+            PlanConstant::List(vec![]),
         ),
         (
             OPERANDS,
             "a_parameter_nothing_is_bound_to_is_refused",
-            crate::PlanConstant::Absent,
+            PlanConstant::Absent,
         ),
         (
             OPERANDS,
             "a_parameter_bound_to_sets_of_text_is_refused",
-            crate::PlanConstant::List(vec![]),
+            PlanConstant::List(vec![]),
         ),
         (
             NUMERIC,
             "a_list_of_numbers_fails",
-            crate::PlanConstant::List(vec![]),
+            PlanConstant::List(vec![]),
         ),
     ] {
-        let result = crate::compare::concepts::binding::service_test::PureBinder::new(
-            ryo_symbols::factory::new(instrumentation::Off),
-            instrumentation::Off,
-        )
-        .bind_pure(
-            &crate::PlanExpression::Literal(literal),
+        let result = PureBinder::new(ryo_symbols::factory::new(Off), Off).bind_pure(
+            &PlanExpression::Literal(literal),
             &[],
             std::iter::empty(),
             worker.symbols(),
@@ -71,7 +65,7 @@ fn rejects_absent_and_list_comparison_operands() {
 fn an_unlocated_span_keeps_the_executor_text_coercion() {
     const AFFIX: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/affix/item_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let absent = || Scalar::Value(CellKind::Span, u64::MAX.into());
     let cases = [
         (
@@ -79,14 +73,14 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
             "a_side_that_is_not_text_does_not_match",
             Function::StartsWith,
             absent(),
-            operand(Text(""), &mut worker),
+            test::operand(Text(""), &mut worker),
             true,
         ),
         (
             AFFIX,
             "a_prefix_that_is_not_text_does_not_match",
             Function::EndsWith,
-            operand(Text("Todos"), &mut worker),
+            test::operand(Text("Todos"), &mut worker),
             absent(),
             true,
         ),
@@ -95,7 +89,7 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
             "an_unlocated_cell_fails",
             Function::NumericGreaterOrEqual,
             absent(),
-            operand(Whole(0), &mut worker),
+            test::operand(Whole(0), &mut worker),
             false,
         ),
     ];
@@ -104,7 +98,7 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
             source,
             name,
             &expected,
-            &verdict(&Scalar::Call(function, vec![left, right]), &mut worker),
+            &test::verdict(&Scalar::Call(function, vec![left, right]), &mut worker),
         );
     }
 }
@@ -112,7 +106,7 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
 /// A missing symbol is rendered through the public lookup contract before applying the function.
 #[test]
 fn checks_the_four_unknown_name_comparisons() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let snake = || {
         Scalar::Call(
             Function::Snake,
@@ -120,33 +114,33 @@ fn checks_the_four_unknown_name_comparisons() {
         )
     };
     let results = [
-        verdict(
+        test::verdict(
             &Scalar::Compare(
                 Equal,
                 Box::new(snake()),
-                Box::new(operand(Text(""), &mut worker)),
+                Box::new(test::operand(Text(""), &mut worker)),
             ),
             &mut worker,
         ),
-        verdict(
+        test::verdict(
             &Scalar::Compare(
                 NotEqual,
                 Box::new(snake()),
-                Box::new(operand(Text(""), &mut worker)),
+                Box::new(test::operand(Text(""), &mut worker)),
             ),
             &mut worker,
         ),
-        verdict(
+        test::verdict(
             &Scalar::Call(
                 Function::StartsWith,
-                vec![snake(), operand(Text(""), &mut worker)],
+                vec![snake(), test::operand(Text(""), &mut worker)],
             ),
             &mut worker,
         ),
-        verdict(
+        test::verdict(
             &Scalar::Call(
                 Function::EndsWith,
-                vec![snake(), operand(Text(""), &mut worker)],
+                vec![snake(), test::operand(Text(""), &mut worker)],
             ),
             &mut worker,
         ),
@@ -164,19 +158,16 @@ fn checks_the_four_unknown_name_comparisons() {
 fn an_earlier_missing_operand_precedes_a_rejected_literal() {
     let predicate = Scalar::RejectedPattern(
         "[".to_owned().into(),
-        std::sync::Arc::new("unclosed class".to_owned().into()),
+        Arc::new("unclosed class".to_owned().into()),
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        crate::compare::service::CompareService::new(
-            crate::FunctionItems::all(),
-            instrumentation::Off
-        )
-        .selected_pure::<super::super::fixtures::Unread>(
+        crate::compare::service::CompareService::new(crate::FunctionItems::all(), Off)
+            .selected_pure::<super::super::fixtures::Unread>(
             &predicate,
             &[],
             &[],
-            &mut Worker::empty(ryo_symbols::factory::new(instrumentation::Off)),
+            &mut Worker::empty(ryo_symbols::factory::new(Off)),
         ),
         Err(OperatorFault::MissingInput)
     );

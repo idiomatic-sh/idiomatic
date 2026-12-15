@@ -1,37 +1,42 @@
 //! Verify native tree relation materialization for base tree scans.
+use super::interface::NativeTablesServicePort as _;
 use super::schema::Projection;
-use crate::test_operations::workload;
-use crate::test_worker::execute;
-use crate::{NodeTable, OperatorName};
+use crate::prepare::types::TreeForm as PrepareTreeForm;
+use crate::run::types::{PreparedShapeId, WriterSlot};
+use crate::test_tables::TestTable;
+use crate::{
+    NativeExtent, NodeTable, OperatorFault, OperatorName, TreeForm, test_operations, test_worker,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ByteSpan;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
 
 #[test]
 fn materializes_base_relation_tables() {
-    let shape = ryo_table::table::schema::Shape::from(Vec::new());
+    let shape = Shape::from(Vec::new());
     let projection = Projection {
-        writer: crate::run::types::WriterSlot::Output(0.into()),
+        writer: WriterSlot::Output(0.into()),
         shape: &shape,
-        form: crate::prepare::types::TreeForm::Elements,
+        form: PrepareTreeForm::Elements,
         columns: &[],
     };
     assert_eq!(projection.columns, []);
-    let mut work = workload(OperatorName::Base, 3, Off).expect("base workload");
-    let output = execute(&mut work).expect("base executes");
+    let mut work = test_operations::workload(OperatorName::Base, 3, Off).expect("base workload");
+    let output = test_worker::execute(&mut work).expect("base executes");
     assert!(matches!(output, NodeTable::Materialized(_)));
 }
 
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
-    use super::interface::NativeTablesServicePort as _;
-    use crate::run::types::{PreparedShapeId, WriterSlot};
-    use crate::{NativeExtent, OperatorFault, TreeForm};
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-
-    let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let mut work = workload(OperatorName::Base, 1, Off).unwrap();
+    let kit = Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes.clear();
-    work.input.grammar_kinds = crate::test_tables::TestTable::vocabulary([]);
+    work.input.grammar_kinds = TestTable::vocabulary([]);
     {
         let writer = work.input.tree.writer(1.into());
         writer.enter_node(0.into(), 0.into(), 0.into());
@@ -112,16 +117,8 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
 
 #[test]
 fn places_skip_unlocated_nodes_and_properties_before_projection() {
-    use super::interface::NativeTablesServicePort as _;
-    use crate::run::types::WriterSlot;
-    use crate::{NativeExtent, TreeForm};
-    use ryo_tree::{
-        tree_events::interface::TreeEventsServicePort as _,
-        tree_read::types::{EmbeddedMapping, EmbeddedText},
-    };
-
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let mut work = workload(OperatorName::Base, 1, Off).unwrap();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "a\nβ".as_bytes().to_vec();
     let writer = work.input.tree.writer(4.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
@@ -129,8 +126,8 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
     writer.decoded_token(
         0.into(),
         0.into(),
-        ryo_table::table::types::ByteSpan::NO_SPAN.start,
-        ryo_table::table::types::ByteSpan::NO_SPAN.end,
+        ByteSpan::NO_SPAN.start,
+        ByteSpan::NO_SPAN.end,
         "body".into(),
     );
     writer.token(0.into(), 0.into(), 2.into(), 4.into());
@@ -193,5 +190,3 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
         assert_eq!(table.rows_as_words(), expected);
     }
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

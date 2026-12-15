@@ -1,24 +1,26 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
-
-use super::types::{AnchorChoice, AnchorSource, SeedStatus};
-use super::types::{ChildCountOutcome, EvalOutcome, GuardEvalCtx};
+use super::interface::PrefixMatchServicePort;
+use super::types::{
+    AnchorChoice, AnchorSource, ChildCountOutcome, EvalOutcome, GuardEvalCtx, SeedStatus,
+};
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
-use crate::prepare::concepts::prefix::types::PrefixPatternBytes;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
-    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixReg, TreePattern,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixPatternBytes,
+    PrefixReg, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service::field_is_always;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::resources::types::OpenFileBytes;
-use crate::run::types::PrefixPassInput;
-use crate::run::types::TextCarriage;
+use crate::run::types::{PrefixPassInput, TextCarriage};
+use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::types::{CellWord, Count, Position};
-use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::{FieldCode, Presence, TokenText};
+use ryo_table::table::types::{ByteSpan, CellWord, Count, Position};
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, Presence, TokenText};
 
 /// Decoded raw source byte slice for `SourceMatches` span inspection.
 #[derive(Clone, Copy)]
@@ -34,12 +36,12 @@ pub(crate) enum SpanBytes<'a> {
 /// Extract raw source span bytes for `SourceMatches` (`NoSpan` skipped, `Invalid` triggers fallback).
 #[inline]
 pub(crate) fn resolve_span<'a>(
-    tree: &ryo_tree::tree_read::types::FileColumns,
+    tree: &FileColumns,
     source: OpenFileBytes<'a>,
     pos: Position,
 ) -> SpanBytes<'a> {
     let range = Element::from((tree, pos)).span;
-    if range == ryo_table::table::types::ByteSpan::NO_SPAN {
+    if range == ByteSpan::NO_SPAN {
         return SpanBytes::NoSpan;
     }
     let (Ok(start), Ok(end)) = (
@@ -354,7 +356,7 @@ pub(super) struct PrefixMatchService<I, T> {
 }
 impl<I, T> PrefixMatchService<I, T>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, reader: T) -> Self {
@@ -365,18 +367,14 @@ where
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    ObservationServicePort for PrefixMatchService<I, T>
-{
+impl<I: Instruments, T: TreeLookupServicePort> ObservationServicePort for PrefixMatchService<I, T> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PrefixMatchServicePort for PrefixMatchService<I, T>
-{
+impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for PrefixMatchService<I, T> {
     fn select_rarest_anchor<'a>(
         &self,
         pattern: &'a TreePattern,
@@ -567,7 +565,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         {
             return EvalOutcome::NoMatch;
         }
-        if field_is_always(&check.field) == Presence::Absent
+        if prefix_fields::field_is_always(&check.field) == Presence::Absent
             && eval_field_condition(
                 &check.field,
                 Element::from((file.tree, pos)).field,
@@ -617,18 +615,18 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     /// Check that a text-carrying token has either a decoded value or an in-bounds span.
     fn validate_text_span(
         &self,
-        tree: &ryo_tree::tree_read::types::FileColumns,
+        tree: &FileColumns,
         source: OpenFileBytes<'_>,
         text_kinds: &[TextCarriage],
         at: Position,
-    ) -> Result<(), crate::operator_catalog::errors::OperatorFault> {
+    ) -> Result<(), OperatorFault> {
         let kind = usize::from(u16::from(Element::from((tree, at)).kind));
         if text_kinds.get(kind) == Some(&TextCarriage::Carries)
             && self
                 .resolve_text(tree, source, at, TextCarriage::Carries)
                 .is_none()
         {
-            return Err(crate::operator_catalog::errors::OperatorFault::InvalidSpan);
+            return Err(OperatorFault::InvalidSpan);
         }
         Ok(())
     }
@@ -636,7 +634,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     #[inline]
     fn resolve_text<'file>(
         &self,
-        tree: &'file ryo_tree::tree_read::types::FileColumns,
+        tree: &'file FileColumns,
         source: OpenFileBytes<'file>,
         pos: Position,
         carriage: TextCarriage,

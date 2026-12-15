@@ -6,24 +6,28 @@ use crate::operands::types::{
     SortDirection,
 };
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{self as preparing, PrepareService, bound_node};
+use crate::prepare::service as preparing;
+use crate::prepare::service::{PrepareService, bound_node};
 use crate::prepare::types::{
-    FaultRisk, LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope,
+    FaultRisk, LogicalNode, PartitionTarget, PlanInput, PlanInputList, PreparedProgram,
+    ProbeReachability, StepScope,
 };
 use crate::{
-    OperatorCall, OrderArguments, SelectArguments, SourceAlias, SpanBetweenArguments, test_worker,
+    AntijoinArguments, OperatorCall, OrderArguments, SelectArguments, SourceAlias,
+    SpanBetweenArguments, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn empty_program_has_no_precomputed_partition_subgraphs() {
     let mut program = PreparedProgram::default();
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let planner = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
@@ -80,7 +84,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     });
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     let select_inputs = [catalog];
@@ -104,8 +108,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
         },
     );
     preparing::emit(&mut logical, 0.into(), order_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -152,7 +155,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     });
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     let select_inputs = [catalog];
@@ -176,8 +179,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         },
     );
     preparing::emit(&mut logical, 0.into(), span_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -198,12 +200,11 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
 
 #[test]
 fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
-    use crate::prepare::types::{PartitionTarget, ProbeReachability};
     let words = ryo_symbols::factory::new(Off);
-    let mut dictionary = words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = words.layer(&FrozenDictionary::default());
     let service = PrepareService::new(test_worker::kernels(words.clone(), Off), words, Off);
     let select = pass_through_select();
-    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["id".to_owned().into()],
@@ -211,7 +212,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
     });
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     for (count, expected) in [

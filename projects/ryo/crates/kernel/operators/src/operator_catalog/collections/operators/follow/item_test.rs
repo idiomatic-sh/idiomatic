@@ -1,16 +1,14 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
+use crate::cases::Recipe;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-use crate::kernels::schema::GraphScratch;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use crate::{EdgeArguments, EdgeKeys, OperatorFault, OperatorName};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 /// Build the input schema in the order used by the source control.
 fn shape() -> Shape {
@@ -28,40 +26,34 @@ fn evaluate(
     edges: &[&[u64]],
     keys: &[&str],
     scratch: &mut GraphScratch,
-) -> Result<Vec<Vec<u64>>, crate::OperatorFault> {
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let input = shape();
     let source = TestTable::from_rows(&input, edges);
-    let arguments = crate::EdgeArguments {
+    let arguments = EdgeArguments {
         edges: 0.into(),
         source: "from".to_owned().into(),
         destination: "to".to_owned().into(),
-        keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
+        keys: EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
     let result = super::factory::new(&arguments).shape(&[&input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
-        crate::EdgeKeys::Written(names) => names.as_slice(),
-        crate::EdgeKeys::Unwritten => &[],
+        EdgeKeys::Written(names) => names.as_slice(),
+        EdgeKeys::Unwritten => &[],
     };
     source
         .reader()
         .index_graph(
             scratch,
-            crate::kernels::schema::Endpoints {
+            Endpoints {
                 start: &arguments.source,
                 end: &arguments.destination,
             },
             partitions,
             &input,
-            crate::kernels::schema::Destinations::Fixed,
+            Destinations::Fixed,
         )
-        .and_then(|columns| {
-            output.write_graph(
-                scratch,
-                &columns,
-                crate::kernels::schema::Destinations::Fixed,
-            )
-        })
+        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Fixed))
         .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
     Ok(output.finish().rows_as_words())
 }
@@ -70,7 +62,7 @@ fn evaluate(
 fn missing_partition_column_retains_the_requested_name_and_input_shape() {
     assert_eq!(
         evaluate(&[], &["absent"], &mut GraphScratch::default()),
-        Err(crate::OperatorFault::NoColumnNamed(Box::new(
+        Err(OperatorFault::NoColumnNamed(Box::new(
             crate::NoColumnNamedFault {
                 name: "absent".to_owned().into(),
                 shape: shape(),
@@ -123,9 +115,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Follow, super::factory::new),
-        crate::OperatorName::Follow,
+        OperatorName::Follow,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

@@ -1,20 +1,31 @@
 //! Unit proofs for `prefix_joins::service` register unification and probed semijoin checks.
 #![cfg(test)]
-
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
+use crate::prepare::service as plan;
+use crate::{
+    CountMark, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
+    ProbeMark, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepScope, TreeForm,
+    TreeInput,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn connectivity_requires_link_between_all_registers() {
     let reg = || RegState {
         expr: CompiledExpr::True,
-        field: field_always(),
+        field: prefix_fields::field_always(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
@@ -47,20 +58,14 @@ fn connectivity_requires_link_between_all_registers() {
 
 #[test]
 fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() {
-    use crate::prepare::service as plan;
-    use crate::{PlanInput, Prepare as _};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let owner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
-    let alias = |name: &str| crate::SourceAlias::Written(name.to_owned().into());
-    let select = crate::OperatorCall::Select(crate::SelectArguments {
+    let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
+    let select = OperatorCall::Select(SelectArguments {
         sources: vec![
             crate::SelectSource {
                 step: 0.into(),
@@ -71,7 +76,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
                 alias: alias("r"),
             },
         ],
-        columns: crate::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             vec![crate::SelectItem {
                 value: crate::PlanExpression::Column(crate::ExpressionColumn {
                     alias: alias("l"),
@@ -81,15 +86,15 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
             }]
             .into(),
         ),
-        count: crate::CountMark::Unmarked,
-        probe: crate::ProbeMark::Unmarked,
-        condition: crate::RowCondition::Every,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        condition: RowCondition::Every,
     });
-    let source = PlanInput::Tree(crate::TreeInput {
+    let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
-        form: crate::TreeForm::Elements,
+        form: TreeForm::Elements,
         columns: &[0.into()],
     });
     let inputs = [source, source];
@@ -104,15 +109,14 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     );
     let node = plan::node(
         &mut logical,
-        crate::LogicalNode {
+        LogicalNode {
             call: &select,
-            inputs: crate::PlanInputList(&inputs),
-            scope: crate::StepScope::PerFile,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
         },
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = owner.prepare(&logical, &[], &mut dictionary).unwrap();
     assert!(plan::refused(&prepared).is_empty());
     let recording = kit.snapshot().unwrap();

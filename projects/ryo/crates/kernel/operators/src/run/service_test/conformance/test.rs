@@ -1,18 +1,22 @@
 //! Archived join presentation, missing source, and delayed regex faults through the physical worker.
 #![cfg(test)]
+use crate::OperatorName::{Project, Select};
+use crate::prepare::service;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorFault,
-    PlanExpression, cases, test_dispatch, test_streams, test_tables::TestTable, test_worker,
+    LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall, OperatorCatalog as _,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, OptionalColumn,
+    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, SelectedColumns,
+    SourceAlias, SourceMatchesArguments, SpanBoundsArguments, StepInputs, StepScope,
+    UnionArguments, WorklistArguments, cases, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 const BOUNDARY: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/conformance_boundary/test.rs";
 
@@ -39,9 +43,9 @@ fn ordered_join_and_binary_arity() {
         ],
         &actual,
     );
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let shape = test_dispatch::numeric_shape(2);
-    let union = OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
@@ -83,14 +87,14 @@ fn independent_ordered_bags_and_deliberately_altered_rows() {
         &[(2, &[&[2, 8], &[1, 7]]), (2, &[&[1, 4], &[2, 5], &[2, 6]])],
     )
     .unwrap();
-    let union = OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     });
     let combined = test_dispatch::hosted_rowset(&union, &[(1, input), (1, &[&[3], &[1]])]).unwrap();
-    let name = |text: &str| ryo_table::table::types::ColumnName::from(text.to_owned());
-    let walk = OperatorCall::Worklist(crate::WorklistArguments {
+    let name = |text: &str| ColumnName::from(text.to_owned());
+    let walk = OperatorCall::Worklist(WorklistArguments {
         from: 0.into(),
         edges: 1.into(),
         lattice: 2.into(),
@@ -106,7 +110,7 @@ fn independent_ordered_bags_and_deliberately_altered_rows() {
         root_keys: vec![],
         edge_keys: vec![],
         output: name("reached"),
-        written_inputs: crate::StepInputs(vec![0.into(), 1.into(), 2.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into(), 2.into()]),
     });
     let walked = test_dispatch::hosted_rowset(
         &walk,
@@ -138,8 +142,8 @@ fn named(name: &str, kind: CellKind) -> Shape {
 }
 
 fn physical(call: &OperatorCall, shapes: &[Shape]) -> Result<NodeTable<TestTable>, OperatorFault> {
-    let inputs = (0..u32::try_from(shapes.len()).unwrap())
-        .map(|index| crate::PlanInput::Relation(index.into()));
+    let inputs =
+        (0..u32::try_from(shapes.len()).unwrap()).map(|index| PlanInput::Relation(index.into()));
     let tables = shapes
         .iter()
         .map(|shape| TestTable::from_rows(shape, &[&[3]]))
@@ -158,12 +162,12 @@ fn physical(call: &OperatorCall, shapes: &[Shape]) -> Result<NodeTable<TestTable
 
 /// Four authentic unary shapes with the original out-of-range column requested by name.
 fn invalid_unary() -> [OperatorCall; 4] {
-    let col = |name: &str| ryo_table::table::types::ColumnName::from(name.to_owned());
+    let col = |name: &str| ColumnName::from(name.to_owned());
     let OperatorCall::Select(mut select) = test_streams::all_selected() else {
         panic!("select fixture")
     };
-    select.sources[0].alias = crate::SourceAlias::Written("lhs".to_owned().into());
-    select.columns = crate::SelectedColumns::Items(
+    select.sources[0].alias = SourceAlias::Written("lhs".to_owned().into());
+    select.columns = SelectedColumns::Items(
         vec![crate::SelectItem {
             name: col("99"),
             value: PlanExpression::Column(crate::ExpressionColumn {
@@ -173,11 +177,11 @@ fn invalid_unary() -> [OperatorCall; 4] {
         }]
         .into(),
     );
-    let absent = crate::OptionalColumn::Unwritten;
+    let absent = OptionalColumn::Unwritten;
     [
         OperatorCall::Select(select),
         test_streams::project(&["99"]),
-        OperatorCall::SourceMatches(crate::SourceMatchesArguments {
+        OperatorCall::SourceMatches(SourceMatchesArguments {
             from: 0.into(),
             span: col("99"),
             base_line: absent.clone(),
@@ -190,7 +194,7 @@ fn invalid_unary() -> [OperatorCall; 4] {
             capture_line_output: absent,
             capture_texts: vec![],
         }),
-        OperatorCall::SpanBounds(crate::SpanBoundsArguments {
+        OperatorCall::SpanBounds(SpanBoundsArguments {
             from: 0.into(),
             span: col("99"),
             start_output: col("start"),
@@ -201,16 +205,15 @@ fn invalid_unary() -> [OperatorCall; 4] {
 
 #[test]
 fn missing_unary_and_binary_columns_preserve_diagnostics() {
-    use crate::OperatorName::{Project, Select};
     let number = named("0", CellKind::Number);
     let span = named("0", CellKind::Span);
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     for (call, shape) in invalid_unary()
         .into_iter()
         .zip([&number, &number, &span, &span])
     {
         let kind = catalog.name(&call);
-        let missing = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
+        let missing = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
             name: "99".to_owned().into(),
             shape: shape.clone(),
         }));
@@ -241,7 +244,7 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
 
     let join = test_streams::join("0", "0", &[("missing", "l", "99")]);
     let pair = [number.clone(), number.clone()];
-    let expected = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
+    let expected = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
         name: "99".to_owned().into(),
         shape: number.clone(),
     }));
@@ -253,13 +256,13 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
         physical(&join, &pair).expect_err("missing projection"),
         expected
     );
-    let union = OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     });
     let incompatible = named("span", CellKind::Span);
-    let wrong = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
+    let wrong = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
         name: "0".to_owned().into(),
         shape: incompatible.clone(),
     }));
@@ -282,20 +285,17 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
 
 #[test]
 fn six_positive_operators_report_their_scoped_source_reads() {
-    use crate::prepare::service;
-    use crate::{OperatorName, Prepare as _};
-    use ryo_relations::catalog::types::Relation;
-    let source = |id: u32, relation| crate::PlanInput::Catalog {
+    let source = |id: u32, relation| PlanInput::Catalog {
         input: id.into(),
         relation,
         slot: 0.into(),
     };
     let relations = [source(11, Relation::Function), source(17, Relation::Scope)];
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let mut collected = Vec::new();
     for kind in [
-        OperatorName::Select,
-        OperatorName::Project,
+        Select,
+        Project,
         OperatorName::Join,
         OperatorName::Union,
         OperatorName::SourceMatches,
@@ -317,16 +317,15 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         }
         let id = service::node(
             &mut logical,
-            crate::LogicalNode {
+            LogicalNode {
                 call: &call,
-                inputs: crate::PlanInputList(inputs),
-                scope: crate::StepScope::PerFile,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
             },
         );
         service::emit(&mut logical, 3.into(), id, 0.into());
-        let mut words = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-        let plan = crate::PrepareService::new(
+        let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let plan = PrepareService::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             Off,

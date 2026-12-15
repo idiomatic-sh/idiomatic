@@ -1,15 +1,16 @@
 //! Compare source and replacement words after the actual worker publishes its table.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanInput, ReplaceArguments, Resources as _,
-    test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, ReplaceArguments,
+    Resources as _, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const ITEM: &str = "crates/ryo/crates/operators/src/domain/replace/service_test.rs";
 const EXECUTION: &str =
@@ -27,14 +28,14 @@ fn replace_input(
     text: &[u8],
     pattern: &str,
     replacement: &str,
-    input_cell: impl FnOnce(ryo_symbols::lookup::types::TextId) -> u64,
+    input_cell: impl FnOnce(TextId) -> u64,
 ) -> Result<Vec<u8>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&FrozenDictionary::default());
     let original = fixture_words.reserve(&mut words, text.into());
     let original_word = input_cell(original);
     let source = TestTable::from_rows(&shape, &[&[original_word]]);
@@ -68,10 +69,7 @@ fn replace_input(
     assert_eq!(*unchanged, original_word);
     let ordinary = u32::try_from(*ordinary).unwrap().into();
     let output_symbols = work.context.symbols();
-    let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-        &output_symbols[ordinary],
-    ))
-    .to_vec();
+    let bytes = <&[u8]>::from(TextBytes::from(&output_symbols[ordinary])).to_vec();
     assert_eq!(
         fixture_words.find(&*output_symbols, bytes.as_slice().into()),
         ryo_symbols::lookup::types::TextLookup::Found(ordinary)
@@ -157,9 +155,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Replace, super::factory::new),
-        crate::OperatorName::Replace,
+        OperatorName::Replace,
         &[0],
         crate::cases::appended(&[("output", CellKind::Symbol)]),
-        crate::cases::Recipe::Pattern,
+        Recipe::Pattern,
     );
 }

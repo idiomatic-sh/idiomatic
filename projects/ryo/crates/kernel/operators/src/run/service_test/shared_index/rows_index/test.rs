@@ -1,9 +1,16 @@
 //! Original whole-row differences and the store boundary that replaced the named index pools.
 #![cfg(test)]
-use crate::run::service::{ended, table};
-use crate::test_probes::{FILES, filter, indexed_inputs, indexed_worker, set};
-use crate::test_streams::{node, output, relation};
-use crate::{Function, NodeTable, OperatorCall};
+use crate::run::service as run;
+use crate::test_probes::{FILES, filter};
+use crate::test_streams::{node, relation};
+use crate::test_tables::TestTable;
+use crate::{Function, NodeTable, OperatorCall, PlanInput, test_probes, test_streams};
+use instrumentation::Off;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::types::{CellWord, RowHit};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+
 const ORIGINAL: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/shared_index/rows_index/test.rs";
 const KEYED: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/keyed_rows/value_test.rs";
@@ -15,18 +22,24 @@ fn whole_rows() {
         vec![
             (filter(Function::StartsWith, "n1"), vec![relation()]),
             (filter(Function::StartsWith, "n2"), vec![relation()]),
-            (OperatorCall::Difference(set()), vec![relation(), node(0)]),
-            (OperatorCall::Difference(set()), vec![node(1), node(other)]),
+            (
+                OperatorCall::Difference(test_probes::set()),
+                vec![relation(), node(0)],
+            ),
+            (
+                OperatorCall::Difference(test_probes::set()),
+                vec![node(1), node(other)],
+            ),
             (filter(Function::StartsWith, "n1"), vec![relation()]),
         ]
     };
     let sequential = make(0);
-    let mut worker = indexed_worker(&sequential, FILES[0], true);
+    let mut worker = test_probes::indexed_worker(&sequential, FILES[0], true);
     let mut count = 0_usize;
     for (index, names) in FILES.into_iter().enumerate() {
         if index > 0 {
             let shape = crate::prepare::service::shape(&worker.plan, 0.into());
-            worker.input.tables = indexed_inputs(names, shape, true);
+            worker.input.tables = test_probes::indexed_inputs(names, shape, true);
         }
         let expected: Vec<_> = names
             .iter()
@@ -40,20 +53,20 @@ fn whole_rows() {
             .filter(|(_, n)| **n == "n2")
             .map(|(n, _)| u64::try_from(n).unwrap())
             .collect::<Vec<_>>();
-        let mut separate = indexed_worker(&sequential, names, true);
+        let mut separate = test_probes::indexed_worker(&sequential, names, true);
         let mut warm_steps = Vec::new();
         for (target, ids) in [(2, expected), (3, n2)] {
             let before = u64::from(crate::run::service::counts(&worker.worker).step_runs);
-            let result = output(&mut worker, target).unwrap();
+            let result = test_streams::output(&mut worker, target).unwrap();
             warm_steps
                 .push(u64::from(crate::run::service::counts(&worker.worker).step_runs) - before);
             assert_eq!(result.iter().map(|row| row[0]).collect::<Vec<_>>(), ids);
-            let cold = output(&mut separate, target).unwrap();
+            let cold = test_streams::output(&mut separate, target).unwrap();
             assert_eq!(result, cold);
             count += result.len();
-            ended(&mut separate.worker);
+            run::ended(&mut separate.worker);
         }
-        let right = table(&worker.worker, 0.into());
+        let right = run::table(&worker.worker, 0.into());
         if index == 0 {
             let NodeTable::Materialized(rhs) = right else {
                 panic!("missing right rows")
@@ -74,7 +87,7 @@ fn whole_rows() {
             assert!(matches!(right, NodeTable::Empty));
         }
         let before = worker.worker.store.pooled_tables();
-        ended(&mut worker.worker);
+        run::ended(&mut worker.worker);
         assert!(worker.worker.store.pooled_tables() > before);
     }
     crate::cases::check(
@@ -87,9 +100,6 @@ fn whole_rows() {
 
 #[test]
 fn recycled_membership() {
-    use crate::PlanInput;
-    use crate::test_tables::TestTable;
-    use ryo_table::{table::types::RowHit, table_read::interface::TableReadServicePort as _};
     let shape = crate::test_dispatch::numeric_shape(2);
     let physical = |data: &[[u64; 2]]| {
         TestTable::from_rows(
@@ -97,16 +107,16 @@ fn recycled_membership() {
             &data.iter().map(<[_; 2]>::as_slice).collect::<Vec<_>>(),
         )
     };
-    let call = OperatorCall::Difference(set());
+    let call = OperatorCall::Difference(test_probes::set());
     let values = (0..64_u64).map(|key| [key, key + 1]).collect::<Vec<_>>();
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[shape.clone(), shape.clone()],
         vec![physical(&values), physical(&[])],
-        instrumentation::Off,
+        Off,
     )
     .unwrap();
     let NodeTable::Materialized(first) = crate::test_worker::execute(&mut work).unwrap() else {
@@ -114,7 +124,7 @@ fn recycled_membership() {
     };
     let room = first_membership(&first, &values);
     drop(first);
-    ended(&mut work.worker);
+    run::ended(&mut work.worker);
     crate::cases::check(
         INDEX,
         "a_rows_index_is_given_back_to_the_row_set_pool",
@@ -153,7 +163,7 @@ fn recycled_membership() {
         &same_key,
     );
     drop(second);
-    ended(&mut work.worker);
+    run::ended(&mut work.worker);
     crate::cases::check(
         INDEX,
         "a_keyed_index_is_given_back_to_the_keyed_pool",
@@ -165,9 +175,9 @@ fn recycled_membership() {
         INDEX,
         "a_files_end_empties_the_index_it_opened_and_lists_none",
         &Ok(Vec::new()),
-        &output(&mut work, 0),
+        &test_streams::output(&mut work, 0),
     );
-    ended(&mut work.worker);
+    run::ended(&mut work.worker);
     work.input.tables = vec![physical(&[[7, 10], [7, 11]]), physical(&[[7, 11]])];
     let NodeTable::Materialized(last) = crate::test_worker::execute(&mut work).unwrap() else {
         panic!("last difference missing")
@@ -181,17 +191,7 @@ fn recycled_membership() {
         &(whole(&last, 7, 10), whole(&last, 7, 99)),
     );
 }
-fn whole(
-    table: &crate::test_tables::TestTable,
-    key: u64,
-    value: u64,
-) -> ryo_table::table::types::RowHit {
-    use ryo_table::{
-        column_read::interface::ColumnReadServicePort as _,
-        table::types::{CellWord, RowHit},
-        table_columns::interface::TableColumnsServicePort as _,
-        table_read::interface::TableReadServicePort as _,
-    };
+fn whole(table: &TestTable, key: u64, value: u64) -> RowHit {
     let reader = table.reader();
     let payload = reader.column(1.into());
     if reader
@@ -204,8 +204,7 @@ fn whole(
     }
 }
 
-fn first_membership(first: &crate::test_tables::TestTable, values: &[[u64; 2]]) -> usize {
-    use ryo_table::table::types::RowHit;
+fn first_membership(first: &TestTable, values: &[[u64; 2]]) -> usize {
     assert_eq!(
         first.rows_as_words(),
         values.iter().map(|row| row.to_vec()).collect::<Vec<_>>()

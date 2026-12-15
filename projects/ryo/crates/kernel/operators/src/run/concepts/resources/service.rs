@@ -1,4 +1,19 @@
 //! Retain and borrow the native path supplied to a capture.
+use crate::kernels::schema::GraphScratch;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::{
+    Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
+};
+use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
+use instrumentation::{Instruments as _, MeasurementCount};
+use rustc_hash::FxHasher;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count, DirectSlice, RowCount, RowHit, RowNumber};
+use std::hash::Hasher as _;
 
 /// Retain the caller's path allocation across capture operations.
 ///
@@ -30,19 +45,9 @@ pub fn capture_path(path: ::std::sync::Arc<::std::path::Path>) -> super::types::
 }
 /// Borrow the native encoded path spelling without making a second path buffer.
 #[must_use = "the borrowed bytes are the path representation"]
-pub fn bytes(path: &super::types::CapturePath) -> ryo_symbols::lookup::types::TextBytes<'_> {
+pub fn bytes(path: &super::types::CapturePath) -> TextBytes<'_> {
     path.as_ref().0.as_os_str().as_encoded_bytes().into()
 }
-
-use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::row_groups::schema::{
-    Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
-};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{RowCount, RowNumber},
-};
-use std::hash::Hasher as _;
 
 /// Hash each column exactly once, then compare collisions against the original first rows.
 pub(crate) fn position<T>(
@@ -110,7 +115,7 @@ pub(crate) fn ordered<T>(groups: Groups<T>) -> impl Iterator<Item = Group<T>> {
 
 /// Counts are number cells. The portable aggregate preserves the signed maximum
 /// when a caller's machine-sized count exceeds the representable number.
-pub(crate) fn count_word(count: RowCount) -> ryo_table::table::types::CellWord {
+pub(crate) fn count_word(count: RowCount) -> CellWord {
     i64::try_from(usize::from(count))
         .unwrap_or(i64::MAX)
         .cast_unsigned()
@@ -122,17 +127,14 @@ pub(crate) const ODD_K_64: u64 = 0xf135_7aea_2e62_a9c5;
 
 /// Bijective 64-bit single-word mix: `mix_word(a) == mix_word(b)` iff `a == b` on all targets.
 #[inline]
-fn mix_word(word: ryo_table::table::types::CellWord) -> GroupHash {
+fn mix_word(word: CellWord) -> GroupHash {
     GroupHash(u64::from(word).wrapping_mul(ODD_K_64).rotate_left(26))
 }
 
 /// Standard two-word `FxHash` without loop overhead.
 #[inline]
-fn hash_pair(
-    first: ryo_table::table::types::CellWord,
-    second: ryo_table::table::types::CellWord,
-) -> GroupHash {
-    let mut hasher = rustc_hash::FxHasher::default();
+fn hash_pair(first: CellWord, second: CellWord) -> GroupHash {
+    let mut hasher = FxHasher::default();
     hasher.write_u64(u64::from(first));
     hasher.write_u64(u64::from(second));
     GroupHash(hasher.finish())
@@ -140,12 +142,8 @@ fn hash_pair(
 
 /// Standard three-word `FxHash` without loop overhead.
 #[inline]
-fn hash_triple(
-    first: ryo_table::table::types::CellWord,
-    second: ryo_table::table::types::CellWord,
-    third: ryo_table::table::types::CellWord,
-) -> GroupHash {
-    let mut hasher = rustc_hash::FxHasher::default();
+fn hash_triple(first: CellWord, second: CellWord, third: CellWord) -> GroupHash {
+    let mut hasher = FxHasher::default();
     hasher.write_u64(u64::from(first));
     hasher.write_u64(u64::from(second));
     hasher.write_u64(u64::from(third));
@@ -159,7 +157,7 @@ pub(crate) fn row_hash(columns: &[impl ColumnRead], row: RowNumber) -> GroupHash
         [c0, c1] => hash_pair(c0.at(row), c1.at(row)),
         [c0, c1, c2] => hash_triple(c0.at(row), c1.at(row), c2.at(row)),
         _ => {
-            let mut hasher = rustc_hash::FxHasher::default();
+            let mut hasher = FxHasher::default();
             for cursor in columns {
                 hasher.write_u64(u64::from(cursor.at(row)));
             }
@@ -170,21 +168,14 @@ pub(crate) fn row_hash(columns: &[impl ColumnRead], row: RowNumber) -> GroupHash
 
 /// Read a cell word from a direct contiguous slice with absent fallback.
 #[inline]
-fn slice_at(
-    slice: &[ryo_table::table::types::CellWord],
-    row: RowNumber,
-) -> ryo_table::table::types::CellWord {
+fn slice_at(slice: &[CellWord], row: RowNumber) -> CellWord {
     let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
     slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
 }
 
 /// Insert one 1-column row using bijective hash equality (zero random-access prior-row reread).
 #[inline]
-fn insert_single_bijective(
-    keys: &mut DistinctRows,
-    word: ryo_table::table::types::CellWord,
-    row: RowNumber,
-) -> Occurrence {
+fn insert_single_bijective(keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence {
     if keys.slots.is_empty()
         || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
     {
@@ -208,9 +199,7 @@ fn insert_single_bijective(
     Occurrence::Repeated
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::run::concepts::row_groups::interface::RowGroupsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> RowGroupsServicePort for Owner {
     /// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
     /// multi-column keys compare all projected columns on equal full hashes.
     fn first_rows(
@@ -220,7 +209,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         input: impl Iterator<Item = RowNumber>,
         output: &mut Vec<RowNumber>,
     ) {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::first_rows)).into();
         let start = kit.enter(point);
@@ -229,7 +217,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         output.clear();
         match columns {
             [c0] => {
-                if let ryo_table::table::types::DirectSlice::Contiguous(s0) = c0.direct_slice() {
+                if let DirectSlice::Contiguous(s0) = c0.direct_slice() {
                     for row in input {
                         if insert_single_bijective(keys, slice_at(s0, row), row)
                             == Occurrence::First
@@ -246,10 +234,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 }
             }
             [c0, c1] => {
-                if let (
-                    ryo_table::table::types::DirectSlice::Contiguous(s0),
-                    ryo_table::table::types::DirectSlice::Contiguous(s1),
-                ) = (c0.direct_slice(), c1.direct_slice())
+                if let (DirectSlice::Contiguous(s0), DirectSlice::Contiguous(s1)) =
+                    (c0.direct_slice(), c1.direct_slice())
                 {
                     for row in input {
                         if keys.slots.is_empty()
@@ -291,7 +277,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         }
         kit.leave(
             start,
-            &[instrumentation::MeasurementCount {
+            &[MeasurementCount {
                 name: crate::run::constants::ROWS_OUT.into(),
                 value: u64::try_from(output.len()).unwrap_or(u64::MAX).into(),
             }],
@@ -378,9 +364,9 @@ pub(crate) fn membership(
     stored: &[impl ColumnRead],
     probe: &[impl ColumnRead],
     row: RowNumber,
-) -> ryo_table::table::types::RowHit {
+) -> RowHit {
     if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
-        return ryo_table::table::types::RowHit::Miss;
+        return RowHit::Miss;
     }
     let hash = row_hash(probe, row);
     let mask = keys.slots.len() - 1;
@@ -388,7 +374,7 @@ pub(crate) fn membership(
     let mut idx = slot_index(hash, DistinctMask(mask)).0;
     while let Some(slot) = keys.slots.get(idx) {
         if slot.epoch != epoch {
-            return ryo_table::table::types::RowHit::Miss;
+            return RowHit::Miss;
         }
         if slot.hash == hash
             && stored
@@ -396,11 +382,11 @@ pub(crate) fn membership(
                 .zip(probe)
                 .all(|(left, right)| left.at(slot.row) == right.at(row))
         {
-            return ryo_table::table::types::RowHit::Hit;
+            return RowHit::Hit;
         }
         idx = (idx + 1) & mask;
     }
-    ryo_table::table::types::RowHit::Miss
+    RowHit::Miss
 }
 
 /// Keep only the first input row for each projected tuple (bijective 64-bit mixing for 1-column
@@ -501,15 +487,13 @@ pub(crate) fn first(
 pub(crate) fn first_output_fields<C>(
     keys: &mut DistinctRows,
     fields: &[C],
-    active: &[ryo_table::table::schema::ColumnNumber],
+    active: &[ColumnNumber],
     row: RowNumber,
 ) -> Occurrence
 where
-    C: AsRef<[ryo_table::table::types::CellWord]>,
+    C: AsRef<[CellWord]>,
 {
-    let idx_of = |col: ryo_table::table::schema::ColumnNumber| {
-        usize::try_from(u32::from(col)).unwrap_or(usize::MAX)
-    };
+    let idx_of = |col: ColumnNumber| usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
     match active {
         [c0] => {
             let word = fields
@@ -595,9 +579,9 @@ where
 /// Keep only the first row for each cell tuple read via `cell_at(col, row)` over `0..width`.
 pub(crate) fn first_by_cell(
     keys: &mut DistinctRows,
-    width: ryo_table::table::types::Count,
+    width: Count,
     row: RowNumber,
-    cell_at: impl Fn(ryo_table::table::types::Count, RowNumber) -> ryo_table::table::types::CellWord,
+    cell_at: impl Fn(Count, RowNumber) -> CellWord,
 ) -> Occurrence {
     let cols = usize::from(width);
     if cols == 1 {
@@ -622,7 +606,7 @@ pub(crate) fn first_by_cell(
             (k0, k1, k2, hash_triple(k0, k1, k2))
         }
         _ => {
-            let mut hasher = rustc_hash::FxHasher::default();
+            let mut hasher = FxHasher::default();
             for col in 0..cols {
                 hasher.write_u64(u64::from(cell_at(col.into(), row)));
             }
@@ -660,7 +644,7 @@ pub(crate) fn first_by_cell(
 
 /// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
 #[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::table::types::Count) {
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     let limit = usize::from(cap);
     if vec.capacity() > limit {
         vec.clear();
@@ -669,12 +653,10 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::table::types::Count) {
 }
 
 /// Shrink oversized graph scratch buffers back to soft caps at file boundaries.
-pub(crate) fn shrink_graph_scratch(graph: &mut crate::kernels::schema::GraphScratch) {
-    use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
-
-    let edge_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH_EDGES);
-    let graph_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH);
-    let adj_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH_ADJ);
+pub(crate) fn shrink_graph_scratch(graph: &mut GraphScratch) {
+    let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
+    let graph_cap = Count::from(SOFT_CAP_GRAPH);
+    let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
 
     if graph.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
         graph.edges.groups.groups.clear();

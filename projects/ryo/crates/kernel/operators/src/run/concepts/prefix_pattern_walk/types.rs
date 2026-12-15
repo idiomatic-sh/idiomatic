@@ -1,8 +1,11 @@
 //! Per-pattern inputs and outcomes for syntax traversal.
+use crate::operands::types::ExistsMark;
 use crate::prefix::types::PrefixEpoch;
-use crate::prepare::concepts::prefix::types::BytePredicate;
+use crate::prepare::concepts::prefix::types::{AxisPatternDir, BytePredicate, NodeCheck};
+use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
+
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkOutcome {
@@ -29,7 +32,7 @@ pub(crate) struct PatternEvalCtx<'a> {
     /// Deduplicated byte predicates from the compiled prefix program.
     pub predicates: &'a [BytePredicate],
     /// Per-file syntax tree, raw UTF-8 source, kind/field vocabularies, and text carriage flags.
-    pub input: &'a crate::run::types::PrefixPassInput<'a>,
+    pub input: &'a PrefixPassInput<'a>,
     /// Active extent scope (`Present` = `Own`, `Absent` = `Whole`).
     pub is_own: Presence,
     /// Exclusive upper bound on admitted element `Position`s (`own_end` or `element_count`).
@@ -45,9 +48,9 @@ pub(super) struct AxisRequest<'a> {
     /// Origin of the traversal.
     pub start: Position,
     /// Relation between origin and candidate.
-    pub direction: crate::prepare::concepts::prefix::types::AxisPatternDir,
+    pub direction: AxisPatternDir,
     /// Domain filter for intermediate candidates.
-    pub domain: &'a crate::prepare::concepts::prefix::types::NodeCheck,
+    pub domain: &'a NodeCheck,
     /// Whether the first candidate is sufficient.
-    pub exists: crate::operands::types::ExistsMark,
+    pub exists: ExistsMark,
 }

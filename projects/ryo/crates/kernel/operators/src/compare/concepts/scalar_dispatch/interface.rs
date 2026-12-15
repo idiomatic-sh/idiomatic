@@ -2,9 +2,10 @@
 use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionResult, PredicateInput,
 };
-use crate::compare::types::{BoundComparison, Function};
+use crate::compare::types::{BoundComparison, Function, MadeText};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
+
 /// Worker operations on the scalar implementation chosen by the caller.
 pub(crate) trait ScalarDispatchServicePort {
     /// Check the selection against the authored result kind and calling convention.
@@ -32,5 +33,5 @@ pub(crate) trait ScalarDispatchServicePort {
         &self,
         selected: Function,
         values: &[TextBytes<'_>],
-    ) -> Result<crate::compare::types::MadeText, OperatorFault>;
+    ) -> Result<MadeText, OperatorFault>;
 }

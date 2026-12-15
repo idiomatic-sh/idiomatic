@@ -1,37 +1,47 @@
 //! The signed worker keeps file outputs until end; the store owns its recycled buffers.
 #![cfg(test)]
 use super::super::test::Host;
-use crate::run::service::{counts, ended, rows, table};
-use crate::test_streams::{column, file, join, literal, node, output, project, relation, select};
-use crate::test_tables::{Store, TestTable};
+use crate::run::service as run;
+use crate::run::service::rows;
+use crate::test_streams::{column, literal};
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::Inputs;
 use crate::{
-    BoundObservationPlace, FactRows, FrontierPlace, Function, FunctionCall, HeldRows, NodeRows,
-    OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _, Run as _, test_worker,
+    BoundObservationPlace, FactRows, FileBuffers, FrontierPlace, Function, FunctionCall, HeldRows,
+    NodeRows, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
+    Run as _, UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
 use std::cell::Cell;
+use std::sync::Arc;
+
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/retained/test.rs";
 
 fn prefix(value: &str) -> OperatorCall {
-    select(PlanExpression::Call(FunctionCall {
+    test_streams::select(PlanExpression::Call(FunctionCall {
         function: Function::StartsWith,
         arguments: vec![column("name"), literal(value)],
     }))
 }
 fn probe(left: PlanInput<'static>) -> (OperatorCall, Vec<PlanInput<'static>>) {
     (
-        join("name", "name", &[("node", "l", "node")]),
-        vec![left, relation()],
+        test_streams::join("name", "name", &[("node", "l", "node")]),
+        vec![left, test_streams::relation()],
     )
 }
 #[test]
 fn file_end_releases_only_produced_outputs() {
     let mut releases = Vec::new();
     for other in [4_usize, 64] {
-        let mut calls = vec![(prefix("n0"), vec![relation()])];
-        calls.extend(std::iter::repeat_with(|| (prefix("n1"), vec![relation()])).take(other));
-        calls.extend([probe(relation()), probe(relation())]);
-        let mut work = file(
+        let mut calls = vec![(prefix("n0"), vec![test_streams::relation()])];
+        calls.extend(
+            std::iter::repeat_with(|| (prefix("n1"), vec![test_streams::relation()])).take(other),
+        );
+        calls.extend([
+            probe(test_streams::relation()),
+            probe(test_streams::relation()),
+        ]);
+        let mut work = test_streams::file(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
@@ -40,15 +50,18 @@ fn file_end_releases_only_produced_outputs() {
             Off,
         )
         .unwrap();
-        assert_eq!(output(&mut work, 0).unwrap(), [vec![0, 0, 0, 0, 0, 0, 1]]);
+        assert_eq!(
+            test_streams::output(&mut work, 0).unwrap(),
+            [vec![0, 0, 0, 0, 0, 0, 1]]
+        );
         let before = work.worker.store.pooled_tables();
-        ended(&mut work.worker);
+        run::ended(&mut work.worker);
         let after = work.worker.store.pooled_tables();
 
         for place in 0..u32::try_from(calls.len()).unwrap() {
             assert!(matches!(rows(&work.worker, place.into()), NodeRows::Absent));
         }
-        ended(&mut work.worker);
+        run::ended(&mut work.worker);
         releases.push((after - before, work.worker.store.pooled_tables() - after));
     }
     crate::cases::check(
@@ -70,30 +83,30 @@ fn real_large_then_small() {
     let hosted = PlanInput::Hosted(0.into());
     let key_probe = |left| {
         (
-            join("name", "name", &[("node", "l", "node")]),
+            test_streams::join("name", "name", &[("node", "l", "node")]),
             vec![left, hosted],
         )
     };
     let calls = [
         (prefix("n"), vec![hosted]),
-        (project(&["name"]), vec![hosted]),
-        (project(&["name"]), vec![hosted]),
+        (test_streams::project(&["name"]), vec![hosted]),
+        (test_streams::project(&["name"]), vec![hosted]),
         (
-            OperatorCall::Union(crate::UnionArguments {
+            OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
                 extra: Vec::new(),
             }),
-            vec![node(1), node(2)],
+            vec![test_streams::node(1), test_streams::node(2)],
         ),
         key_probe(hosted),
-        key_probe(node(0)),
+        key_probe(test_streams::node(0)),
     ];
     let names = (0..10_000_usize)
         .map(|index| format!("n{index}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    let mut big = file(
+    let mut big = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -119,12 +132,12 @@ fn real_large_then_small() {
             .collect::<Vec<_>>();
         let at_open = big.worker.store.pooled_tables();
         for (record, ordinal) in kept.iter_mut().zip([3, 4, 5]) {
-            let before = u64::from(counts(&big.worker).step_runs);
-            let answers = output(&mut big, ordinal).unwrap();
+            let before = u64::from(run::counts(&big.worker).step_runs);
+            let answers = test_streams::output(&mut big, ordinal).unwrap();
             assert_eq!(answers, ids);
             record.push((
                 answers.len(),
-                u64::from(counts(&big.worker).step_runs) - before,
+                u64::from(run::counts(&big.worker).step_runs) - before,
             ));
         }
 
@@ -135,7 +148,7 @@ fn real_large_then_small() {
                 "small file must borrow previously recycled tables"
             );
         }
-        ended(&mut big.worker);
+        run::ended(&mut big.worker);
         assert!(
             big.worker.store.pooled_tables() > before_end,
             "file end must recycle the results it held"
@@ -143,7 +156,7 @@ fn real_large_then_small() {
         for place in 0..6 {
             assert!(matches!(rows(&big.worker, place.into()), NodeRows::Absent));
         }
-        assert_eq!(u64::from(counts(&big.worker).step_runs), 0);
+        assert_eq!(u64::from(run::counts(&big.worker).step_runs), 0);
     }
     for ((label, step_count), observed) in [
         ("a_big_files_repeats_room_is_not_kept_past_the_cap", 3_u64),
@@ -173,15 +186,18 @@ fn prepared_outputs_reuse_worker_storage() {
     for (label, stage) in [
         (
             "a_prepared_stage_reuses_pooled_room",
-            (project(&["name"]), vec![node(0)]),
+            (
+                test_streams::project(&["name"]),
+                vec![test_streams::node(0)],
+            ),
         ),
         (
             "a_prepared_probe_of_its_own_index_reuses_pooled_room",
-            probe(node(0)),
+            probe(test_streams::node(0)),
         ),
     ] {
-        let calls = [(prefix("n"), vec![relation()]), stage];
-        let mut w = file(
+        let calls = [(prefix("n"), vec![test_streams::relation()]), stage];
+        let mut w = test_streams::file(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
@@ -190,14 +206,20 @@ fn prepared_outputs_reuse_worker_storage() {
             Off,
         )
         .unwrap();
-        assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
-        ended(&mut w.worker);
+        assert_eq!(
+            test_streams::output(&mut w, 1).unwrap(),
+            [vec![0], vec![1], vec![2]]
+        );
+        run::ended(&mut w.worker);
         let pooled = w.worker.store.pooled_tables();
         assert!(pooled > 0);
-        assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
+        assert_eq!(
+            test_streams::output(&mut w, 1).unwrap(),
+            [vec![0], vec![1], vec![2]]
+        );
         // Both files run the same graph. The store has lent a recycled buffer to a live result.
         assert!(w.worker.store.pooled_tables() < pooled);
-        ended(&mut w.worker);
+        run::ended(&mut w.worker);
         crate::cases::check(SOURCE, label, &pooled, &w.worker.store.pooled_tables());
     }
 }
@@ -205,7 +227,6 @@ fn prepared_outputs_reuse_worker_storage() {
 /// Providers retain the backing storage even if a Base result contains zero rows.
 #[test]
 fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall};
     let shape = crate::test_dispatch::numeric_shape(1);
     let observation = PlanInput::Observation(BoundObservationPlace {
         rule: 0.into(),
@@ -223,7 +244,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
     ] {
         for values in [Vec::new(), vec![&[5_u64][..]]] {
             let provider_table = TestTable::from_rows(&shape, &values);
-            let address = std::sync::Arc::as_ptr(provider_table.as_ref()).addr();
+            let address = Arc::as_ptr(provider_table.as_ref()).addr();
             let mut work = test_worker::restore(
                 crate::builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
@@ -234,13 +255,13 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 Off,
             )?;
             work.input.hosted.push(provider_table.clone());
-            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
+            let mut inputs = Inputs::<_, true>::from(work.input);
             let mut host = Host {
                 original: &mut inputs,
                 calls: Cell::new(0),
                 frontier: HeldRows::Held(provider_table.clone()),
             };
-            let mut worker = crate::FileBuffers::from(Store::<true>::default());
+            let mut worker = FileBuffers::from(Store::<true>::default());
             let _old = PORTS.replace(Some(vec![]));
             work.driver.run(
                 &work.plan,
@@ -249,18 +270,15 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 &mut host,
                 &mut work.context,
             )?;
-            match table(&worker, work.node) {
-                crate::NodeTable::Materialized(value) => {
+            match run::table(&worker, work.node) {
+                NodeTable::Materialized(value) => {
                     assert_eq!(values, [&[5_u64][..]]);
-                    assert!(std::sync::Arc::ptr_eq(
-                        provider_table.as_ref(),
-                        value.as_ref()
-                    ));
+                    assert!(Arc::ptr_eq(provider_table.as_ref(), value.as_ref()));
                 }
-                crate::NodeTable::Empty => assert_eq!(values.len(), 0),
-                crate::NodeTable::Absent => panic!("requested Base was absent"),
+                NodeTable::Empty => assert_eq!(values.len(), 0),
+                NodeTable::Absent => panic!("requested Base was absent"),
             }
-            ended(&mut worker);
+            run::ended(&mut worker);
             crate::run::service::request_ended(&mut worker);
             let trace = PORTS.take().expect("started table trace");
             assert!(trace.contains(&PortCall::Read(address)));
@@ -277,22 +295,24 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
 /// A Base forwarding its empty producer owns the synthesized zero-row table only.
 #[test]
 fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
-    use crate::test_tables::{PORTS, PortCall};
     let shape = crate::test_dispatch::numeric_shape(1);
     let original = TestTable::from_rows(&shape, &[]);
-    let address = std::sync::Arc::as_ptr(original.as_ref()).addr();
+    let address = Arc::as_ptr(original.as_ref()).addr();
     let base = OperatorCall::Base(0.into());
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(&base, &[PlanInput::Hosted(0.into())]), (&base, &[node(0)])],
+        &[
+            (&base, &[PlanInput::Hosted(0.into())]),
+            (&base, &[test_streams::node(0)]),
+        ],
         &[shape],
         Vec::new(),
         Off,
     )?;
     work.input.hosted.push(original);
-    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
-    let mut worker = crate::FileBuffers::from(Store::<true>::default());
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut worker = FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     work.driver.run(
         &work.plan,
@@ -301,8 +321,8 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
         &mut inputs,
         &mut work.context,
     )?;
-    assert!(matches!(table(&worker, work.node), crate::NodeTable::Empty));
-    ended(&mut worker);
+    assert!(matches!(run::table(&worker, work.node), NodeTable::Empty));
+    run::ended(&mut worker);
     crate::run::service::request_ended(&mut worker);
     let trace = PORTS.take().expect("started table trace");
     let released = trace

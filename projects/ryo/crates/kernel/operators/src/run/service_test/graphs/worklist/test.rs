@@ -1,16 +1,16 @@
 //! Rows, transitions and expected answers exported from the original finite-lattice cases.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    OperatorCall, OperatorFault, PlanInput, StepInputs, WorklistArguments, test_tables::TestTable,
-    test_worker,
+    NodeTable, OperatorCall, OperatorFault, PlanInput, StepInputs, WorklistArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use serde::Deserialize;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/graphs/worklist/test.rs";
 const FIXTURE: &str = include_str!("../../../../../tests/fixtures/run/worklist.capture");
@@ -67,7 +67,7 @@ fn declaration(keyed: bool) -> OperatorCall {
 }
 fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let ids: Vec<_> = case
         .words
         .iter()
@@ -140,7 +140,7 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
         dict,
     )?;
     match test_worker::execute(&mut worker)? {
-        crate::NodeTable::Materialized(result) => {
+        NodeTable::Materialized(result) => {
             let mut rows = result.rows_as_words();
             for row in &mut rows {
                 let [.., before, after] = row.as_mut_slice() else {
@@ -157,8 +157,8 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
             }
             Ok(rows)
         }
-        crate::NodeTable::Empty => Ok(vec![]),
-        crate::NodeTable::Absent => Err(OperatorFault::NotRun),
+        NodeTable::Empty => Ok(vec![]),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 

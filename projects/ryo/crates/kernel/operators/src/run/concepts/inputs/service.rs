@@ -1,4 +1,7 @@
 //! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
+use super::interface::InputsServicePort;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
@@ -8,15 +11,18 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
 use crate::run::types::{
-    FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, NativeExtent,
-    NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
+    FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, KnownStop,
+    NativeExtent, NodeTable, OverflowEpoch, RunPhase, SlotDirty, StopEpoch, TableHandle,
+    WriterSlot,
 };
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::stops::types::StopAnswer;
+use instrumentation::{CountAmount, Instruments as _};
+use rustc_hash::FxHashSet;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::RowCount;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::cell::OnceCell;
 
 /// Construct an empty [`FrameSlotEntry`] with sentinel owner.
 pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
@@ -32,7 +38,7 @@ pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
 #[inline]
 pub(crate) fn frame_slot_of(
     coloring: &FrameColoring,
-    protected: &rustc_hash::FxHashSet<PlanNodeId>,
+    protected: &FxHashSet<PlanNodeId>,
     node: PlanNodeId,
 ) -> FrameSlot {
     let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
@@ -80,26 +86,23 @@ where
 
 /// An actual empty population and a known-empty evaluation both stop downstream work.
 #[inline]
-pub(crate) fn stored_stop<S>(
-    buffers: &FileBuffers<S>,
-    node: PlanNodeId,
-) -> crate::stops::types::StopAnswer
+pub(crate) fn stored_stop<S>(buffers: &FileBuffers<S>, node: PlanNodeId) -> StopAnswer
 where
     S: Tables,
 {
     match stored(buffers, node) {
-        NodeTable::Empty => crate::stops::types::StopAnswer::Empty,
+        NodeTable::Empty => StopAnswer::Empty,
         NodeTable::Materialized(table)
             if usize::from(buffers.store.read(table.as_ref()).rows()) == 0 =>
         {
-            crate::stops::types::StopAnswer::Empty
+            StopAnswer::Empty
         }
-        NodeTable::Absent | NodeTable::Materialized(_) => crate::stops::types::StopAnswer::Proceed,
+        NodeTable::Absent | NodeTable::Materialized(_) => StopAnswer::Proceed,
     }
 }
 
 /// Add the physical reader's rows to the instrumentation count for this node.
-pub(crate) fn count_input(total: &mut instrumentation::CountAmount, rows: RowCount) {
+pub(crate) fn count_input(total: &mut CountAmount, rows: RowCount) {
     let rows = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
     *total = u64::from(*total).saturating_add(rows).into();
 }
@@ -107,7 +110,7 @@ pub(crate) fn count_input(total: &mut instrumentation::CountAmount, rows: RowCou
 /// Store an acquired table in the caller's frame and open its single immutable reader.
 pub(crate) fn read_held<'t, S>(
     store: &S,
-    slot: &'t std::cell::OnceCell<S::Table>,
+    slot: &'t OnceCell<S::Table>,
     table: S::Table,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
@@ -127,7 +130,7 @@ pub(crate) fn read_filled_fact<'t, S>(
     buffers: &FileBuffers<S>,
     inputs: &impl PlanInputs<S>,
     source: FactSource<'_>,
-    slot: &'t std::cell::OnceCell<S::Table>,
+    slot: &'t OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
@@ -146,18 +149,15 @@ where
 }
 
 /// Bump the per-file stop-memo epoch, resetting stored epochs on wraparound.
-pub(crate) fn clear_known(
-    known: &mut [crate::run::types::KnownStop],
-    epoch: &mut crate::run::types::StopEpoch,
-) {
+pub(crate) fn clear_known(known: &mut [KnownStop], epoch: &mut StopEpoch) {
     let next = epoch.0.wrapping_add(1);
     if next == 0 {
         for entry in known {
-            entry.epoch = crate::run::types::StopEpoch(0);
+            entry.epoch = StopEpoch(0);
         }
-        *epoch = crate::run::types::StopEpoch(1);
+        *epoch = StopEpoch(1);
     } else {
-        *epoch = crate::run::types::StopEpoch(next);
+        *epoch = StopEpoch(next);
     }
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn fill_and_read_fact<'t, S, P>(
     inputs: &mut P,
     resources: &mut impl Resources,
     source: FactSource<'_>,
-    slot: &'t std::cell::OnceCell<S::Table>,
+    slot: &'t OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
@@ -187,9 +187,9 @@ where
         if rel_ord < u64::BITS {
             state.empty_fills_mask.0 |= 1_u64 << rel_ord;
         } else if let Some(next) = state.empty_fills_overflow.0.checked_add(1) {
-            state.empty_fills_overflow = crate::run::types::OverflowEpoch(next);
+            state.empty_fills_overflow = OverflowEpoch(next);
         } else {
-            state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
+            state.empty_fills_overflow = OverflowEpoch(0);
             clear_known(&mut state.known, &mut state.known_epoch);
         }
     }
@@ -226,22 +226,19 @@ where
     None
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::InputsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> InputsServicePort for Owner {
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,
-        run: &mut crate::kernels::types::Evaluation<'p, D, S, P, R>,
+        run: &mut Evaluation<'p, D, S, P, R>,
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
-        slot: &'t std::cell::OnceCell<S::Table>,
+        slot: &'t OnceCell<S::Table>,
     ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
     where
         S: Tables + 't,
         P: PlanInputs<S>,
         R: Resources,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::resolve_input)).into(),
             || {
@@ -326,11 +323,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
 
 /// Open an already-evaluated upstream node table into `slot` and record its row count.
 pub(crate) fn open_node_input<'t, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &mut Evaluation<'_, D, S, P, R>,
     owner: PlanNodeId,
     ordinal: SourceOrdinal,
     producer: PlanNodeId,
-    slot: &'t std::cell::OnceCell<S::Table>,
+    slot: &'t OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,

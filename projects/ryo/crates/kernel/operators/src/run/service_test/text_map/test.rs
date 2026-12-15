@@ -1,14 +1,23 @@
 //! Execute the historical request against its source bytes and one real worker vocabulary.
 #![cfg(test)]
 use crate::test_tables::TestTable;
-use crate::test_worker::{self, Work};
-use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
-use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
+use crate::test_worker::Work;
+use crate::{
+    CaptureArguments, CaptureSeparator, Comparator, CountMark, ExpressionColumn,
+    FitsRenderedArguments, NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanConstant,
+    PlanExpression, PlanInput, ProbeMark, RankArguments, ReplaceArguments, Resources as _,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, SourceMatchesArguments, SpanBetweenArguments, WordsArguments, test_worker,
 };
+use instrumentation::Off;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::fmt::Debug;
+use std::sync::Arc;
 
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/text_map/test.rs";
@@ -21,8 +30,8 @@ fn span(start: u32, end: u32) -> u64 {
 fn named(name: &str) -> OptionalColumn {
     OptionalColumn::Written(name.to_owned().into())
 }
-fn search(pattern: &str) -> crate::SourceMatchesArguments {
-    crate::SourceMatchesArguments {
+fn search(pattern: &str) -> SourceMatchesArguments {
+    SourceMatchesArguments {
         from: 0.into(),
         span: "span".to_owned().into(),
         base_line: OptionalColumn::Unwritten,
@@ -37,7 +46,7 @@ fn search(pattern: &str) -> crate::SourceMatchesArguments {
     }
 }
 fn replace(column: &str, pattern: &str) -> OperatorCall {
-    OperatorCall::Replace(crate::ReplaceArguments {
+    OperatorCall::Replace(ReplaceArguments {
         from: 0.into(),
         text: column.to_owned().into(),
         pattern: pattern.to_owned().into(),
@@ -51,9 +60,9 @@ fn work(
     input: &[(&str, u64)],
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape: Shape = [
@@ -67,7 +76,7 @@ fn work(
     })
     .to_vec()
     .into();
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     for spelling in ORIGINAL_WORDS {
         let _id = fixture_words.intern(&mut dict, spelling.as_bytes().into());
     }
@@ -100,19 +109,14 @@ fn single(
     input: &[(&str, u64)],
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     work(&[(call, &[PlanInput::Relation(0.into())])], input)
 }
 fn rows(
-    work: &mut Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -122,22 +126,14 @@ fn rows(
 }
 fn spelling(
     id: u64,
-    work: &mut Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> Vec<u8> {
     let id = u32::try_from(id).unwrap().into();
-    <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-        &work.context.symbols()[id],
-    ))
-    .to_vec()
+    <&[u8]>::from(TextBytes::from(&work.context.symbols()[id])).to_vec()
 }
 fn check<T>(label: &str, expect: &T, actual: &T)
 where
-    T: PartialEq + std::fmt::Debug,
+    T: PartialEq + Debug,
 {
     crate::cases::check(ORIGINAL, label, expect, actual);
 }
@@ -187,17 +183,17 @@ fn capture_and_rewrite_dictionary() {
     let calls = [
         OperatorCall::SourceMatches(args),
         replace("text", "o"),
-        OperatorCall::Words(crate::WordsArguments {
+        OperatorCall::Words(WordsArguments {
             from: 0.into(),
             text: "text".to_owned().into(),
             word: "word".to_owned().into(),
         }),
-        OperatorCall::Capture(crate::CaptureArguments {
+        OperatorCall::Capture(CaptureArguments {
             from: 0.into(),
             path: "text".to_owned().into(),
             pattern: "co{rest}".to_owned().into(),
             captures: vec!["rest".to_owned().into()],
-            separator: crate::CaptureSeparator::Unwritten,
+            separator: CaptureSeparator::Unwritten,
         }),
     ];
     let inputs = [PlanInput::Relation(0.into())];
@@ -211,9 +207,7 @@ fn capture_and_rewrite_dictionary() {
     let mut outputs = Vec::new();
     let mut ids = Vec::new();
     for (i, added) in [1_u64, 1, 0, 1].into_iter().enumerate() {
-        let before = u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &*w.context.symbols(),
-        ));
+        let before = u64::from(TextCount::from(&*w.context.symbols()));
         let NodeTable::Materialized(table) =
             test_worker::at(&mut w, u32::try_from(i).unwrap().into()).unwrap()
         else {
@@ -226,9 +220,7 @@ fn capture_and_rewrite_dictionary() {
         }
         let id = *actual[0].last().unwrap();
         assert_eq!(
-            u64::from(ryo_symbols::lookup::types::TextCount::from(
-                &*w.context.symbols()
-            )) - before,
+            u64::from(TextCount::from(&*w.context.symbols())) - before,
             added
         );
         ids.push(id);
@@ -246,7 +238,6 @@ fn capture_and_rewrite_dictionary() {
 }
 #[test]
 fn worker_pattern() {
-    use std::sync::Arc;
     let mut w = single(
         &replace("text", "o"),
         &[
@@ -283,7 +274,7 @@ fn worker_pattern() {
 #[test]
 fn ranks() {
     let ranked = |sets, input: &[(&str, u64)]| {
-        let call = OperatorCall::Rank(crate::RankArguments {
+        let call = OperatorCall::Rank(RankArguments {
             from: 0.into(),
             column: "text".to_owned().into(),
             sets,
@@ -295,11 +286,9 @@ fn ranks() {
                 .collect::<Vec<_>>()
         })
     };
-    let sets = crate::PlanConstant::List(
+    let sets = PlanConstant::List(
         ["1", "ab"]
-            .map(|text| {
-                crate::PlanConstant::List(vec![crate::PlanConstant::Text(text.to_owned().into())])
-            })
+            .map(|text| PlanConstant::List(vec![PlanConstant::Text(text.to_owned().into())]))
             .to_vec(),
     );
     check(
@@ -310,50 +299,50 @@ fn ranks() {
     check(
         "an_unbound_rank_refuses_at_its_first_row",
         &Err(OperatorFault::Unbound),
-        &ranked(crate::PlanConstant::Absent, &[("ab", 1)]),
+        &ranked(PlanConstant::Absent, &[("ab", 1)]),
     );
     check(
         "an_unbound_rank_over_no_rows_answers_none",
         &Ok(Vec::new()),
-        &ranked(crate::PlanConstant::Absent, &[]),
+        &ranked(PlanConstant::Absent, &[]),
     );
 }
 #[test]
 fn spans_and_line_prefix() {
     let column = |side: &str, name: &str| {
-        crate::PlanExpression::Column(crate::ExpressionColumn {
-            alias: crate::SourceAlias::Written(side.to_owned().into()),
+        PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written(side.to_owned().into()),
             column: name.to_owned().into(),
         })
     };
-    let joined = OperatorCall::Select(crate::SelectArguments {
+    let joined = OperatorCall::Select(SelectArguments {
         sources: ["left", "right"]
-            .map(|side| crate::SelectSource {
-                alias: crate::SourceAlias::Written(side.to_owned().into()),
+            .map(|side| SelectSource {
+                alias: SourceAlias::Written(side.to_owned().into()),
                 step: 0.into(),
             })
             .to_vec(),
-        columns: crate::SelectedColumns::Items(
+        columns: SelectedColumns::Items(
             ["left", "right"]
-                .map(|side| crate::SelectItem {
+                .map(|side| SelectItem {
                     name: side.to_owned().into(),
                     value: column(side, "span"),
                 })
                 .to_vec()
                 .into(),
         ),
-        condition: crate::RowCondition::Tested(
-            crate::PlanExpression::Compare(crate::RowComparison {
-                comparator: crate::Comparator::Equal,
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
                 left: Box::new(column("left", "text")),
                 right: Box::new(column("right", "text")),
             })
             .into(),
         ),
-        probe: crate::ProbeMark::Unmarked,
-        count: crate::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let between = OperatorCall::SpanBetween(crate::SpanBetweenArguments {
+    let between = OperatorCall::SpanBetween(SpanBetweenArguments {
         from: 0.into(),
         start: "left".to_owned().into(),
         end: "right".to_owned().into(),
@@ -376,7 +365,7 @@ fn spans_and_line_prefix() {
     );
     let mut matched = Vec::new();
     for limit in [9, 10] {
-        let call = OperatorCall::FitsRendered(crate::FitsRenderedArguments {
+        let call = OperatorCall::FitsRendered(FitsRenderedArguments {
             from: 0.into(),
             texts: vec!["text".to_owned().into()],
             literals: vec![String::new().into(), String::new().into()],

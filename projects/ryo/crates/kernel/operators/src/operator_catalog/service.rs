@@ -1,10 +1,16 @@
 //! Borrow immutable argument storage shared across logical graphs.
-use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
+use super::collections::operators;
+use super::collections::operators::interface::OperatorSelection;
+use super::schema::OperatorList;
+use crate::operands::types::{ItemStorage, SelectItem, SharedItems, StepInputs};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalog;
-use crate::operator_catalog::types::OperatorName;
-use crate::operator_catalog::types::RowsArguments;
-use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord, SharedRows};
+use crate::operator_catalog::types::{
+    OperatorCall, OperatorLookup, OperatorName, OperatorWord, RowsArguments, SharedRows,
+};
+use instrumentation::Instruments;
+use operators::interface::{OperatorBindings, OperatorsItem as _};
+use ryo_table::table::schema::Shape;
 
 impl From<Vec<SelectItem>> for SharedItems {
     fn from(items: Vec<SelectItem>) -> Self {
@@ -23,11 +29,6 @@ pub fn arguments(rows: &SharedRows) -> &RowsArguments {
     &rows.as_ref().0
 }
 
-use super::collections::operators;
-use crate::operands::types::StepInputs;
-
-use instrumentation::Instruments;
-use ryo_table::table::schema::Shape;
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]
 pub struct OperatorCatalogService<I, Ops = OperatorItems> {
@@ -36,7 +37,7 @@ pub struct OperatorCatalogService<I, Ops = OperatorItems> {
     /// Operations for this catalog.
     operators: Ops,
 }
-impl<I, Ops> operators::interface::OperatorSelection for OperatorCatalogService<I, Ops> {
+impl<I, Ops> OperatorSelection for OperatorCatalogService<I, Ops> {
     type Items = Ops;
     fn selected_operators(&self) -> &Self::Items {
         &self.operators
@@ -52,7 +53,7 @@ impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogService
     }
 }
 /// Catalog traversal order used for authoring and validation.
-const QUERY_OPERATORS: super::schema::OperatorList = &[
+const QUERY_OPERATORS: OperatorList = &[
     OperatorName::SpanBetween,
     OperatorName::SpanBounds,
     OperatorName::SourceMatches,
@@ -88,7 +89,7 @@ const QUERY_OPERATORS: super::schema::OperatorList = &[
     OperatorName::Prefixes,
     OperatorName::SubtreeClass,
 ];
-use operators::interface::{OperatorBindings, OperatorsItem as _};
+
 /// Route catalog operations to the owner of each call.
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {

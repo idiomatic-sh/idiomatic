@@ -1,13 +1,16 @@
 //! Access paths and expressions retained by prepared selects.
-
-use crate::compare::types::Scalar;
-use ryo_table::table::{schema::ColumnNumber, types::CellWord};
+use crate::compare::types::{LiteralWord, Scalar};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::steps::types::SourceOrdinal;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
+use std::sync::Arc;
 
 /// An original column identified by its source in the recipe.
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectedColumn {
     /// Input in the authored source list.
-    pub source: crate::steps::types::SourceOrdinal,
+    pub source: SourceOrdinal,
     /// Column in that input.
     pub column: ColumnNumber,
 }
@@ -29,7 +32,7 @@ pub(crate) enum Candidates {
         /// Ordinal of the tested column.
         column: ColumnNumber,
         /// Distinct literal words requested by the membership predicate.
-        keys: std::sync::Arc<[crate::compare::types::LiteralWord]>,
+        keys: Arc<[LiteralWord]>,
     },
     /// Probe one side of a two-source equality join.
     Pair {
@@ -44,7 +47,7 @@ pub(crate) enum Candidates {
 /// An immutable selection recipe and its bound scalar expressions.
 pub(crate) struct Selection {
     /// A rejected literal reported at rule admission; row evaluation remains lazy.
-    pub admission: Option<Box<crate::operator_catalog::errors::OperatorFault>>,
+    pub admission: Option<Box<OperatorFault>>,
     /// Candidate rows admitted by indexable equality constraints.
     pub candidates: Candidates,
     /// Expressions in projection order.

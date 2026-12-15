@@ -4,6 +4,7 @@ use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap, PrefixCompiler};
 use crate::prepare::types::{BoundGraph, BoundNode};
+use ryo_symbols::intern::types::Dictionary;
 
 /// Resolve the sources of a syntax join and bind its predicates to the resulting registers.
 pub(crate) trait PrefixPatternsServicePort {
@@ -20,7 +21,7 @@ pub(crate) trait PrefixPatternsServicePort {
         chain: &mut ChainState,
         conjunct: &Scalar,
         cols: PrefixColMap<'_>,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<()>;
     /// Apply all conjuncts of a single-source `Select` condition onto a multi-register [`ChainState`].
@@ -28,7 +29,7 @@ pub(crate) trait PrefixPatternsServicePort {
         &self,
         prev: &ChainState,
         selection: &Selection,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
 }

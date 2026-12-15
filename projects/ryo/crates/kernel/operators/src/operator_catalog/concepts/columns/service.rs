@@ -1,11 +1,29 @@
 //! Resolve authored column names and output schemas without depending on catalog dispatch.
-use crate::operands::types::{OutputColumn, Side};
-use crate::operator_catalog::errors::OperatorFault;
-
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
+use super::interface::{ColumnsServicePort, PairIo};
+use crate::kernels::concepts::columns::schema::{
+    BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns, Row,
 };
+use crate::kernels::concepts::partitions::schema::{
+    GraphColumns, PartitionGroup, PartitionHash, Partitions,
+};
+use crate::operands::types::{OutputColumn, Side};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::run::concepts::resources::service as resources;
+use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use core::ops::Index;
+use instrumentation::Instruments;
+use rustc_hash::FxHasher;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, NameText, RowCount, RowHit, RowNumber, ShapeColumn,
+};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use std::hash::Hasher as _;
 
 /// Read the primary input without manufacturing a schema for an unbound call.
 pub(crate) fn first<'a>(inputs: &[&'a Shape]) -> Result<&'a Shape, OperatorFault> {
@@ -21,12 +39,10 @@ pub(crate) fn named<'a>(
         .iter()
         .find(|column| &column.name == name)
         .ok_or_else(|| {
-            OperatorFault::NoColumnNamed(Box::new(
-                crate::operator_catalog::errors::NoColumnNamedFault {
-                    name: name.clone(),
-                    shape: source.clone(),
-                },
-            ))
+            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: name.clone(),
+                shape: source.clone(),
+            }))
         })
 }
 /// Copy only the names and kinds requested by the projection.
@@ -74,24 +90,6 @@ pub(crate) fn sided(inputs: &[&Shape], output: &[OutputColumn]) -> Result<Shape,
     selected.map(Shape::from)
 }
 
-use crate::kernels::concepts::columns::schema::{
-    BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
-};
-use crate::kernels::concepts::partitions::schema::{
-    GraphColumns, PartitionGroup, PartitionHash, Partitions,
-};
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, Count, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-};
-use std::hash::Hasher as _;
-
 /// Resolve a named column against its input schema.
 pub(crate) fn ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, OperatorFault> {
     borrowed_ordinal(shape, name.as_ref().into())
@@ -100,15 +98,13 @@ pub(crate) fn ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, 
 /// Look up a borrowed column spelling, owning it only when returning the missing-name diagnostic.
 pub(crate) fn borrowed_ordinal(
     shape: &Shape,
-    name: ryo_table::table::types::NameText<'_>,
+    name: NameText<'_>,
 ) -> Result<ColumnNumber, OperatorFault> {
     ColumnNumber::try_from((shape, name)).map_err(|_cause| {
-        OperatorFault::NoColumnNamed(Box::new(
-            crate::operator_catalog::errors::NoColumnNamedFault {
-                name: <&str>::from(name).to_owned().into(),
-                shape: shape.clone(),
-            },
-        ))
+        OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: <&str>::from(name).to_owned().into(),
+            shape: shape.clone(),
+        }))
     })
 }
 
@@ -175,7 +171,7 @@ pub(crate) fn row_numbers(
 /// The output schema only asks for positions present in the bound prefix.
 fn column_value(columns: &[impl ColumnRead], column: ColumnNumber, row: RowNumber) -> CellWord {
     let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-    core::ops::Index::index(columns, index).at(row)
+    Index::index(columns, index).at(row)
 }
 
 /// Clear the former file while retaining the reusable bucket allocation.
@@ -234,15 +230,13 @@ pub(crate) fn lookup_partition(
 
 /// Hashing a supplied key follows the same sequence as hashing its table row.
 fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
-    let mut hash = rustc_hash::FxHasher::default();
+    let mut hash = FxHasher::default();
     for word in words {
         hash.write_u64(u64::from(word));
     }
     PartitionHash(hash.finish())
 }
 
-use super::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 /// A single invocation over two independent column providers.
 pub(super) struct ColumnsService<'a, I, M, L, R, W, const N: usize> {
     /// Recorder installed on the selected match worker.
@@ -260,7 +254,7 @@ pub(super) struct ColumnsService<'a, I, M, L, R, W, const N: usize> {
 }
 impl<'a, I, M, L, R, W, const N: usize> ColumnsService<'a, I, M, L, R, W, N>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind all sources before any cursor is opened.
     pub(super) fn new(
@@ -284,7 +278,7 @@ where
 impl<'a, I, M, L, R, W, const N: usize> ColumnsServicePort<'a, N>
     for ColumnsService<'a, I, M, L, R, W, N>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     M: OrderedMatchGroupsServicePort,
     L: TableColumns,
     R: TableColumns,
@@ -312,10 +306,8 @@ where
     fn copy_matching(
         &mut self,
         order: &[ColumnNumber],
-        expected: ryo_table::table::types::RowHit,
+        expected: RowHit,
     ) -> Result<(), OperatorFault> {
-        use crate::run::concepts::resources::service::{first as insert_row, membership};
-        use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
         let kit = self.kit;
         let PairIo {
             left,
@@ -327,15 +319,16 @@ where
         let left_columns = left.all_columns()?;
         let mut members = DistinctRows::default();
         for row in row_numbers(right.rows())? {
-            let _new_member = insert_row(&mut members, &right_columns, row);
+            let _new_member = resources::first(&mut members, &right_columns, row);
         }
         let mut emitted = DistinctRows::default();
         kit.measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in row_numbers(left.rows())? {
-                    if membership(&members, &right_columns, &left_columns, row) == expected
-                        && insert_row(&mut emitted, &left_columns, row) == Occurrence::First
+                    if resources::membership(&members, &right_columns, &left_columns, row)
+                        == expected
+                        && resources::first(&mut emitted, &left_columns, row) == Occurrence::First
                     {
                         RowWriteServicePort::append(writer, &left.selected(&left_columns, row));
                     }
@@ -352,10 +345,9 @@ fn projected_row(
     kind: impl Fn(ColumnNumber) -> CellKind,
     value: impl Fn(ColumnNumber) -> CellWord,
 ) -> impl TableColumns {
-    crate::kernels::concepts::columns::schema::Row { width, kind, value }
+    Row { width, kind, value }
 }
 
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 impl<T: TableColumns> ColumnAccessServicePort for T {
     fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>> {
         ordinals
@@ -486,7 +478,6 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     }
 }
 
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 impl<W: RowWriteServicePort> RowOutputServicePort for W {
     fn append_row(
         &mut self,

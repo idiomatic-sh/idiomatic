@@ -4,7 +4,7 @@ use super::types::SyntaxPrefixProgram;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::types::{BoundGraph, BoundNode};
-
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 
 /// Compile prefix plans using the planner's observation policy.
@@ -14,7 +14,7 @@ pub(crate) trait PrefixServicePort {
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
     ) -> SyntaxPrefixProgram;
     /// Resolve the input chain for a single-source `Select` step and compile it.
     fn compile_select_bound(
@@ -22,7 +22,7 @@ pub(crate) trait PrefixServicePort {
         bound: &BoundNode,
         selection: &Selection,
         chains: &[Option<ChainState>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
     /// Compile a single-source `Select` on an existing [`ChainState`].
@@ -30,7 +30,7 @@ pub(crate) trait PrefixServicePort {
         &self,
         prev: &ChainState,
         selection: &Selection,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
     /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
@@ -38,7 +38,7 @@ pub(crate) trait PrefixServicePort {
         &self,
         context: &PairSelectCtx<'_>,
         unions: &[Option<Vec<ChainState>>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<StepResult>;
     /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
@@ -48,7 +48,7 @@ pub(crate) trait PrefixServicePort {
         bound: &BoundNode,
         chains: &[Option<ChainState>],
         unions: &[Option<Vec<ChainState>>],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<StepResult>;
     /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
@@ -56,6 +56,6 @@ pub(crate) trait PrefixServicePort {
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
     ) -> SyntaxPrefixProgram;
 }

@@ -1,9 +1,11 @@
 //! Materialization context shared across syntax alternatives.
-use crate::prepare::concepts::prefix::types::UnionBranch;
+use crate::prefix::types::MatcherFileState;
+use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
-use ryo_table::table::types::CellWord;
+use ryo_table::table::types::{CellWord, Count};
+
 /// Bundled context for materializing one `MatcherPlan::Union` node.
 pub(crate) struct UnionMaterialize<'a> {
     /// Compiled program containing prefix matchers and node shapes.
@@ -18,14 +20,12 @@ pub(crate) struct UnionMaterialize<'a> {
     pub file: CellWord,
 }
 
-use crate::prefix::types::MatcherFileState;
-use crate::prepare::concepts::prefix::types::PrefixDedup;
 /// Resolved per-branch states and deduplication requirement for a union node.
 pub(crate) struct ResolvedUnion {
     /// Resolved state for each branch in `branches` order.
     pub states: Vec<MatcherFileState>,
     /// Number of non-empty branches.
-    pub non_empty_count: ryo_table::table::types::Count,
+    pub non_empty_count: Count,
     /// Deduplication requirement of the sole non-empty branch when `non_empty_count == 1`.
     pub single_dedup: PrefixDedup,
 }

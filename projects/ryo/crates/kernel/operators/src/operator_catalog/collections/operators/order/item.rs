@@ -1,43 +1,44 @@
 //! Catalog and execution behavior for the order operator.
-use crate::operands::types::StepInputs;
-use crate::operands::types::{OrderKind, SortDirection};
+use super::types::{Key, SortBytes, SortText};
+use crate::compare::types::NaturalKey;
+use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::operands::types::{OrderKind, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OrderArguments;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
-
-use crate::operator_catalog::types::OrderArguments;
+use ryo_table::table_write::interface::TableWriteServicePort;
+use std::cell::{Cell, OnceCell};
+use std::cmp::Ordering;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{
-    append, field, first, ordinal, ordinals, row_numbers,
-};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
+    Ok(columns::append(
+        columns::first(shapes)?,
         [
-            field(&arguments.rank, CellKind::Number),
-            field(&arguments.step, CellKind::Number),
+            columns::field(&arguments.rank, CellKind::Number),
+            columns::field(&arguments.step, CellKind::Number),
         ],
     ))
 }
-
-use super::types::{Key, SortBytes, SortText};
-use crate::compare::types::NaturalKey;
-use std::cmp::Ordering;
 
 /// Compare the same character and decimal runs as a bound natural comparison.
 fn natural_cmp(left: &SortText, right: &SortText) -> Ordering {
@@ -78,12 +79,7 @@ fn compare(left: &Key, right: &Key) -> Ordering {
 }
 
 /// Resolve a non-identical word with the formatting rules of its declared sort mode.
-fn prepared(
-    resources: &mut impl Resources,
-    kind: CellKind,
-    how: OrderKind,
-    word: ryo_table::table::types::CellWord,
-) -> Key {
+fn prepared(resources: &mut impl Resources, kind: CellKind, how: OrderKind, word: CellWord) -> Key {
     let number = u64::from(word);
     if number == u64::MAX {
         return Key::Null;
@@ -95,10 +91,7 @@ fn prepared(
         CellKind::Symbol => {
             let [first, second, third, fourth, ..] = number.to_le_bytes();
             let id = u32::from_le_bytes([first, second, third, fourth]);
-            <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
-                &resources.symbols()[id.into()],
-            ))
-            .to_vec()
+            <&[u8]>::from(TextBytes::from(&resources.symbols()[id.into()])).to_vec()
         }
         CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
         CellKind::Number => number.cast_signed().to_string().into_bytes(),
@@ -124,27 +117,26 @@ fn prepared(
 /// Rank and change from the previous physical position within the same partition.
 struct Ranking {
     /// Zero-based sort rank.
-    rank: std::cell::Cell<ryo_table::table::types::CellWord>,
+    rank: Cell<CellWord>,
     /// Less, equal or greater encoded as 0, 1 or 2 respectively.
-    step: std::cell::Cell<ryo_table::table::types::CellWord>,
+    step: Cell<CellWord>,
 }
 
 /// Sort one row using the comparison cache and write ordinal values back to original input order.
 #[derive(Clone, Copy)]
 struct Entry<'a> {
     /// Actual row in the borrowed table.
-    row: ryo_table::table::types::RowNumber,
+    row: RowNumber,
     /// One lazily resolved operand per comparison column.
-    cached: &'a [std::cell::OnceCell<Key>],
+    cached: &'a [OnceCell<Key>],
     /// Destination slots borrowed from the output ranks array.
     ranking: &'a Ranking,
 }
 
-impl<'scan, Session> crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort
-    for Session
+impl<'scan, Session> OrderKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
-    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
+    Session: UnaryServicePort<'scan>,
+    Session::Writer: TableWriteServicePort,
 {
     type Arguments = OrderArguments;
     /// Compute per-partition rank and change in positional order, then emit rows in source order.
@@ -152,37 +144,38 @@ where
         let owner = self.worker();
         let io = self.active_io();
         let resources = io.resources;
+        let source = io.source;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let keys = io.source.cursors(&ordinals(shape, &arguments.keys)?);
-                let position = io.source.column(ordinal(shape, &arguments.position)?);
+                let keys = source.cursors(&columns::ordinals(shape, &arguments.keys)?);
+                let position = source.column(columns::ordinal(shape, &arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = ordinal(shape, &comparison.column)?;
+                    let id = columns::ordinal(shape, &comparison.column)?;
                     comparisons.push((
-                        io.source.column(id),
-                        io.source.kind(id),
+                        source.column(id),
+                        source.kind(id),
                         comparison.kind,
                         comparison.direction,
                     ));
                 }
-                let length = usize::from(io.source.rows());
+                let length = usize::from(source.rows());
                 let cache_size = length
                     .checked_mul(comparisons.len())
                     .ok_or(OperatorFault::ShapeMismatch)?;
-                let cached_keys = std::iter::repeat_with(std::cell::OnceCell::new)
+                let cached_keys = std::iter::repeat_with(OnceCell::new)
                     .take(cache_size)
                     .collect::<Vec<_>>();
                 let mut caches = cached_keys.chunks(comparisons.len().max(1));
                 let rankings = std::iter::repeat_with(|| Ranking {
-                    rank: std::cell::Cell::new(0_u64.into()),
-                    step: std::cell::Cell::new(2_u64.into()),
+                    rank: Cell::new(0_u64.into()),
+                    step: Cell::new(2_u64.into()),
                 })
                 .take(length)
                 .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-                for (row, ranking) in row_numbers(io.source.rows())?.zip(&rankings) {
+                for (row, ranking) in columns::row_numbers(source.rows())?.zip(&rankings) {
                     let ordinal = groups::position(&mut partitions, &keys, row);
                     groups::data(&mut partitions, ordinal)?.push(Entry {
                         row,
@@ -237,14 +230,11 @@ where
                         );
                     }
                 }
-                RowWriteServicePort::append(io.writer, io.source);
-                let ranks = rankings.iter().map(|result| result.rank.get()).collect();
-                io.writer.column(ranks);
-                let steps = rankings
-                    .into_iter()
-                    .map(|result| result.step.get())
-                    .collect();
-                io.writer.column(steps);
+                RowWriteServicePort::append(io.writer, source);
+                io.writer
+                    .column(rankings.iter().map(|row| row.rank.get()).collect());
+                io.writer
+                    .column(rankings.into_iter().map(|row| row.step.get()).collect());
                 Ok(())
             },
         )
@@ -252,5 +242,3 @@ where
 }
 
 item!(OrderItem, Order, OrderArguments);
-
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;

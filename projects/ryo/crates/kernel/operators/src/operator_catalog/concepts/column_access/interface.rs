@@ -2,7 +2,7 @@
 use crate::kernels::concepts::columns::schema::{BoundCursors, OpenedColumns};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Open and reuse cursors on the reader chosen for the current operation.
@@ -35,7 +35,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumnsServicePort {
         keys: &[ColumnNumber],
         cursors: &[Self::Cursor<'_>],
         digest: Option<CellWord>,
-        count: ryo_table::table::types::RowCount,
+        count: RowCount,
     ) -> impl TableColumnsServicePort;
     /// Forward an original row directly to the store, including its zero-column multiplicity.
     fn selected(

@@ -1,8 +1,9 @@
 //! Partition-hash and edge-index records used by the reusable traversal.
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, CellWord, RowNumber},
-};
+use crate::kernels::concepts::partitions::schema::Partitions;
+use hashbrown::HashTable;
+use rustc_hash::FxHashSet;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::ops::Range;
 
 /// Hash of the complete partition and source; collisions still require row comparison.
@@ -28,7 +29,7 @@ pub(crate) struct Walk {
     /// Edge row ordinals in traversal order.
     pub(crate) ordered: Vec<RowNumber>,
     /// One contiguous block per partition and source; points back to the original edge rows.
-    pub(crate) outgoing: hashbrown::HashTable<EdgeRun>,
+    pub(crate) outgoing: HashTable<EdgeRun>,
     /// Partition columns in the root relation.
     pub(super) root_columns: Vec<ColumnNumber>,
     /// Physical kinds of the complete ordered output.
@@ -36,9 +37,9 @@ pub(crate) struct Walk {
     /// Partition columns in the edge relation.
     pub(super) edge_columns: Vec<ColumnNumber>,
     /// Vertices whose outgoing edges have been scheduled.
-    pub(crate) visited: rustc_hash::FxHashSet<CellWord>,
+    pub(crate) visited: FxHashSet<CellWord>,
     /// Partition and root tuples already emitted.
-    pub(crate) roots_seen: crate::kernels::concepts::partitions::schema::Partitions,
+    pub(crate) roots_seen: Partitions,
     /// Unconsumed edge ranges for active DFS frames.
     pub(crate) stack: Vec<EdgeRange>,
 }

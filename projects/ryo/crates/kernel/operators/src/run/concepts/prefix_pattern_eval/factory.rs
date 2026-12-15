@@ -1,7 +1,10 @@
 //! Bind the worker's prefix pattern eval operations.
 use super::interface::PrefixPatternEvalServicePort;
+use super::service::PrefixPatternEvalService;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_pattern_walk::interface::PrefixPatternWalkServicePort;
+use instrumentation::Instruments;
+
 /// Keep the supplied components for this worker.
 pub(crate) fn new<I, M, W>(
     instruments: I,
@@ -9,9 +12,9 @@ pub(crate) fn new<I, M, W>(
     walk: W,
 ) -> impl PrefixPatternEvalServicePort + Clone + Send + Sync
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     M: PrefixMatchServicePort + Clone + Send + Sync,
     W: PrefixPatternWalkServicePort + Clone + Send + Sync,
 {
-    super::service::PrefixPatternEvalService::new(instruments, pass, walk)
+    PrefixPatternEvalService::new(instruments, pass, walk)
 }

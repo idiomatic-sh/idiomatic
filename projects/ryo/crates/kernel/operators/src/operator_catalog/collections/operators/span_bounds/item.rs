@@ -1,34 +1,39 @@
 //! Catalog and execution behavior for the span-bounds operator.
-use crate::kernels::concepts::unary::interface::UnaryIo;
+use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBoundsArguments;
+use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
+    Ok(columns::append(
+        columns::first(shapes)?,
         [
-            field(&arguments.start_output, CellKind::Number),
-            field(&arguments.end_output, CellKind::Number),
+            columns::field(&arguments.start_output, CellKind::Number),
+            columns::field(&arguments.end_output, CellKind::Number),
         ],
     ))
 }
 
-impl<'scan, Session>
-    crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort for Session
+impl<'scan, Session> SpanBoundsKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
-    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
+    Session: UnaryServicePort<'scan>,
+    Session::Writer: TableWriteServicePort,
 {
     type Arguments = SpanBoundsArguments;
     /// Append both endpoints; splitting a stored span does not need the original file.
@@ -37,9 +42,6 @@ where
         arguments: &SpanBoundsArguments,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-
-        use instrumentation::Instruments as _;
         let owner = self.worker();
         let UnaryIo {
             source: input,
@@ -65,18 +67,16 @@ where
 
 /// Append the checked start and end offsets of each input span.
 pub(super) fn write(
-    input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-    column: ryo_table::table::schema::ColumnNumber,
-    writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
+    input: &impl TableColumnsServicePort,
+    column: ColumnNumber,
+    writer: &mut impl TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::row_numbers;
-    use ryo_table::column_read::interface::ColumnReadServicePort as _;
     input.require_spans([column])?;
     let span = input.column(column);
     let width = usize::from(input.rows());
     let mut starts = Vec::with_capacity(width);
     let mut ends = Vec::with_capacity(width);
-    for row in row_numbers(input.rows())? {
+    for row in columns::row_numbers(input.rows())? {
         let word = u64::from(span.at(row));
         let start = word >> u32::BITS;
         let end = word & u64::from(u32::MAX);

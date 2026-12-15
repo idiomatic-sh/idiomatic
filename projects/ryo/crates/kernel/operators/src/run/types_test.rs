@@ -1,10 +1,11 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
 use super::service;
+use crate::FileBuffers;
 use crate::test_tables::Store;
 
 #[test]
 fn per_file_counters_retain_the_workers_prior_made_marks() {
-    let mut worker = crate::FileBuffers::from(Store::<false>::default());
+    let mut worker = FileBuffers::from(Store::<false>::default());
     let initial = service::counts(&worker);
     assert_eq!(
         (u64::from(initial.nodes_made), u64::from(initial.step_runs)),

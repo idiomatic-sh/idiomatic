@@ -1,5 +1,6 @@
 //! Data contracts for worker-owned frontier, state changes, and transition emission.
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::collections::VecDeque;
 
@@ -25,11 +26,11 @@ pub(crate) struct Transition {
 #[derive(Default, Debug)]
 pub(crate) struct Traversal {
     /// Current state at each reached vertex.
-    pub held: rustc_hash::FxHashMap<CellWord, StateId>,
+    pub held: FxHashMap<CellWord, StateId>,
     /// Vertices to revisit after their state increases.
     pub queue: VecDeque<Scheduled>,
     /// Transitions already reported for the current root.
-    pub emitted: rustc_hash::FxHashSet<Transition>,
+    pub emitted: FxHashSet<Transition>,
 }
 
 /// One output transition, borrowing its partition prefix directly from the input row.

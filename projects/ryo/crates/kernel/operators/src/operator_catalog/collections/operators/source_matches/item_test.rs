@@ -1,18 +1,23 @@
 //! Observe physical source spans, dictionary growth and refusal before the next row.
-use super::item::{absolute_span, occurrences};
+use super::item;
 use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
+use crate::cases::Recipe;
 use crate::operator_catalog::types::SourceMatchesArguments;
+use crate::test_tables::TestTable;
+use crate::test_worker::Context;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _,
-    test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, OptionalColumn, PlanInput,
+    Resources as _, test_worker,
 };
 use instrumentation::Off;
+use regex::bytes::Regex;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::collections::BTreeMap;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/source_matches/service_test.rs";
 const SPAN: &str =
@@ -39,7 +44,7 @@ fn arguments() -> SourceMatchesArguments {
 fn execute(
     arguments: SourceMatchesArguments,
     span: u64,
-) -> Result<(Vec<Vec<u64>>, ryo_symbols::intern::types::Dictionary), OperatorFault> {
+) -> Result<(Vec<Vec<u64>>, Dictionary), OperatorFault> {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "src".to_owned().into(),
@@ -71,8 +76,7 @@ fn execute(
         rows,
         std::mem::replace(
             work.context.symbols(),
-            ryo_symbols::factory::new(Off)
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+            ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         ),
     ))
 }
@@ -84,8 +88,8 @@ fn domain_source_matches_service_test_succeeds() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let (rows, words) = execute(arguments(), 8).unwrap();
     let id = |spelling: &[u8]| match fixture_words.find(&words, spelling.into()) {
-        ryo_symbols::lookup::types::TextLookup::Found(id) => u64::from(u32::from(id)),
-        ryo_symbols::lookup::types::TextLookup::Missing => panic!("captured spelling missing"),
+        TextLookup::Found(id) => u64::from(u32::from(id)),
+        TextLookup::Missing => panic!("captured spelling missing"),
     };
     let expected = vec![
         vec![8, 1, packed(3, 4), 2, packed(3, 4), id(b"b"), 2],
@@ -119,17 +123,17 @@ fn domain_source_matches_service_test_refuses() {
         &execute(missing, 8).unwrap_err(),
     );
 
-    let regex = regex::bytes::Regex::new("(?P<cap>b|c)").unwrap();
+    let regex = Regex::new("(?P<cap>b|c)").unwrap();
     let args = arguments();
-    let mut resources = test_worker::Context {
+    let mut resources = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        dictionary: fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionary: fixture_words.layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
     };
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
-    let failed = occurrences(
+    let failed = item::occurrences(
         &args,
         &regex,
         Search {
@@ -151,11 +155,11 @@ fn domain_source_matches_service_test_refuses() {
     assert_eq!(deliveries, 1);
     assert!(matches!(
         fixture_words.find(&resources.dictionary, b"b".as_slice().into()),
-        ryo_symbols::lookup::types::TextLookup::Found(_)
+        TextLookup::Found(_)
     ));
     assert!(!matches!(
         fixture_words.find(&resources.dictionary, b"c".as_slice().into()),
-        ryo_symbols::lookup::types::TextLookup::Found(_)
+        TextLookup::Found(_)
     ));
     crate::cases::check(
         SOURCE,
@@ -163,7 +167,7 @@ fn domain_source_matches_service_test_refuses() {
         &Err(OperatorFault::Interrupted),
         &failed,
     );
-    let overflow = occurrences(
+    let overflow = item::occurrences(
         &args,
         &regex,
         Search {
@@ -206,7 +210,7 @@ fn domain_source_matches_service_test_absolute_span_test_succeeds() {
             SPAN,
             label,
             &Ok(expected),
-            &absolute_span(base.into(), &MatchRange(range)).map(u64::from),
+            &item::absolute_span(base.into(), &MatchRange(range)).map(u64::from),
         );
     }
 }
@@ -228,7 +232,7 @@ fn domain_source_matches_service_test_absolute_span_test_refuses() {
             SPAN,
             label,
             &Err(OperatorFault::InvalidSourceMatchSpan),
-            &absolute_span(base.into(), &MatchRange(range)),
+            &item::absolute_span(base.into(), &MatchRange(range)),
         );
     }
 }
@@ -269,18 +273,17 @@ fn matched(
     args.capture_text_output = OptionalColumn::Unwritten;
     args.capture_line_output = OptionalColumn::Unwritten;
     args.line_output = OptionalColumn::Unwritten;
-    let regex = regex::bytes::Regex::new(pattern).unwrap();
-    let mut resources = test_worker::Context {
+    let regex = Regex::new(pattern).unwrap();
+    let mut resources = Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        dictionary: ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
     };
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];
-    let outcome = occurrences(
+    let outcome = item::occurrences(
         &args,
         &regex,
         Search {
@@ -421,9 +424,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(SourceMatches, super::factory::new),
-        crate::OperatorName::SourceMatches,
+        OperatorName::SourceMatches,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),
-        crate::cases::Recipe::Pattern,
+        Recipe::Pattern,
     );
 }

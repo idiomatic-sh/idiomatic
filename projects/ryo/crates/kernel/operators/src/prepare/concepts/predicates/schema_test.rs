@@ -1,26 +1,23 @@
 //! Verify literal step predicate extraction and source column resolution.
+use crate::PrepareService;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
-use crate::prepare::concepts::demands::service::{read_column, source};
+use crate::prepare::concepts::demands::service as demands;
+use crate::prepare::concepts::demands::service::read_column;
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
-    let words = ryo_symbols::factory::new(instrumentation::Off);
-    let binder = crate::PrepareService::new(
-        crate::test_worker::kernels(words.clone(), instrumentation::Off),
-        words,
-        instrumentation::Off,
-    );
+    let words = ryo_symbols::factory::new(Off);
+    let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("path").into(),
         kind: CellKind::Symbol,
@@ -43,7 +40,7 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
         alias: SourceAlias::Unwritten,
         column: String::from("path").into(),
     };
-    let origin = source(&select, &[&shape], &col).expect("column resolves");
+    let origin = demands::source(&select, &[&shape], &col).expect("column resolves");
     assert_eq!(origin.input, 0.into());
     assert_eq!(origin.column, 0.into());
 
@@ -54,8 +51,7 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
             PlanExpression::Literal(PlanConstant::Text(String::from("src/").into())),
         ],
     });
-    let mut symbols =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut out = Vec::new();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);

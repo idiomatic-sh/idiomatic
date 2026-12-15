@@ -1,15 +1,15 @@
 //! Historical span starts matched against the same relation in two separate branches.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments, OutputColumn, PlanInput, Side,
-    SpanBoundsArguments, test_tables::TestTable, test_worker,
+    NoColumnNamedFault, NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments,
+    OutputColumn, PlanInput, Side, SpanBoundsArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/ordered_match/test.rs";
@@ -30,8 +30,7 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
             kind: CellKind::Span,
         },
     ]);
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let key = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"k".as_slice().into()),
     ));
@@ -112,29 +111,27 @@ fn succeeds() {
             "missing_projection_column_fails_before_delivery",
             &[3, 1, 2][..],
             "column-99",
-            Err(OperatorFault::NoColumnNamed(Box::new(
-                crate::NoColumnNamedFault {
-                    name: name("column-99"),
-                    shape: Shape::from(vec![
-                        ShapeColumn {
-                            name: name("word"),
-                            kind: CellKind::Symbol,
-                        },
-                        ShapeColumn {
-                            name: name("place"),
-                            kind: CellKind::Span,
-                        },
-                        ShapeColumn {
-                            name: name("start"),
-                            kind: CellKind::Number,
-                        },
-                        ShapeColumn {
-                            name: name("end"),
-                            kind: CellKind::Number,
-                        },
-                    ]),
-                },
-            ))),
+            Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: name("column-99"),
+                shape: Shape::from(vec![
+                    ShapeColumn {
+                        name: name("word"),
+                        kind: CellKind::Symbol,
+                    },
+                    ShapeColumn {
+                        name: name("place"),
+                        kind: CellKind::Span,
+                    },
+                    ShapeColumn {
+                        name: name("start"),
+                        kind: CellKind::Number,
+                    },
+                    ShapeColumn {
+                        name: name("end"),
+                        kind: CellKind::Number,
+                    },
+                ]),
+            }))),
         ),
     ] {
         crate::cases::check(SOURCE, label, &expected, &match_spans(orders, column));

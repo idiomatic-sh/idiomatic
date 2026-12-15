@@ -1,20 +1,17 @@
 //! Original rendered, inapplicable, empty, and refused worker batches.
 #![cfg(test)]
 use crate::test_tables::TestTable;
-use crate::test_worker::{self, Context};
+use crate::test_worker::Context;
 use crate::{
     CapturePath, NodeTable, OpenFileBytes, OperatorCall, OperatorFault, PlanInput, RenderOutcome,
-    RenderRequest, RenderRows, RenderSyntaxArguments, Resources, Run as _,
+    RenderRequest, RenderRows, RenderSyntaxArguments, Resources, Run as _, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{TextBytes, TextId},
-};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, CellWord, ShapeColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/render/test.rs";
@@ -31,7 +28,7 @@ enum Script<'a> {
     RefuseAt { at: u32, message: &'a str },
     UnsupportedAt(u32),
 }
-impl<Words: ryo_symbols::intern::interface::InternServicePort> RenderRows for &mut File<'_, Words> {
+impl<Words: InternServicePort> RenderRows for &mut File<'_, Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -64,8 +61,8 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> RenderRows for &m
         result
     }
 }
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for File<'_, Words> {
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+impl<Words: InternServicePort> Resources for File<'_, Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.context
             .dictionaries
             .find(&self.context.dictionary, text)
@@ -319,7 +316,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
                 assert_eq!(
                     matches!(
                         file.context.find_word(node.to_string().as_bytes().into()),
-                        ryo_symbols::lookup::types::TextLookup::Found(_)
+                        TextLookup::Found(_)
                     ),
                     node < at && node % 3 != 0,
                     "node {node} of {size}: {message}"

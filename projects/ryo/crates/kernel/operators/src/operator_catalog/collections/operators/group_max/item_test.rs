@@ -1,6 +1,8 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
+use crate::cases::Recipe;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::{GroupOrderArguments, OperatorCall};
+use crate::{GroupOrderArguments, OperatorCall, OperatorName};
+
 #[test]
 fn maximum_keeps_all_signed_ties_in_input_order() {
     let neg = (-3_i64).cast_unsigned();
@@ -37,9 +39,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(GroupMax, super::factory::new),
-        crate::OperatorName::GroupMax,
+        OperatorName::GroupMax,
         &[0],
         crate::test_operations::schema(),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

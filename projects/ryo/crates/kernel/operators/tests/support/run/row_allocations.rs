@@ -1,15 +1,24 @@
 //! Measure warmed rowset, interval and posting operations through the public worker.
-use super::{builder, tables::TestTable};
+use super::builder;
+use super::builder::Work;
+use super::tables::TestTable;
+use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ColumnName, ShapeColumn},
-    },
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::{
+    Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, PlanConstant, PlanExpression,
+    PlanInput, ProbeMark, ProjectArguments, RowComparison, RowCondition, SelectArguments,
+    SelectedColumns, SetArguments, SourceAlias, SpanBetweenArguments, SpanBoundsArguments,
+    StepInputs, UnionArguments, WordsArguments,
 };
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 pub(crate) fn name(text: &str) -> ColumnName {
     text.to_owned().into()
@@ -26,18 +35,13 @@ pub(crate) fn shape(names: &[&str]) -> Shape {
 }
 /// Count only allocations between entering and returning from the real public Run call.
 fn read(
-    work: &mut builder::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> (u64, usize, Vec<Vec<u64>>) {
-    let before = dhat::HeapStats::get().total_blocks;
+    let before = HeapStats::get().total_blocks;
     let result = builder::execute(work).expect("operator fixture must execute");
-    let blocks = dhat::HeapStats::get().total_blocks - before;
+    let blocks = HeapStats::get().total_blocks - before;
     let (rows, words) = match result {
-        ops::NodeTable::Materialized(table) => {
+        NodeTable::Materialized(table) => {
             let width = table.names().count();
             let words = table.rows_as_words();
             assert!(
@@ -46,20 +50,20 @@ fn read(
             );
             (usize::from(table.reader().rows()), words)
         }
-        ops::NodeTable::Empty => (0, Vec::new()),
-        ops::NodeTable::Absent => panic!("operator never ran"),
+        NodeTable::Empty => (0, Vec::new()),
+        NodeTable::Absent => panic!("operator never ran"),
     };
     ops::run::service::ended(&mut work.worker);
     (blocks, rows, words)
 }
 pub(crate) fn rounds(
-    op: &ops::OperatorCall,
+    op: &OperatorCall,
     shapes: &[Shape],
     data: Vec<TestTable>,
     expected: usize,
 ) -> [u64; 2] {
-    let inputs = (0..shapes.len())
-        .map(|index| ops::PlanInput::Relation(u32::try_from(index).unwrap().into()));
+    let inputs =
+        (0..shapes.len()).map(|index| PlanInput::Relation(u32::try_from(index).unwrap().into()));
     let mut work = builder::restore(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -83,27 +87,27 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
         fixture_words.intern(&mut dictionary, b"n1".as_slice().into()),
     ));
     let rows = data.rows_as_words();
-    let expr = ops::PlanExpression::Compare(ops::RowComparison {
-        comparator: ops::Comparator::Equal,
-        left: Box::new(ops::PlanExpression::Column(ops::ExpressionColumn {
-            alias: ops::SourceAlias::Unwritten,
+    let expr = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
             column: name("name"),
         })),
-        right: Box::new(ops::PlanExpression::Literal(ops::PlanConstant::Text(
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
             (if answering { "n1" } else { "absent" }).to_owned().into(),
         ))),
     });
-    let select = ops::OperatorCall::Select(ops::SelectArguments {
+    let select = OperatorCall::Select(SelectArguments {
         sources: vec![ops::SelectSource {
-            alias: ops::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],
-        columns: ops::SelectedColumns::All,
-        condition: ops::RowCondition::Tested(expr.into()),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(expr.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let input = [ops::PlanInput::Relation(0.into())];
+    let input = [PlanInput::Relation(0.into())];
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -125,10 +129,10 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     );
     let mut blocks = 0;
     for _ in 0_u8..2 {
-        let before = dhat::HeapStats::get().total_blocks;
+        let before = HeapStats::get().total_blocks;
         let outputs =
             [0, 1].map(|node| builder::at(&mut work, node.into()).expect("selects execute"));
-        blocks = dhat::HeapStats::get().total_blocks - before;
+        blocks = HeapStats::get().total_blocks - before;
         assert_eq!(
             data.reader()
                 .postings()
@@ -140,8 +144,8 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
         );
         for output in outputs {
             match output {
-                ops::NodeTable::Empty => assert!(!answering, "the absent spelling emits no rows"),
-                ops::NodeTable::Materialized(table) => {
+                NodeTable::Empty => assert!(!answering, "the absent spelling emits no rows"),
+                NodeTable::Materialized(table) => {
                     let found = table.rows_as_words();
                     let expected = rows
                         .iter()
@@ -155,7 +159,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
                         "the filter preserves exactly the original matching tuples"
                     );
                 }
-                ops::NodeTable::Absent => panic!("expected selection"),
+                NodeTable::Absent => panic!("expected selection"),
             }
         }
         ops::run::service::ended(&mut work.worker);
@@ -163,12 +167,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     blocks
 }
 /// Reproduce the original seven-column Defines relation and its load dictionary.
-fn defines(
-    size: usize,
-    repeat: bool,
-) -> (Shape, TestTable, ryo_symbols::intern::types::Dictionary) {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
+fn defines(size: usize, repeat: bool) -> (Shape, TestTable, Dictionary) {
     let fixture_words = ryo_symbols::factory::new(Off);
     let schema = [
         ("node", CellKind::Node),
@@ -186,8 +185,7 @@ fn defines(
     .into_iter()
     .collect::<Vec<_>>()
     .into();
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let [kind, n0, n1, n2, n3, _] = ["kind", "n0", "n1", "n2", "n3", "absent"].map(|text| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, text.as_bytes().into()),
@@ -209,23 +207,18 @@ fn defines(
 
 /// Observe every emitted node, then return both the warm block and byte count.
 pub(crate) fn all_emitted(
-    work: &mut builder::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {
     let mut price = (0, 0);
     for round in 0_u8..2 {
-        let before = dhat::HeapStats::get();
+        let before = HeapStats::get();
         for node in 0..row_counts.len() {
             let id = u32::try_from(node).expect("fixture node fits").into();
             drop(builder::at(work, id).expect("node ran"));
         }
-        let after = dhat::HeapStats::get();
+        let after = HeapStats::get();
         price = (
             after.total_blocks - before.total_blocks,
             after.total_bytes - before.total_bytes,
@@ -235,10 +228,10 @@ pub(crate) fn all_emitted(
                 &work.worker,
                 u32::try_from(node).expect("fixture node fits").into(),
             ) {
-                ops::NodeTable::Empty => {
+                NodeTable::Empty => {
                     assert_eq!(*expected, 0, "empty output has no logical rows");
                 }
-                ops::NodeTable::Materialized(table) => {
+                NodeTable::Materialized(table) => {
                     assert_eq!(
                         usize::from(table.reader().rows()),
                         *expected,
@@ -246,12 +239,12 @@ pub(crate) fn all_emitted(
                     );
                     check(node, &table);
                 }
-                ops::NodeTable::Absent => panic!("expected emitted node"),
+                NodeTable::Absent => panic!("expected emitted node"),
             }
         }
         ops::run::service::ended(&mut work.worker);
         if round == 1 {
-            let after_end = dhat::HeapStats::get();
+            let after_end = HeapStats::get();
             assert_eq!(
                 after_end.curr_bytes, before.curr_bytes,
                 "warmed round must not leak retained heap bytes after ended(): before={} after_end={}",
@@ -264,21 +257,21 @@ pub(crate) fn all_emitted(
 
 pub(crate) fn sets(size: usize, answering: bool) -> u64 {
     let (schema, data, dictionary) = defines(size, !answering);
-    let union = ops::OperatorCall::Union(ops::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     });
-    let intersect = ops::OperatorCall::Intersection(ops::SetArguments {
+    let intersect = OperatorCall::Intersection(SetArguments {
         left: 0.into(),
         right: 1.into(),
-        written_inputs: ops::StepInputs(vec![0.into(), 1.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into()]),
     });
-    let project = ops::OperatorCall::Project(ops::ProjectArguments {
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![name("node"), name("name")],
     });
-    let one = [ops::PlanInput::Relation(0.into())];
+    let one = [PlanInput::Relation(0.into())];
     let both = [one[0], one[0]];
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
@@ -316,24 +309,24 @@ pub(crate) fn sets(size: usize, answering: bool) -> u64 {
 }
 pub(crate) fn intervals(size: usize, words: bool) -> u64 {
     let (schema, data, dictionary) = defines(size, false);
-    let bounds = ops::OperatorCall::SpanBounds(ops::SpanBoundsArguments {
+    let bounds = OperatorCall::SpanBounds(SpanBoundsArguments {
         from: 0.into(),
         span: name("span"),
         start_output: name("start"),
         end_output: name("end"),
     });
-    let between = ops::OperatorCall::SpanBetween(ops::SpanBetweenArguments {
+    let between = OperatorCall::SpanBetween(SpanBetweenArguments {
         from: 0.into(),
         start: name("span"),
         end: name("span"),
         output: name("between"),
     });
-    let spell = ops::OperatorCall::Words(ops::WordsArguments {
+    let spell = OperatorCall::Words(WordsArguments {
         from: 0.into(),
         text: name("name"),
         word: name("word"),
     });
-    let one = [ops::PlanInput::Relation(0.into())];
+    let one = [PlanInput::Relation(0.into())];
     let calls = if words {
         vec![(&spell, one.as_slice())]
     } else {

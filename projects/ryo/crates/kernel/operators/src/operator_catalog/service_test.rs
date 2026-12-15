@@ -1,15 +1,15 @@
 //! Query vocabulary and source-order schema contracts.
+use super::errors::OperatorFault;
 use super::service::OperatorCatalogService;
 use crate::{
-    OperatorCall, OperatorCatalog as _, OperatorLookup, OperatorName, SetArguments, StepInputs,
+    InvalidPatternFault, NoColumnNamedFault, OperatorCall, OperatorCatalog as _, OperatorItems,
+    OperatorLookup, OperatorName, SetArguments, StepInputs, UnsupportedRenderFault,
     WorklistArguments,
 };
+use CellKind::{File, Node, Number};
 use instrumentation::Off;
-
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 fn column(spelling: &str) -> ColumnName {
     spelling.to_owned().into()
@@ -27,7 +27,7 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
 
 #[test]
 fn every_name_round_trips() {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let names = catalog.operators();
     assert_eq!(names.len(), 34);
     assert_eq!(names.first(), Some(&OperatorName::SpanBetween));
@@ -48,7 +48,7 @@ fn every_name_round_trips() {
 }
 #[test]
 fn inputs_in_written_order() {
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let left = 1.into();
     let right = 2.into();
     let call = OperatorCall::Difference(SetArguments {
@@ -70,8 +70,7 @@ fn inputs_in_written_order() {
 
 #[test]
 fn shape_from_inputs_only() {
-    use CellKind::{File, Node, Number};
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     let roots = schema(&[("root", Node), ("file", File), ("state", Number)]);
     let edges = schema(&[
         ("source", Node),
@@ -118,14 +117,13 @@ fn shape_from_inputs_only() {
     assert_eq!(actual.as_ref(), expected.as_ref());
     assert!(matches!(
         catalog.shape(&call, &[&lattice, &roots]),
-        Err(crate::OperatorFault::MissingInput)
+        Err(OperatorFault::MissingInput)
     ));
 }
 
 /// Keep the public text printed before moving the messages onto the error vocabulary.
 #[test]
 fn fault_messages_preserve_external_diagnostics() {
-    use super::errors::OperatorFault;
     let cases = [
         (OperatorFault::SourceNotText, "a source that is no text"),
         (OperatorFault::LiteralRowWidth, "literal row width"),
@@ -153,14 +151,14 @@ fn fault_messages_preserve_external_diagnostics() {
         (OperatorFault::WrongOperation, "wrong operation"),
         (OperatorFault::WrongTest, "wrong test"),
         (
-            OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
+            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: "missing".to_owned().into(),
-                shape: schema(&[("second", CellKind::File), ("first", CellKind::Number)]),
+                shape: schema(&[("second", File), ("first", Number)]),
             })),
             "no column missing in [\"second\", \"first\"]",
         ),
         (
-            OperatorFault::InvalidPattern(Box::new(crate::InvalidPatternFault {
+            OperatorFault::InvalidPattern(Box::new(InvalidPatternFault {
                 pattern: "[".to_owned().into(),
                 reason: "unclosed class".to_owned().into(),
             })),
@@ -175,7 +173,7 @@ fn fault_messages_preserve_external_diagnostics() {
             "no column 98",
         ),
         (
-            OperatorFault::UnsupportedRender(Box::new(crate::UnsupportedRenderFault {
+            OperatorFault::UnsupportedRender(Box::new(UnsupportedRenderFault {
                 context: "annotation".to_owned().into(),
                 reason: 7.into(),
             })),

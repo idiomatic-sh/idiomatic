@@ -1,25 +1,34 @@
 //! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
 #![cfg(test)]
-
 use super::interface::PrefixServicePort as _;
+use super::schema::{CompiledExpr, PrefixCompiler, StepResult};
 use super::types::{
-    MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
+    MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
-use crate::compare::types::LiteralWord;
-use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
-use crate::prepare::types::BoundGraph;
+use crate::PrepareService;
+use crate::compare::types::{LiteralWord, Scalar, SourceAlias};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
+use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
+use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::types::{BoundGraph, FaultRisk, PlanInput};
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::types::CellWord;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn csr_dispatch_indexes_each_matching_kind() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let words = ryo_symbols::factory::new(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
-    let service =
-        crate::PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
+    let service = PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
     let empty = service.compile_program(&BoundGraph::default(), &[], &dictionary);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
@@ -51,7 +60,7 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
     let mut offsets: Vec<PrefixDispatchOffset> = Vec::new();
     let mut entries: Vec<PrefixMatcherId> = Vec::new();
-    build_kind_dispatch(&matchers, &kind_words, &mut offsets, &mut entries);
+    prefix_anchors::build_kind_dispatch(&matchers, &kind_words, &mut offsets, &mut entries);
     assert_eq!(
         offsets,
         vec![
@@ -68,26 +77,9 @@ fn csr_dispatch_indexes_each_matching_kind() {
 
 #[test]
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
-    use super::schema::{CompiledExpr, PrefixCompiler, StepResult};
-    use super::types::PrefixAtom;
-    use crate::compare::types::{Scalar, SourceAlias};
-    use crate::operands::types::{
-        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-    };
-    use crate::operator_catalog::collections::operators::select::types::{
-        Candidates, Multiplicity, Selection,
-    };
-    use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
-    use crate::prepare::concepts::prefix_fields::service::tree_source_chain;
-    use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
-    use crate::prepare::types::{FaultRisk, PlanInput};
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
-    let kit = instrumentation::Off;
+    let kit = Off;
     let words = ryo_symbols::factory::new(kit);
-    let owner = crate::PrepareService::new(
+    let owner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words.clone(),
         kit,
@@ -131,7 +123,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
     let branches = [17_u64, 19].map(|kind| {
-        let mut branch = tree_source_chain(0.into(), &[], &shape).unwrap();
+        let mut branch = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });

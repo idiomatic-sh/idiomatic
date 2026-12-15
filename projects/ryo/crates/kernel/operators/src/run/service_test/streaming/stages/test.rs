@@ -1,24 +1,37 @@
 //! Ordered output and refusal at the actual prepare and run boundaries of each stage.
 #![cfg(test)]
-use crate::Resources as _;
-use crate::test_streams::{
-    between, capture, equals, extend, file, node, number, output, project, relation, text,
+use crate::test_streams::{number, relation};
+use crate::test_tables::TestTable;
+use crate::{
+    Function, FunctionCall, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanConstant,
+    PlanExpression, PlanInput, Resources as _, TreeForm, TreeInput, test_streams,
 };
-use crate::{OperatorFault, PlanConstant};
 use instrumentation::Off;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/stages/test.rs";
 #[test]
 fn columns_and_order() {
     let names = ["abc", "ab", "xab", "abab"];
     let calls = [
-        (capture(), vec![relation()]),
-        (equals("a", "a"), vec![node(0)]),
-        (project(&["name", "b"]), vec![node(1)]),
-        (extend(vec![("n", number(7))]), vec![node(2)]),
+        (test_streams::capture(), vec![relation()]),
+        (test_streams::equals("a", "a"), vec![test_streams::node(0)]),
+        (
+            test_streams::project(&["name", "b"]),
+            vec![test_streams::node(1)],
+        ),
+        (
+            test_streams::extend(vec![("n", number(7))]),
+            vec![test_streams::node(2)],
+        ),
     ];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -27,10 +40,16 @@ fn columns_and_order() {
         Off,
     )
     .unwrap();
-    let result = output(&mut w, 3).unwrap();
+    let result = test_streams::output(&mut w, 3).unwrap();
     let rows = result
         .iter()
-        .map(|row| (text(&mut w, row[0]), text(&mut w, row[1]), row[2]))
+        .map(|row| {
+            (
+                test_streams::text(&mut w, row[0]),
+                test_streams::text(&mut w, row[1]),
+                row[2],
+            )
+        })
         .collect::<Vec<_>>();
     crate::cases::check(
         SOURCE,
@@ -50,19 +69,22 @@ fn consecutive_extensions_keep_values() {
     let names = ["abc", "ab", "xab", "abab"];
     let calls = [
         (
-            extend(vec![("first", PlanConstant::Text("a".to_owned().into()))]),
+            test_streams::extend(vec![("first", PlanConstant::Text("a".to_owned().into()))]),
             vec![relation()],
         ),
-        (equals("first", "a"), vec![node(0)]),
         (
-            extend(vec![
+            test_streams::equals("first", "a"),
+            vec![test_streams::node(0)],
+        ),
+        (
+            test_streams::extend(vec![
                 ("second", PlanConstant::Text("b".to_owned().into())),
                 ("three", number(3)),
             ]),
-            vec![node(1)],
+            vec![test_streams::node(1)],
         ),
     ];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -71,10 +93,17 @@ fn consecutive_extensions_keep_values() {
         Off,
     )
     .unwrap();
-    let result = output(&mut w, 2).unwrap();
+    let result = test_streams::output(&mut w, 2).unwrap();
     let actual = result
         .iter()
-        .map(|row| (row[0], text(&mut w, row[7]), text(&mut w, row[8]), row[9]))
+        .map(|row| {
+            (
+                row[0],
+                test_streams::text(&mut w, row[7]),
+                test_streams::text(&mut w, row[8]),
+                row[9],
+            )
+        })
         .collect::<Vec<_>>();
     let expected = (0..4)
         .map(|i| (i, b"a".to_vec(), b"b".to_vec(), 3))
@@ -89,22 +118,25 @@ fn consecutive_extensions_keep_values() {
 #[test]
 fn duplicates_across_original_chunks() {
     let names = ["a", "b", "ab"];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (between(), vec![relation()]),
-            (project(&["name", "between"]), vec![node(0)]),
+            (test_streams::between(), vec![relation()]),
+            (
+                test_streams::project(&["name", "between"]),
+                vec![test_streams::node(0)],
+            ),
         ],
         &names,
         (0..7_168).map(|i| (names[i % 3], 1)),
         Off,
     )
     .unwrap();
-    let rows = output(&mut w, 1).unwrap();
+    let rows = test_streams::output(&mut w, 1).unwrap();
     let projected = rows
         .iter()
-        .map(|row| (text(&mut w, row[0]), row[1]))
+        .map(|row| (test_streams::text(&mut w, row[0]), row[1]))
         .collect::<Vec<_>>();
     crate::cases::check(
         SOURCE,
@@ -115,7 +147,7 @@ fn duplicates_across_original_chunks() {
 }
 #[test]
 fn each_stage_runs_once() {
-    let (runs, rows) = crate::test_streams::three_stages(10_000);
+    let (runs, rows) = test_streams::three_stages(10_000);
     assert_eq!(rows, [vec![0, 7], vec![1, 7], vec![2, 7]]);
     crate::cases::check(SOURCE, "a_chain_calls_each_stage_once_per_chunk", &3, &runs);
 }
@@ -125,23 +157,23 @@ fn expression_refusal_on_reached_extend() {
     // Both extends return WrongBinding. A successful first column in each identifies exactly
     // which kernel ran first without mistaking two equal errors for a precedence observation.
     let marker = |text: &str| PlanConstant::Text(text.to_owned().into());
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
-                extend(vec![
+                test_streams::extend(vec![
                     ("mark", marker("upstream-mark")),
                     ("first", PlanConstant::Absent),
                 ]),
                 vec![relation()],
             ),
             (
-                extend(vec![
+                test_streams::extend(vec![
                     ("mark", marker("downstream-mark")),
                     ("out", PlanConstant::Absent),
                 ]),
-                vec![node(0)],
+                vec![test_streams::node(0)],
             ),
         ],
         &names,
@@ -157,7 +189,7 @@ fn expression_refusal_on_reached_extend() {
         SOURCE,
         "the_downstream_extension_fault_wins",
         &Err(OperatorFault::WrongBinding),
-        &output(&mut w, 1),
+        &test_streams::output(&mut w, 1),
     );
     assert!(matches!(
         w.context.find_word(b"upstream-mark".as_slice().into()),
@@ -167,13 +199,19 @@ fn expression_refusal_on_reached_extend() {
         w.context.find_word(b"downstream-mark".as_slice().into()),
         TextLookup::Missing
     );
-    let mut empty = file(
+    let mut empty = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (equals("name", "b"), vec![relation()]),
-            (extend(vec![("first", PlanConstant::Absent)]), vec![node(0)]),
-            (extend(vec![("out", PlanConstant::Absent)]), vec![node(1)]),
+            (test_streams::equals("name", "b"), vec![relation()]),
+            (
+                test_streams::extend(vec![("first", PlanConstant::Absent)]),
+                vec![test_streams::node(0)],
+            ),
+            (
+                test_streams::extend(vec![("out", PlanConstant::Absent)]),
+                vec![test_streams::node(1)],
+            ),
         ],
         &names,
         names.map(|spelling| (spelling, 0)),
@@ -184,14 +222,17 @@ fn expression_refusal_on_reached_extend() {
         SOURCE,
         "the_downstream_extension_fault_wins_over_no_rows",
         &Ok(Vec::new()),
-        &output(&mut empty, 2),
+        &test_streams::output(&mut empty, 2),
     );
-    let mut invalid_span = file(
+    let mut invalid_span = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (between(), vec![relation()]),
-            (extend(vec![("out", PlanConstant::Absent)]), vec![node(0)]),
+            (test_streams::between(), vec![relation()]),
+            (
+                test_streams::extend(vec![("out", PlanConstant::Absent)]),
+                vec![test_streams::node(0)],
+            ),
         ],
         &["a"],
         (0..5_usize).map(|at| ("a", if at == 3 { (2_u64 << 32_u32) | 1 } else { 1 })),
@@ -202,22 +243,25 @@ fn expression_refusal_on_reached_extend() {
         SOURCE,
         "an_extension_fault_wins_over_its_streamed_inputs",
         &Err(OperatorFault::InvalidSpan),
-        &output(&mut invalid_span, 1),
+        &test_streams::output(&mut invalid_span, 1),
     );
 }
 
 #[test]
 fn schema_admission_before_row_binding() {
     let names = ["abc", "ab", "xab", "abab"];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
-                extend(vec![("missing", PlanConstant::Absent)]),
+                test_streams::extend(vec![("missing", PlanConstant::Absent)]),
                 vec![relation()],
             ),
-            (project(&["kind"]), vec![node(0)]),
+            (
+                test_streams::project(&["kind"]),
+                vec![test_streams::node(0)],
+            ),
         ],
         &names,
         names.map(|spelling| (spelling, 0)),
@@ -228,38 +272,28 @@ fn schema_admission_before_row_binding() {
         SOURCE,
         "a_stage_after_a_resolution_fault_raises_no_such_column",
         &Err(OperatorFault::WrongBinding),
-        &output(&mut w, 1),
+        &test_streams::output(&mut w, 1),
     );
 }
 
 #[test]
 fn tokens_are_split_after_the_native_tree_is_read() {
-    use crate::test_tables::TestTable;
-    use crate::{
-        NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, Resources as _, TreeForm,
-        TreeInput,
-    };
-
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let shape = syntax_shape();
     let tree = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
     };
-    let test = crate::test_streams::select(PlanExpression::Call(crate::FunctionCall {
-        function: crate::Function::StartsWith,
-        arguments: vec![
-            crate::test_streams::column("a"),
-            crate::test_streams::literal("0"),
-        ],
+    let test = test_streams::select(PlanExpression::Call(FunctionCall {
+        function: Function::StartsWith,
+        arguments: vec![test_streams::column("a"), test_streams::literal("0")],
     }));
     let calls = [
         (&OperatorCall::Base(0.into()), &[PlanInput::Tree(tree)][..]),
-        (&capture(), &[node(0)][..]),
-        (&test, &[node(1)][..]),
+        (&test_streams::capture(), &[test_streams::node(0)][..]),
+        (&test, &[test_streams::node(1)][..]),
     ];
     let mut w = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
@@ -311,7 +345,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
     let result = table
         .rows_as_words()
         .iter()
-        .map(|row| (row[0], text(&mut w, row[6])))
+        .map(|row| (row[0], test_streams::text(&mut w, row[6])))
         .collect::<Vec<_>>();
     crate::cases::check(
         SOURCE,
@@ -321,11 +355,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
     );
 }
 
-fn syntax_shape() -> ryo_table::table::schema::Shape {
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    };
+fn syntax_shape() -> Shape {
     Shape::from(
         [
             ("node", CellKind::Node),
@@ -341,5 +371,3 @@ fn syntax_shape() -> ryo_table::table::schema::Shape {
         .to_vec(),
     )
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

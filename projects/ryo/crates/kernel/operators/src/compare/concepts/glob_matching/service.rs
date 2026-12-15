@@ -1,9 +1,13 @@
 //! Compile eligible text globs into one regex set and retain the interpreter for the rest.
+use super::interface::GlobMatchingServicePort;
+use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
 use crate::compare::concepts::glob_pattern::types::{
     GlobMatch, GlobRegex, GlobText, Subject, TextGlobProgram,
 };
 use crate::compare::constants::{OPTIONAL_DIRECTORY, REGEX_GROUP, REGEX_STAR, REGEX_START};
 use crate::compare::types::PredicateOutcome;
+use instrumentation::Instruments;
+use regex::bytes::RegexSet;
 use ryo_symbols::lookup::types::TextBytes;
 
 /// Translate a complete ASCII glob when its semantics can be represented by the set.
@@ -62,10 +66,6 @@ fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     (depth == 0).then_some(GlobRegex(expression))
 }
 
-use super::interface::GlobMatchingServicePort;
-use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
-use instrumentation::Instruments;
-
 /// Bind the worker's observer to glob preparation.
 pub(super) struct GlobMatchingService<'a, I, P> {
     /// Worker-selected operation recorder.
@@ -103,13 +103,13 @@ impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingServicePort
                 interpreted.push(self.patterns.prepare_pattern(pattern));
             }
         }
-        let compiled = regex::bytes::RegexSet::new(expressions).unwrap_or_else(|_| {
+        let compiled = RegexSet::new(expressions).unwrap_or_else(|_| {
             interpreted.extend(
                 candidates
                     .into_iter()
                     .map(|pattern| self.patterns.prepare_pattern(pattern)),
             );
-            regex::bytes::RegexSet::empty()
+            RegexSet::empty()
         });
         let program = TextGlobProgram {
             compiled,

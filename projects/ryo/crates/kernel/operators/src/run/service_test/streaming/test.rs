@@ -1,10 +1,15 @@
 //! The original capture graph, expanding rows and two competing row faults.
 #![cfg(test)]
-use crate::test_streams::{
-    capture, column, equals, faulting, file, literal, node, output, project, relation, select, text,
+use crate::test_streams::{column, literal};
+use crate::test_tables::TestTable;
+use crate::{
+    ExpressionPair, Function, FunctionCall, OperatorFault, PlanExpression, PlanInput, test_streams,
 };
-use crate::{ExpressionPair, Function, FunctionCall, OperatorFault, PlanExpression};
 use instrumentation::Off;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind::{File, Flag, Node, Span, Symbol};
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/test.rs";
 
@@ -12,11 +17,14 @@ const SOURCE: &str =
 fn capture_reader() {
     let names = ["abc", "ab", "xab", "abab", "a"];
     let calls = [
-        (capture(), vec![relation()]),
-        (equals("a", "a"), vec![node(0)]),
-        (project(&["name", "b"]), vec![node(1)]),
+        (test_streams::capture(), vec![test_streams::relation()]),
+        (test_streams::equals("a", "a"), vec![test_streams::node(0)]),
+        (
+            test_streams::project(&["name", "b"]),
+            vec![test_streams::node(1)],
+        ),
     ];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -25,7 +33,7 @@ fn capture_reader() {
         Off,
     )
     .unwrap();
-    let kept = output(&mut w, 1).unwrap();
+    let kept = test_streams::output(&mut w, 1).unwrap();
     let original: Vec<_> = kept.iter().map(|row| row[0]).collect();
     crate::cases::check(
         SOURCE,
@@ -33,10 +41,15 @@ fn capture_reader() {
         &[0, 1, 3].as_slice(),
         &original.as_slice(),
     );
-    let result = output(&mut w, 2).unwrap();
+    let result = test_streams::output(&mut w, 2).unwrap();
     let projected = result
         .iter()
-        .map(|row| (text(&mut w, row[0]), text(&mut w, row[1])))
+        .map(|row| {
+            (
+                test_streams::text(&mut w, row[0]),
+                test_streams::text(&mut w, row[1]),
+            )
+        })
         .collect::<Vec<_>>();
     crate::cases::check(
         SOURCE,
@@ -63,23 +76,32 @@ fn names_minted_across_rows() {
             arguments: vec![column(col), literal(word)],
         })
     };
-    let select = select(PlanExpression::And(ExpressionPair {
+    let select = test_streams::select(PlanExpression::And(ExpressionPair {
         left: Box::new(predicate(Function::StartsWith, "a", "0")),
         right: Box::new(predicate(Function::EndsWith, "b", "b")),
     }));
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(capture(), vec![relation()]), (select, vec![node(0)])],
+        &[
+            (test_streams::capture(), vec![test_streams::relation()]),
+            (select, vec![test_streams::node(0)]),
+        ],
         &names,
         names.iter().map(|spelling| (*spelling, 0)),
         Off,
     )
     .unwrap();
-    let actual = output(&mut w, 1)
+    let actual = test_streams::output(&mut w, 1)
         .unwrap()
         .into_iter()
-        .map(|row| (row[0], text(&mut w, row[7]), text(&mut w, row[8])))
+        .map(|row| {
+            (
+                row[0],
+                test_streams::text(&mut w, row[7]),
+                test_streams::text(&mut w, row[8]),
+            )
+        })
         .collect::<Vec<_>>();
     let expected = names
         .iter()
@@ -106,10 +128,10 @@ fn names_minted_across_rows() {
 fn expanding_capture() {
     let name = "x".repeat(2_001);
     let calls = [
-        (capture(), vec![relation()]),
-        (equals("a", "x"), vec![node(0)]),
+        (test_streams::capture(), vec![test_streams::relation()]),
+        (test_streams::equals("a", "x"), vec![test_streams::node(0)]),
     ];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -118,7 +140,7 @@ fn expanding_capture() {
         Off,
     )
     .unwrap();
-    let result = output(&mut w, 1).unwrap();
+    let result = test_streams::output(&mut w, 1).unwrap();
     let expected: Vec<u64> = (0..200).collect();
     crate::cases::check(
         SOURCE,
@@ -126,8 +148,11 @@ fn expanding_capture() {
         &expected,
         &result.iter().map(|row| row[0]).collect(),
     );
-    assert_eq!(text(&mut w, result[0][7]), b"x");
-    assert_eq!(text(&mut w, result[0][8]), name.as_bytes()[1..]);
+    assert_eq!(test_streams::text(&mut w, result[0][7]), b"x");
+    assert_eq!(
+        test_streams::text(&mut w, result[0][8]),
+        name.as_bytes()[1..]
+    );
 }
 #[test]
 fn competing_faults() {
@@ -139,13 +164,13 @@ fn competing_faults() {
             5_120,
         ),
     ] {
-        crate::test_streams::check_pattern_site(7_168, pattern_fault);
-        let mut w = faulting(7_168, span_fault, pattern_fault);
+        test_streams::check_pattern_site(7_168, pattern_fault);
+        let mut w = test_streams::faulting(7_168, span_fault, pattern_fault);
         crate::cases::check(
             SOURCE,
             label,
             &Err(OperatorFault::InvalidSpan),
-            &output(&mut w, 1),
+            &test_streams::output(&mut w, 1),
         );
     }
 }
@@ -153,21 +178,24 @@ fn competing_faults() {
 #[test]
 fn fanout_of_one_left_row() {
     let calls = [
-        (equals("name", "y"), vec![relation()]),
         (
-            crate::test_streams::join(
+            test_streams::equals("name", "y"),
+            vec![test_streams::relation()],
+        ),
+        (
+            test_streams::join(
                 "file",
                 "file",
                 &[("left", "l", "node"), ("right", "r", "node")],
             ),
-            vec![node(0), relation()],
+            vec![test_streams::node(0), test_streams::relation()],
         ),
         (
-            crate::test_streams::extend(vec![("one", crate::test_streams::number(1))]),
-            vec![node(1)],
+            test_streams::extend(vec![("one", test_streams::number(1))]),
+            vec![test_streams::node(1)],
         ),
     ];
-    let mut w = file(
+    let mut w = test_streams::file(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
@@ -176,7 +204,7 @@ fn fanout_of_one_left_row() {
         Off,
     )
     .unwrap();
-    let rows = output(&mut w, 2).unwrap();
+    let rows = test_streams::output(&mut w, 2).unwrap();
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row.as_slice(), [20_000, u64::try_from(i).unwrap(), 1]);
     }
@@ -189,21 +217,18 @@ fn fanout_of_one_left_row() {
 }
 
 /// A complete-width declaration and a one-column-short physical table, exactly as the old lender produced.
-fn declared(
-    kinds: &[(&str, ryo_table::table::types::CellKind)],
-) -> ryo_table::table::schema::Shape {
-    ryo_table::table::schema::Shape::from(
+fn declared(kinds: &[(&str, CellKind)]) -> Shape {
+    Shape::from(
         kinds
             .iter()
-            .map(|&(name, kind)| ryo_table::table::types::ShapeColumn {
+            .map(|&(name, kind)| ShapeColumn {
                 name: name.to_owned().into(),
                 kind,
             })
             .collect::<Vec<_>>(),
     )
 }
-fn defines_shape() -> ryo_table::table::schema::Shape {
-    use ryo_table::table::types::CellKind::{File, Node, Span, Symbol};
+fn defines_shape() -> Shape {
     declared(&[
         ("id", Node),
         ("kind", Symbol),
@@ -214,10 +239,10 @@ fn defines_shape() -> ryo_table::table::schema::Shape {
         ("span", Span),
     ])
 }
-fn short(shape: &ryo_table::table::schema::Shape) -> crate::test_tables::TestTable {
+fn short(shape: &Shape) -> TestTable {
     let columns = shape.as_ref();
-    let narrow = ryo_table::table::schema::Shape::from(columns[..columns.len() - 1].to_vec());
-    crate::test_tables::TestTable::from_rows(&narrow, &[&vec![0; columns.len() - 1]])
+    let narrow = Shape::from(columns[..columns.len() - 1].to_vec());
+    TestTable::from_rows(&narrow, &[&vec![0; columns.len() - 1]])
 }
 #[test]
 fn short_projection_head() {
@@ -225,8 +250,8 @@ fn short_projection_head() {
     let mut w = crate::test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &project(&["id"]),
-        [relation()],
+        &test_streams::project(&["id"]),
+        [test_streams::relation()],
         std::slice::from_ref(&shape),
         vec![short(&shape)],
         Off,
@@ -236,7 +261,7 @@ fn short_projection_head() {
         SOURCE,
         "a_short_view_read_as_a_chains_head_is_refused",
         &Err(OperatorFault::ShapeMismatch),
-        &output(&mut w, 0),
+        &test_streams::output(&mut w, 0),
     );
     assert!(matches!(
         crate::run::service::rows(&w.worker, 0.into()),
@@ -245,7 +270,6 @@ fn short_projection_head() {
 }
 #[test]
 fn short_probe_right() {
-    use ryo_table::table::types::CellKind::{File, Flag, Node, Span, Symbol};
     let defines = defines_shape();
     let comment = declared(&[
         ("id", Node),
@@ -254,17 +278,20 @@ fn short_probe_right() {
         ("span", Span),
         ("doc", Flag),
     ]);
-    let source = crate::test_tables::TestTable::from_rows(&defines, &[&[0, 0, 0, 0, 0, 0, 1]]);
+    let source = TestTable::from_rows(&defines, &[&[0, 0, 0, 0, 0, 0, 1]]);
     let incomplete = short(&comment);
-    let right = crate::PlanInput::Relation(1.into());
+    let right = PlanInput::Relation(1.into());
     let mut w = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
-            (&crate::run::service_test::all_selected(), &[relation()]),
             (
-                &crate::test_streams::join("id", "id", &[("id", "l", "id")]),
-                &[node(0), right],
+                &crate::run::service_test::all_selected(),
+                &[test_streams::relation()],
+            ),
+            (
+                &test_streams::join("id", "id", &[("id", "l", "id")]),
+                &[test_streams::node(0), right],
             ),
         ],
         &[defines, comment],
@@ -276,7 +303,7 @@ fn short_probe_right() {
         SOURCE,
         "a_short_view_read_as_a_probes_right_is_refused",
         &Err(OperatorFault::ShapeMismatch),
-        &output(&mut w, 1),
+        &test_streams::output(&mut w, 1),
     );
     assert!(matches!(
         crate::run::service::rows(&w.worker, 1.into()),

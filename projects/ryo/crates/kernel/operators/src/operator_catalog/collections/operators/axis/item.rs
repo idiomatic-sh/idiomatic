@@ -1,14 +1,15 @@
 //! Catalog and execution behavior for the axis operator.
+use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::append;
+use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
-
 use crate::operator_catalog::types::AxisArguments;
+use crate::prepare::types::{BoundNode, PreparedProgram};
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AxisArguments) -> StepInputs {
@@ -20,7 +21,7 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [starts, _, _] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    Ok(append(
+    Ok(columns::append(
         starts,
         [ShapeColumn {
             name: String::from(<&str>::from(AXIS_RELATED)).into(),
@@ -31,17 +32,13 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
 
 item!(AxisItem, Axis, AxisArguments);
 
-use crate::prepare::types::{BoundNode, PreparedProgram};
-impl<'scan, Worker: crate::kernels::concepts::axis::interface::AxisServicePort<'scan>>
-    crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort<'scan> for Worker
-{
+impl<'scan, Worker: AxisServicePort<'scan>> AxisKernelServicePort<'scan> for Worker {
     fn run_axis(
         self,
         program: &PreparedProgram,
         node: &BoundNode,
         args: &AxisArguments,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
         self.observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 self.walk(program, node, args)

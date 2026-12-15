@@ -1,20 +1,21 @@
 //! The original cyclic edge graph, repeated starts, duplicate links, and unreachable component.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, OperatorCall, OperatorFault, PlanInput, SelectItem,
-    SelectedColumns, test_streams, test_tables::TestTable, test_worker,
+    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorFault,
+    PlanInput, SelectItem, SelectedColumns, TreeForm, TreeInput, test_streams, test_worker,
 };
+use CellKind::{File, Node};
 use instrumentation::Off;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[derive(Clone, Copy)]
 enum Edges {
@@ -33,7 +34,6 @@ fn shape(fields: &[(&str, CellKind)]) -> Shape {
         .into()
 }
 fn graph(source: Edges, dir: Direction) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use CellKind::{File, Node};
     let id = shape(&[("id", Node)]);
     let ends = shape(&[("parent", Node), ("child", Node)]);
     let stored = shape(&[("file", File), ("parent", Node), ("child", Node)]);
@@ -124,15 +124,12 @@ fn physical_axes() -> Result<(), OperatorFault> {
 }
 
 /// The immutable projection ordinals of Elements are id, kind, text, file and span.
-fn native_elements(
-    relation: u32,
-    cols: &[ryo_table::table::schema::ColumnNumber],
-) -> PlanInput<'_> {
-    PlanInput::Tree(crate::TreeInput {
+fn native_elements(relation: u32, cols: &[ColumnNumber]) -> PlanInput<'_> {
+    PlanInput::Tree(TreeInput {
         relation: relation.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
-        form: crate::TreeForm::Elements,
+        form: TreeForm::Elements,
         columns: cols,
     })
 }
@@ -157,19 +154,19 @@ enum Traversal {
 fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let elements = shape(&[
-        ("id", CellKind::Node),
+        ("id", Node),
         ("kind", CellKind::Symbol),
         ("text", CellKind::Symbol),
-        ("file", CellKind::File),
+        ("file", File),
         ("span", CellKind::Span),
     ]);
-    let edges = shape(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
+    let edges = shape(&[("parent", Node), ("child", Node)]);
     let edge_columns = [0.into(), 1.into()];
-    let tree_edges = PlanInput::Tree(crate::TreeInput {
+    let tree_edges = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
+        catalog: Relation::SyntaxChild,
         slot: 0.into(),
-        form: crate::TreeForm::Edges,
+        form: TreeForm::Edges,
         columns: &edge_columns,
     });
     let first = selected_root(root);
@@ -193,7 +190,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     let source = [native_elements(1, &[])];
     let axis_inputs = [test_streams::node(0), tree_edges, native_elements(1, &[])];
     let last_inputs = [test_streams::node(1), native_elements(1, &[])];
-    let by_kind = shape(&[("kind", CellKind::Symbol), ("id", CellKind::Node)]);
+    let by_kind = shape(&[("kind", CellKind::Symbol), ("id", Node)]);
     let kind_id = [1.into(), 0.into()];
     let join_inputs = [test_streams::node(0), native_elements(2, &kind_id)];
     let mut steps = vec![(&first, source.as_slice())];
@@ -204,7 +201,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         }
         Traversal::Join => steps.push((&joined, join_inputs.as_slice())),
     }
-    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&FrozenDictionary::default());
     let kinds = ["", "root", "token"].map(|spelling| {
         u64::from(u32::from(
             fixture_words.intern(&mut words, spelling.as_bytes().into()),
@@ -226,7 +223,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     writer.leave_node(1.into());
     let _finished = writer.finished();
     worker.context.bytes = b"x".to_vec();
-    worker.input.extent = crate::NativeExtent::Whole;
+    worker.input.extent = NativeExtent::Whole;
     worker.input.grammar_kinds = TestTable::vocabulary(kinds.iter().copied());
     worker.input.text_policy = vec![
         crate::TextCarriage::Omitted,
@@ -240,9 +237,9 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         .map(|col| col.kind)
         .collect::<Vec<_>>();
     match test_worker::execute(&mut worker)? {
-        crate::NodeTable::Absent => Err(OperatorFault::NotRun),
-        crate::NodeTable::Empty => Ok((schema, vec![])),
-        crate::NodeTable::Materialized(table) => {
+        NodeTable::Absent => Err(OperatorFault::NotRun),
+        NodeTable::Empty => Ok((schema, vec![])),
+        NodeTable::Materialized(table) => {
             let view = worker.worker.store.read(&table);
             let actual = (0..u32::try_from(usize::from(view.width())).unwrap())
                 .map(|i| view.kind(i.into()))
@@ -258,12 +255,12 @@ fn traversal_schema_succeeds() -> Result<(), OperatorFault> {
         (
             Traversal::Axis,
             "native_axis_projection_matches_execution",
-            vec![CellKind::Symbol, CellKind::Node, CellKind::Symbol],
+            vec![CellKind::Symbol, Node, CellKind::Symbol],
         ),
         (
             Traversal::Join,
             "native_join_view_matches_execution",
-            vec![CellKind::Node, CellKind::Node],
+            vec![Node, Node],
         ),
     ] {
         let (from_root, results) = published(mode, "root")?;
@@ -301,5 +298,3 @@ fn domain_axis_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

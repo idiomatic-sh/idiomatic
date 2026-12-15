@@ -1,21 +1,23 @@
 //! Original edge-order, duplicate-rank and typed call dispatch observations.
 use super::types::Walk;
-use crate::OperatorFault;
-use crate::cases::check;
+use crate::cases::Recipe;
 use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::OrderedDfsArguments;
-use crate::test_tables::{TestTable, TestWriter};
+use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
+use crate::{NoColumnNamedFault, OperatorFault, OperatorName};
+use instrumentation::Off;
+use rustc_hash::FxHasher;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::hash::Hasher as _;
+use std::sync::Arc;
 
 const DFS: &str = "crates/ryo/crates/derived/src/domain/dfs/service_test.rs";
 const WALK: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/ordered_walk/item_test.rs";
@@ -60,17 +62,14 @@ fn walk(
     };
     let mut writer =
         TestWriter::new(&super::factory::new(&args).shape(&[&roots_shape, &edges_shape])?);
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .paired(
-        &TestTable::from_rows(&roots_shape, roots).reader(),
-        &TestTable::from_rows(&edges_shape, edges).reader(),
-        [],
-        &mut writer,
-    )
-    .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())?;
+    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        .paired(
+            &TestTable::from_rows(&roots_shape, roots).reader(),
+            &TestTable::from_rows(&edges_shape, edges).reader(),
+            [],
+            &mut writer,
+        )
+        .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())?;
     Ok(writer.finish().rows_as_words())
 }
 
@@ -83,7 +82,7 @@ fn domain_ordered_dfs_service_test_succeeds() {
         "rank",
     )
     .expect("ordered edges");
-    check(
+    crate::cases::check(
         "crates/ryo/crates/operators/src/domain/ordered_dfs/service_test.rs",
         "an_ordered_walk_reads_its_edge_columns_in_order",
         &vec![vec![4, 1, 1, 2, 0, 0], vec![4, 1, 1, 3, 1, 1]],
@@ -99,7 +98,7 @@ fn refuses() {
         &[&[0, 5, 2, 1, 0], &[1, 5, 3, 1, 0]],
         "rank",
     );
-    check(
+    crate::cases::check(
         DFS,
         "two_edges_with_one_key_and_one_order_are_refused",
         &Err(OperatorFault::DuplicateDfsOrder),
@@ -113,29 +112,27 @@ fn refuses() {
         ("from", CellKind::Number),
         ("partition", CellKind::Number),
     ]);
-    check(
+    crate::cases::check(
         DFS,
         "an_order_column_the_edges_lack_is_refused",
-        &Err(OperatorFault::NoColumnNamed(Box::new(
-            crate::NoColumnNamedFault {
-                name: "missing".to_owned().into(),
-                shape: expected,
-            },
-        ))),
+        &Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "missing".to_owned().into(),
+            shape: expected,
+        }))),
         &absent,
     );
 }
 
 #[test]
 fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    check(
+    let fixture_words = ryo_symbols::factory::new(Off);
+    crate::cases::check(
         WALK,
         "a_union_does_not_run_it",
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.ordered-dfs"),
     );
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let made = fixture_words.intern(&mut dict, b"made".as_slice().into());
     // The original Name was resolved through its bytes, independently of the made symbol.
     let name_bytes = [b"ma".as_slice(), b"de".as_slice()].concat();
@@ -157,7 +154,7 @@ fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
         ],
         "rank",
     );
-    check(
+    crate::cases::check(
         WALK,
         "a_symbol_and_a_name_of_its_text_are_one_entity",
         &Ok(vec![vec![0, symbol, from_name, from_name, 7, 0]]),
@@ -173,7 +170,7 @@ fn domain_dfs_service_test_succeeds() {
         &[&[1, 8, 5, 4, 0], &[2, 3, 6, 4, 0], &[3, 1, 7, 6, 0]],
         "rank",
     );
-    check(
+    crate::cases::check(
         DFS,
         "every_edge_has_the_run_of_edges_leaving_its_vertex",
         &Ok(vec![
@@ -187,13 +184,12 @@ fn domain_dfs_service_test_succeeds() {
 
 #[test]
 fn partition_hash_collision_preserves_both_edge_runs() {
-    use std::hash::Hasher as _;
     #[cfg(target_pointer_width = "64")]
     let correction = 0_u64.wrapping_sub(0xf135_7aea_2e62_a9c5);
     #[cfg(target_pointer_width = "32")]
     let correction = u64::from(0_u32.wrapping_sub(0x93d7_65dd_u32.wrapping_pow(2)));
     let hash = |partition, source| {
-        let mut hash = rustc_hash::FxHasher::default();
+        let mut hash = FxHasher::default();
         hash.write_u64(partition);
         hash.write_u64(source);
         hash.finish()
@@ -239,8 +235,6 @@ fn absent_order_and_repeated_signed_order_have_different_faults() {
 
 #[test]
 fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
     for key_count in [0_u32, 2, 6] {
         for edge_count in [0_u64, 1, 64] {
             let keys: Vec<_> = (0..key_count).map(|i| format!("key{i}").into()).collect();
@@ -297,13 +291,10 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
             );
             let store = Store::<true>::default();
             let _old = PORTS.replace(Some(Vec::new()));
-            crate::test_worker::kernels(
-                ryo_symbols::factory::new(instrumentation::Off),
-                instrumentation::Off,
-            )
-            .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
-            .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
-            .expect("ordered walk");
+            crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+                .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
+                .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
+                .expect("ordered walk");
             let calls = PORTS.take().expect("trace started");
             let expected = (0..edge_count)
                 .map(|n| {
@@ -314,7 +305,7 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
                 .collect::<Vec<_>>();
             assert_eq!(writer.finish().rows_as_words(), expected);
             for (table, width) in [(&roots, 1 + key_count), (&edges, 4 + key_count)] {
-                let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
+                let address = Arc::as_ptr(table.as_ref()).addr();
                 assert!(calls.contains(&PortCall::Read(address)));
                 assert!(!calls.contains(&PortCall::Cell(address)));
                 for column in 0..width {
@@ -333,9 +324,6 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
 
 #[test]
 fn aliased_walk_arguments_open_each_physical_column_once() {
-    use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-
     let roots_shape = schema(&[("from", CellKind::Number), ("unused", CellKind::Number)]);
     let edges_shape = schema(&[
         ("from", CellKind::Number),
@@ -363,20 +351,17 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
     );
     let store = Store::<true>::default();
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
-    .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
-    .expect("aliased ordered walk succeeds");
+    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
+        .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
+        .expect("aliased ordered walk succeeds");
     let calls = PORTS.take().expect("trace started");
     assert_eq!(
         writer.finish().rows_as_words(),
         vec![vec![1, 1, 1, 2, 10, 0], vec![1, 1, 1, 3, 20, 1]]
     );
     for (table, expected_columns) in [(&roots, &[0_u32][..]), (&edges, &[0_u32, 1, 2][..])] {
-        let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
+        let address = Arc::as_ptr(table.as_ref()).addr();
         assert!(calls.contains(&PortCall::Read(address)));
         assert!(!calls.contains(&PortCall::Cell(address)));
         let mut opened = calls
@@ -401,7 +386,7 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(OrderedDfs, super::factory::new),
-        crate::OperatorName::OrderedDfs,
+        OperatorName::OrderedDfs,
         &[0, 1],
         crate::cases::projected(&[
             ("key", CellKind::Number),
@@ -411,6 +396,6 @@ fn operator_contract() {
             ("key", CellKind::Number),
             ("output", CellKind::Number),
         ]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

@@ -1,11 +1,13 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
-
+use super::interface::PrefixPatternsServicePort;
 use super::schema::{MergedRel, ResolvedInputChain};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
@@ -15,22 +17,17 @@ use crate::prepare::concepts::prefix::types::{
     PatternGuard, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
     ProbeStep,
 };
-use crate::prepare::concepts::prefix_fields::service::{
-    always_node_check, and_field, build_node_check, compile_field_scalar, field_always,
-    field_is_false, promote_rhs_to_upstream, tree_source_chain,
-};
-use crate::prepare::concepts::prefix_predicates::service::{
-    and_expr, compile_reg_scalar, extract_kinds, resolve_col_map,
-};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
-use crate::steps::types::RelationInput;
-use crate::steps::types::SourceOrdinal;
-use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
-
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::CellKind,
-};
+use crate::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve a `TreeForm::Edges` physical column ordinal (`0..=4`) to `(reg, col)`.
@@ -143,7 +140,7 @@ pub(crate) fn resolve_out_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option
     let Scalar::Column(source, col, _) = scalar else {
         return None;
     };
-    resolve_col_map(cols, *source, *col)
+    prefix_predicates::resolve_col_map(cols, *source, *col)
 }
 
 /// Result of scanning a scalar expression for a unique `Kind`/`Text` register reference.
@@ -158,22 +155,24 @@ enum SingleRegRef {
 fn single_referenced_reg(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<SingleRegRef> {
     fn visit(scalar: &Scalar, cols: PrefixColMap<'_>, found: &mut Option<PrefixReg>) -> Presence {
         match scalar {
-            Scalar::Column(src, col, CellKind::Symbol) => match resolve_col_map(cols, *src, *col) {
-                Some(PrefixOutCol::Tree(
-                    reg,
-                    PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text,
-                )) => {
-                    if let Some(prev) = found {
-                        if *prev != reg {
-                            return Presence::Absent;
+            Scalar::Column(src, col, CellKind::Symbol) => {
+                match prefix_predicates::resolve_col_map(cols, *src, *col) {
+                    Some(PrefixOutCol::Tree(
+                        reg,
+                        PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text,
+                    )) => {
+                        if let Some(prev) = found {
+                            if *prev != reg {
+                                return Presence::Absent;
+                            }
+                        } else {
+                            *found = Some(reg);
                         }
-                    } else {
-                        *found = Some(reg);
+                        Presence::Present
                     }
-                    Presence::Present
+                    _ => Presence::Absent,
                 }
-                _ => Presence::Absent,
-            },
+            }
             Scalar::Value(..) => Presence::Present,
             Scalar::And(lhs, rhs) | Scalar::Or(lhs, rhs) | Scalar::Compare(_, lhs, rhs) => {
                 if visit(lhs, cols, found) == Presence::Present
@@ -305,18 +304,14 @@ fn apply_structural_compare(
     Some(())
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::interface::PrefixPatternsServicePort for Owner
-{
+impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixPatternsServicePort for Owner {
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(
         &self,
         chain: &mut ChainState,
         conjunct: &Scalar,
         cols: PrefixColMap<'_>,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<()> {
         match conjunct {
@@ -345,10 +340,10 @@ impl<
             TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
             TextLookup::Missing => None,
         };
-        if let Some(rf) = compile_field_scalar(conjunct, cols, empty_word) {
+        if let Some(rf) = prefix_fields::compile_field_scalar(conjunct, cols, empty_word) {
             let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
-            slot.field = and_field(slot.field.clone(), rf.cond);
-            if field_is_false(&slot.field) == Presence::Present {
+            slot.field = prefix_fields::and_field(slot.field.clone(), rf.cond);
+            if prefix_fields::field_is_false(&slot.field) == Presence::Present {
                 return None;
             }
             return Some(());
@@ -356,13 +351,21 @@ impl<
 
         if let Some(SingleRegRef::One(reg)) = single_referenced_reg(conjunct, cols) {
             let slot = chain.regs.get_mut(usize::from(reg.0))?;
-            let step_expr =
-                compile_reg_scalar(conjunct, reg, cols, symbols, compiler, slot.reads_base_text)?;
-            let merged_expr = and_expr(slot.expr.clone(), step_expr, Presence::Absent);
+            let step_expr = prefix_predicates::compile_reg_scalar(
+                conjunct,
+                reg,
+                cols,
+                symbols,
+                compiler,
+                slot.reads_base_text,
+            )?;
+            let merged_expr =
+                prefix_predicates::and_expr(slot.expr.clone(), step_expr, Presence::Absent);
             if slot.reads_base_text == Presence::Present {
-                let prev_kinds = extract_kinds(&slot.expr, Presence::Present);
+                let prev_kinds = prefix_predicates::extract_kinds(&slot.expr, Presence::Present);
                 if matches!(prev_kinds, KindConstraint::Only(_))
-                    && extract_kinds(&merged_expr, Presence::Present) != prev_kinds
+                    && prefix_predicates::extract_kinds(&merged_expr, Presence::Present)
+                        != prev_kinds
                 {
                     return None;
                 }
@@ -379,7 +382,7 @@ impl<
         &self,
         prev: &ChainState,
         selection: &Selection,
-        symbols: &ryo_symbols::intern::types::Dictionary,
+        symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
         if selection.admission.is_some() {
@@ -397,12 +400,12 @@ impl<
         let mut next = prev.clone();
         next.mode = PrefixMaterializeMode::Direct;
         let mut conjuncts = Vec::new();
-        flatten_conjuncts(&selection.condition, &mut conjuncts);
+        select_execution::flatten_conjuncts(&selection.condition, &mut conjuncts);
         let has_filter = conjuncts
             .iter()
             .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));
         if has_filter {
-            promote_rhs_to_upstream(&mut next);
+            prefix_fields::promote_rhs_to_upstream(&mut next);
         }
         let col_map = PrefixColMap::Single(&prev.output_cols);
         for conjunct in conjuncts {
@@ -411,7 +414,7 @@ impl<
         for (prev_reg, next_reg) in prev.regs.iter().zip(&mut next.regs) {
             if prev_reg.unfiltered_text_source == Presence::Present
                 && matches!(
-                    extract_kinds(&next_reg.expr, Presence::Present),
+                    prefix_predicates::extract_kinds(&next_reg.expr, Presence::Present),
                     KindConstraint::Only(ks) if !ks.is_empty()
                 )
             {
@@ -451,7 +454,6 @@ impl<
         bound: &BoundNode,
         chains: &[Option<ChainState>],
     ) -> Option<[ResolvedInputChain; 2]> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
@@ -627,14 +629,14 @@ fn try_fold_one_leaf(chain: &mut ChainState, leaf: PrefixReg) -> Presence {
     let other_has_kind = chain.regs.iter().enumerate().any(|(idx, reg)| {
         idx != reg_idx
             && matches!(
-                extract_kinds(&reg.expr, reg.reads_base_text),
+                prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text),
                 KindConstraint::Only(ks) if !ks.is_empty()
             )
     });
     if !other_has_kind {
         return Presence::Absent;
     }
-    let Some(target) = build_node_check(leaf_reg) else {
+    let Some(target) = prefix_fields::build_node_check(leaf_reg) else {
         return Presence::Absent;
     };
     let leaf_req_kinds =
@@ -670,7 +672,7 @@ fn try_fold_one_leaf(chain: &mut ChainState, leaf: PrefixReg) -> Presence {
     chain.checks.push(ExistentialCheck {
         host,
         polarity: CheckPolarity::Exists,
-        host_cond: always_node_check(),
+        host_cond: prefix_fields::always_node_check(),
         steps: Box::new([step]),
     });
     remove_reg(chain, leaf);
@@ -699,8 +701,8 @@ fn fold_unprojected_leaves_to_exists(chain: &mut ChainState) {
 }
 
 /// Whether `src_id` is a clean per-file `OperatorCall::Base` wrapping `TreeForm::Elements | Edges`.
-fn is_base_tree_node(graph: &BoundGraph, src_id: crate::steps::types::PlanNodeId) -> Presence {
-    let Some(up) = graph.nodes.get(plan_index(src_id).0) else {
+fn is_base_tree_node(graph: &BoundGraph, src_id: PlanNodeId) -> Presence {
+    let Some(up) = graph.nodes.get(demands::plan_index(src_id).0) else {
         return Presence::Absent;
     };
     let direct = matches!(up.call, OperatorCall::Base(_))
@@ -734,7 +736,7 @@ pub(crate) fn resolve_input_chain(
         (Some(Producer::Relation(rel)), Some(BoundSource::Tree { form, columns, .. })) => {
             let shape = bound.source_shapes.get(idx)?;
             let chain = match form {
-                TreeForm::Elements => tree_source_chain(*rel, columns, shape)?,
+                TreeForm::Elements => prefix_fields::tree_source_chain(*rel, columns, shape)?,
                 TreeForm::Edges => edges_source_chain(*rel, columns, shape)?,
                 TreeForm::Places | TreeForm::TokenLinks => return None,
             };
@@ -744,7 +746,9 @@ pub(crate) fn resolve_input_chain(
             }
         }
         (Some(Producer::Node(src_id)), _) => {
-            let prev = chains.get(plan_index(*src_id).0).and_then(Option::as_ref)?;
+            let prev = chains
+                .get(demands::plan_index(*src_id).0)
+                .and_then(Option::as_ref)?;
             ResolvedInputChain {
                 chain: prev.clone(),
                 is_direct: is_base_tree_node(graph, *src_id),

@@ -1,25 +1,34 @@
 //! Assemble logical graphs and read the immutable results of binding.
+use super::concepts::demands::service as demands_service;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
+use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
+use crate::prepare::concepts::binding::interface::BindingServicePort as _;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::prefix::interface::PrefixServicePort as _;
+use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
+use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::prepare::interface::Prepare;
 use crate::prepare::types::{
-    BorrowedPlanLists, BoundSource, DeclaredInput, Gate, InputDemand, LogicalCapacity, LogicalNode,
-    LogicalProgram, OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput,
-    PlanInput, PlanInputList, PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary,
-    SubjectScope, TreeInput,
+    BorrowedPlanLists, BoundNode, BoundSource, DeclaredInput, DirectRelationInput, FaultRisk, Gate,
+    InputDemand, InputNumber, InputSet, LogicalCapacity, LogicalNode, LogicalProgram,
+    OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput,
+    PlanInputList, PreparedProgram, Producer, RowFailure, RuleFault, RuleOrdinal, RuleOutput,
+    SelectCall, StepScope, StepSummary, SubjectScope, TreeInput,
 };
-use crate::prepare::types::{BoundNode, InputNumber, InputSet, Producer, RowFailure};
 use crate::steps::types::PlanNodeId;
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
-
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-
-use super::concepts::demands::service::plan_index;
+use ryo_table::table::types::{CellWord, Count};
+use std::ops::{Index, IndexMut};
+use std::sync::{Arc, Mutex};
 
 /// Open a fresh graph for the rules being planned.
 #[must_use = "the new graph is empty until the caller adds nodes"]
@@ -152,9 +161,9 @@ pub fn build_borrowed_logical<'p>(
     reserve_logical(
         &mut program,
         LogicalCapacity {
-            sources: ryo_table::table::types::Count::from(graph.sources.len()),
-            nodes: ryo_table::table::types::Count::from(graph.calls.len()),
-            emits: ryo_table::table::types::Count::from(graph.emits.len()),
+            sources: Count::from(graph.sources.len()),
+            nodes: Count::from(graph.calls.len()),
+            emits: Count::from(graph.emits.len()),
         },
     );
     for decl in &graph.sources {
@@ -219,7 +228,10 @@ pub fn emit(
 /// # Panics
 /// Panics for a node that was never added to this program.
 pub fn subject(program: &mut LogicalProgram<'_>, node: PlanNodeId, scope: SubjectScope) {
-    *std::ops::IndexMut::index_mut(&mut program.as_mut().subjects, plan_index(node).0) = scope;
+    *IndexMut::index_mut(
+        &mut program.as_mut().subjects,
+        demands_service::plan_index(node).0,
+    ) = scope;
 }
 /// Borrow all original demands in visitation order.
 #[must_use = "the caller uses these demands to supply inputs"]
@@ -245,7 +257,7 @@ pub fn refused(program: &PreparedProgram) -> &[RuleFault] {
 /// # Panics
 /// Panics when handed an ID outside the bound graph.
 pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundNode {
-    std::ops::Index::index(&program.as_ref().nodes, plan_index(node).0)
+    Index::index(&program.as_ref().nodes, demands_service::plan_index(node).0)
 }
 /// Retrieve the typed call shared by evaluation and planning.
 ///
@@ -260,27 +272,24 @@ pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
 /// # Panics
 /// Panics if the node ordinal is outside this program.
 #[must_use = "inspect the returned SelectCall to read SelectArguments when present"]
-pub fn select_arguments(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-) -> crate::prepare::types::SelectCall<'_> {
+pub fn select_arguments(program: &PreparedProgram, node: PlanNodeId) -> SelectCall<'_> {
     if let OperatorCall::Select(select) = &bound_node(program, node).call {
-        crate::prepare::types::SelectCall::Select(select)
+        SelectCall::Select(select)
     } else {
-        crate::prepare::types::SelectCall::Other
+        SelectCall::Other
     }
 }
 /// Number of bound nodes in `program`.
 #[must_use = "the node count bounds valid plan node ordinals"]
-pub fn node_count(program: &PreparedProgram) -> ryo_table::table::types::Count {
-    ryo_table::table::types::Count::from(program.as_ref().nodes.len())
+pub fn node_count(program: &PreparedProgram) -> Count {
+    Count::from(program.as_ref().nodes.len())
 }
 /// Storage scope of `node` (`PerFile` vs `CrossFile`).
 ///
 /// # Panics
 /// Panics if the node ordinal is outside this program.
 #[must_use = "the scope indicates whether the node lives in the per-file frame"]
-pub fn scope(program: &PreparedProgram, node: PlanNodeId) -> crate::prepare::types::StepScope {
+pub fn scope(program: &PreparedProgram, node: PlanNodeId) -> StepScope {
     bound_node(program, node).lifetime
 }
 /// Node-valued inputs in the call's written order.
@@ -306,7 +315,7 @@ pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
 pub fn relation_inputs(
     program: &PreparedProgram,
     node: PlanNodeId,
-) -> impl Iterator<Item = crate::prepare::types::DirectRelationInput> + '_ {
+) -> impl Iterator<Item = DirectRelationInput> + '_ {
     let bound = bound_node(program, node);
     bound
         .producers
@@ -316,7 +325,7 @@ pub fn relation_inputs(
             (
                 Producer::Relation(rel_input),
                 BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
-            ) => Some(crate::prepare::types::DirectRelationInput {
+            ) => Some(DirectRelationInput {
                 input: *rel_input,
                 relation: *relation,
             }),
@@ -356,10 +365,6 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
     bound_node(program, node).scope
 }
 
-use instrumentation::Instruments;
-
-use ryo_table::table::types::CellWord;
-
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
 pub struct PrepareService<K, I, Words> {
@@ -376,10 +381,7 @@ impl<K: KernelPrepare, I, Words> OperatorShape<OperatorCall> for PrepareService<
     }
 }
 
-impl<K, I: Instruments, Words>
-    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-    for PrepareService<K, I, Words>
-{
+impl<K, I: Instruments, Words> ObservationServicePort for PrepareService<K, I, Words> {
     type Kit = I;
 
     fn operation_observer(&self) -> &I {
@@ -387,9 +389,7 @@ impl<K, I: Instruments, Words>
     }
 }
 
-impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
-    PrepareService<K, I, Words>
-{
+impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> PrepareService<K, I, Words> {
     /// Install one kernel owner for both schema derivation and recipe binding.
     pub fn new(kernels: K, dictionaries: Words, instruments: I) -> Self {
         Self {
@@ -404,11 +404,8 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         &self,
         logical: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        use crate::prepare::concepts::binding::interface::BindingServicePort as _;
-        use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
-        use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
         let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         self.collect_demands(&mut graph, logical, &admission_faults)?;
@@ -423,10 +420,9 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         &self,
         graph: &mut PreparedProgram,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
-        graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
+        graph.as_mut().compile_cache = Some(Mutex::default());
         let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
@@ -459,30 +455,31 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         let nodes = &mut graph.as_mut().nodes;
         for index in 0..nodes.len() {
             let upstream_fault = nodes.get(index).is_some_and(|node| {
-                node.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::Clean
+                node.profile.subgraph_may_fault == FaultRisk::Clean
                     && node.inputs.iter().any(|&up| {
-                        nodes.get(plan_index(up).0).is_some_and(|upstream| {
-                            upstream.profile.subgraph_may_fault
-                                == crate::prepare::types::FaultRisk::MayFault
-                        })
+                        nodes
+                            .get(demands_service::plan_index(up).0)
+                            .is_some_and(|upstream| {
+                                upstream.profile.subgraph_may_fault == FaultRisk::MayFault
+                            })
                     })
             });
             if upstream_fault && let Some(node) = nodes.get_mut(index) {
-                node.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
+                node.profile.subgraph_may_fault = FaultRisk::MayFault;
             }
         }
         self.populate_stop_metadata(graph);
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
-    Prepare for PrepareService<K, I, Words>
+impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> Prepare
+    for PrepareService<K, I, Words>
 {
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let start = self
             .instruments
@@ -494,13 +491,13 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         self.instruments.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
                     value: u64::try_from(program.as_ref().nodes.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
@@ -510,10 +507,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
     }
 }
 
-impl<K, I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
-    for PrepareService<K, I, Words>
-{
+impl<K, I, Words: InternServicePort> BindingWordsServicePort for PrepareService<K, I, Words> {
     type Words = Words;
     fn literals(&self) -> &Words {
         &self.dictionaries
@@ -530,18 +524,15 @@ fn record_step_result(
     let record = graph
         .as_mut()
         .nodes
-        .get_mut(plan_index(id).0)
+        .get_mut(demands_service::plan_index(id).0)
         .ok_or(OperatorFault::MissingInput)?;
     let refusal = match result {
         Ok(bound) => {
-            let refusal =
-                if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
-                    &bound.as_ref().data
-                {
-                    selection.admission.as_deref().cloned()
-                } else {
-                    None
-                };
+            let refusal = if let BoundOperation::Select(selection) = &bound.as_ref().data {
+                selection.admission.as_deref().cloned()
+            } else {
+                None
+            };
             record.binding = Some(Arc::new(bound));
             refusal
         }
@@ -554,7 +545,7 @@ fn record_step_result(
         record.summary.fails = RowFailure::OnRows(InputSet(
             (0..record.producers.len()).map(InputNumber::from).collect(),
         ));
-        record.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
+        record.profile.subgraph_may_fault = FaultRisk::MayFault;
     }
     Ok(())
 }
@@ -564,7 +555,6 @@ fn inherited_schema_fault<'a>(
     node: &BoundNode,
     faults: &'a FxHashMap<PlanNodeId, OperatorFault>,
 ) -> Option<&'a OperatorFault> {
-    use crate::operator_catalog::types::OperatorCall as Call;
     let fault = |source: &Producer| {
         if let Producer::Node(id) = source {
             faults.get(id)
@@ -592,10 +582,9 @@ fn schema_fault(
     node: PlanNodeId,
     fault: OperatorFault,
 ) -> Option<OperatorFault> {
-    use crate::operator_catalog::types::OperatorCall as Call;
     match (call, fault) {
         (Call::Select(select), OperatorFault::InvalidPattern(detail)) => {
-            let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } = *detail;
+            let InvalidPatternFault { pattern, reason } = *detail;
             let index = u32::from(node);
             let sources = select
                 .sources
@@ -603,7 +592,7 @@ fn schema_fault(
                 .map(|source| usize::from(source.step))
                 .collect::<Vec<_>>();
             Some(OperatorFault::InvalidPattern(Box::new(
-                crate::operator_catalog::errors::InvalidPatternFault {
+                InvalidPatternFault {
                     pattern,
                     reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
                 },

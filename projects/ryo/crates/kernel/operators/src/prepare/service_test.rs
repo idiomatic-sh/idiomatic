@@ -1,15 +1,20 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
 use crate::prepare::service;
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::LogicalCapacity;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker;
-use crate::{NodeTable, OperatorCall, PlanInput, Prepare as _, ProjectArguments};
+use crate::{
+    BoundObservationPlace, BoundSource, FileBuffers, FrontierPlace, Gate, LogicalNode, NodeTable,
+    OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, PreparedProgram,
+    ProjectArguments, StepScope, SubjectScope, test_worker,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, Count, ShapeColumn};
+use std::panic::AssertUnwindSafe;
 
 #[test]
 fn prepared_program_is_send_sync() {
@@ -18,9 +23,8 @@ fn prepared_program_is_send_sync() {
         T: Send + Sync,
     {
     }
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let plan = service::PrepareService::new(
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -41,21 +45,20 @@ fn prepared_program_is_send_sync() {
 
 #[test]
 fn empty_prepared_program_reads_empty() {
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut logical = service::logical_program();
     service::reserve_logical(
         &mut logical,
-        crate::prepare::types::LogicalCapacity {
-            sources: ryo_table::table::types::Count::from(0_usize),
-            nodes: ryo_table::table::types::Count::from(0_usize),
-            emits: ryo_table::table::types::Count::from(0_usize),
+        LogicalCapacity {
+            sources: Count::from(0_usize),
+            nodes: Count::from(0_usize),
+            emits: Count::from(0_usize),
         },
     );
     let captured = service::capture_logical(&logical);
     let lists = service::borrow_owned_lists(&captured);
     let borrowed = service::build_borrowed_logical(&captured, &lists);
-    let plan = service::PrepareService::new(
+    let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -108,7 +111,7 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
-            work.worker = crate::FileBuffers::from(Store::<false>::default());
+            work.worker = FileBuffers::from(Store::<false>::default());
             for _file in 0_i32..2_i32 {
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
@@ -127,7 +130,7 @@ const PLAN_CASES: &str = "crates/ryo/crates/operators/src/inbound/use_cases/plan
 const PHYSICAL_CASES: &str = "crates/ryo/crates/operators/src/domain/physical_plan/service_test.rs";
 
 /// Prepare one node reading a relation and one reading a chosen producer, then validate its emission.
-fn planned(read: u32, emit: u32) -> Result<crate::PreparedProgram, crate::OperatorFault> {
+fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
     let mut logical = service::logical_program();
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
@@ -144,17 +147,16 @@ fn planned(read: u32, emit: u32) -> Result<crate::PreparedProgram, crate::Operat
     for inputs in [&relation[..], &source[..]] {
         let _node = service::node(
             &mut logical,
-            crate::LogicalNode {
+            LogicalNode {
                 call: &project,
-                inputs: crate::PlanInputList(inputs),
-                scope: crate::StepScope::PerFile,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
             },
         );
     }
     service::emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    service::PrepareService::new(
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -170,13 +172,11 @@ fn registered_node_selectors_use_the_programs_own_ordinals() {
         OperatorCall::Project(_)
     ));
     assert_eq!(service::inputs(&plan, 1.into()), [0.into()]);
-    let _invalid_node = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        service::call(&plan, 2.into())
-    }))
-    .unwrap_err();
+    let _invalid_node =
+        std::panic::catch_unwind(AssertUnwindSafe(|| service::call(&plan, 2.into()))).unwrap_err();
     let panic_payload = std::panic::catch_unwind(|| {
         let mut program = service::logical_program();
-        service::subject(&mut program, 0.into(), crate::SubjectScope::AllRows);
+        service::subject(&mut program, 0.into(), SubjectScope::AllRows);
     })
     .expect_err("subject on empty program must panic");
     assert!(
@@ -209,7 +209,7 @@ fn inbound_use_cases_plan_use_case_test_refuses() {
         crate::cases::check(
             PLAN_CASES,
             label,
-            &crate::OperatorFault::WrongOperation,
+            &OperatorFault::WrongOperation,
             &planned(read, emit).unwrap_err(),
         );
     }
@@ -217,11 +217,8 @@ fn inbound_use_cases_plan_use_case_test_refuses() {
 #[test]
 fn domain_physical_plan_service_test_succeeds() {
     let plan = planned(0, 0).unwrap();
-    assert_eq!(
-        service::node_count(&plan),
-        ryo_table::table::types::Count::from(2_usize)
-    );
-    assert_eq!(service::scope(&plan, 0.into()), crate::StepScope::PerFile);
+    assert_eq!(service::node_count(&plan), Count::from(2_usize));
+    assert_eq!(service::scope(&plan, 0.into()), StepScope::PerFile);
     assert_eq!(service::relation_inputs(&plan, 0.into()).count(), 0);
     crate::cases::check(
         PHYSICAL_CASES,
@@ -235,13 +232,13 @@ fn domain_physical_plan_service_test_refuses() {
     crate::cases::check(
         PHYSICAL_CASES,
         "a_node_reading_itself_is_refused",
-        &crate::OperatorFault::WrongOperation,
+        &OperatorFault::WrongOperation,
         &planned(1, 1).unwrap_err(),
     );
 }
 #[test]
 fn domain_physical_plan_types_bound_observation_place_value_test_succeeds() {
-    let place = |rule: u32| crate::BoundObservationPlace {
+    let place = |rule: u32| BoundObservationPlace {
         rule: rule.into(),
         input: 0.into(),
     };
@@ -259,7 +256,7 @@ fn domain_physical_plan_types_bound_observation_place_value_test_succeeds() {
 }
 #[test]
 fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
-    let place = |rule: u32| crate::FrontierPlace {
+    let place = |rule: u32| FrontierPlace {
         rule: rule.into(),
         input: 0.into(),
     };
@@ -278,9 +275,8 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 #[test]
 fn succeeds() {
     let mut empty = service::logical_program();
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let observer = service::PrepareService::new(
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let observer = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -302,10 +298,10 @@ fn succeeds() {
         .map(|_| {
             service::node(
                 &mut empty,
-                crate::LogicalNode {
+                LogicalNode {
                     call: &project,
-                    inputs: crate::PlanInputList(&[]),
-                    scope: crate::StepScope::PerFile,
+                    inputs: PlanInputList(&[]),
+                    scope: StepScope::PerFile,
                 },
             )
             .into()
@@ -337,7 +333,6 @@ mod catalog;
 
 #[test]
 fn published_plan_summaries_describe_the_requested_producer() {
-    use crate::{BoundSource, Gate, SubjectScope};
     let plan = planned(0, 1).expect("one valid projection of a producer");
     let projected = 1.into();
     assert!(

@@ -1,5 +1,7 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
-use crate::{GroupOrderArguments, OperatorCall};
+use crate::cases::Recipe;
+use crate::{GroupOrderArguments, OperatorCall, OperatorName};
+
 #[test]
 fn minimum_keeps_all_signed_ties_in_input_order() {
     let neg = (-3_i64).cast_unsigned();
@@ -35,9 +37,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(GroupMin, super::factory::new),
-        crate::OperatorName::GroupMin,
+        OperatorName::GroupMin,
         &[0],
         crate::test_operations::schema(),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

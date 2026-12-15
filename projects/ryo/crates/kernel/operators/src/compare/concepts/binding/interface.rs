@@ -2,6 +2,8 @@
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::types::BoundComparison;
 use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
 
 /// Advance an expression binder between requests for compiled literals.
 pub(crate) trait BindingServicePort {
@@ -10,7 +12,7 @@ pub(crate) trait BindingServicePort {
         &self,
         binder: &mut SelectBinder<'_>,
         compiled: Option<Result<BoundComparison, OperatorFault>>,
-        shapes: &[&ryo_table::table::schema::Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        shapes: &[&Shape],
+        symbols: &mut Dictionary,
     ) -> Result<SelectBindStep, OperatorFault>;
 }

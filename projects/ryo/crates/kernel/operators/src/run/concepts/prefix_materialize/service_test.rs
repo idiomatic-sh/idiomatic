@@ -1,23 +1,37 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
-
-use crate::PlanInputs as _;
+use super::types::WriteSpec;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixSuspendDepth;
+use crate::prepare::concepts::prefix::types::{
+    PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
+};
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
-use crate::run::types::NativeExtent;
+use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
+use crate::test_worker::{Context, Inputs};
+use crate::{
+    FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput, PlanInputs as _, TextCarriage,
+    test_worker as builder,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::Presence;
+use std::collections::BTreeMap;
 
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
     buffers.scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
-    let inputs = builder::Inputs {
+    let inputs = Inputs {
         tables: Vec::new(),
         hosted: Vec::new(),
         closed: false,
@@ -29,14 +43,13 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         text_policy: Vec::new(),
         extent: NativeExtent::Own,
     };
-    let mut resources = builder::Context {
-        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
-        rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(instrumentation::Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+    let mut resources = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
+        rendered: BTreeMap::new(),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let owner = builder::prefix(instrumentation::Off, &inputs.tree);
+    let owner = builder::prefix(Off, &inputs.tree);
     let answer = owner
         .try_materialize(
             &program,
@@ -51,25 +64,17 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
 
 #[test]
 fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
-    use super::types::WriteSpec;
-    use crate::prepare::concepts::prefix::types::{
-        PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
-    };
-    use crate::{NodeTable, OperatorFault, TextCarriage};
-    use ryo_tree::{
-        tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence,
-    };
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &[(
-            &crate::OperatorCall::Base(0.into()),
-            &[crate::PlanInput::Relation(0.into())],
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
         )],
         &[crate::test_dispatch::numeric_shape(1)],
         Vec::new(),
-        instrumentation::Off,
+        Off,
     )
     .unwrap();
     {
@@ -102,18 +107,17 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let patterns =
         crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
     let owner = super::factory::new(kit.clone(), pass, patterns.clone());
-    let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+    let columns = HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
         text_kinds: work.input.text_kinds(),
         field_words: match work.input.field_words() {
-            crate::run::types::FieldWords::Fixed(words)
-            | crate::run::types::FieldWords::File(words) => words,
+            FieldWords::Fixed(words) | FieldWords::File(words) => words,
         },
     };
 
     let positions = [1.into(), 2.into()];
-    let mut write = |context: &mut builder::Context<_>| {
+    let mut write = |context: &mut Context<_>| {
         owner.write_hit_tuples(&mut work.worker, &columns, context, &spec, &positions)
     };
     assert!(matches!(
@@ -133,5 +137,3 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

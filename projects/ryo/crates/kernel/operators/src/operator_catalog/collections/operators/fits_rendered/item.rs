@@ -1,22 +1,32 @@
 //! Catalog and execution behavior for the fits-rendered operator.
-use crate::kernels::concepts::unary::interface::UnaryIo;
+use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::FitsRenderedArguments;
+use crate::run::concepts::resources::interface::Resources as _;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use std::num::NonZeroUsize;
+use std::str::Chars;
+use unicode_width::UnicodeWidthChar as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::first;
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(first(shapes)?.clone())
+    Ok(columns::first(shapes)?.clone())
 }
 
 /// Width in terminal display columns.
@@ -34,13 +44,12 @@ pub(super) enum LineFit {
 
 /// Check the rendered characters after the already-written source prefix.
 pub(super) fn fits(
-    text: std::str::Chars<'_>,
-    prefix: std::str::Chars<'_>,
+    text: Chars<'_>,
+    prefix: Chars<'_>,
     maximum: LineWidth,
     tab: LineWidth,
 ) -> Result<LineFit, OperatorFault> {
-    use unicode_width::UnicodeWidthChar as _;
-    let tab = std::num::NonZeroUsize::new(tab.0).ok_or(OperatorFault::WrongOperation)?;
+    let tab = NonZeroUsize::new(tab.0).ok_or(OperatorFault::WrongOperation)?;
     let mut column = 0_usize;
     for (characters, rendered) in [(prefix, false), (text, true)] {
         for character in characters {
@@ -59,11 +68,9 @@ pub(super) fn fits(
     Ok(LineFit::Within)
 }
 
-impl<'scan, Session>
-    crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort
-    for Session
+impl<'scan, Session> FitsRenderedKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session: UnaryServicePort<'scan>,
 {
     type Arguments = FitsRenderedArguments;
     /// Render each row at its source position and forward rows within the configured display width.
@@ -72,11 +79,6 @@ where
         arguments: &FitsRenderedArguments,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-        use crate::run::concepts::resources::interface::Resources as _;
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
-        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
         let owner = self.worker();
         let UnaryIo {
             source: input,
@@ -89,11 +91,6 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    ordinal, ordinals, row_numbers,
-                };
-
-                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let raw = <&[u8]>::from(file);
                 let _source =
                     std::str::from_utf8(raw).map_err(|_invalid| OperatorFault::SourceNotText)?;
@@ -108,22 +105,20 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 }
                 let output_columns = input.all_columns()?;
-                let texts = input.cursors(&ordinals(shape, &arguments.texts)?);
-                let span = input.column(ordinal(shape, &arguments.span)?);
+                let texts = input.cursors(&columns::ordinals(shape, &arguments.texts)?);
+                let span = input.column(columns::ordinal(shape, &arguments.span)?);
                 let mut rendered = String::new();
-                for at in row_numbers(input.rows())? {
+                for at in columns::row_numbers(input.rows())? {
                     rendered.clear();
 
                     for (lit, col) in arguments.literals.iter().zip(&texts) {
                         rendered.push_str(lit.as_ref());
                         let id = u32::try_from(u64::from(col.at(at)))
                             .map_err(|_invalid| OperatorFault::ShapeMismatch)?;
-                        if u64::from(id)
-                            >= u64::from(ryo_symbols::lookup::types::TextCount::from(symbols))
-                        {
+                        if u64::from(id) >= u64::from(TextCount::from(symbols)) {
                             return Err(OperatorFault::ShapeMismatch);
                         }
-                        let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[id.into()]);
+                        let text = TextBytes::from(&symbols[id.into()]);
                         rendered.push_str(&String::from_utf8_lossy(text.into()));
                     }
                     if let Some(lit) = arguments.literals.last() {

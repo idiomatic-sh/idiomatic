@@ -1,19 +1,21 @@
 //! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
 #![cfg(test)]
-
 use super::interface::PrefixEvalServicePort as _;
 use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
 use crate::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, MatcherPlan, PrefixAtom, PrefixCondition, PrefixFingerprint, PrefixMatcher,
-    PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
+    BytePredicate, MatcherPlan, PatternKindDispatch, PrefixAtom, PrefixCondition,
+    PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId,
+    SyntaxPrefixProgram,
 };
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
@@ -42,7 +44,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         kind_words_snapshot: Box::new([]),
         kind_offsets: Box::new([]),
         kind_entries: Box::new([]),
-        pattern_dispatch: crate::prepare::concepts::prefix::types::PatternKindDispatch::default(),
+        pattern_dispatch: PatternKindDispatch::default(),
         predicates: Box::from([BytePredicate::Eq(PrefixPatternBytes(
             b"match_me".to_vec().into(),
         ))]),
@@ -69,7 +71,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
 
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns =

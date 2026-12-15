@@ -1,23 +1,36 @@
 //! Catalog and execution behavior for the replace operator.
-use crate::compare::types::LiteralText;
-use crate::kernels::concepts::unary::interface::UnaryIo;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+use crate::compare::types::{LiteralText, MadeText};
+use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ReplaceArguments;
+use crate::run::concepts::resources::interface::Resources as _;
+use instrumentation::Instruments as _;
+use regex::bytes::Regex;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &ReplaceArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ReplaceArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Symbol)],
+    Ok(columns::append(
+        columns::first(shapes)?,
+        [columns::field(&arguments.output, CellKind::Symbol)],
     ))
 }
 
@@ -30,29 +43,19 @@ enum Rewrite {
     Replaced,
 }
 
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::interface::LookupServicePort as _;
-impl<'scan, Session> crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort
-    for Session
+impl<'scan, Session> ReplaceKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
-    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
+    Session: UnaryServicePort<'scan>,
+    Session::Writer: TableWriteServicePort,
 {
     type Arguments = ReplaceArguments;
     /// Append rewritten text IDs through the current worker dictionary.
     fn replace(
         &mut self,
         arguments: &ReplaceArguments,
-        pattern: &Result<regex::bytes::Regex, OperatorFault>,
+        pattern: &Result<Regex, OperatorFault>,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
-        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-        use crate::run::concepts::resources::interface::Resources as _;
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
-        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-        use ryo_table::table_write::interface::TableWriteServicePort as _;
         let owner = self.worker();
         let UnaryIo {
             source: input,
@@ -64,16 +67,13 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
-
-                use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let column = ordinal(shape, &arguments.text)?;
+                let column = columns::ordinal(shape, &arguments.text)?;
                 let text = input.column(column);
 
-                let input_words = u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols));
-                let mut changed = crate::compare::types::MadeText::default();
+                let input_words = u64::from(TextCount::from(&*symbols));
+                let mut changed = MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
-                for row in row_numbers(input.rows())? {
+                for row in columns::row_numbers(input.rows())? {
                     if input.kind(column) != CellKind::Symbol {
                         return Err(OperatorFault::ShapeMismatch);
                     }
@@ -85,15 +85,14 @@ where
                     let id = u32::try_from(raw)
                         .map_err(|_cause| OperatorFault::ShapeMismatch)?
                         .into();
-                    let bytes =
-                        <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[id]));
+                    let bytes = <&[u8]>::from(TextBytes::from(&symbols[id]));
                     let rewritten_text =
                         replace(regex, bytes.into(), &arguments.replacement, &mut changed);
                     let value = if rewritten_text == Rewrite::Replaced {
                         owner
                             .literals()
                             .intern(symbols, changed.0.as_slice().into())
-                    } else if let ryo_symbols::lookup::types::TextLookup::Found(ordinary) =
+                    } else if let TextLookup::Found(ordinary) =
                         owner.literals().find(&*symbols, bytes.into())
                     {
                         ordinary
@@ -115,10 +114,10 @@ where
 
 /// Replace literal bytes. Empty matches advance by a character for valid text and by a byte for binary words.
 fn replace(
-    regex: &regex::bytes::Regex,
-    input: ryo_symbols::lookup::types::TextBytes<'_>,
+    regex: &Regex,
+    input: TextBytes<'_>,
     replace_with: &LiteralText,
-    output: &mut crate::compare::types::MadeText,
+    output: &mut MadeText,
 ) -> Rewrite {
     let bytes: &[u8] = input.into();
     let replacement = replace_with.as_ref().as_bytes();

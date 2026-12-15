@@ -1,11 +1,22 @@
 //! The original six admission operations with independently declared schemas and real worker inputs.
 #![cfg(test)]
-use crate::{builder as test_worker, tables::TestTable};
+use crate::builder as test_worker;
+use crate::tables::TestTable;
 use instrumentation::Off;
-use ryo_operators::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _};
+use ops::prepare::service;
+use ops::prepare::service::PrepareService;
+use ryo_operators as ops;
+use ryo_operators::{
+    CountMark, ExpressionColumn, LogicalNode, NodeTable, OperatorCall, OperatorFault,
+    PlanExpression, PlanInput, PlanInputList, Prepare as _, PreparedProgram, ProbeMark,
+    ProjectArguments, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SetArguments, SourceAlias, StepInputs, StepScope, UnionArguments,
+};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{schema::Shape, types::CellKind};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 
 pub(crate) const ORIGINAL: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/admission_order/test.rs";
 
@@ -26,20 +37,20 @@ pub(crate) enum Supply {
 }
 
 pub(crate) fn call(kind: Kind, invalid: bool) -> OperatorCall {
-    let source = |step: usize, word: &str| ops::SelectSource {
+    let source = |step: usize, word: &str| SelectSource {
         step: step.into(),
-        alias: ops::SourceAlias::Written(word.to_owned().into()),
+        alias: SourceAlias::Written(word.to_owned().into()),
     };
-    let col = |alias: &str, name: &str| ops::SelectItem {
+    let col = |alias: &str, name: &str| SelectItem {
         name: alias.to_owned().into(),
-        value: ops::PlanExpression::Column(ops::ExpressionColumn {
-            alias: ops::SourceAlias::Written(alias.to_owned().into()),
+        value: PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written(alias.to_owned().into()),
             column: name.to_owned().into(),
         }),
     };
     let name = if invalid { "99" } else { "id" };
     match kind {
-        Kind::Project => OperatorCall::Project(ops::ProjectArguments {
+        Kind::Project => OperatorCall::Project(ProjectArguments {
             from: 0.into(),
             columns: vec![name.to_owned().into()],
         }),
@@ -50,24 +61,24 @@ pub(crate) fn call(kind: Kind, invalid: bool) -> OperatorCall {
                 sources.push(source(1, "rhs"));
                 items.push(col("rhs", "occurrence"));
             }
-            OperatorCall::Select(ops::SelectArguments {
+            OperatorCall::Select(SelectArguments {
                 sources,
-                columns: ops::SelectedColumns::Items(items.into()),
-                condition: ops::RowCondition::Every,
-                probe: ops::ProbeMark::Unmarked,
-                count: ops::CountMark::Unmarked,
+                columns: SelectedColumns::Items(items.into()),
+                condition: RowCondition::Every,
+                probe: ProbeMark::Unmarked,
+                count: CountMark::Unmarked,
             })
         }
-        Kind::Union => OperatorCall::Union(ops::UnionArguments {
+        Kind::Union => OperatorCall::Union(UnionArguments {
             left: 0.into(),
             right: 1.into(),
             extra: Vec::new(),
         }),
         Kind::Intersection | Kind::Difference => {
-            let args = ops::SetArguments {
+            let args = SetArguments {
                 left: 0.into(),
                 right: 1.into(),
-                written_inputs: ops::StepInputs(vec![0.into(), 1.into()]),
+                written_inputs: StepInputs(vec![0.into(), 1.into()]),
             };
             if kind == Kind::Intersection {
                 OperatorCall::Intersection(args)
@@ -100,8 +111,7 @@ pub(crate) fn admit(
     relations: &[Relation],
     supply: Supply,
     shape: impl Fn(Relation) -> Shape,
-) -> Result<ops::PreparedProgram, OperatorFault> {
-    use ops::prepare::service;
+) -> Result<PreparedProgram, OperatorFault> {
     let mut logical = service::logical_program();
     let inputs = sources(relations);
     for (relation, &input) in relations.iter().zip(&inputs) {
@@ -114,14 +124,14 @@ pub(crate) fn admit(
     }
     let node = service::node(
         &mut logical,
-        ops::LogicalNode {
+        LogicalNode {
             call: operation,
-            inputs: ops::PlanInputList(&inputs),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
         },
     );
     service::emit(&mut logical, 7.into(), node, 0.into());
-    service::PrepareService::new(
+    PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
@@ -129,8 +139,7 @@ pub(crate) fn admit(
     .prepare(
         &logical,
         &[],
-        &mut ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
     )
 }
 
@@ -141,7 +150,7 @@ pub(crate) fn held_rows(
     let relations = relations(kind, false);
     let operation = call(kind, false);
     let plan = admit(&operation, &relations, Supply::Present, &shape)?;
-    assert!(ops::prepare::service::refused(&plan).is_empty());
+    assert!(service::refused(&plan).is_empty());
     let shapes = [shape(Relation::Function), shape(Relation::Resolves)];
     let tables = shapes
         .iter()
@@ -167,9 +176,9 @@ pub(crate) fn held_rows(
     )?;
     let result = test_worker::execute(&mut work)?;
     match result {
-        ops::NodeTable::Materialized(table) => Ok(table.rows_as_words()),
-        ops::NodeTable::Empty => Ok(Vec::new()),
-        ops::NodeTable::Absent => Err(OperatorFault::NotRun),
+        NodeTable::Materialized(table) => Ok(table.rows_as_words()),
+        NodeTable::Empty => Ok(Vec::new()),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 

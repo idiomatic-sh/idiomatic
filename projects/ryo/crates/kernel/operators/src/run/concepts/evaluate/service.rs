@@ -1,26 +1,26 @@
 //! Demand-driven node evaluation and worker recipe caching.
 use super::interface::EvaluateServicePort;
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, RecipeScope};
 use crate::kernels::interface::Kernels;
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::prepare::types::{BoundNode, Consumers, EmissionMode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
-use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
-use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, TableHandle};
+use crate::run::service as run;
+use crate::run::service::{RunService, instruments_of, kernels_of, table};
+use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::types::{CellWord, Count, RowCount},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{CellWord, Count, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
 /// Look up the bound node metadata for `node`.
@@ -57,8 +57,7 @@ where
     let state = &mut buffers.scratch;
     let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
     let found = if let Some(shared) = &node.binding
-        && shared.as_ref().as_ref().scope
-            == crate::kernels::concepts::recipe::types::RecipeScope::Graph
+        && shared.as_ref().as_ref().scope == RecipeScope::Graph
     {
         Some(Arc::clone(shared))
     } else {
@@ -72,7 +71,7 @@ where
         let _slot = crate::run::concepts::writers::service::ensure_output_slot(
             &mut buffers.store,
             state,
-            crate::run::types::WriterSlot::Output(id),
+            WriterSlot::Output(id),
             &node.shape,
         );
     }
@@ -91,9 +90,7 @@ where
 {
     let state = &mut buffers.scratch;
     let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
-    if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
-        &mut step.as_mut().data
-    {
+    if let BoundOperation::Select(selection) = &mut step.as_mut().data {
         crate::operator_catalog::concepts::select_execution::service::retain_answers(
             selection,
             &mut state.answers,
@@ -110,7 +107,7 @@ where
     let _slot = crate::run::concepts::writers::service::ensure_output_slot(
         &mut buffers.store,
         state,
-        crate::run::types::WriterSlot::Output(id),
+        WriterSlot::Output(id),
         &node.shape,
     );
     Ok(bound)
@@ -151,7 +148,7 @@ fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
 
 /// Finalize a completed kernel evaluation by installing its output and updating run counts.
 fn commit_output<D, S, P, R>(
-    run: crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: Evaluation<'_, D, S, P, R>,
     node: PlanNodeId,
     lifetime: StepScope,
     answer: Result<(), OperatorFault>,
@@ -165,7 +162,7 @@ where
         return Err(OperatorFault::NotRun);
     }
     run.driver.install(run.buffers, node, run.output, lifetime);
-    counted(run.buffers, node);
+    run::counted(run.buffers, node);
     Ok(())
 }
 
@@ -190,7 +187,7 @@ fn release_single_consumers<S>(
 ) where
     S: Tables,
 {
-    if program.as_ref().emission != crate::prepare::types::EmissionMode::Declared {
+    if program.as_ref().emission != EmissionMode::Declared {
         return;
     }
     let Ok(bound) = bound_node(program, node) else {
@@ -206,7 +203,7 @@ fn release_single_consumers<S>(
         let Some(producer) = program.as_ref().nodes.get(ordinal) else {
             continue;
         };
-        if producer.consumers != crate::prepare::types::Consumers::Single {
+        if producer.consumers != Consumers::Single {
             continue;
         }
         if cross_file {
@@ -261,7 +258,7 @@ fn published_rows<S>(
 where
     S: Tables,
 {
-    match (outcome.is_ok(), rows(buffers, node)) {
+    match (outcome.is_ok(), run::rows(buffers, node)) {
         (true, NodeRows::Materialized(reader)) => reader.rows(),
         _ => 0.into(),
     }
@@ -284,14 +281,14 @@ macro_rules! evaluate_demanded {
             if let Some(fault) = &bound.fault {
                 return Err(fault.clone());
             }
-            if stops_of($self).stopped($program, $node, $buffers, $inputs, $resources)
+            if run::stops_of($self).stopped($program, $node, $buffers, $inputs, $resources)
                 == StopAnswer::Empty
             {
                 $self.install($buffers, $node, NodeTable::Empty, lifetime);
                 return Ok(());
             }
             if excluded.is_none()
-                && let Some(output) = stops_of($self)
+                && let Some(output) = run::stops_of($self)
                     .prefix()
                     .try_materialize($program, $node, $buffers, $inputs, $resources)?
             {
@@ -303,7 +300,7 @@ macro_rules! evaluate_demanded {
                     NodeTable::Absent => NodeTable::Absent,
                 };
                 $self.install($buffers, $node, output, lifetime);
-                counted($buffers, $node);
+                run::counted($buffers, $node);
                 return Ok(());
             }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
@@ -336,7 +333,7 @@ macro_rules! evaluate_demanded {
                     match table($buffers, producer) {
                         NodeTable::Empty => {
                             $self.install($buffers, $node, NodeTable::Empty, lifetime);
-                            counted($buffers, $node);
+                            run::counted($buffers, $node);
                             return Ok(());
                         }
                         NodeTable::Absent => return Err(OperatorFault::NotRun),
@@ -347,7 +344,7 @@ macro_rules! evaluate_demanded {
                 };
                 if usize::from(reader.rows()) == 0 {
                     $self.install($buffers, $node, NodeTable::Empty, lifetime);
-                    counted($buffers, $node);
+                    run::counted($buffers, $node);
                     return Ok(());
                 }
                 Some(reader)
@@ -411,11 +408,11 @@ macro_rules! evaluate_demanded {
 }
 
 impl<Store: Tables, K: Kernels<Store>, T: Stops<Store>, I: Instruments> Run<Store>
-    for crate::run::service::RunService<K, T, I>
+    for RunService<K, T, I>
 {
     type Prefix = T::Prefix;
     fn prefix(&self) -> &Self::Prefix {
-        stops_of(self).prefix()
+        run::stops_of(self).prefix()
     }
     fn run(
         &self,

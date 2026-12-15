@@ -1,5 +1,8 @@
 //! Bind the worker's prefix match operations.
 use super::interface::PrefixMatchServicePort;
+use super::service::PrefixMatchService;
+use instrumentation::Instruments;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Keep the supplied components for this worker.
 pub(crate) fn new<I, T>(
@@ -7,8 +10,8 @@ pub(crate) fn new<I, T>(
     reader: T,
 ) -> impl PrefixMatchServicePort + Clone + Send + Sync
 where
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    I: Instruments,
+    T: TreeLookupServicePort,
 {
-    super::service::PrefixMatchService::new(instruments, reader)
+    PrefixMatchService::new(instruments, reader)
 }

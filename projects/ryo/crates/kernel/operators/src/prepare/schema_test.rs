@@ -1,15 +1,17 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
-    CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
-    PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,
-    SelectedColumns, SourceAlias, StepScope,
+    AntijoinArguments, ColumnOrigin, CountMark, ExpressionColumn, ExpressionPair, Function,
+    FunctionCall, Gate, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorItems,
+    PlanConstant, PlanExpression, PrepareService, ProbeMark, ProjectArguments, RowCondition,
+    SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepScope, UnionArguments,
 };
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 fn glob(column: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
         function: Function::GlobAny,
@@ -24,11 +26,11 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 }
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-    let binder = crate::PrepareService::new(
-        crate::test_worker::kernels(dictionaries.clone(), instrumentation::Off),
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let binder = PrepareService::new(
+        crate::test_worker::kernels(dictionaries.clone(), Off),
         dictionaries,
-        instrumentation::Off,
+        Off,
     );
     let shape = Shape::from(
         ["file", "name"]
@@ -59,8 +61,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        let mut symbols = ryo_symbols::factory::new(instrumentation::Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let summary = binder.describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
         if expected {
             let [test] = &*summary.tests else {
@@ -72,7 +73,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             let reads = test
                 .literals
                 .iter()
-                .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
+                .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
                 .collect::<Vec<_>>();
             assert_eq!(reads, [b"*.py".as_slice(), b"*.pyi".as_slice()]);
         } else {
@@ -83,15 +84,11 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
 
 #[test]
 fn projection_and_exclusion_keep_only_proven_column_origins() {
-    use crate::{
-        AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
-        ProjectArguments, UnionArguments,
-    };
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-    let binder = crate::PrepareService::new(
-        crate::test_worker::kernels(dictionaries.clone(), instrumentation::Off),
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let binder = PrepareService::new(
+        crate::test_worker::kernels(dictionaries.clone(), Off),
         dictionaries,
-        instrumentation::Off,
+        Off,
     );
     let shape = Shape::from(
         ["first", "second"]
@@ -101,9 +98,8 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             })
             .to_vec(),
     );
-    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off);
-    let mut words = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["second".to_owned().into(), "first".to_owned().into()],

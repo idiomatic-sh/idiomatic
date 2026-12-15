@@ -1,17 +1,15 @@
 //! All six original ordered-existence plan shapes evaluated through Prepare and Run.
 #![cfg(test)]
-use crate::cases::check;
-use crate::test_streams::{column, join, node, output, project, select};
 use crate::test_tables::TestTable;
 use crate::{
     AntijoinArguments, Comparator, OperatorCall, OperatorFault, PlanExpression, PlanInput,
-    RowComparison,
+    RowComparison, cases, test_streams,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs";
 /// Eight original semantic-child rows (parent, child, ordinal); all carry one field and file.
@@ -68,11 +66,9 @@ fn evaluate(
     key: &[&str],
     consumer: Consumer,
 ) -> Result<Observed, OperatorFault> {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
     let fixture_words = ryo_symbols::factory::new(Off);
     let source = PlanInput::Relation(0.into());
-    let join = join(
+    let join = test_streams::join(
         "parent",
         "parent",
         &[
@@ -82,12 +78,12 @@ fn evaluate(
             ("other", "r", ordered),
         ],
     );
-    let select = select(PlanExpression::Compare(RowComparison {
+    let select = test_streams::select(PlanExpression::Compare(RowComparison {
         comparator,
-        left: Box::new(column(ordered)),
-        right: Box::new(column("other")),
+        left: Box::new(test_streams::column(ordered)),
+        right: Box::new(test_streams::column("other")),
     }));
-    let removed = project(&["parent", "child", "ordinal"]);
+    let removed = test_streams::project(&["parent", "child", "ordinal"]);
     let keys: Vec<_> = key.iter().map(|&name| name.to_owned().into()).collect();
     let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
@@ -95,11 +91,11 @@ fn evaluate(
         left_on: keys.clone(),
         right_on: keys,
     });
-    let shared = project(&["parent"]);
+    let shared = test_streams::project(&["parent"]);
     let join_inputs = [source, source];
-    let predicate_source = [node(0)];
-    let matched = [node(1)];
-    let anti_inputs = [source, node(2)];
+    let predicate_source = [test_streams::node(0)];
+    let matched = [test_streams::node(1)];
+    let anti_inputs = [source, test_streams::node(2)];
     let mut steps = vec![
         (&join, join_inputs.as_slice()),
         (&select, predicate_source.as_slice()),
@@ -110,8 +106,7 @@ fn evaluate(
         steps.push((&shared, matched.as_slice()));
     }
     let shape = edges_shape();
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let field = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"field".as_slice().into()),
     ));
@@ -132,12 +127,12 @@ fn evaluate(
         Off,
         dictionary,
     )?;
-    let survivors = output(&mut work, 3)?;
+    let survivors = test_streams::output(&mut work, 3)?;
     for row in &survivors {
         assert!(matches!(row.as_slice(),[_,_,_,spelling,0] if *spelling==field));
     }
     let shared_rows = if consumer == Consumer::Shared {
-        output(&mut work, 4)?
+        test_streams::output(&mut work, 4)?
     } else {
         Vec::new()
     };
@@ -211,7 +206,7 @@ fn domain_physical_plan_collections_rewrites_ordered_existence_item_test_succeed
             .iter()
             .map(|&index| EDGES[index].to_vec())
             .collect::<Vec<_>>();
-        check(
+        cases::check(
             SOURCE,
             label,
             &Observed {

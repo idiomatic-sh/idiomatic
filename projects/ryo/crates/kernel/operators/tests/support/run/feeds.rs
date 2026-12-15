@@ -1,15 +1,22 @@
 //! Logical programs and physical rows of the original fed and combined cases.
 #![cfg(test)]
-use crate::test_streams::{capture, equals, extend, join, node, number, project, relation};
+use crate::test_streams::{equals, extend, node, number, project, relation, select};
 use crate::test_tables::TestTable;
-use crate::test_worker::{self, Work};
-use crate::{OperatorCall as Call, PlanConstant, PlanInput};
-use instrumentation::recording::Recorder;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
+use crate::test_worker::Work;
+use crate::{
+    AntijoinArguments, Comparator, ExpressionColumn, ExpressionPair, GroupCountArguments,
+    OperatorCall as Call, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
+    SetArguments, SourceAlias, StepInputs, UnionArguments, test_streams, test_worker,
 };
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
 fn name(value: &str) -> ColumnName {
     value.to_owned().into()
@@ -35,14 +42,14 @@ fn from(call: Call, n: u32) -> (Call, Vec<PlanInput<'static>>) {
     (call, vec![node(n)])
 }
 fn union() -> Call {
-    Call::Union(crate::UnionArguments {
+    Call::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     })
 }
 fn anti(keys: &[&str]) -> Call {
-    Call::Antijoin(crate::AntijoinArguments {
+    Call::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: names(keys),
@@ -51,26 +58,26 @@ fn anti(keys: &[&str]) -> Call {
 }
 /// The second join of the original case program filters the right-hand kind.
 fn filtered_join() -> Call {
-    let Call::Select(mut args) = join(
+    let Call::Select(mut args) = test_streams::join(
         "name",
         "name",
         &[("name", "l", "name"), ("right", "r", "id")],
     ) else {
         panic!("expected the registered operator shape")
     };
-    let crate::RowCondition::Tested(pair) = args.condition else {
+    let RowCondition::Tested(pair) = args.condition else {
         panic!("expected the registered operator shape")
     };
-    let predicate = crate::PlanExpression::Compare(crate::RowComparison {
-        comparator: crate::Comparator::Equal,
-        left: Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
-            alias: crate::SourceAlias::Written("r".to_owned().into()),
+    let predicate = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written("r".to_owned().into()),
             column: name("refinement"),
         })),
-        right: Box::new(crate::test_streams::literal("other")),
+        right: Box::new(test_streams::literal("other")),
     });
-    args.condition = crate::RowCondition::Tested(
-        crate::PlanExpression::And(crate::ExpressionPair {
+    args.condition = RowCondition::Tested(
+        PlanExpression::And(ExpressionPair {
             left: Box::new(pair.as_ref().clone()),
             right: Box::new(predicate),
         })
@@ -87,13 +94,13 @@ pub(crate) fn text_program() -> Steps {
 }
 
 fn relational_steps() -> Steps {
-    let set = || crate::SetArguments {
+    let set = || SetArguments {
         left: 0.into(),
         right: 1.into(),
-        written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into()]),
     };
     let group = |keys: &[&str], distinct| {
-        Call::GroupCount(crate::GroupCountArguments {
+        Call::GroupCount(GroupCountArguments {
             from: 0.into(),
             keys: names(keys),
             count: name("count"),
@@ -111,7 +118,7 @@ fn relational_steps() -> Steps {
         (anti(&["name"]), vec![relation(), node(1)]),
         from(extend(vec![("seven", number(7))]), 2),
         (
-            join("name", "name", &[("left", "l", "id"), ("right", "r", "id")]),
+            test_streams::join("name", "name", &[("left", "l", "id"), ("right", "r", "id")]),
             vec![node(0), relation()],
         ),
         (filtered_join(), vec![node(4), relation()]),
@@ -131,7 +138,7 @@ fn relational_steps() -> Steps {
             keys: crate::EdgeKeys::Unwritten,
         })),
         (
-            join("id", "id", &[("left", "l", "id"), ("right", "r", "kind")]),
+            test_streams::join("id", "id", &[("left", "l", "id"), ("right", "r", "kind")]),
             vec![node(0), node(14)],
         ),
         (
@@ -168,7 +175,7 @@ fn relational_steps() -> Steps {
 }
 
 fn text_steps() -> Steps {
-    let Call::Capture(mut captures) = capture() else {
+    let Call::Capture(mut captures) = test_streams::capture() else {
         panic!("expected the registered operator shape")
     };
     captures.pattern = "{x}".to_owned().into();
@@ -205,7 +212,7 @@ fn text_steps() -> Steps {
             text: name("name"),
             word: name("word"),
         })),
-        one(crate::test_streams::between()),
+        one(test_streams::between()),
         one(Call::SourceMatches(crate::SourceMatchesArguments {
             from: 0.into(),
             span: name("span"),
@@ -248,12 +255,12 @@ pub(crate) fn prepared(
     recorder: Recorder,
 ) -> Work<
     Recorder,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let mut id = |word: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dict, word.as_bytes().into()),
@@ -338,7 +345,7 @@ pub(crate) fn prepared(
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &refs,
         &shapes,
         tables,
@@ -350,19 +357,18 @@ pub(crate) fn prepared(
     work
 }
 pub(crate) fn ordered(first: u32, greater: bool, edges: PlanInput<'static>) -> Steps {
-    use crate::test_streams::{column, select};
-    let pred = crate::PlanExpression::Compare(crate::RowComparison {
+    let pred = PlanExpression::Compare(RowComparison {
         comparator: if greater {
-            crate::Comparator::Greater
+            Comparator::Greater
         } else {
-            crate::Comparator::Less
+            Comparator::Less
         },
-        left: Box::new(column("ordinal")),
-        right: Box::new(column("other")),
+        left: Box::new(test_streams::column("ordinal")),
+        right: Box::new(test_streams::column("other")),
     });
     vec![
         (
-            join(
+            test_streams::join(
                 "parent",
                 "parent",
                 &[

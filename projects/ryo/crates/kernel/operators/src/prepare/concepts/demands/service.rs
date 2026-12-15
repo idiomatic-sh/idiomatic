@@ -1,14 +1,33 @@
 //! Gather physical demand from each rule's reachable inputs.
+use super::interface::DemandsServicePort;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::types::{
+    Comparator, ExpressionColumn, Function, LiteralText, PlanConstant, PlanExpression as Expr,
+    PlanExpression, SourceAlias,
+};
+use crate::operands::types::{
+    EdgeKeys, OptionalColumn, OutputColumn, RowCondition, SelectedColumns, Side,
+};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::{OperatorCall as Call, SelectArguments};
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
 use crate::prepare::types::{
-    BoundSource, ColumnSet, Demand, InputDemand, LogicalProgram, PreparedProgram, Producer,
-    RuleFault,
+    BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber, InputSet,
+    InternedShapeBucket, InternedShapeHash, InternedShapeIndex, InternedShapes, LogicalProgram,
+    PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary, StepTest,
 };
-use crate::steps::types::PlanNodeId;
-use rustc_hash::FxHashMap;
-use ryo_table::table::schema::ColumnNumber;
+use crate::steps::types::{NodeAddress, PlanNodeId};
+use instrumentation::Instruments as _;
+use rustc_hash::{FxHashMap, FxHasher};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
+use std::collections::hash_map::Entry;
+use std::hash::{Hash as _, Hasher as _};
+
 /// Merge multiple physical projections of the same provider in first-demand order.
 fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
     if let (Demand::Columns(before), Demand::Columns(after)) = (&mut prior.demand, &another.demand)
@@ -23,16 +42,13 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::DemandsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
     fn collect_demands(
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
         admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::collect_demands)).into(),
             || {
@@ -128,15 +144,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     }
     fn tests(
         &self,
-        select: &crate::operator_catalog::types::SelectArguments,
-        shapes: &[&ryo_table::table::schema::Shape],
-        expr: &crate::compare::types::PlanExpression,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        output: &mut Vec<crate::prepare::types::StepTest>,
+        select: &SelectArguments,
+        shapes: &[&Shape],
+        expr: &Expr,
+        symbols: &mut Dictionary,
+        output: &mut Vec<StepTest>,
     ) where
-        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
+        Self: BindingWordsServicePort,
     {
-        use crate::compare::types::{Function, PlanConstant, PlanExpression};
         if let PlanExpression::And(pair) = expr {
             self.tests(select, shapes, &pair.left, symbols, output);
             self.tests(select, shapes, &pair.right, symbols, output);
@@ -177,7 +192,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         if !words.is_empty()
             && let Some(source) = source(select, shapes, column)
         {
-            output.push(crate::prepare::types::StepTest {
+            output.push(StepTest {
                 input: source.input,
                 column: source.column,
                 function,
@@ -193,19 +208,17 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     }
     fn describe(
         &self,
-        call: &crate::operator_catalog::types::OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-        output: &ryo_table::table::schema::Shape,
-        scope: crate::prepare::types::StepScope,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary
+        call: &Call,
+        inputs: &[&Shape],
+        output: &Shape,
+        scope: StepScope,
+        symbols: &mut Dictionary,
+    ) -> StepSummary
     where
-        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
+        Self: BindingWordsServicePort,
     {
-        use crate::operands::types::RowCondition;
-        use crate::prepare::types::{ColumnOrigin, StepSummary};
         let mut predicates = Vec::new();
-        if let crate::operator_catalog::types::OperatorCall::Select(select) = call
+        if let Call::Select(select) = call
             && let RowCondition::Tested(expression) = &select.condition
         {
             self.tests(
@@ -239,15 +252,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
 }
 
 /// Convert a prepared node identifier to its offset in worker and plan storage.
-pub(crate) fn plan_index(node: PlanNodeId) -> crate::steps::types::NodeAddress {
-    crate::steps::types::NodeAddress(usize::try_from(u32::from(node)).unwrap_or(usize::MAX))
+pub(crate) fn plan_index(node: PlanNodeId) -> NodeAddress {
+    NodeAddress(usize::try_from(u32::from(node)).unwrap_or(usize::MAX))
 }
 
 /// Resolve a named input column when its schema is available.
 pub(crate) fn read_column(
-    shapes: &[&ryo_table::table::schema::Shape],
-    input: crate::prepare::types::InputNumber,
-    name: &ryo_table::table::types::ColumnName,
+    shapes: &[&Shape],
+    input: InputNumber,
+    name: &ColumnName,
 ) -> Option<ColumnNumber> {
     let Ok(column) =
         ColumnNumber::try_from((*shapes.get(usize::from(input))?, name.as_ref().into()))
@@ -259,19 +272,18 @@ pub(crate) fn read_column(
 
 /// Trace one output column to the input that supplies its values.
 pub(crate) fn source(
-    select: &crate::operator_catalog::types::SelectArguments,
-    shapes: &[&ryo_table::table::schema::Shape],
-    column: &crate::compare::types::ExpressionColumn,
+    select: &SelectArguments,
+    shapes: &[&Shape],
+    column: &ExpressionColumn,
 ) -> Option<SourceColumn> {
     select
         .sources
         .iter()
         .enumerate()
         .filter(|(_, source)| {
-            column.alias == crate::compare::types::SourceAlias::Unwritten
+            column.alias == SourceAlias::Unwritten
                 || source.alias == column.alias
-                || (shapes.len() == 1
-                    && source.alias == crate::compare::types::SourceAlias::Unwritten)
+                || (shapes.len() == 1 && source.alias == SourceAlias::Unwritten)
         })
         .find_map(|(input, _)| {
             read_column(shapes, input.into(), &column.column).map(|column| SourceColumn {
@@ -291,7 +303,7 @@ enum WildcardStatus {
 }
 
 /// Inspect a literal spelling for glob metacharacters so `GlobAny` matches exact equality only.
-fn wildcard_status(text: &crate::compare::types::LiteralText) -> WildcardStatus {
+fn wildcard_status(text: &LiteralText) -> WildcardStatus {
     if text
         .as_ref()
         .as_bytes()
@@ -306,8 +318,8 @@ fn wildcard_status(text: &crate::compare::types::LiteralText) -> WildcardStatus 
 
 /// Charge one literal against the screen byte budget and append it to `result`.
 fn push_literal<'a>(
-    text: &'a crate::compare::types::LiteralText,
-    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    text: &'a LiteralText,
+    result: &mut Vec<&'a LiteralText>,
     budget: &mut GlobBudget,
 ) -> Option<()> {
     budget.bytes = usize::from(budget.bytes)
@@ -320,11 +332,10 @@ fn push_literal<'a>(
 /// The recorded file predicate is usable only when every branch describes the same source
 /// column. Build 139 bounds both the disjunction (32 calls) and the literal bytes (16 KiB).
 fn literals<'a>(
-    expr: &'a crate::compare::types::PlanExpression,
-    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    expr: &'a Expr,
+    result: &mut Vec<&'a LiteralText>,
     budget: &mut GlobBudget,
-) -> Option<&'a crate::compare::types::ExpressionColumn> {
-    use crate::compare::types::{Comparator, Function, PlanConstant, PlanExpression};
+) -> Option<&'a ExpressionColumn> {
     match expr {
         PlanExpression::Or(pair) => {
             let left = literals(&pair.left, result, budget)?;
@@ -401,26 +412,17 @@ fn literals<'a>(
 }
 
 /// Require the sole producer at the supplied logical position.
-fn only(input: crate::prepare::types::InputNumber) -> crate::prepare::types::InputSet {
-    crate::prepare::types::InputSet(vec![input].into())
+fn only(input: InputNumber) -> InputSet {
+    InputSet(vec![input].into())
 }
 
 /// Return all input positions, in plan order.
-fn all(inputs: &[&ryo_table::table::schema::Shape]) -> crate::prepare::types::InputSet {
-    crate::prepare::types::InputSet(
-        (0..inputs.len())
-            .map(crate::prepare::types::InputNumber::from)
-            .collect(),
-    )
+fn all(inputs: &[&Shape]) -> InputSet {
+    InputSet((0..inputs.len()).map(InputNumber::from).collect())
 }
 
 /// Determine which empty inputs prove the output is empty.
-fn step_gate(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::table::schema::Shape],
-) -> crate::prepare::types::Gate {
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::{Gate, InputNumber, InputSet};
+fn step_gate(call: &Call, inputs: &[&Shape]) -> Gate {
     match call {
         Call::Rows(_) => Gate::Always,
         Call::Union(_) => Gate::AnyOf(all(inputs)),
@@ -475,12 +477,7 @@ fn step_gate(
 }
 
 /// Resolve a named result column of a two-sided ordered operation.
-fn side_origin(
-    inputs: &[&ryo_table::table::schema::Shape],
-    field: &crate::operands::types::OutputColumn,
-) -> Option<SourceColumn> {
-    use crate::operands::types::Side;
-    use crate::prepare::types::InputNumber;
+fn side_origin(inputs: &[&Shape], field: &OutputColumn) -> Option<SourceColumn> {
     let input = match field.side {
         Side::Left => InputNumber::from(0),
         Side::Right => InputNumber::from(1),
@@ -491,17 +488,13 @@ fn side_origin(
 /// Copied values have one physical source. Generated values and a union with two possible
 /// origins cannot be narrowed to a single source by the screen.
 fn origin(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::table::schema::Shape],
-    position: ryo_table::table::types::Count,
-    name: &ryo_table::table::types::ColumnName,
+    call: &Call,
+    inputs: &[&Shape],
+    position: Count,
+    name: &ColumnName,
 ) -> Option<SourceColumn> {
-    use crate::compare::types::PlanExpression;
-    use crate::operands::types::{EdgeKeys, SelectedColumns};
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::InputNumber;
     let pos = usize::from(position);
-    let named = |input: InputNumber, spelling: &ryo_table::table::types::ColumnName| {
+    let named = |input: InputNumber, spelling: &ColumnName| {
         read_column(inputs, input, spelling).map(|column| SourceColumn { input, column })
     };
     match call {
@@ -596,11 +589,7 @@ fn origin(
 }
 
 /// Appended fields can reuse an existing spelling; only original positions retain their source.
-fn prefix(
-    shape: &ryo_table::table::schema::Shape,
-    position: ryo_table::table::types::Count,
-    name: &ryo_table::table::types::ColumnName,
-) -> Option<SourceColumn> {
+fn prefix(shape: &Shape, position: Count, name: &ColumnName) -> Option<SourceColumn> {
     if shape.as_ref().get(usize::from(position))?.name != *name {
         return None;
     }
@@ -614,8 +603,7 @@ fn prefix(
 }
 
 /// Recognize a row-dependent pattern that can fail during evaluation.
-fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBinding {
-    use crate::compare::types::{Function, PlanConstant, PlanExpression as Expr};
+fn pattern_binding(expr: &Expr) -> PatternBinding {
     let dynamic = |inner: &Expr| pattern_binding(inner) == PatternBinding::PerRow;
     let depends = match expr {
         Expr::Call(call) => {
@@ -642,15 +630,7 @@ fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBindi
 }
 
 /// Classify which inputs or rows can expose a refusal.
-fn failure(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::table::schema::Shape],
-    scope: crate::prepare::types::StepScope,
-) -> crate::prepare::types::RowFailure {
-    use crate::operands::types::{OptionalColumn, RowCondition, SelectedColumns};
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::{RowFailure, StepScope};
-    use ryo_table::table::types::{CellKind, ColumnName};
+fn failure(call: &Call, inputs: &[&Shape], scope: StepScope) -> RowFailure {
     let kind = |name: &ColumnName| {
         let ordinal = read_column(inputs, 0.into(), name)?;
         let Ok(index) = usize::try_from(u32::from(ordinal)) else {
@@ -722,15 +702,11 @@ fn failure(
 }
 
 /// Deduplicate an owned `Shape` against `interned` so identical shapes share one `Arc`.
-pub(in crate::prepare) fn intern_shape(
-    interned: &mut crate::prepare::types::InternedShapes,
-    shape: ryo_table::table::schema::Shape,
-) -> ryo_table::table::schema::Shape {
-    use std::hash::{Hash as _, Hasher as _};
+pub(in crate::prepare) fn intern_shape(interned: &mut InternedShapes, shape: Shape) -> Shape {
     let cols = shape.as_ref();
-    let mut hasher = rustc_hash::FxHasher::default();
+    let mut hasher = FxHasher::default();
     cols.hash(&mut hasher);
-    let key = crate::prepare::types::InternedShapeHash(hasher.finish());
+    let key = InternedShapeHash(hasher.finish());
     if let Some(bucket) = interned.buckets.get(&key) {
         for idx in std::iter::once(bucket.first).chain(bucket.extra.iter().copied()) {
             if let Some(existing) = interned.shapes.get(idx.0)
@@ -740,20 +716,18 @@ pub(in crate::prepare) fn intern_shape(
             }
         }
     }
-    let idx = crate::prepare::types::InternedShapeIndex(interned.shapes.len());
+    let idx = InternedShapeIndex(interned.shapes.len());
     interned.shapes.push(shape.clone());
     match interned.buckets.entry(key) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            let _bucket = slot.insert(crate::prepare::types::InternedShapeBucket {
+        Entry::Vacant(slot) => {
+            let _bucket = slot.insert(InternedShapeBucket {
                 first: idx,
                 extra: Vec::new(),
             });
         }
-        std::collections::hash_map::Entry::Occupied(mut slot) => {
+        Entry::Occupied(mut slot) => {
             slot.get_mut().extra.push(idx);
         }
     }
     shape
 }
-
-use ryo_symbols::intern::interface::InternServicePort as _;

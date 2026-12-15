@@ -1,17 +1,15 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
 use crate::test_observed::{Observed, Supply};
-use crate::test_streams::project;
 use crate::test_tables::TestTable;
 use crate::{
     AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, SetArguments,
-    StepInputs, UnionArguments,
+    StepInputs, UnionArguments, test_streams,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::cell::{Cell, RefCell};
 
 const SOURCE: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/provider/test.rs";
@@ -46,7 +44,7 @@ fn observe(
         TestTable::from_rows(&function, &[&[1, 0, 0, 1]]),
         TestTable::from_rows(&comment, &[]),
     ];
-    let kept = project(&["file"]);
+    let kept = test_streams::project(&["file"]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -65,9 +63,9 @@ fn observe(
     .unwrap();
     let mut observed = Observed {
         input: &mut work.input,
-        reads: std::cell::RefCell::default(),
+        reads: RefCell::default(),
         fills: Vec::new(),
-        external: std::cell::Cell::default(),
+        external: Cell::default(),
         supply,
     };
     let outcome = work
@@ -182,17 +180,20 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &[(&project(&["file"]), &[PlanInput::Relation(relation)])],
+        &[(
+            &test_streams::project(&["file"]),
+            &[PlanInput::Relation(relation)],
+        )],
         &[shape],
         vec![short],
         Off,
     )?;
     let mut observed = Observed {
         input: &mut work.input,
-        reads: std::cell::RefCell::default(),
+        reads: RefCell::default(),
         fills: Vec::new(),
         supply: Supply::Refuse(relation),
-        external: std::cell::Cell::default(),
+        external: Cell::default(),
     };
     let mut ask = |provider: &mut Observed<'_, _>, buffers: &mut _| {
         work.driver

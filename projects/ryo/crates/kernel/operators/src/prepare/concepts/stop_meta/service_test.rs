@@ -1,17 +1,19 @@
 //! Unit tests for static `StopFlags` and `StopDeps` precomputation.
-
 use super::interface::StopMetaServicePort as _;
 use super::service::has_stop_flag;
+use crate::PrepareService;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::{PreparedProgram, StopFlags};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {
     let mut graph = PreparedProgram::default();
-    let kit = instrumentation::recording::Recorder::default();
-    let planner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let planner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );

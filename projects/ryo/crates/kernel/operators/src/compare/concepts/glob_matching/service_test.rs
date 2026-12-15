@@ -1,7 +1,15 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
 use super::interface::GlobMatchingServicePort;
-use crate::PredicateOutcome;
-use crate::compare::concepts::glob_pattern::types::{GlobMatch, GlobText, Subject};
+use crate::compare::concepts::glob_pattern::types::{
+    AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject,
+};
+use crate::compare::service as compare;
+use crate::compare::service::CompareService;
+use crate::compare::types::LiteralText;
+use crate::{CompareServicePort as _, FunctionItems, PredicateOutcome};
+use instrumentation::recording::Recorder;
+use std::sync::Arc;
+
 /// Original labels, subjects, patterns and expected verdicts.
 const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
     (
@@ -175,7 +183,7 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 ];
 #[test]
 fn domain_globbing_service_test_rows() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let functions = super::factory::new(
         &kit,
         crate::compare::concepts::glob_pattern::factory::new(&kit),
@@ -200,7 +208,7 @@ fn domain_globbing_service_test_rows() {
 }
 #[test]
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let functions = super::factory::new(
         &kit,
         crate::compare::concepts::glob_pattern::factory::new(&kit),
@@ -220,11 +228,8 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 
 #[test]
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
-    use crate::CompareServicePort as _;
-    use crate::compare::service::{CompareService, holds as evaluate};
-    use crate::compare::types::LiteralText;
-    let kit = instrumentation::recording::Recorder::default();
-    let compare = CompareService::new(crate::FunctionItems::all(), kit.clone());
+    let kit = Recorder::default();
+    let compare = CompareService::new(FunctionItems::all(), kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),
@@ -236,8 +241,9 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
             .map(|text| LiteralText::from(text.to_owned()))
             .collect::<Vec<_>>();
         let bound = compare.bind_globs(&patterns).expect("glob set binds");
-        let actual = ["if-expr", "aéc", "aééc"]
-            .map(|subject| evaluate(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds);
+        let actual = ["if-expr", "aéc", "aééc"].map(|subject| {
+            compare::holds(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds
+        });
         assert_eq!(actual, expected);
     }
     let snapshot = kit.snapshot().expect("all four compilation paths closed");
@@ -250,7 +256,7 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
 
 #[test]
 fn compiled_glob_contract() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     check(&super::factory::new(
         &kit,
         crate::compare::concepts::glob_pattern::factory::new(&kit),
@@ -258,14 +264,13 @@ fn compiled_glob_contract() {
 }
 
 fn check(service: &impl GlobMatchingServicePort) {
-    use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
     let patterns = [GlobText("*.rs"), GlobText("a?c")];
-    let retained: std::sync::Arc<[OwnedGlobText]> = [OwnedGlobText {
+    let retained: Arc<[OwnedGlobText]> = [OwnedGlobText {
         pattern: AuthoredGlob("a?c".into()),
         required: GlobIndex(0)..GlobIndex(1),
     }]
     .into();
-    let none: std::sync::Arc<[OwnedGlobText]> = [].into();
+    let none: Arc<[OwnedGlobText]> = [].into();
     assert_eq!(service.compile_globs(patterns).interpreted, retained);
     assert_eq!(service.compile_globs([GlobText("*.rs")]).interpreted, none);
     assert_eq!(service.compile_globs(patterns).interpreted.len(), 1);

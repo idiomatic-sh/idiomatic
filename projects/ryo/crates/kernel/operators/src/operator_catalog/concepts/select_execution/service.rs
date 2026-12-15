@@ -1,24 +1,29 @@
 // ignore: idiomatic.arch/file-length - select_execution::service holds candidate planning, postings/pair/cartesian scanners, and projection shape binding as one cohesive select-planning module
 //! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
+use super::interface::SelectExecutionServicePort;
 use crate::compare::types::{
-    Comparator, ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, Scalar,
-    SourceAlias,
+    AnswerBank, BoundComparison, Comparator, ExpressionColumn, Function, LiteralWord, Membership,
+    PlanConstant, PlanExpression, PlanNumber, Scalar, SourceAlias,
 };
+use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{CountMark, ProbeMark, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::columns::service::field;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SelectArguments;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, Count, RowCount, RowHit, RowNumber},
-    },
-    table_read::interface::TableReadServicePort as TableRead,
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowHit, RowNumber, ShapeColumn,
 };
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_tree::tree_read::types::Presence;
+use std::sync::Arc;
 
 /// Whether a two-source indexed equijoin drives from source 0 or source 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +79,7 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         /// Column cursor scanned linearly.
         column: S::Cursor<'a>,
         /// Required non-null literal key.
-        key: ryo_table::table::types::CellWord,
+        key: CellWord,
         /// Next unread row ordinal.
         row: RowNumber,
         /// Total row count of the source.
@@ -156,7 +161,7 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         /// Next partner row ordinal to inspect for the active driving row.
         partner_row: RowNumber,
         /// Non-null join key of the active driving row.
-        active_key: ryo_table::table::types::CellWord,
+        active_key: CellWord,
         /// Two-element row tuple yielded by reference.
         current: [RowNumber; 2],
     },
@@ -180,9 +185,9 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
 fn open_member<'a, S>(
     source: &'a S,
     column: ColumnNumber,
-    keys: &[crate::compare::types::LiteralWord],
-    reach: ryo_table::table::types::KeyReach,
-    phase: crate::kernels::concepts::band::schema::PairPhase,
+    keys: &[LiteralWord],
+    reach: KeyReach,
+    phase: PairPhase,
 ) -> CandidateScan<'a, S>
 where
     S: TableRead,
@@ -191,12 +196,12 @@ where
     if total <= SMALL_SINGLE_SCAN_LIMIT {
         let cursor = source.column(column);
         match cursor.direct_slice() {
-            ryo_table::table::types::DirectSlice::Contiguous(slice) => {
+            DirectSlice::Contiguous(slice) => {
                 let mut matched = Vec::new();
                 for (idx, &cell) in slice.iter().take(total).enumerate() {
                     let word = u64::from(cell);
                     if word != u64::MAX
-                        && keys.contains(&crate::compare::types::LiteralWord(word))
+                        && keys.contains(&LiteralWord(word))
                         && let Ok(row_u32) = u32::try_from(idx)
                     {
                         matched.push(RowNumber::from(row_u32));
@@ -208,17 +213,13 @@ where
                     current: [RowNumber::from(0)],
                 };
             }
-            ryo_table::table::types::DirectSlice::Translated
-                if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile =>
-            {
+            DirectSlice::Translated if phase == PairPhase::CrossFile => {
                 let mut matched = Vec::new();
                 for idx in 0..total {
                     if let Ok(row_u32) = u32::try_from(idx) {
                         let row = RowNumber::from(row_u32);
                         let word = u64::from(cursor.at(row));
-                        if word != u64::MAX
-                            && keys.contains(&crate::compare::types::LiteralWord(word))
-                        {
+                        if word != u64::MAX && keys.contains(&LiteralWord(word)) {
                             matched.push(row);
                         }
                     }
@@ -229,10 +230,10 @@ where
                     current: [RowNumber::from(0)],
                 };
             }
-            ryo_table::table::types::DirectSlice::Translated => {}
+            DirectSlice::Translated => {}
         }
     }
-    if reach == ryo_table::table::types::KeyReach::FilePieces {
+    if reach == KeyReach::FilePieces {
         let mut rows = Vec::new();
         for &key in keys {
             rows.extend(source.find(column, key.0.into()));
@@ -288,8 +289,8 @@ fn open_pair_candidates<'a, S>(
     columns: [ColumnNumber; 2],
     probe_mode: ProbeMode,
     probe_direction: PairDirection,
-    reaches: [ryo_table::table::types::KeyReach; 2],
-    phase: crate::kernels::concepts::band::schema::PairPhase,
+    reaches: [KeyReach; 2],
+    phase: PairPhase,
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
     S: TableRead,
@@ -313,11 +314,8 @@ where
         || driver_count.saturating_mul(partner_count) <= SMALL_PAIR_PRODUCT_LIMIT
     {
         let partner_key = partner.column(partner_column);
-        if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
-            || matches!(
-                partner_key.direct_slice(),
-                ryo_table::table::types::DirectSlice::Contiguous(_)
-            )
+        if phase == PairPhase::CrossFile
+            || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_))
         {
             let partner_end =
                 u32::try_from(partner_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
@@ -330,12 +328,12 @@ where
                 driver_row: RowNumber::from(0),
                 driver_len: driver.rows(),
                 partner_row: RowNumber::from(partner_end),
-                active_key: ryo_table::table::types::CellWord::from(u64::MAX),
+                active_key: CellWord::from(u64::MAX),
                 current: [RowNumber::from(0); 2],
             });
         }
     }
-    if partner_reach == ryo_table::table::types::KeyReach::FilePieces {
+    if partner_reach == KeyReach::FilePieces {
         return Ok(CandidateScan::MatchingPair {
             driving_key: driver.column(driving_column),
             partner,
@@ -366,16 +364,16 @@ where
 /// Find the next matching row in a linear literal column scan.
 fn next_linear_literal<C>(
     column: &C,
-    key: ryo_table::table::types::CellWord,
+    key: CellWord,
     row: &mut RowNumber,
     len: RowCount,
 ) -> Option<RowNumber>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     let limit = usize::from(len);
     let mut idx = usize::try_from(u32::from(*row)).unwrap_or(usize::MAX);
-    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = column.direct_slice() {
+    if let DirectSlice::Contiguous(slice) = column.direct_slice() {
         let bound = limit.min(slice.len());
         while idx < bound {
             let found_idx = idx;
@@ -408,13 +406,13 @@ fn next_linear_driver<C>(
     driving_key: &C,
     driver_row: &mut RowNumber,
     driver_len: RowCount,
-) -> Option<ryo_table::table::types::CellWord>
+) -> Option<CellWord>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     let limit = usize::from(driver_len);
     let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
-    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+    if let DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
         let bound = limit.min(slice.len());
         while idx < bound {
             let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
@@ -445,8 +443,8 @@ pub(crate) fn open_candidates_with_reach<'a, S>(
     candidates: &Candidates,
     probe: &ProbeMark,
     inputs: &'a [S],
-    reaches: [ryo_table::table::types::KeyReach; 2],
-    phase: crate::kernels::concepts::band::schema::PairPhase,
+    reaches: [KeyReach; 2],
+    phase: PairPhase,
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
     S: TableRead,
@@ -469,11 +467,8 @@ where
             };
             if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
                 let col = source.column(*column);
-                if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
-                    || matches!(
-                        col.direct_slice(),
-                        ryo_table::table::types::DirectSlice::Contiguous(_)
-                    )
+                if phase == PairPhase::CrossFile
+                    || matches!(col.direct_slice(), DirectSlice::Contiguous(_))
                 {
                     return Ok(CandidateScan::LinearLiteral {
                         column: col,
@@ -484,7 +479,7 @@ where
                     });
                 }
             }
-            if reaches[0] == ryo_table::table::types::KeyReach::FilePieces {
+            if reaches[0] == KeyReach::FilePieces {
                 let mut rows = Vec::new();
                 source.matching(*column, *key, &mut rows);
                 return Ok(CandidateScan::OwnedLiteral {
@@ -554,8 +549,8 @@ where
         candidates,
         probe,
         inputs,
-        [ryo_table::table::types::KeyReach::EveryPiece; 2],
-        crate::kernels::concepts::band::schema::PairPhase::SingleFile,
+        [KeyReach::EveryPiece; 2],
+        PairPhase::SingleFile,
     )
 }
 
@@ -589,7 +584,7 @@ where
     S: TableRead,
 {
     let limit = usize::from(driver_len);
-    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+    if let DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
         let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
         while idx < limit {
             let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
@@ -630,7 +625,7 @@ fn fill_matching_bucket<'a, S>(
     driver_row: &mut RowNumber,
     driver_len: RowCount,
     buf: &mut Vec<RowNumber>,
-) -> ryo_tree::tree_read::types::Presence
+) -> Presence
 where
     S: TableRead,
 {
@@ -644,10 +639,10 @@ where
         }
         partner.matching(partner_column, key, buf);
         if !buf.is_empty() {
-            return ryo_tree::tree_read::types::Presence::Present;
+            return Presence::Present;
         }
     }
-    ryo_tree::tree_read::types::Presence::Absent
+    Presence::Absent
 }
 
 /// Advance a `CandidateScan::MatchingPair` to its next matched tuple.
@@ -695,7 +690,7 @@ where
             driver_row,
             *driver_len,
             partner_rows,
-        ) == ryo_tree::tree_read::types::Presence::Absent
+        ) == Presence::Absent
         {
             return None;
         }
@@ -1019,12 +1014,10 @@ pub(crate) fn projected(
             return Ok(CellKind::Symbol);
         }
         Err(match matched_source {
-            Some(shape) => OperatorFault::NoColumnNamed(Box::new(
-                crate::operator_catalog::errors::NoColumnNamedFault {
-                    name: reference.column.clone(),
-                    shape: shape.clone(),
-                },
-            )),
+            Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: reference.column.clone(),
+                shape: shape.clone(),
+            })),
             None => OperatorFault::MissingInput,
         })
     };
@@ -1034,7 +1027,7 @@ pub(crate) fn projected(
             for column in inputs.iter().flat_map(AsRef::as_ref) {
                 if !output
                     .iter()
-                    .any(|prior: &ryo_table::table::types::ShapeColumn| prior.name == column.name)
+                    .any(|prior: &ShapeColumn| prior.name == column.name)
                 {
                     output.push(column.clone());
                 }
@@ -1079,7 +1072,7 @@ pub(crate) fn projected(
                     | PlanExpression::NotIn(_)
                     | PlanExpression::Or(_) => CellKind::Flag,
                 };
-                Ok(field(&item.name, kind))
+                Ok(columns::field(&item.name, kind))
             })
             .collect::<Result<_, OperatorFault>>()?,
     };
@@ -1218,9 +1211,9 @@ pub(crate) const fn key_priority(kind: CellKind) -> KeyPriority {
 /// Extract the exact allowed literal words if `expr` constrains `(source, column)` to literal symbols.
 fn column_member_words(
     expr: &Scalar,
-    source_ordinal: crate::steps::types::SourceOrdinal,
+    source_ordinal: SourceOrdinal,
     column: ColumnNumber,
-    out: &mut Vec<crate::compare::types::LiteralWord>,
+    out: &mut Vec<LiteralWord>,
 ) -> ColumnWordsMatch {
     match expr {
         Scalar::Or(left, right) => {
@@ -1243,18 +1236,13 @@ fn column_member_words(
                     && *col == column
                     && u64::from(*key) != u64::MAX
                 {
-                    out.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                    out.push(LiteralWord(u64::from(*key)));
                     return ColumnWordsMatch::Matched;
                 }
             }
             ColumnWordsMatch::Unmatched
         }
-        Scalar::MemberSet(
-            left,
-            CellKind::Symbol,
-            set,
-            crate::compare::types::Membership::Inside,
-        ) => {
+        Scalar::MemberSet(left, CellKind::Symbol, set, Membership::Inside) => {
             if let Scalar::Column(src, col, CellKind::Symbol) = left.as_ref()
                 && *src == source_ordinal
                 && *col == column
@@ -1264,7 +1252,7 @@ fn column_member_words(
             }
             ColumnWordsMatch::Unmatched
         }
-        Scalar::Member(left, items, crate::compare::types::Membership::Inside) => {
+        Scalar::Member(left, items, Membership::Inside) => {
             if let Scalar::Column(src, col, CellKind::Symbol) = left.as_ref()
                 && *src == source_ordinal
                 && *col == column
@@ -1274,7 +1262,7 @@ fn column_member_words(
                         return ColumnWordsMatch::Unmatched;
                     };
                     if u64::from(*key) != u64::MAX {
-                        out.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                        out.push(LiteralWord(u64::from(*key)));
                     }
                 }
                 return ColumnWordsMatch::Matched;
@@ -1298,7 +1286,7 @@ fn column_member_words(
 /// already enforced by a `select_bucket` scan over that column.
 pub(crate) fn column_symbol_constraint(
     expr: &Scalar,
-    source_ordinal: crate::steps::types::SourceOrdinal,
+    source_ordinal: SourceOrdinal,
     column: ColumnNumber,
 ) -> ColumnWordsMatch {
     let mut scratch = Vec::new();
@@ -1308,10 +1296,10 @@ pub(crate) fn column_symbol_constraint(
 /// Intersect all positive symbol-literal constraints on `(source_ordinal, column)` across `conjuncts`.
 pub(crate) fn required_column_words(
     conjuncts: &[&Scalar],
-    source_ordinal: crate::steps::types::SourceOrdinal,
+    source_ordinal: SourceOrdinal,
     column: ColumnNumber,
-) -> Option<Vec<crate::compare::types::LiteralWord>> {
-    let mut allowed: Option<Vec<crate::compare::types::LiteralWord>> = None;
+) -> Option<Vec<LiteralWord>> {
+    let mut allowed: Option<Vec<LiteralWord>> = None;
     let mut scratch = Vec::new();
     for conjunct in conjuncts {
         scratch.clear();
@@ -1332,10 +1320,7 @@ pub(crate) fn required_column_words(
 }
 
 /// Extract `(column, kind)` and all allowed literal words from a homogeneous `Scalar::Or` chain.
-fn or_candidate(
-    expr: &Scalar,
-    source_ordinal: crate::steps::types::SourceOrdinal,
-) -> Option<ScoredCandidate> {
+fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCandidate> {
     let mut stack = vec![expr];
     let mut target: Option<(ColumnNumber, CellKind)> = None;
     let mut words = Vec::new();
@@ -1368,8 +1353,8 @@ fn or_candidate(
                             _ => return None,
                         }
                     }
-                    Scalar::MemberSet(left, _, _, crate::compare::types::Membership::Inside)
-                    | Scalar::Member(left, _, crate::compare::types::Membership::Inside) => {
+                    Scalar::MemberSet(left, _, _, Membership::Inside)
+                    | Scalar::Member(left, _, Membership::Inside) => {
                         let Scalar::Column(src, column, kind) = left.as_ref() else {
                             return None;
                         };
@@ -1399,7 +1384,7 @@ fn or_candidate(
                 }
                 match scored.candidate {
                     Candidates::Literal { key, .. } => {
-                        words.push(crate::compare::types::LiteralWord(u64::from(key)));
+                        words.push(LiteralWord(u64::from(key)));
                     }
                     Candidates::Member { keys, .. } => {
                         words.extend_from_slice(&keys);
@@ -1431,7 +1416,7 @@ fn or_candidate(
 /// Extract a single-source indexable literal or membership candidate from one conjunct.
 pub(crate) fn single_source_candidate(
     conjunct: &Scalar,
-    source_ordinal: crate::steps::types::SourceOrdinal,
+    source_ordinal: SourceOrdinal,
 ) -> Option<ScoredCandidate> {
     match conjunct {
         Scalar::Or(..) => or_candidate(conjunct, source_ordinal),
@@ -1454,7 +1439,7 @@ pub(crate) fn single_source_candidate(
             }
             None
         }
-        Scalar::MemberSet(left, val_kind, set, crate::compare::types::Membership::Inside) => {
+        Scalar::MemberSet(left, val_kind, set, Membership::Inside) => {
             if let Scalar::Column(src, column, col_kind) = left.as_ref()
                 && *src == source_ordinal
                 && col_kind == val_kind
@@ -1469,14 +1454,14 @@ pub(crate) fn single_source_candidate(
                         },
                         _ => Candidates::Member {
                             column: *column,
-                            keys: std::sync::Arc::clone(&set.words),
+                            keys: Arc::clone(&set.words),
                         },
                     },
                 });
             }
             None
         }
-        Scalar::Member(left, items, crate::compare::types::Membership::Inside) => {
+        Scalar::Member(left, items, Membership::Inside) => {
             if let Scalar::Column(src, column, col_kind) = left.as_ref()
                 && *src == source_ordinal
             {
@@ -1489,7 +1474,7 @@ pub(crate) fn single_source_candidate(
                         return None;
                     }
                     if u64::from(*key) != u64::MAX {
-                        words.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                        words.push(LiteralWord(u64::from(*key)));
                     }
                 }
                 words.sort_unstable();
@@ -1524,11 +1509,8 @@ pub(crate) fn single_source_candidate(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SelectExecutionServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SelectExecutionServicePort for Owner {
     fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
         let start = kit.enter(point);
@@ -1625,7 +1607,7 @@ pub(crate) fn condition(selection: &Selection) -> &Scalar {
 }
 
 /// Matcher-free recipes can be shared as read-only data by the entire compatible graph.
-pub(crate) fn matcher(selection: &Selection) -> Option<&crate::compare::types::BoundComparison> {
+pub(crate) fn matcher(selection: &Selection) -> Option<&BoundComparison> {
     crate::compare::service::matcher(&selection.condition).or_else(|| {
         selection
             .values
@@ -1635,10 +1617,7 @@ pub(crate) fn matcher(selection: &Selection) -> Option<&crate::compare::types::B
 }
 
 /// Give only the retained worker step private 2-bit answer pages for its literal matchers.
-pub(crate) fn retain_answers(
-    selection: &mut Selection,
-    bank: &mut crate::compare::types::AnswerBank,
-) {
+pub(crate) fn retain_answers(selection: &mut Selection, bank: &mut AnswerBank) {
     crate::compare::service::retain(&mut selection.condition, bank);
     selection
         .values

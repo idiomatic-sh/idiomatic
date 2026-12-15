@@ -1,5 +1,5 @@
 //! O(1) kind-presence prescreening and lazy rarest-kind anchor evaluation of [`TreePattern`] matchers.
-
+use super::interface::PrefixPatternEvalServicePort;
 use crate::prefix::types::{MatcherEvalStatus, PrefixHitOffset, PrefixScratch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
@@ -8,19 +8,18 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::inspect_seed;
-use crate::run::concepts::prefix_match::types::EvalOutcome;
-use crate::run::concepts::prefix_match::types::{AnchorChoice, AnchorSource, SeedStatus};
+use crate::run::concepts::prefix_match::types::{
+    AnchorChoice, AnchorSource, EvalOutcome, SeedStatus,
+};
 use crate::run::concepts::prefix_pattern_walk::interface::{
     PatternCursorServicePort, PrefixPatternWalkServicePort,
 };
-use crate::run::concepts::prefix_pattern_walk::service::pattern_node_codes;
+use crate::run::concepts::prefix_pattern_walk::service as prefix_pattern_walk;
 use crate::run::concepts::prefix_pattern_walk::types::{PatternEvalCtx, WalkOutcome};
 use crate::run::types::PrefixPassInput;
-
+use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::FileSummary;
-use ryo_tree::tree_read::types::{KindBits, Presence};
+use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Maximum anchor posting-list count evaluated eagerly inside `StopsService::known` to kill rules early.
@@ -94,7 +93,7 @@ pub(super) struct PrefixPatternEvalService<I, M, W> {
 }
 impl<I, M, W> PrefixPatternEvalService<I, M, W>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, pass: M, walk: W) -> Self {
@@ -106,8 +105,8 @@ where
     }
 }
 
-impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
-    super::interface::PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
+impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
+    PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
 {
     fn eval_pending_matcher(
         &self,
@@ -125,7 +124,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatter
         let added = scratch.hit_positions.len().saturating_sub(previous);
         kit.leave(
             start,
-            &[instrumentation::MeasurementCount {
+            &[MeasurementCount {
                 name: stringify!(positions_out).into(),
                 value: u64::try_from(added).unwrap_or(u64::MAX).into(),
             }],
@@ -166,6 +165,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatter
             let pat_dispatch =
                 self.walk
                     .resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let node_codes = |reg| prefix_pattern_walk::pattern_node_codes(pat_dispatch, mid, reg);
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
             if let Some(choice) = self.pass.select_rarest_anchor(
@@ -173,10 +173,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatter
                 &scratch.states,
                 ctx.walker.frame().file_epoch,
                 ctx.walker.frame().is_own,
-                |reg| {
-                    ctx.walker
-                        .count_codes_postings(pattern_node_codes(pat_dispatch, mid, reg))
-                },
+                |reg| ctx.walker.count_codes_postings(node_codes(reg)),
             ) && max_anchor_count
                 .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
             {
@@ -206,17 +203,16 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, W: PrefixPatter
                                 SeedStatus::Empty
                             ) || (!node.required_kinds.is_empty()
                                 && u8::try_from(reg_idx).is_ok_and(|raw| {
-                                    usize::from(ctx.walker.count_codes_postings(
-                                        pattern_node_codes(pat_dispatch, mid, PrefixReg(raw)),
-                                    )) == 0
+                                    usize::from(
+                                        ctx.walker.count_codes_postings(node_codes(PrefixReg(raw))),
+                                    ) == 0
                                 }))
                         });
                     let hit_start = scratch.hit_positions.len();
                     let outcome = if any_empty_reg {
                         WalkOutcome::Done
                     } else {
-                        let anchor_codes =
-                            pattern_node_codes(pat_dispatch, mid, choice.plan.anchor);
+                        let anchor_codes = node_codes(choice.plan.anchor);
                         let mut exec = HopExecState {
                             rhs_validated: Presence::Absent,
                             rhs_kind_codes: rhs_codes,
@@ -337,10 +333,7 @@ struct MatcherExtent {
     has_embedded: Presence,
 }
 /// Resolve the visibility limit for a pending matcher.
-fn pending_extent(
-    tree: &ryo_tree::tree_read::types::FileColumns,
-    status: MatcherEvalStatus,
-) -> Option<MatcherExtent> {
+fn pending_extent(tree: &FileColumns, status: MatcherEvalStatus) -> Option<MatcherExtent> {
     let own_end = FileSummary::from(tree).own_end;
     let elem_limit = Position::from(
         u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),

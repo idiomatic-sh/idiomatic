@@ -1,28 +1,30 @@
 //! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
 #![cfg(test)]
-
 use crate::compare::types::{
-    Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
-    SourceAlias,
+    Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
+    PlanNumber, RowComparison, SourceAlias,
 };
 use crate::operands::types::{
-    CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+    CountMark, CountedRows, Direction, ExistsMark, ExtendedValue, OptionalColumn, ProbeMark,
+    RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
-use crate::operands::types::{Direction, ExistsMark};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
-    AntijoinArguments, AxisArguments, OperatorCall, ProjectArguments, SelectArguments,
+    AntijoinArguments, AxisArguments, ExtendArguments, GroupCountArguments, OperatorCall,
+    ProjectArguments, SelectArguments, SourceMatchesArguments, UnionArguments,
 };
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{self as preparing, PrepareService};
+use crate::prepare::service as preparing;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::{PlanInputs, RenderRows, Run as _};
-use crate::run::service::{RunService, table};
+use crate::run::service as run;
+use crate::run::service::RunService;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -30,22 +32,23 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
-use instrumentation::Off;
+use crate::{
+    BoundObservationPlace, CapturePath, Demand, FileBuffers, FrontierPlace, FunctionItems,
+    HostedNumber, InputNumber, RelationInput, RenderOutcome, RenderRequest, WithheldInput,
+    test_worker as builder,
+};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes},
-};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ColumnName, Count, Offset, ShapeColumn},
-};
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{EmbeddedMapping, EmbeddedText},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, Offset, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Deterministic xorshift64 seed for Wave C3c multi-hop differential fuzzing.
@@ -90,11 +93,11 @@ struct NoopRender;
 impl RenderRows for NoopRender {
     fn render<'a>(
         &mut self,
-        requests: impl Iterator<Item = crate::RenderRequest<'a>>,
-        mut each: impl FnMut(crate::RenderOutcome) -> Result<(), OperatorFault>,
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault> {
         for _ in requests {
-            each(crate::RenderOutcome::NotApplicable)?;
+            each(RenderOutcome::NotApplicable)?;
         }
         Ok(())
     }
@@ -108,11 +111,11 @@ struct MultiResources<Words> {
     symbols: Dictionary,
 }
 
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for MultiResources<Words> {
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+impl<Words: InternServicePort> Resources for MultiResources<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.symbols, text)
     }
-    fn intern_word(&mut self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextId {
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
         self.dictionaries.intern(&mut self.symbols, text)
     }
     fn words(&self) -> &Dictionary {
@@ -126,13 +129,11 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Mul
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         b"multi.src".as_slice().into()
     }
-    fn capture_path(&self, _file: CellWord) -> Result<crate::CapturePath, OperatorFault> {
-        Ok(crate::capture_path(Arc::from(std::path::Path::new(
-            "multi.src",
-        ))))
+    fn capture_path(&self, _file: CellWord) -> Result<CapturePath, OperatorFault> {
+        Ok(crate::capture_path(Arc::from(Path::new("multi.src"))))
     }
-    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
-        ryo_symbols::lookup::types::TextId::from(0_u32)
+    fn absent_word(&self) -> TextId {
+        TextId::from(0_u32)
     }
     fn source(&self) -> OpenFileBytes<'_> {
         self.source.as_slice().into()
@@ -159,7 +160,7 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
     }
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
@@ -171,7 +172,7 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
     fn field_words(&self) -> FieldWords<'_> {
         FieldWords::Fixed(self.field_words)
     }
-    fn native_extent(&self, relation: crate::RelationInput) -> NativeExtent {
+    fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         match u32::from(relation) {
             0 => self.elem_extent,
             1 => self.edge_extent,
@@ -183,14 +184,14 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
     }
     fn fill(
         &mut self,
-        _relation: crate::RelationInput,
-        _demand: &crate::Demand,
-        _buffers: &mut crate::FileBuffers<Store>,
+        _relation: RelationInput,
+        _demand: &Demand,
+        _buffers: &mut FileBuffers<Store>,
         _symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn facts(&self, relation: crate::RelationInput) -> FactRows<TestTable> {
+    fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         if u32::from(relation) == 1
             && let Some(tbl) = &self.filled_edges
         {
@@ -198,17 +199,17 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
         }
         FactRows::Refused(OperatorFault::MissingInput)
     }
-    fn frontier(&self, _place: crate::FrontierPlace) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn frontier(&self, _place: FrontierPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn hosted(&self, _number: crate::HostedNumber) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn hosted(&self, _number: HostedNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn supplied(&self, _number: crate::InputNumber) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn supplied(&self, _number: InputNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
-    fn observation(&self, _place: crate::BoundObservationPlace) -> HeldRows<TestTable> {
-        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    fn observation(&self, _place: BoundObservationPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(WithheldInput::from(0_u32))
     }
 }
 
@@ -486,21 +487,17 @@ fn assert_multihop_parity(
 
 fn assert_multihop_parity_with_instruments(
     run: &MultiParityRun<'_, impl TreeReadServicePort>,
-    instruments: impl instrumentation::Instruments,
+    instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(
-            crate::FunctionItems::all(),
-            prefix.clone(),
-            instruments.clone(),
-        ),
+        StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
         instruments,
     );
     let shape = preparing::shape(run.program, run.root);
 
-    let mut buf_on = crate::FileBuffers::from(Store::<false>::default());
+    let mut buf_on = FileBuffers::from(Store::<false>::default());
     let mut res_on = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -536,9 +533,9 @@ fn assert_multihop_parity_with_instruments(
     );
     let out_on = runner
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
-        .map(|()| extract_canonical_rows(table(&buf_on, run.root), shape, &res_on.symbols));
+        .map(|()| extract_canonical_rows(run::table(&buf_on, run.root), shape, &res_on.symbols));
 
-    let mut buf_off = crate::FileBuffers::from(Store::<false>::default());
+    let mut buf_off = FileBuffers::from(Store::<false>::default());
     let mut res_off = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -556,11 +553,7 @@ fn assert_multihop_parity_with_instruments(
     };
     let fallback = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(
-            crate::FunctionItems::all(),
-            builder::prefix(Off, run.tree),
-            Off,
-        ),
+        StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
         Off,
     );
     let out_off = fallback
@@ -571,7 +564,7 @@ fn assert_multihop_parity_with_instruments(
             &mut in_off,
             &mut res_off,
         )
-        .map(|()| extract_canonical_rows(table(&buf_off, run.root), shape, &res_off.symbols));
+        .map(|()| extract_canonical_rows(run::table(&buf_off, run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,
@@ -2147,8 +2140,6 @@ fn extend_vals(
     src: PlanNodeId,
     pairs: Vec<(&str, PlanConstant)>,
 ) -> PlanNodeId {
-    use crate::operands::types::ExtendedValue;
-    use crate::operator_catalog::types::ExtendArguments;
     plan.push(
         OperatorCall::Extend(ExtendArguments {
             from: 0.into(),
@@ -2166,7 +2157,6 @@ fn extend_vals(
 
 /// Filter `src` where `cnt == lit` and project `id`.
 fn filter_cnt_eq(plan: &mut OwnedPlan<'_>, src: PlanNodeId, lit: i64) -> PlanNodeId {
-    use crate::compare::types::PlanNumber;
     plan.push(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
@@ -2191,9 +2181,6 @@ fn filter_cnt_eq(plan: &mut OwnedPlan<'_>, src: PlanNodeId, lit: i64) -> PlanNod
 
 #[test]
 fn wave_c3d_extend_and_union_parity() {
-    use crate::compare::types::{LiteralText, PlanNumber};
-    use crate::operator_catalog::types::UnionArguments;
-
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
@@ -2276,9 +2263,6 @@ fn wave_c3d_extend_and_union_parity() {
 
 #[test]
 fn wave_c3d_child_count_group_count_parity() {
-    use crate::operands::types::CountedRows;
-    use crate::operator_catalog::types::GroupCountArguments;
-
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
@@ -2351,10 +2335,6 @@ fn wave_c3d_child_count_group_count_parity() {
 
 #[test]
 fn wave_c3d_six_reg_chain_and_source_matches_parity() {
-    use crate::compare::types::LiteralText;
-    use crate::operands::types::OptionalColumn;
-    use crate::operator_catalog::types::SourceMatchesArguments;
-
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
@@ -2447,10 +2427,6 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
 
 #[test]
 fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
-    use crate::operands::types::CountedRows;
-    use crate::operator_catalog::types::GroupCountArguments;
-    use crate::operator_catalog::types::UnionArguments;
-
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kv = intern_vocab(&mut dict, &KINDS);
     let fv = intern_vocab(&mut dict, &FIELDS);
@@ -2529,9 +2505,6 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
 
 #[test]
 fn wave_c3d_union_single_bag_branch_deduplicates() {
-    use crate::operator_catalog::types::ProjectArguments;
-    use crate::operator_catalog::types::UnionArguments;
-
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kv = intern_vocab(&mut dict, &KINDS);
     let fv = intern_vocab(&mut dict, &FIELDS);
@@ -2563,7 +2536,7 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     assert_prefix_bound(&program, union_node);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let tree = build_two_ident_call_tree(7);
-    let instruments = instrumentation::recording::Recorder::default();
+    let instruments = Recorder::default();
     let rows = assert_multihop_parity_with_instruments(
         &MultiParityRun {
             program: &program,
@@ -2600,10 +2573,6 @@ fn push_source_matches_step(
     span: &str,
     pat: &str,
 ) -> PlanNodeId {
-    use crate::compare::types::LiteralText;
-    use crate::operands::types::OptionalColumn;
-    use crate::operator_catalog::types::SourceMatchesArguments;
-
     plan.push(
         OperatorCall::SourceMatches(SourceMatchesArguments {
             from: 0.into(),
@@ -2716,5 +2685,3 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
         Err(OperatorFault::InvalidSourceMatchSpan)
     ));
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort;

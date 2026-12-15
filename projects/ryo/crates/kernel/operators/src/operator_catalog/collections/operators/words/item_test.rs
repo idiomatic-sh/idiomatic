@@ -1,15 +1,16 @@
 //! Restore the original word and path spellings through a prepared worker and its own dictionary.
 #![cfg(test)]
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    Resources as _, WordsArguments, test_tables::TestTable, test_worker,
+    CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, OperatorFault, OperatorName,
+    PlanInput, Resources as _, WordsArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const TEXT: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/text/test.rs";
@@ -46,7 +47,7 @@ fn output(
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let ids = texts
         .iter()
         .map(|text| {
@@ -81,7 +82,7 @@ fn output(
         .map(|row| {
             row.into_iter()
                 .map(|id| {
-                    let bytes: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
+                    let bytes: &[u8] = TextBytes::from(
                         &output_symbols[u32::try_from(id).expect("native word ID").into()],
                     )
                     .into();
@@ -223,9 +224,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Words, super::factory::new),
-        crate::OperatorName::Words,
+        OperatorName::Words,
         &[0],
         crate::cases::appended(&[("word", CellKind::Symbol)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

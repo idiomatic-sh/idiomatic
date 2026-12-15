@@ -1,6 +1,13 @@
 //! Typed scalar expressions, literals, functions and comparisons.
-
+use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::steps::types::SourceOrdinal;
+use regex::bytes::Regex;
+use rustc_hash::FxHashMap;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName};
+use std::num::NonZeroU32;
+use std::sync::Arc;
 
 mod conversions;
 /// The alias a source is given after `as`.
@@ -59,7 +66,7 @@ impl AsRef<str> for ConstantEntryKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpressionColumn {
     /// The column.
-    pub column: ryo_table::table::types::ColumnName,
+    pub column: ColumnName,
     /// The alias the query wrote before it.
     pub alias: SourceAlias,
 }
@@ -222,7 +229,7 @@ impl From<ExpressionTree> for SharedExpression {
 
 /// Private backing for a shareable expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ExpressionTree(pub std::sync::Arc<PlanExpression>);
+pub(crate) struct ExpressionTree(pub Arc<PlanExpression>);
 impl AsRef<PlanExpression> for SharedExpression {
     fn as_ref(&self) -> &PlanExpression {
         &self.0.0
@@ -280,9 +287,9 @@ pub(crate) enum BoundPredicate {
     /// Literal trailing bytes.
     Suffix(BoundBytes),
     /// Prepared byte regular expression.
-    Regex(regex::bytes::Regex),
+    Regex(Regex),
     /// Prepared disjunction of glob patterns.
-    Globs(crate::compare::concepts::glob_pattern::types::TextGlobProgram),
+    Globs(TextGlobProgram),
     /// Right-hand text in natural ordering.
     Natural(LiteralText),
     /// Parsed numeric operand, absent for an unparseable spelling.
@@ -297,16 +304,9 @@ pub(crate) enum BoundPredicate {
 #[derive(Debug)]
 pub(crate) enum Scalar {
     /// Read one typed column from a bound source.
-    Column(
-        SourceOrdinal,
-        ryo_table::table::schema::ColumnNumber,
-        ryo_table::table::types::CellKind,
-    ),
+    Column(SourceOrdinal, ColumnNumber, CellKind),
     /// A constant word in its declared cell domain.
-    Value(
-        ryo_table::table::types::CellKind,
-        ryo_table::table::types::CellWord,
-    ),
+    Value(CellKind, CellWord),
     /// Apply an order or equality predicate.
     Compare(Comparator, Box<Scalar>, Box<Scalar>),
     /// Require both predicates, evaluating left first.
@@ -318,16 +318,11 @@ pub(crate) enum Scalar {
     /// Test a list of alternatives; the final flag selects negation.
     Member(Box<Scalar>, Vec<Scalar>, Membership),
     /// Test against a pre-bound homogeneous literal word bitset.
-    MemberSet(
-        Box<Scalar>,
-        ryo_table::table::types::CellKind,
-        SymbolSet,
-        Membership,
-    ),
+    MemberSet(Box<Scalar>, CellKind, SymbolSet, Membership),
     /// Match a subject against an already bound right operand.
     Test(BoundComparison, Box<Scalar>, AnswerScope),
     /// Report a fixed pattern's stored diagnostic after evaluating its operands.
-    RejectedPattern(LiteralText, std::sync::Arc<RegexReason>, Vec<Scalar>),
+    RejectedPattern(LiteralText, Arc<RegexReason>, Vec<Scalar>),
     /// Evaluate a scalar function with dynamic operands.
     Call(Function, Vec<Scalar>),
 }
@@ -368,9 +363,9 @@ pub(crate) struct WordBlock {
 #[derive(Clone, Debug)]
 pub(crate) struct SymbolSet {
     /// Sorted blocks covering all distinct valid member words.
-    pub blocks: std::sync::Arc<[WordBlock]>,
+    pub blocks: Arc<[WordBlock]>,
     /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
-    pub words: std::sync::Arc<[LiteralWord]>,
+    pub words: Arc<[LiteralWord]>,
 }
 
 /// Only a bound test installed in a worker owns lookup results.
@@ -403,7 +398,7 @@ pub(crate) struct PageBits(pub [AnswerBitLane; 8]);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FileVerdict {
     /// Active file-path word.
-    pub file: ryo_table::table::types::CellWord,
+    pub file: CellWord,
     /// Cached matcher verdict for `file`.
     pub outcome: PredicateOutcome,
 }
@@ -431,7 +426,7 @@ pub(crate) struct TestedPage {
     /// Outcome recorded on the first evaluation in this page.
     pub default: PredicateOutcome,
     /// Optional 1-based index into `PageSlab::exceptions` when a page observes the opposite outcome.
-    pub exceptions: Option<std::num::NonZeroU32>,
+    pub exceptions: Option<NonZeroU32>,
 }
 
 /// Worker-owned 2-bit-per-`TextId` cache for one compiled regex or glob matcher.
@@ -454,7 +449,7 @@ pub(crate) struct DynamicPatternKey {
     /// Predicate function (`Function::GlobAny` or `Function::Matches`).
     pub function: Function,
     /// Dictionary symbol ID of the pattern text.
-    pub symbol: ryo_symbols::lookup::types::TextId,
+    pub symbol: TextId,
 }
 
 /// Cached dynamically compiled pattern paired with an active-file path verdict.
@@ -470,7 +465,7 @@ pub(crate) struct CachedDynamicPattern {
 #[derive(Debug, Default)]
 pub(crate) struct AnswerBank {
     /// Shared frozen base dictionary whose IDs `< base_count` remain valid across files.
-    pub base: Option<ryo_symbols::lookup::types::FrozenDictionary>,
+    pub base: Option<FrozenDictionary>,
     /// Exclusive upper bound of immutable base-dictionary IDs.
     pub base_count: BaseSymbolCount,
     /// Per-matcher answer pages indexed by `AnswerSlot`.
@@ -478,9 +473,9 @@ pub(crate) struct AnswerBank {
     /// Matcher slots touched with file-local IDs or file paths during the current file.
     pub dirty_local: Vec<AnswerSlot>,
     /// Compiled dynamic `glob_any` / `matches` patterns for immutable base IDs (`< base_count`).
-    pub dynamic_base: rustc_hash::FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    pub dynamic_base: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
     /// Compiled dynamic `glob_any` / `matches` patterns for file-local / cross-file IDs (`>= base_count`).
-    pub dynamic_local: rustc_hash::FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    pub dynamic_local: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
     /// Keys in `dynamic_base` whose `last_file` verdict was populated during the active file.
     pub dirty_dynamic_base: Vec<DynamicPatternKey>,
     /// Records actual dynamic pattern compilations in unit tests.

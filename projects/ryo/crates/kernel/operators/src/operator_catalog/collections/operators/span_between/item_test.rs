@@ -1,13 +1,12 @@
 //! Original named span contracts, executed through the destination’s column writer.
-use crate::OperatorFault;
+use crate::cases::Recipe;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use crate::{OperatorFault, OperatorName};
+use Cell::{Number as number, Span as span};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
 const ORIGIN: &str = "crates/ryo/crates/operators/src/domain/span_between/service_test.rs";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
@@ -16,7 +15,6 @@ enum Cell {
     /// A whole number.
     Number(u64),
 }
-use Cell::{Number as number, Span as span};
 
 fn shape(kinds: impl IntoIterator<Item = CellKind>) -> Shape {
     kinds
@@ -218,9 +216,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(SpanBetween, super::factory::new),
-        crate::OperatorName::SpanBetween,
+        OperatorName::SpanBetween,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

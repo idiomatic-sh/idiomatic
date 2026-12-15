@@ -1,17 +1,19 @@
 //! Complete-row membership with repeated keys and encounter-order output.
+use crate::cases::Recipe;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::{OperatorCall, OperatorFault, OperatorName, SetArguments, StepInputs};
 #[test]
-fn difference_case_table() -> Result<(), crate::OperatorFault> {
-    use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-    let arguments = crate::SetArguments {
+fn difference_case_table() -> Result<(), OperatorFault> {
+    let arguments = SetArguments {
         left: 0.into(),
         right: 1.into(),
-        written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into()]),
     };
     assert_eq!(
         super::factory::new(&arguments).inputs(),
-        crate::StepInputs(vec![0.into(), 1.into()])
+        StepInputs(vec![0.into(), 1.into()])
     );
-    let call = crate::OperatorCall::Difference(arguments);
+    let call = OperatorCall::Difference(arguments);
     let input: &[&[u64]] = &[&[2, 0], &[1, 0], &[1, 0], &[1, 3], &[2, 3], &[2, 0]];
     let members: &[&[u64]] = &[&[2, 3], &[1, 0], &[1, 0]];
     assert_eq!(
@@ -26,9 +28,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Difference, super::factory::new),
-        crate::OperatorName::Difference,
+        OperatorName::Difference,
         &[0, 1],
         crate::test_operations::schema(),
-        crate::cases::Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]),
+        Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]),
     );
 }

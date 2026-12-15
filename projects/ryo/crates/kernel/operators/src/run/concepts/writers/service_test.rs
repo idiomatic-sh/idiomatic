@@ -1,36 +1,39 @@
 //! Verify temporary table writers and empty source allocation.
-use super::service::{empty_source, temporary_writer};
+use super::interface::WritersServicePort as _;
+use super::service;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
 use crate::run::types::WriterSlot;
-use crate::test_tables::Store;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-};
+use crate::test_tables::{PORTS, PortCall, Store};
+use crate::{FileBuffers, OperatorFault};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
 fn allocates_temporary_and_empty_tables() {
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    let mut writer = temporary_writer(&mut buffers, WriterSlot::Output(0.into()), &shape, 1.into())
-        .expect("temporary writer");
+    let mut writer =
+        service::temporary_writer(&mut buffers, WriterSlot::Output(0.into()), &shape, 1.into())
+            .expect("temporary writer");
     writer.row(&[42.into()]);
     let table = writer.finish();
     assert_eq!(table.rows_as_words(), vec![vec![42]]);
 
-    let empty = empty_source(&mut buffers, 0.into(), &shape).expect("empty source");
+    let empty = service::empty_source(&mut buffers, 0.into(), &shape).expect("empty source");
     assert_eq!(usize::from(empty.rows()), 0);
 }
 
 #[test]
 fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
-    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape_a = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
@@ -47,14 +50,14 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
     ]);
     for idx in 0_u32..32_u32 {
         let shape = if idx % 2 == 0 { &shape_a } else { &shape_b };
-        let _w = temporary_writer(
+        let _w = service::temporary_writer(
             &mut buffers,
             WriterSlot::Output(idx.into()),
             shape,
             0.into(),
         )
         .expect("output writer");
-        let _s = temporary_writer(&mut buffers, WriterSlot::Source, shape, 0.into())
+        let _s = service::temporary_writer(&mut buffers, WriterSlot::Source, shape, 0.into())
             .expect("source writer");
     }
     assert_eq!(
@@ -66,13 +69,8 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 
 #[test]
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
-    use super::interface::WritersServicePort as _;
-    use super::service::{lazy_writer_from, open_lazy};
-    use crate::OperatorFault;
-    use crate::test_tables::{PORTS, PortCall};
-    let kit = instrumentation::recording::Recorder::default();
-    let kernels =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut store = Store::<true>::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -81,9 +79,9 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
             let _prior = PORTS.replace(Some(Vec::new()));
-            let mut writer = lazy_writer_from(&mut store, &shape, 1.into());
+            let mut writer = service::lazy_writer_from(&mut store, &shape, 1.into());
             if written {
-                open_lazy(&mut writer).row(&[42.into()]);
+                service::open_lazy(&mut writer).row(&[42.into()]);
             }
             let result = kernels.finish_lazy(writer, outcome.clone());
             let trace = PORTS.take().expect("table release trace");
@@ -108,12 +106,9 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
 
 #[test]
 fn projection_batches_share_the_same_lazy_output() {
-    use super::interface::WritersServicePort as _;
-    use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
-    use ryo_table::table_fill::interface::TableFillServicePort as _;
     let mut store = Store::<false>::default();
     let shape = crate::test_dispatch::numeric_shape(2);
-    let mut writer = super::service::lazy_writer_from(&mut store, &shape, 2.into());
+    let mut writer = service::lazy_writer_from(&mut store, &shape, 2.into());
     assert!(writer.inner.is_none());
     let mut left = writer.projection().take();
     let mut right = writer.projection().take();
@@ -124,10 +119,7 @@ fn projection_batches_share_the_same_lazy_output() {
     let sink = writer.projection();
     sink.column(left);
     sink.column(right);
-    let worker = crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let worker = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let result = worker.finish_lazy(writer, Ok(())).unwrap().unwrap();
     assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
 }

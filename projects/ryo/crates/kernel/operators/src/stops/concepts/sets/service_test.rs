@@ -1,8 +1,20 @@
 //! Unit tests for `SymbolSet` bitmask lookup and physical column projection mapping.
-
+use super::interface::SetsServicePort as _;
 use super::service::{physical_column, symbol_set_contains};
-use crate::compare::types::{BitMask, BlockIndex, LiteralWord, SymbolSet, WordBlock};
-use ryo_table::table::{schema::ColumnNumber, types::CellWord};
+use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, WordBlock};
+use crate::test_tables::TestTable;
+use crate::test_worker::Inputs;
+use crate::{
+    Comparator, FunctionItems, NativeExtent, OperatorCall, PlanInput, StopAnswer, StopsService,
+    TreeForm, TreeInput,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
@@ -56,16 +68,8 @@ fn physical_column_maps_projected_and_identity_columns() {
 
 #[test]
 fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
-    use super::interface::SetsServicePort as _;
-    use crate::compare::types::Scalar;
-    use crate::test_tables::TestTable;
-    use crate::{
-        Comparator, NativeExtent, OperatorCall, PlanInput, StopAnswer, TreeForm, TreeInput,
-    };
-    use ryo_table::table::types::CellKind;
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let source = PlanInput::Tree(TreeInput {
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         form: TreeForm::Elements,
         relation: 0.into(),
         slot: 0.into(),
@@ -73,11 +77,11 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     });
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[crate::test_dispatch::numeric_shape(2)],
         Vec::new(),
-        instrumentation::Off,
+        Off,
     )
     .unwrap();
     {
@@ -88,9 +92,9 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     }
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
-    let kit = instrumentation::recording::Recorder::default();
-    let stops = crate::StopsService::new(
-        crate::FunctionItems::all(),
+    let kit = Recorder::default();
+    let stops = StopsService::new(
+        FunctionItems::all(),
         crate::builder::prefix(kit.clone(), &work.input.tree),
         kit.clone(),
     );
@@ -102,7 +106,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
             Box::new(Scalar::Value(CellKind::Symbol, word.into())),
         ))
     };
-    let evaluate = |test: &Scalar, inputs: &crate::test_worker::Inputs<_>| {
+    let evaluate = |test: &Scalar, inputs: &Inputs<_>| {
         stops.excludes_kinds(&work.plan, &work.worker, node, inputs, test)
     };
     assert_eq!(
@@ -128,5 +132,3 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     assert_eq!(measured.outcomes["Proceed"], 3);
     assert_eq!(measured.outcomes["Empty"], 2);
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

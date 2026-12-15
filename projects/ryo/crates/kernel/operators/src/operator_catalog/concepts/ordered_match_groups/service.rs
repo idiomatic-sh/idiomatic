@@ -1,28 +1,30 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
+use super::interface::OrderedMatchGroupsServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
+use crate::kernels::service::KernelsService;
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service::{ordinal, ordinals, row_numbers};
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
-use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
+use crate::operator_catalog::concepts::ordered_match_keys::service as ordered_match_keys;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, RowHit, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-};
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Pack the signed lexicographic order of two numeric columns into one sortable scalar.
 pub(super) fn numeric_pair<'a, Rows>(
@@ -55,7 +57,7 @@ where
     Rows: TableColumns,
 {
     let mut groups = FxHashMap::default();
-    let ceiling = u64::from(ryo_symbols::lookup::types::TextCount::from(dictionary));
+    let ceiling = u64::from(TextCount::from(dictionary));
     let [left_column, right_column] = columns;
     let [left_opened, right_opened] = opened;
     for (side, input, column, side_opened) in [
@@ -84,7 +86,7 @@ where
     let mut groups = groups
         .into_iter()
         .map(|(word, group)| {
-            let bytes: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
+            let bytes: &[u8] = TextBytes::from(
                 &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
             )
             .into();
@@ -137,12 +139,12 @@ fn visit_rows<'a, Rows>(
 where
     Rows: TableColumns,
 {
-    let order_position = ordinal(input.shape, input.order)?;
+    let order_position = columns::ordinal(input.shape, input.order)?;
     if input.rows.kind(order_position) != CellKind::Number {
         return Err(OperatorFault::ShapeMismatch);
     }
     let order = input.rows.open_column(opened, order_position);
-    for row in row_numbers(input.rows.rows())? {
+    for row in columns::row_numbers(input.rows.rows())? {
         if includes(row) == RowHit::Miss {
             continue;
         }
@@ -245,12 +247,10 @@ where
     let cursor = input.rows.open_column(opened, column);
     ordered_rows(input, opened, |row| {
         let word = cursor.at(row);
-        if kind == CellKind::Symbol
-            && u64::from(word) >= u64::from(ryo_symbols::lookup::types::TextCount::from(dictionary))
-        {
+        if kind == CellKind::Symbol && u64::from(word) >= u64::from(TextCount::from(dictionary)) {
             return Err(OperatorFault::ShapeMismatch);
         }
-        Ok(part(dictionary, kind, word))
+        Ok(ordered_match_keys::part(dictionary, kind, word))
     })
 }
 
@@ -269,7 +269,7 @@ where
     Rows: TableColumns,
 {
     ordered_rows(input, opened, |row| {
-        checked_semantic_key(
+        ordered_match_keys::checked_semantic_key(
             Key {
                 columns: bound,
                 row,
@@ -320,15 +320,8 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-impl<
-    C,
-    I: instrumentation::Instruments,
-    Words,
-    Ops,
-    Fns: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
-> super::interface::OrderedMatchGroupsServicePort
-    for crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
+impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort> OrderedMatchGroupsServicePort
+    for KernelsService<C, I, Words, Ops, Fns>
 {
     fn consume_inputs<'a, Rows>(
         &self,
@@ -349,8 +342,8 @@ impl<
                 if kinds != key_kinds(right.shape, right.keys)? {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ids = ordinals(left.shape, left.keys)?;
-                let right_ids = ordinals(right.shape, right.keys)?;
+                let left_ids = columns::ordinals(left.shape, left.keys)?;
+                let right_ids = columns::ordinals(right.shape, right.keys)?;
                 match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                     ([left_key], [right_key], [CellKind::Symbol]) => {
                         symbol_groups(
@@ -445,11 +438,11 @@ impl<
                 emit,
             )?,
             Pairing::Nearest(bound) => {
-                let left_ids = ordinals(left.shape, left.keys)?;
+                let left_ids = columns::ordinals(left.shape, left.keys)?;
                 let left_keys = left.rows.bind_columns(&mut left_opened, &left_ids);
                 let left_groups =
                     groups(left, &left_ids, left_keys.as_ref(), None, &mut left_opened)?;
-                let right_ids = ordinals(right.shape, right.keys)?;
+                let right_ids = columns::ordinals(right.shape, right.keys)?;
                 let right_keys = right.rows.bind_columns(&mut right_opened, &right_ids);
                 let mut right_groups = groups(
                     right,

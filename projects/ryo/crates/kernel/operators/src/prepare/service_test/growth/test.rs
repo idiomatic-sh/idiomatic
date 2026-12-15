@@ -1,16 +1,18 @@
 //! The source planning control uses three nodes per rule and compares 100 with 400 rules.
 #![cfg(test)]
+use crate::prepare::service;
+use crate::prepare::service::PrepareService;
 use crate::{
     Comparator, CountMark, ExpressionColumn, LogicalNode, OperatorCall, PlanExpression, PlanInput,
     PlanInputList, Prepare as _, ProbeMark, RowComparison, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepScope, prepare::service, test_worker,
+    SelectSource, SelectedColumns, SourceAlias, StepScope, test_worker,
 };
 use instrumentation::Off;
+use ryo_replay::Elapsed;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -35,7 +37,7 @@ fn select(aliases: &[&str], condition: RowCondition, probe: ProbeMark) -> Operat
     })
 }
 
-fn trial(rules: u32, repetitions: usize) -> ryo_replay::Elapsed {
+fn trial(rules: u32, repetitions: usize) -> Elapsed {
     let simple = select(&[""], RowCondition::Every, ProbeMark::Unmarked);
     let key = |alias: &str| {
         Box::new(PlanExpression::Column(ExpressionColumn {
@@ -97,14 +99,13 @@ fn trial(rules: u32, repetitions: usize) -> ryo_replay::Elapsed {
             0.into(),
         );
     }
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let prepare = service::PrepareService::new(
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let prepare = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut sum = ryo_replay::Elapsed {
+    let mut sum = Elapsed {
         wall: Duration::ZERO,
         cpu: Duration::ZERO,
     };
@@ -145,7 +146,7 @@ fn rejects_growth_at_or_above_eight_times_the_per_plan_cost() {
 fn succeeds() {
     // Compare equal amounts of work under similar scheduling pressure.
     // Accumulate preparation only, excluding plan destruction and checks.
-    let mut best = [ryo_replay::Elapsed {
+    let mut best = [Elapsed {
         wall: Duration::MAX,
         cpu: Duration::MAX,
     }; 2];

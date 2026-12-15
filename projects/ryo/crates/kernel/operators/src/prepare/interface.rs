@@ -1,4 +1,8 @@
 //! Bind a logical graph for its language and worker.
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::types::{LogicalProgram, PreparedProgram};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::CellWord;
 /// Compiles a rule’s dependency graph and determines the inputs its consumers need.
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
@@ -41,11 +45,8 @@ pub trait Prepare: Sync {
     /// Returns the preparation fault if a node refers forward or an emitted node is outside the plan.
     fn prepare(
         &self,
-        program: &crate::prepare::types::LogicalProgram<'_>,
-        kind_words: &[ryo_table::table::types::CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<
-        crate::prepare::types::PreparedProgram,
-        crate::operator_catalog::errors::OperatorFault,
-    >;
+        program: &LogicalProgram<'_>,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedProgram, OperatorFault>;
 }

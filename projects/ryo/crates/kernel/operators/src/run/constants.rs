@@ -1,10 +1,9 @@
 //! Wire names observed at the run boundary and closed point, count, and outcome mappings for operators.
+use super::types::SlotReplacement;
 use crate::compare::types::Function;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{OperatorsCount, OperatorsOutcome, OperatorsPoint};
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{self as timing, CountName, OutcomeName, PointName};
 
 /// Execution of a requested node.
 pub(crate) const RUN: OperatorsPoint = OperatorsPoint::Run;
@@ -46,8 +45,8 @@ pub(crate) const SOFT_CAP_TEMPORARIES: usize = 64;
 impl From<OperatorsCount> for CountName {
     fn from(count: OperatorsCount) -> Self {
         match count {
-            OperatorsCount::RowsIn => const { count_literal(b"rows_in") },
-            OperatorsCount::RowsOut => const { count_literal(b"rows_out") },
+            OperatorsCount::RowsIn => const { timing::count_literal(b"rows_in") },
+            OperatorsCount::RowsOut => const { timing::count_literal(b"rows_out") },
         }
     }
 }
@@ -55,8 +54,8 @@ impl From<OperatorsCount> for CountName {
 impl From<OperatorsOutcome> for OutcomeName {
     fn from(outcome: OperatorsOutcome) -> Self {
         match outcome {
-            OperatorsOutcome::Empty => const { outcome_literal(b"Empty") },
-            OperatorsOutcome::Proceed => const { outcome_literal(b"Proceed") },
+            OperatorsOutcome::Empty => const { timing::outcome_literal(b"Empty") },
+            OperatorsOutcome::Proceed => const { timing::outcome_literal(b"Proceed") },
         }
     }
 }
@@ -71,56 +70,78 @@ impl From<PrepareStepPoint> for PointName {
     fn from(point: PrepareStepPoint) -> Self {
         let PrepareStepPoint::Step(name) = point;
         match name {
-            OperatorName::Antijoin => const { point_literal(b"operators.prepare.antijoin") },
-            OperatorName::AsOf => const { point_literal(b"operators.prepare.as-of") },
-            OperatorName::Axis => const { point_literal(b"operators.prepare.axis") },
-            OperatorName::Base => const { point_literal(b"operators.prepare.base") },
-            OperatorName::Capture => const { point_literal(b"operators.prepare.capture") },
-            OperatorName::Closure => const { point_literal(b"operators.prepare.closure") },
-            OperatorName::Cycles => const { point_literal(b"operators.prepare.cycles") },
-            OperatorName::Difference => const { point_literal(b"operators.prepare.difference") },
-            OperatorName::Extend => const { point_literal(b"operators.prepare.extend") },
-            OperatorName::FitsRendered => {
-                const { point_literal(b"operators.prepare.fits-rendered") }
+            OperatorName::Antijoin => {
+                const { timing::point_literal(b"operators.prepare.antijoin") }
             }
-            OperatorName::Follow => const { point_literal(b"operators.prepare.follow") },
-            OperatorName::GroupCount => const { point_literal(b"operators.prepare.group-count") },
-            OperatorName::GroupDigest => const { point_literal(b"operators.prepare.group-digest") },
-            OperatorName::GroupMax => const { point_literal(b"operators.prepare.group-max") },
-            OperatorName::GroupMin => const { point_literal(b"operators.prepare.group-min") },
+            OperatorName::AsOf => const { timing::point_literal(b"operators.prepare.as-of") },
+            OperatorName::Axis => const { timing::point_literal(b"operators.prepare.axis") },
+            OperatorName::Base => const { timing::point_literal(b"operators.prepare.base") },
+            OperatorName::Capture => const { timing::point_literal(b"operators.prepare.capture") },
+            OperatorName::Closure => const { timing::point_literal(b"operators.prepare.closure") },
+            OperatorName::Cycles => const { timing::point_literal(b"operators.prepare.cycles") },
+            OperatorName::Difference => {
+                const { timing::point_literal(b"operators.prepare.difference") }
+            }
+            OperatorName::Extend => const { timing::point_literal(b"operators.prepare.extend") },
+            OperatorName::FitsRendered => {
+                const { timing::point_literal(b"operators.prepare.fits-rendered") }
+            }
+            OperatorName::Follow => const { timing::point_literal(b"operators.prepare.follow") },
+            OperatorName::GroupCount => {
+                const { timing::point_literal(b"operators.prepare.group-count") }
+            }
+            OperatorName::GroupDigest => {
+                const { timing::point_literal(b"operators.prepare.group-digest") }
+            }
+            OperatorName::GroupMax => {
+                const { timing::point_literal(b"operators.prepare.group-max") }
+            }
+            OperatorName::GroupMin => {
+                const { timing::point_literal(b"operators.prepare.group-min") }
+            }
             OperatorName::GroupOrdinal => {
-                const { point_literal(b"operators.prepare.group-ordinal") }
+                const { timing::point_literal(b"operators.prepare.group-ordinal") }
             }
             OperatorName::Intersection => {
-                const { point_literal(b"operators.prepare.intersection") }
+                const { timing::point_literal(b"operators.prepare.intersection") }
             }
-            OperatorName::Order => const { point_literal(b"operators.prepare.order") },
-            OperatorName::OrderedDfs => const { point_literal(b"operators.prepare.ordered-dfs") },
+            OperatorName::Order => const { timing::point_literal(b"operators.prepare.order") },
+            OperatorName::OrderedDfs => {
+                const { timing::point_literal(b"operators.prepare.ordered-dfs") }
+            }
             OperatorName::OrderedMatch => {
-                const { point_literal(b"operators.prepare.ordered-match") }
+                const { timing::point_literal(b"operators.prepare.ordered-match") }
             }
-            OperatorName::Prefixes => const { point_literal(b"operators.prepare.prefixes") },
-            OperatorName::Project => const { point_literal(b"operators.prepare.project") },
-            OperatorName::Rank => const { point_literal(b"operators.prepare.rank") },
+            OperatorName::Prefixes => {
+                const { timing::point_literal(b"operators.prepare.prefixes") }
+            }
+            OperatorName::Project => const { timing::point_literal(b"operators.prepare.project") },
+            OperatorName::Rank => const { timing::point_literal(b"operators.prepare.rank") },
             OperatorName::RenderSyntax => {
-                const { point_literal(b"operators.prepare.render-syntax") }
+                const { timing::point_literal(b"operators.prepare.render-syntax") }
             }
-            OperatorName::Replace => const { point_literal(b"operators.prepare.replace") },
-            OperatorName::Rows => const { point_literal(b"operators.prepare.rows") },
+            OperatorName::Replace => const { timing::point_literal(b"operators.prepare.replace") },
+            OperatorName::Rows => const { timing::point_literal(b"operators.prepare.rows") },
             OperatorName::Select | OperatorName::Join => {
-                const { point_literal(b"operators.prepare.select") }
+                const { timing::point_literal(b"operators.prepare.select") }
             }
             OperatorName::SourceMatches => {
-                const { point_literal(b"operators.prepare.source-matches") }
+                const { timing::point_literal(b"operators.prepare.source-matches") }
             }
-            OperatorName::SpanBetween => const { point_literal(b"operators.prepare.span-between") },
-            OperatorName::SpanBounds => const { point_literal(b"operators.prepare.span-bounds") },
+            OperatorName::SpanBetween => {
+                const { timing::point_literal(b"operators.prepare.span-between") }
+            }
+            OperatorName::SpanBounds => {
+                const { timing::point_literal(b"operators.prepare.span-bounds") }
+            }
             OperatorName::SubtreeClass => {
-                const { point_literal(b"operators.prepare.subtree-class") }
+                const { timing::point_literal(b"operators.prepare.subtree-class") }
             }
-            OperatorName::Union => const { point_literal(b"operators.prepare.union") },
-            OperatorName::Words => const { point_literal(b"operators.prepare.words") },
-            OperatorName::Worklist => const { point_literal(b"operators.prepare.worklist") },
+            OperatorName::Union => const { timing::point_literal(b"operators.prepare.union") },
+            OperatorName::Words => const { timing::point_literal(b"operators.prepare.words") },
+            OperatorName::Worklist => {
+                const { timing::point_literal(b"operators.prepare.worklist") }
+            }
         }
     }
 }
@@ -135,54 +156,72 @@ impl From<KernelPoint> for PointName {
     fn from(point: KernelPoint) -> Self {
         let KernelPoint::Operation(name) = point;
         match name {
-            OperatorName::Antijoin => const { point_literal(b"operators.kernel.antijoin") },
-            OperatorName::AsOf => const { point_literal(b"operators.kernel.as-of") },
-            OperatorName::Axis => const { point_literal(b"operators.kernel.axis") },
-            OperatorName::Base => const { point_literal(b"operators.kernel.base") },
-            OperatorName::Capture => const { point_literal(b"operators.kernel.capture") },
-            OperatorName::Closure => const { point_literal(b"operators.kernel.closure") },
-            OperatorName::Cycles => const { point_literal(b"operators.kernel.cycles") },
-            OperatorName::Difference => const { point_literal(b"operators.kernel.difference") },
-            OperatorName::Extend => const { point_literal(b"operators.kernel.extend") },
+            OperatorName::Antijoin => const { timing::point_literal(b"operators.kernel.antijoin") },
+            OperatorName::AsOf => const { timing::point_literal(b"operators.kernel.as-of") },
+            OperatorName::Axis => const { timing::point_literal(b"operators.kernel.axis") },
+            OperatorName::Base => const { timing::point_literal(b"operators.kernel.base") },
+            OperatorName::Capture => const { timing::point_literal(b"operators.kernel.capture") },
+            OperatorName::Closure => const { timing::point_literal(b"operators.kernel.closure") },
+            OperatorName::Cycles => const { timing::point_literal(b"operators.kernel.cycles") },
+            OperatorName::Difference => {
+                const { timing::point_literal(b"operators.kernel.difference") }
+            }
+            OperatorName::Extend => const { timing::point_literal(b"operators.kernel.extend") },
             OperatorName::FitsRendered => {
-                const { point_literal(b"operators.kernel.fits-rendered") }
+                const { timing::point_literal(b"operators.kernel.fits-rendered") }
             }
-            OperatorName::Follow => const { point_literal(b"operators.kernel.follow") },
-            OperatorName::GroupCount => const { point_literal(b"operators.kernel.group-count") },
-            OperatorName::GroupDigest => const { point_literal(b"operators.kernel.group-digest") },
-            OperatorName::GroupMax => const { point_literal(b"operators.kernel.group-max") },
-            OperatorName::GroupMin => const { point_literal(b"operators.kernel.group-min") },
+            OperatorName::Follow => const { timing::point_literal(b"operators.kernel.follow") },
+            OperatorName::GroupCount => {
+                const { timing::point_literal(b"operators.kernel.group-count") }
+            }
+            OperatorName::GroupDigest => {
+                const { timing::point_literal(b"operators.kernel.group-digest") }
+            }
+            OperatorName::GroupMax => {
+                const { timing::point_literal(b"operators.kernel.group-max") }
+            }
+            OperatorName::GroupMin => {
+                const { timing::point_literal(b"operators.kernel.group-min") }
+            }
             OperatorName::GroupOrdinal => {
-                const { point_literal(b"operators.kernel.group-ordinal") }
+                const { timing::point_literal(b"operators.kernel.group-ordinal") }
             }
-            OperatorName::Intersection => const { point_literal(b"operators.kernel.intersection") },
-            OperatorName::Order => const { point_literal(b"operators.kernel.order") },
-            OperatorName::OrderedDfs => const { point_literal(b"operators.kernel.ordered-dfs") },
+            OperatorName::Intersection => {
+                const { timing::point_literal(b"operators.kernel.intersection") }
+            }
+            OperatorName::Order => const { timing::point_literal(b"operators.kernel.order") },
+            OperatorName::OrderedDfs => {
+                const { timing::point_literal(b"operators.kernel.ordered-dfs") }
+            }
             OperatorName::OrderedMatch => {
-                const { point_literal(b"operators.kernel.ordered-match") }
+                const { timing::point_literal(b"operators.kernel.ordered-match") }
             }
-            OperatorName::Prefixes => const { point_literal(b"operators.kernel.prefixes") },
-            OperatorName::Project => const { point_literal(b"operators.kernel.project") },
-            OperatorName::Rank => const { point_literal(b"operators.kernel.rank") },
+            OperatorName::Prefixes => const { timing::point_literal(b"operators.kernel.prefixes") },
+            OperatorName::Project => const { timing::point_literal(b"operators.kernel.project") },
+            OperatorName::Rank => const { timing::point_literal(b"operators.kernel.rank") },
             OperatorName::RenderSyntax => {
-                const { point_literal(b"operators.kernel.render-syntax") }
+                const { timing::point_literal(b"operators.kernel.render-syntax") }
             }
-            OperatorName::Replace => const { point_literal(b"operators.kernel.replace") },
-            OperatorName::Rows => const { point_literal(b"operators.kernel.rows") },
+            OperatorName::Replace => const { timing::point_literal(b"operators.kernel.replace") },
+            OperatorName::Rows => const { timing::point_literal(b"operators.kernel.rows") },
             OperatorName::Select | OperatorName::Join => {
-                const { point_literal(b"operators.kernel.select") }
+                const { timing::point_literal(b"operators.kernel.select") }
             }
             OperatorName::SourceMatches => {
-                const { point_literal(b"operators.kernel.source-matches") }
+                const { timing::point_literal(b"operators.kernel.source-matches") }
             }
-            OperatorName::SpanBetween => const { point_literal(b"operators.kernel.span-between") },
-            OperatorName::SpanBounds => const { point_literal(b"operators.kernel.span-bounds") },
+            OperatorName::SpanBetween => {
+                const { timing::point_literal(b"operators.kernel.span-between") }
+            }
+            OperatorName::SpanBounds => {
+                const { timing::point_literal(b"operators.kernel.span-bounds") }
+            }
             OperatorName::SubtreeClass => {
-                const { point_literal(b"operators.kernel.subtree-class") }
+                const { timing::point_literal(b"operators.kernel.subtree-class") }
             }
-            OperatorName::Union => const { point_literal(b"operators.kernel.union") },
-            OperatorName::Words => const { point_literal(b"operators.kernel.words") },
-            OperatorName::Worklist => const { point_literal(b"operators.kernel.worklist") },
+            OperatorName::Union => const { timing::point_literal(b"operators.kernel.union") },
+            OperatorName::Words => const { timing::point_literal(b"operators.kernel.words") },
+            OperatorName::Worklist => const { timing::point_literal(b"operators.kernel.worklist") },
         }
     }
 }
@@ -197,26 +236,34 @@ impl From<BindPoint> for PointName {
     fn from(point: BindPoint) -> Self {
         let BindPoint::Function(function) = point;
         match function {
-            Function::Camel => const { point_literal(b"operators.compare.bind.camel") },
-            Function::Concat => const { point_literal(b"operators.compare.bind.concat") },
-            Function::EndsWith => const { point_literal(b"operators.compare.bind.ends_with") },
+            Function::Camel => const { timing::point_literal(b"operators.compare.bind.camel") },
+            Function::Concat => const { timing::point_literal(b"operators.compare.bind.concat") },
+            Function::EndsWith => {
+                const { timing::point_literal(b"operators.compare.bind.ends_with") }
+            }
             Function::FloatTextGreaterOrEqual => {
-                const { point_literal(b"operators.compare.bind.float_text_gte") }
+                const { timing::point_literal(b"operators.compare.bind.float_text_gte") }
             }
-            Function::GlobAny => const { point_literal(b"operators.compare.bind.glob_any") },
+            Function::GlobAny => {
+                const { timing::point_literal(b"operators.compare.bind.glob_any") }
+            }
             Function::IntegerSuccessor => {
-                const { point_literal(b"operators.compare.bind.integer_successor") }
+                const { timing::point_literal(b"operators.compare.bind.integer_successor") }
             }
-            Function::Kebab => const { point_literal(b"operators.compare.bind.kebab") },
-            Function::Lower => const { point_literal(b"operators.compare.bind.lower") },
-            Function::Matches => const { point_literal(b"operators.compare.bind.matches") },
-            Function::NaturalLess => const { point_literal(b"operators.compare.bind.natural_lt") },
+            Function::Kebab => const { timing::point_literal(b"operators.compare.bind.kebab") },
+            Function::Lower => const { timing::point_literal(b"operators.compare.bind.lower") },
+            Function::Matches => const { timing::point_literal(b"operators.compare.bind.matches") },
+            Function::NaturalLess => {
+                const { timing::point_literal(b"operators.compare.bind.natural_lt") }
+            }
             Function::NumericGreaterOrEqual => {
-                const { point_literal(b"operators.compare.bind.numeric_gte") }
+                const { timing::point_literal(b"operators.compare.bind.numeric_gte") }
             }
-            Function::Pascal => const { point_literal(b"operators.compare.bind.pascal") },
-            Function::Snake => const { point_literal(b"operators.compare.bind.snake") },
-            Function::StartsWith => const { point_literal(b"operators.compare.bind.starts_with") },
+            Function::Pascal => const { timing::point_literal(b"operators.compare.bind.pascal") },
+            Function::Snake => const { timing::point_literal(b"operators.compare.bind.snake") },
+            Function::StartsWith => {
+                const { timing::point_literal(b"operators.compare.bind.starts_with") }
+            }
         }
     }
 }
@@ -224,30 +271,33 @@ impl From<BindPoint> for PointName {
 impl From<OperatorsPoint> for PointName {
     fn from(point: OperatorsPoint) -> Self {
         match point {
-            OperatorsPoint::Prepare => const { point_literal(b"operators.prepare") },
+            OperatorsPoint::Prepare => const { timing::point_literal(b"operators.prepare") },
             OperatorsPoint::PrepareStep(name) => PrepareStepPoint::Step(name).into(),
             OperatorsPoint::Bind(function) => BindPoint::Function(function).into(),
-            OperatorsPoint::Shape => const { point_literal(b"operators.catalog.shape") },
-            OperatorsPoint::Run => const { point_literal(b"operators.run") },
-            OperatorsPoint::Stop => const { point_literal(b"operators.stop") },
-            OperatorsPoint::Fill => const { point_literal(b"operators.fill") },
+            OperatorsPoint::Shape => const { timing::point_literal(b"operators.catalog.shape") },
+            OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
+            OperatorsPoint::Stop => const { timing::point_literal(b"operators.stop") },
+            OperatorsPoint::Fill => const { timing::point_literal(b"operators.fill") },
             OperatorsPoint::Kernel(name) => KernelPoint::Operation(name).into(),
-            OperatorsPoint::Probe => const { point_literal(b"operators.kernel.antijoin.probe") },
-            OperatorsPoint::Band => const { point_literal(b"operators.kernel.select.band") },
-            OperatorsPoint::Adjacency => {
-                const { point_literal(b"operators.kernel.closure.adjacency") }
+            OperatorsPoint::Probe => {
+                const { timing::point_literal(b"operators.kernel.antijoin.probe") }
             }
-            OperatorsPoint::Render => const { point_literal(b"operators.render") },
+            OperatorsPoint::Band => {
+                const { timing::point_literal(b"operators.kernel.select.band") }
+            }
+            OperatorsPoint::Adjacency => {
+                const { timing::point_literal(b"operators.kernel.closure.adjacency") }
+            }
+            OperatorsPoint::Render => const { timing::point_literal(b"operators.render") },
         }
     }
 }
 
-impl From<super::types::SlotReplacement> for OutcomeName {
-    fn from(replacement: super::types::SlotReplacement) -> Self {
-        use super::types::SlotReplacement;
+impl From<SlotReplacement> for OutcomeName {
+    fn from(replacement: SlotReplacement) -> Self {
         match replacement {
-            SlotReplacement::FirstWrite => const { outcome_literal(b"FirstWrite") },
-            SlotReplacement::Overwritten => const { outcome_literal(b"Overwritten") },
+            SlotReplacement::FirstWrite => const { timing::outcome_literal(b"FirstWrite") },
+            SlotReplacement::Overwritten => const { timing::outcome_literal(b"Overwritten") },
         }
     }
 }

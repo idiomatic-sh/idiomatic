@@ -1,13 +1,18 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
+use super::types::BaseTable;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::first;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
 use crate::steps::types::RelationInput;
-
+use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, RowCount};
+use std::cell::OnceCell;
 
 /// Operations on an authored base relation.
 #[derive(Clone, Debug)]
@@ -27,34 +32,27 @@ impl OperatorsItem for BaseItem<'_> {
         inputs(*self.0)
     }
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        Ok(first(inputs)?.clone())
+        Ok(columns::first(inputs)?.clone())
     }
-    fn prepare(
-        &self,
-        _: &[&Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
-        Ok(crate::operator_catalog::types::SelectedRecipe::Ready(
+    fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+        Ok(SelectedRecipe::Ready(
             crate::kernels::concepts::select::service::wrap_step(self.name(), BoundOperation::Read),
         ))
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort for Owner
-{
+impl<Owner: ObservationServicePort> BaseKernelServicePort for Owner {
     /// Publish a ready base table according to its ownership and row count.
     fn finish_base<T>(
         &self,
-        slot: std::cell::OnceCell<T>,
-        rows: ryo_table::table::types::RowCount,
-        mark: ryo_table::table::types::Count,
-        temporaries: ryo_table::table::types::Count,
-        publish: impl FnOnce(super::types::BaseTable<T>),
+        slot: OnceCell<T>,
+        rows: RowCount,
+        mark: Count,
+        temporaries: Count,
+        publish: impl FnOnce(BaseTable<T>),
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use super::types::BaseTable;
                 let Some(result) = slot.into_inner() else {
                     return Err(OperatorFault::NotRun);
                 };

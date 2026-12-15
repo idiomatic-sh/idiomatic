@@ -1,8 +1,12 @@
 //! Preserve the portable aggregate field order, saturation and first missing key.
+use crate::cases::Recipe;
+use crate::test_dispatch::numeric_shape;
 use crate::{
-    CountedRows, GroupCountArguments, OperatorCall, OperatorFault,
-    test_dispatch::{hosted_rowset, numeric_shape},
+    CountedRows, GroupCountArguments, NoColumnNamedFault, OperatorCall, OperatorFault,
+    OperatorName, test_dispatch,
 };
+use ryo_table::table::types::CellKind;
+
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/aggregate/service_test.rs";
 fn counted(keys: &[&str]) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let call = OperatorCall::GroupCount(GroupCountArguments {
@@ -11,7 +15,7 @@ fn counted(keys: &[&str]) -> Result<Vec<Vec<u64>>, OperatorFault> {
         count: "count".to_owned().into(),
         distinct: CountedRows::Every,
     });
-    hosted_rowset(&call, &[(2, &[&[7, 9], &[7, 9], &[7, 9], &[7, 9]])])
+    test_dispatch::hosted_rowset(&call, &[(2, &[&[7, 9], &[7, 9], &[7, 9], &[7, 9]])])
 }
 #[test]
 fn domain_aggregate_service_test_succeeds() {
@@ -37,7 +41,7 @@ fn refuses() {
     let Err(OperatorFault::NoColumnNamed(detail)) = counted(&["4", "3"]) else {
         panic!("missing aggregate key must name its first unresolved column")
     };
-    let crate::NoColumnNamedFault { name, shape } = *detail;
+    let NoColumnNamedFault { name, shape } = *detail;
     assert_eq!(shape, numeric_shape(2));
     crate::cases::check(
         SOURCE,
@@ -55,13 +59,13 @@ fn physical_group() -> Result<(), OperatorFault> {
         source,
         "a_group_runs_it",
         &true,
-        &crate::test_dispatch::group_entered("operators.kernel.group-count")?,
+        &test_dispatch::group_entered("operators.kernel.group-count")?,
     );
     crate::cases::check(
         source,
         "a_union_does_not_run_it",
         &false,
-        &crate::test_dispatch::union_entered("operators.kernel.group-count")?,
+        &test_dispatch::union_entered("operators.kernel.group-count")?,
     );
     Ok(())
 }
@@ -74,13 +78,13 @@ fn physical_hash_index() -> Result<(), OperatorFault> {
         source,
         "a_group_runs_it",
         &true,
-        &crate::test_dispatch::group_entered("operators.kernel.group-count")?,
+        &test_dispatch::group_entered("operators.kernel.group-count")?,
     );
     crate::cases::check(
         source,
         "a_projection_does_not_run_it",
         &false,
-        &crate::test_dispatch::project_entered("operators.kernel.group-count")?,
+        &test_dispatch::project_entered("operators.kernel.group-count")?,
     );
     Ok(())
 }
@@ -90,12 +94,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(GroupCount, super::factory::new),
-        crate::OperatorName::GroupCount,
+        OperatorName::GroupCount,
         &[0],
-        crate::cases::projected(&[
-            ("key", ryo_table::table::types::CellKind::Number),
-            ("count", ryo_table::table::types::CellKind::Number),
-        ]),
-        crate::cases::Recipe::Read,
+        crate::cases::projected(&[("key", CellKind::Number), ("count", CellKind::Number)]),
+        Recipe::Read,
     );
 }

@@ -1,21 +1,31 @@
 //! Compare file-decided stops with the actual prepared worker execution.
+use crate::prepare::concepts::stop_meta::service::has_stop_flag;
+use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
+use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::types::TableHandle;
 use crate::test_tables::TestTable;
-use crate::test_worker::{self as worker, Work};
+use crate::test_worker::Work;
 use crate::{
-    ExpressionColumn, NodeTable, OperatorCall, PlanConstant, PlanExpression, PlanInput,
-    RowComparison, RowCondition, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    StopAnswer, Stops as _, StopsService, TreeForm, TreeInput,
+    Comparator, CountMark, ExpressionColumn, ExpressionPair, FunctionItems, NativeExtent,
+    NodeTable, OperatorCall, PlanConstant, PlanExpression, PlanInput, ProbeMark, ProjectArguments,
+    Resources, RowComparison, RowCondition, SelectArguments, SelectSource, SelectedColumns,
+    SourceAlias, StepScope, StopAnswer, Stops as _, StopsService, TreeInput, test_worker as worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::Presence;
 
 fn equals(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
-        comparator: crate::Comparator::Equal,
+        comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Unwritten,
             column: column.to_owned().into(),
@@ -34,8 +44,8 @@ fn select(condition: PlanExpression) -> OperatorCall {
         }],
         columns: SelectedColumns::All,
         condition: RowCondition::Tested(condition.into()),
-        count: crate::CountMark::Unmarked,
-        probe: crate::ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     })
 }
 
@@ -52,15 +62,10 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
 }
 
 fn stop(
-    work: &mut Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> StopAnswer {
     StopsService::new(
-        crate::FunctionItems::all(),
+        FunctionItems::all(),
         crate::builder::prefix(Off, &work.input.tree),
         Off,
     )
@@ -149,7 +154,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
     let source = TestTable::from_rows(&schema, &[&[17]]);
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     for (path, expected) in [
@@ -178,7 +183,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
     let left_rows = TestTable::from_rows(&schema, &[&[0, 1], &[u64::MAX, 2]]);
     let right_rows = TestTable::from_rows(&schema, &[&[1, 1]]);
     let neq_files = PlanExpression::Compare(RowComparison {
-        comparator: crate::Comparator::NotEqual,
+        comparator: Comparator::NotEqual,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Written("l".to_owned().into()),
             column: "file".to_owned().into(),
@@ -210,8 +215,8 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
             .into(),
         ),
         condition: RowCondition::Tested(neq_files.into()),
-        count: crate::CountMark::Unmarked,
-        probe: crate::ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
     });
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
@@ -242,12 +247,11 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
 
 #[test]
 fn stops_kinds_absent() {
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let schema = shape(&[("kind", CellKind::Symbol)]);
     let source = TestTable::from_rows(&schema, &[&[0]]);
     let tree = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[1.into()],
@@ -261,8 +265,8 @@ fn stops_kinds_absent() {
         Off,
     )
     .unwrap();
-    work.input.extent = crate::NativeExtent::Whole;
-    let id = crate::Resources::intern_word(&mut work.context, b"Class".as_slice().into());
+    work.input.extent = NativeExtent::Whole;
+    let id = Resources::intern_word(&mut work.context, b"Class".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(id)).into()]);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
     let write = work.input.tree.writer(1.into());
@@ -276,14 +280,14 @@ fn stops_kinds_absent() {
 #[test]
 fn stops_leaf_order() {
     let schema = shape(&[("name", CellKind::Symbol), ("file", CellKind::File)]);
-    let test = PlanExpression::And(crate::ExpressionPair {
+    let test = PlanExpression::And(ExpressionPair {
         left: Box::new(equals("name", "field")),
         right: Box::new(equals("file", "elsewhere.py")),
     });
     let source = TestTable::from_rows(&schema, &[&[7, 0]]);
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        relation: Relation::SyntaxTree,
         slot: 0.into(),
     };
     let mut work = worker::restore(
@@ -316,7 +320,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &select(PlanExpression::Compare(RowComparison {
-                comparator: crate::Comparator::Equal,
+                comparator: Comparator::Equal,
                 left: Box::new(numeric(1)),
                 right: Box::new(numeric(right)),
             })),
@@ -342,8 +346,6 @@ fn a_file_reads_only_the_tests_decided_for_it() {
 /// syntax predicate yields 0 rows, must evaluate syntax first and never fill `semantic_rel`.
 #[test]
 fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-
     let sem_schema = shape(&[("id", CellKind::Node), ("val", CellKind::Symbol)]);
     let tree_schema = shape(&[
         ("id", CellKind::Node),
@@ -352,7 +354,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     ]);
     let tree_input = TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 1.into(),
         form: TreeForm::Elements,
         columns: &[0.into(), 1.into(), 2.into()],
@@ -381,9 +383,8 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         Off,
     )
     .unwrap();
-    work_absent.input.extent = crate::NativeExtent::Whole;
-    let rare_id =
-        crate::Resources::intern_word(&mut work_absent.context, b"RareKind".as_slice().into());
+    work_absent.input.extent = NativeExtent::Whole;
+    let rare_id = Resources::intern_word(&mut work_absent.context, b"RareKind".as_slice().into());
     work_absent.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(rare_id)).into()]);
     work_absent.input.fail_next_fill = true;
     assert_eq!(stop(&mut work_absent), StopAnswer::Empty);
@@ -399,7 +400,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
 
     // Case 2: Syntax kind present, selective text filter yields 0 rows -> join evaluates syntax
     // side first and short-circuits without filling semantic relation 0.
-    let selective_syntax = select(PlanExpression::And(crate::ExpressionPair {
+    let selective_syntax = select(PlanExpression::And(ExpressionPair {
         left: Box::new(equals("kind", "PresentKind")),
         right: Box::new(equals("text", "missing_word")),
     }));
@@ -422,9 +423,9 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         Off,
     )
     .unwrap();
-    work_runtime.input.extent = crate::NativeExtent::Whole;
+    work_runtime.input.extent = NativeExtent::Whole;
     let present_id =
-        crate::Resources::intern_word(&mut work_runtime.context, b"PresentKind".as_slice().into());
+        Resources::intern_word(&mut work_runtime.context, b"PresentKind".as_slice().into());
     work_runtime.input.grammar_kinds =
         TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
     work_runtime.context.bytes = b"other_word".to_vec();
@@ -452,7 +453,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     let empty_seed = TestTable::from_rows(&schema, &[]);
     let populated_seed = TestTable::from_rows(&schema, &[&[48]]);
     let base = OperatorCall::Base(0.into());
-    let project = OperatorCall::Project(crate::ProjectArguments {
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["name".to_owned().into()],
     });
@@ -473,8 +474,8 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     work.driver.install(
         &mut work.worker,
         0.into(),
-        NodeTable::Materialized(crate::run::types::TableHandle::Owned(empty_seed)),
-        crate::StepScope::PerFile,
+        NodeTable::Materialized(TableHandle::Owned(empty_seed)),
+        StepScope::PerFile,
     );
     assert_eq!(
         stop(&mut work),
@@ -486,8 +487,8 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     work.driver.install(
         &mut work.worker,
         0.into(),
-        NodeTable::Materialized(crate::run::types::TableHandle::Owned(populated_seed)),
-        crate::StepScope::PerFile,
+        NodeTable::Materialized(TableHandle::Owned(populated_seed)),
+        StepScope::PerFile,
     );
     assert_eq!(
         stop(&mut work),
@@ -525,7 +526,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     // Both relations start unfilled, so both nodes cache `Proceed`.
     assert_eq!(
         StopsService::new(
-            crate::FunctionItems::all(),
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off
         )
@@ -540,7 +541,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     );
     assert_eq!(
         StopsService::new(
-            crate::FunctionItems::all(),
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off
         )
@@ -573,7 +574,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     // Node 1 still hits its cached `Proceed`; a dependent consumer of relation 0 transitions to Empty.
     assert_eq!(
         StopsService::new(
-            crate::FunctionItems::all(),
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off
         )
@@ -590,7 +591,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     crate::run::service::clear_temporary_subgraph(&mut work.worker, &[0.into()]);
     assert_eq!(
         StopsService::new(
-            crate::FunctionItems::all(),
+            FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off
         )
@@ -607,10 +608,6 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
 
 #[test]
 fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
-    use crate::prepare::concepts::stop_meta::service::has_stop_flag;
-    use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
-    use crate::prepare::types::TreeForm;
-    use ryo_tree::tree_read::types::Presence;
     let file_schema = shape(&[
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -619,13 +616,13 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     ]);
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
     });
     let file_eq = PlanExpression::Compare(RowComparison {
-        comparator: crate::Comparator::Equal,
+        comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Unwritten,
             column: "file".to_owned().into(),
@@ -666,9 +663,9 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Unqualified Relation input is FileDomain::General -> STOP_FLAG_FILE must NOT be set,
     // and rows carrying foreign file words must not be rejected before reading rows.
-    let foreign_word = crate::Resources::intern_word(
+    let foreign_word = Resources::intern_word(
         &mut clean_work.context,
-        ryo_symbols::lookup::types::TextBytes::from(b"other.py".as_slice()),
+        TextBytes::from(b"other.py".as_slice()),
     );
     let general_table = TestTable::from_rows(
         &file_schema,
@@ -699,22 +696,15 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
 #[test]
 fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
-    use crate::prepare::concepts::stop_meta::service::has_stop_flag;
-    use crate::prepare::constants::STOP_FLAG_KIND;
-    use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
-
-    use ryo_tree::{
-        tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence,
-    };
     let elements_schema = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
     });
-    let in_kinds = PlanExpression::In(crate::ExpressionPair {
+    let in_kinds = PlanExpression::In(ExpressionPair {
         left: Box::new(PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Unwritten,
             column: "kind".to_owned().into(),
@@ -756,9 +746,9 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         "downstream select must record StopDeps::One(0)"
     );
     // Set Whole native extent and grammar_kinds vocabulary (only "other" present, none of call/import/class).
-    work.input.extent = crate::NativeExtent::Whole;
-    let call_id = crate::Resources::intern_word(&mut work.context, b"call".as_slice().into());
-    let other_id = crate::Resources::intern_word(&mut work.context, b"other".as_slice().into());
+    work.input.extent = NativeExtent::Whole;
+    let call_id = Resources::intern_word(&mut work.context, b"call".as_slice().into());
+    let other_id = Resources::intern_word(&mut work.context, b"other".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([
         u64::from(u32::from(other_id)).into(),
         u64::from(u32::from(call_id)).into(),
@@ -787,5 +777,3 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         "present kind in multi-word MemberSet must allow node 0 and downstream node 1 to proceed"
     );
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

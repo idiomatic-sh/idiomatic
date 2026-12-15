@@ -1,13 +1,12 @@
 //! Lazy on-demand table materialization from `PrefixScratch` hit positions (single- and multi-register).
-
-use super::types::WriteSpec;
+use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
-    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
+    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol,
 };
 use crate::prepare::types::PreparedProgram;
@@ -17,23 +16,20 @@ use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServic
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TextCarriage, WriterSlot};
-use crate::steps::types::PlanNodeId;
-
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::FileSummary;
-
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, Count, Position, RowCount},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::{
+    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
-use ryo_tree::tree_read::types::{Presence, TokenText};
+use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count, Position, RowCount};
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
 
 /// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
 pub(crate) fn slice_for_extent(
@@ -50,9 +46,7 @@ pub(crate) fn slice_for_extent(
 }
 
 /// Number of `Position` words stored per hit in `PrefixScratch::hit_positions`.
-pub(crate) fn matcher_hit_stride(
-    matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
-) -> Count {
+pub(crate) fn matcher_hit_stride(matcher: &PrefixMatcher) -> Count {
     match &matcher.plan {
         MatcherPlan::SingleNode { .. } => Count::from(1_usize),
         MatcherPlan::TreePattern(pattern) => Count::from(pattern.emit_regs.len()),
@@ -61,9 +55,7 @@ pub(crate) fn matcher_hit_stride(
 }
 
 /// Borrow the child-count specs attached to `matcher` (empty for non-`TreePattern` matchers).
-pub(crate) fn matcher_child_counts(
-    matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
-) -> &[ChildCountSpec] {
+pub(crate) fn matcher_child_counts(matcher: &PrefixMatcher) -> &[ChildCountSpec] {
     match &matcher.plan {
         MatcherPlan::TreePattern(pattern) => &pattern.child_counts,
         MatcherPlan::SingleNode { .. } | MatcherPlan::Union(_) => &[],
@@ -82,7 +74,7 @@ pub(super) struct PrefixMaterializeService<I, M, P> {
 }
 impl<I, M, P> PrefixMaterializeService<I, M, P>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
@@ -94,7 +86,7 @@ where
     }
 }
 
-impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
     PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P>
 {
     fn child_count_word(
@@ -102,7 +94,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         spec: &WriteSpec<'_>,
         at: Position,
         count_spec: &ChildCountSpec,
-        input: &crate::run::types::PrefixPassInput<'_>,
+        input: &PrefixPassInput<'_>,
     ) -> Result<CellWord, OperatorFault> {
         let summary = FileSummary::from(input.tree);
         let own_end = summary.own_end;
@@ -144,7 +136,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         spec: &WriteSpec<'_>,
         tuple: &[Position],
         columns: &HitColumns<'_>,
-        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+        source: OpenFileBytes<'_>,
     ) -> Result<(), OperatorFault> {
         if spec.validate_base_text == Presence::Present
             && let Some(&first) = tuple.first()
@@ -160,8 +152,8 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         col: PrefixOutCol,
         tuple: &[Position],
         columns: &HitColumns<'a>,
-        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
-        spelling: &'a mut crate::run::types::SourceSpelling,
+        source: OpenFileBytes<'_>,
+        spelling: &'a mut SourceSpelling,
     ) -> Result<ProjectedWord<'a>, OperatorFault> {
         let (reg, phys) = match col {
             PrefixOutCol::Const(_, word) => return Ok(ProjectedWord::Ready(word)),
@@ -181,7 +173,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
                     .child_counts
                     .get(usize::from(spec_idx.0))
                     .ok_or(OperatorFault::ShapeMismatch)?;
-                let input = crate::run::types::PrefixPassInput {
+                let input = PrefixPassInput {
                     tree: columns.tree,
                     source,
                     kind_words: columns.kind_words,
@@ -249,7 +241,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
     fn resolve_pending_state<S>(
         &self,
-        matcher: super::types::PendingMatcher<'_>,
+        matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         mut state: MatcherFileState,
         buffers: &mut FileBuffers<S>,
@@ -259,7 +251,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
     where
         S: Tables,
     {
-        let super::types::PendingMatcher {
+        let PendingMatcher {
             program,
             matcher_id,
         } = matcher;
@@ -269,7 +261,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
                 | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
         ) {
             let field_words = inputs.field_words;
-            let pass_in = crate::run::types::PrefixPassInput {
+            let pass_in = PrefixPassInput {
                 tree: inputs.tree,
                 source: resources.source(),
                 kind_words: inputs.kind_words,
@@ -368,11 +360,10 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
                     spec.shape,
                     row_count.into(),
                 )?;
-                let mut fields: Vec<_> = std::iter::repeat_with(|| {
-                    ryo_table::table_fill::interface::TableFillServicePort::take(&mut out)
-                })
-                .take(spec.output.len())
-                .collect();
+                let mut fields: Vec<_> =
+                    std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
+                        .take(spec.output.len())
+                        .collect();
                 let written = (|| -> Result<(), OperatorFault> {
                     for tuple in positions.chunks_exact(stride) {
                         self.validate_hit(spec, tuple, inputs, resources.source())?;
@@ -403,7 +394,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
                     if written.is_err() {
                         field.clear();
                     }
-                    ryo_table::table_fill::interface::TableFillServicePort::column(&mut out, field);
+                    TableFillServicePort::column(&mut out, field);
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {
@@ -447,12 +438,8 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
                 .is_ok()
                 && let Ok(code) = u16::try_from(code_idx)
             {
-                let slice = slice_for_extent(
-                    &tree[ryo_tree::tree_read::types::KindBits::from(code)],
-                    extent,
-                    own_end,
-                    has_embedded,
-                );
+                let slice =
+                    slice_for_extent(&tree[KindBits::from(code)], extent, own_end, has_embedded);
                 if !slice.is_empty() {
                     slices.push(slice);
                 }
@@ -476,7 +463,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
     /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or `Ok(None)` on fallback).
     fn materialize_resolved_state<S>(
         &self,
-        matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
+        matcher: &PrefixMatcher,
         state: MatcherFileState,
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
@@ -541,13 +528,13 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        source: super::types::MatchSource<'_>,
+        source: MatchSource<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables,
     {
-        let super::types::MatchSource {
+        let MatchSource {
             file,
             extent,
             initial,
@@ -557,7 +544,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
             .node_to_binding
-            .get(plan_index(node).0)
+            .get(demands::plan_index(node).0)
             .and_then(Option::as_ref)
         else {
             return Ok(None);
@@ -570,7 +557,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
             return Ok(None);
         }
         let Some(state) = self.resolve_pending_state(
-            super::types::PendingMatcher {
+            PendingMatcher {
                 program: prefix,
                 matcher_id: binding.matcher,
             },

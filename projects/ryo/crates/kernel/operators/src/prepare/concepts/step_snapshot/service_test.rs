@@ -1,5 +1,4 @@
 //! Unit proofs for [`super::service`] pool deduplication and glob boundary validation.
-
 use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
@@ -18,11 +17,10 @@ use crate::prepare::types::{
     StopFlags, SubjectScope,
 };
 use crate::steps::types::RelationInput;
-use ryo_table::table::types::Count;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 
 /// One base relation with no upstream dependencies.
 fn base_node(shape: &Shape) -> BoundNode {
@@ -114,7 +112,7 @@ fn restored_pools(first: Shape, second: Shape) -> RestoredPools {
 
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 
 /// Validate shared references against explicit pool positions and malformed entries.
@@ -218,7 +216,7 @@ fn check(service: &impl StepSnapshotServicePort) {
 
 #[test]
 fn snapshot_nodes_keeps_an_empty_program_free_of_pool_entries() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let owner = super::factory::new(kit.clone());
     let mut pools = PoolEncoder::default();
     assert_eq!(owner.snapshot_nodes(&[], &mut pools).len(), 0);

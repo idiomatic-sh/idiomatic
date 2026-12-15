@@ -1,13 +1,12 @@
 //! Persist bound steps with stable references to the shared value pools.
-use super::types::PoolEncoder;
-use super::types::RestoredPools;
+use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
-use crate::prepare::concepts::snapshot::types::BoundNodeSnapshot;
 use crate::prepare::concepts::snapshot::types::{
-    GlobPoolEntry, PatternString, PreparedRestoreFault,
+    BoundNodeSnapshot, GlobPoolEntry, PatternString, PreparedRestoreFault,
 };
 use crate::prepare::types::BoundNode;
+use regex::bytes::Regex;
 
 /// Extract a complete sequence of steps before encoding prefix matchers.
 pub(crate) trait StepSnapshotServicePort {
@@ -19,10 +18,7 @@ pub(crate) trait StepSnapshotServicePort {
     ) -> Vec<BoundNodeSnapshot>;
 
     /// Compile each distinct regular expression once.
-    fn compile_regex(
-        &self,
-        pattern: &PatternString,
-    ) -> Result<regex::bytes::Regex, PreparedRestoreFault>;
+    fn compile_regex(&self, pattern: &PatternString) -> Result<Regex, PreparedRestoreFault>;
     /// Decode and check the shared compiled glob.
     fn compile_glob_entry(
         &self,

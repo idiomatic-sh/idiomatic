@@ -1,18 +1,20 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
-
+use super::interface::SetsServicePort;
 use crate::compare::service::MembershipHit;
-use crate::compare::types::{Comparator, Scalar, SymbolSet};
+use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind::Symbol;
-use ryo_table::{
-    table::{schema::ColumnNumber, types::CellWord},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::table::types::CellWord;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::{FieldCode, Presence};
 
 /// Fast O(1)/O(log B) membership test against a sparse 64-bit `SymbolSet`, delegating to `compare`.
 #[must_use = "Inspect symbol membership before proving a predicate leaf empty."]
@@ -179,9 +181,8 @@ where
     };
     if names.iter().enumerate().any(|(code, name)| {
         *name == word
-            && u16::try_from(code).is_ok_and(|code| {
-                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
-            })
+            && u16::try_from(code)
+                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
     }) {
         StopAnswer::Proceed
     } else {
@@ -199,9 +200,8 @@ where
     };
     if names.iter().enumerate().any(|(code, name)| {
         symbol_set_contains(set, *name) == Presence::Present
-            && u16::try_from(code).is_ok_and(|code| {
-                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
-            })
+            && u16::try_from(code)
+                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
     }) {
         StopAnswer::Proceed
     } else {
@@ -221,9 +221,8 @@ where
         items
             .iter()
             .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == name))
-            && u16::try_from(code).is_ok_and(|code| {
-                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
-            })
+            && u16::try_from(code)
+                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
     }) {
         StopAnswer::Proceed
     } else {
@@ -231,9 +230,7 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SetsServicePort for Owner
-{
+impl<Owner: ObservationServicePort> SetsServicePort for Owner {
     fn excludes_kinds<S>(
         &self,
         program: &PreparedProgram,
@@ -245,7 +242,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::excludes_kinds)).into();
         let start = kit.enter(point);
@@ -289,12 +285,12 @@ where
             }
             _ => StopAnswer::Proceed,
         },
-        Scalar::Member(left, items, crate::compare::types::Membership::Inside)
+        Scalar::Member(left, items, Membership::Inside)
             if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
         {
             absent_kind_items(program, buffers, bound, inputs, *source, *column, items)
         }
-        Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
+        Scalar::MemberSet(left, Symbol, set, Membership::Inside)
             if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
         {
             absent_kind_set(program, buffers, bound, inputs, *source, *column, set)
@@ -310,5 +306,3 @@ where
         | Scalar::Call(..) => StopAnswer::Proceed,
     }
 }
-
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

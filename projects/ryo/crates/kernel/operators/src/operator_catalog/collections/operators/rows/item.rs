@@ -1,16 +1,17 @@
 //! Catalog and execution behavior for the rows operator.
+use super::super::interface::OperatorsItem;
+use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorName;
-
-use crate::operator_catalog::types::SharedRows;
-
-use super::super::interface::OperatorsItem;
-
-use crate::operator_catalog::concepts::columns::service::field;
-
-use ryo_table::table::{schema::Shape, types::CellKind};
+use crate::operator_catalog::types::{OperatorName, SelectedRecipe, SharedRows};
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
 #[derive(Clone, Debug)]
@@ -28,30 +29,18 @@ impl OperatorsItem for RowsItem<'_> {
         Ok(rows
             .columns
             .iter()
-            .map(|name| field(name, CellKind::Symbol))
+            .map(|name| columns::field(name, CellKind::Symbol))
             .collect::<Vec<_>>()
             .into())
     }
-    fn prepare(
-        &self,
-        _: &[&Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
-        Ok(crate::operator_catalog::types::SelectedRecipe::Rows(
-            self.0.clone(),
-        ))
+    fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+        Ok(SelectedRecipe::Rows(self.0.clone()))
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort for Owner
-{
+impl<Owner: ObservationServicePort> RowsKernelServicePort for Owner {
     /// Write a bound table of symbol literals.
-    fn write_rows(
-        &self,
-        rows: &[Box<[ryo_symbols::lookup::types::TextId]>],
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
-    ) {
-        use instrumentation::Instruments as _;
+    fn write_rows(&self, rows: &[Box<[TextId]>], out: &mut impl RowWriteServicePort) {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {

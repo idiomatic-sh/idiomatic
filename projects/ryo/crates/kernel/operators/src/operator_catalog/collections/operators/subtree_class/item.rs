@@ -1,10 +1,26 @@
 //! Catalog and execution behavior for the subtree-class operator.
+use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnsServicePort, PairIo, RowWriteServicePort,
+};
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
+use hashbrown::HashTable;
+use instrumentation::Instruments as _;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use ryo_relations::cells::types::NodeId;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use std::collections::hash_map::Entry;
+use std::hash::Hasher as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
@@ -16,27 +32,13 @@ fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
     ])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Number)],
+    Ok(columns::append(
+        columns::first(shapes)?,
+        [columns::field(&arguments.output, CellKind::Number)],
     ))
 }
-
-use crate::operator_catalog::concepts::columns::service::{ordinal, ordinals, row_numbers};
-use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_relations::cells::types::NodeId;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellWord, RowNumber},
-    table_read::interface::TableReadServicePort as TableRead,
-    table_write::interface::TableWriteServicePort as TableWrite,
-};
-use std::hash::Hasher as _;
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
 enum Member {
@@ -110,7 +112,7 @@ fn intern<'a, C>(
     member: &'a Member,
     fields: &Fields<'_, C>,
     classes: &FxHashMap<NodeId, Option<CellWord>>,
-    index: &mut hashbrown::HashTable<Representative<'a>>,
+    index: &mut HashTable<Representative<'a>>,
 ) -> Result<Option<CellWord>, OperatorFault>
 where
     C: ColumnRead,
@@ -118,7 +120,7 @@ where
     let Some(words) = signature(member, fields, classes) else {
         return Ok(None);
     };
-    let mut hash = rustc_hash::FxHasher::default();
+    let mut hash = FxHasher::default();
     for word in words.clone() {
         let Some(word) = word else {
             return Ok(None);
@@ -166,7 +168,7 @@ fn classify<C>(
 where
     C: ColumnRead,
 {
-    let mut index = hashbrown::HashTable::new();
+    let mut index = HashTable::new();
     let mut classes = FxHashMap::default();
     let mut visiting = FxHashSet::default();
     let mut stack = Vec::new();
@@ -221,7 +223,7 @@ where
 /// Return the first row matching `(column, key)` via `find` so piece-routable tables stay zero-copy.
 fn first_matching_row(
     table: &impl TableRead,
-    column: ryo_table::table::schema::ColumnNumber,
+    column: ColumnNumber,
     key: CellWord,
 ) -> Option<RowNumber> {
     table.find(column, key).next()
@@ -229,9 +231,7 @@ fn first_matching_row(
 
 item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
 
-impl<'scan, Session>
-    crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort
-    for Session
+impl<'scan, Session> SubtreeClassKernelServicePort for Session
 where
     Session: ColumnsServicePort<'scan, 2>,
     Session::Writer: TableWrite,
@@ -245,9 +245,6 @@ where
         arguments: &SubtreeClassArguments,
         shapes: &[Shape],
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
-        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 let PairIo {
@@ -259,16 +256,17 @@ where
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let id = input.column(ordinal(source_shape, &arguments.id)?);
-                let parent = ordinal(edges_shape, &arguments.parent)?;
-                let child = edges.column(ordinal(edges_shape, &arguments.child)?);
-                let steps = edges.cursors(&ordinals(edges_shape, &arguments.step)?);
-                let node_id = ordinal(nodes_shape, &arguments.id)?;
-                let node_labels = nodes.cursors(&ordinals(nodes_shape, &arguments.label)?);
-                let leaf_id = ordinal(leaves_shape, &arguments.id)?;
-                let leaf_labels = leaves.cursors(&ordinals(leaves_shape, &arguments.leaf_label)?);
+                let id = input.column(columns::ordinal(source_shape, &arguments.id)?);
+                let parent = columns::ordinal(edges_shape, &arguments.parent)?;
+                let child = edges.column(columns::ordinal(edges_shape, &arguments.child)?);
+                let steps = edges.cursors(&columns::ordinals(edges_shape, &arguments.step)?);
+                let node_id = columns::ordinal(nodes_shape, &arguments.id)?;
+                let node_labels = nodes.cursors(&columns::ordinals(nodes_shape, &arguments.label)?);
+                let leaf_id = columns::ordinal(leaves_shape, &arguments.id)?;
+                let leaf_labels =
+                    leaves.cursors(&columns::ordinals(leaves_shape, &arguments.leaf_label)?);
                 let mut frontier = Vec::new();
-                for at in row_numbers(input.rows())? {
+                for at in columns::row_numbers(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));
                 }
                 let mut members = FxHashMap::default();
@@ -278,8 +276,7 @@ where
                     frontier.sort_unstable();
                     frontier.dedup();
                     for root in frontier.drain(..) {
-                        let std::collections::hash_map::Entry::Vacant(entry) = members.entry(root)
-                        else {
+                        let Entry::Vacant(entry) = members.entry(root) else {
                             continue;
                         };
                         let member = if let Some(at) =
@@ -318,7 +315,7 @@ where
                 };
                 let classes = classify(&order, &members, &fields)?;
                 let output_columns = input.all_columns()?;
-                for at in row_numbers(input.rows())? {
+                for at in columns::row_numbers(input.rows())? {
                     if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
                         RowWriteServicePort::append(
                             out,

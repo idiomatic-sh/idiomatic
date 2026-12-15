@@ -1,5 +1,5 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
-
+use super::interface::PrefixEvalServicePort;
 use super::types::{
     CachedRelationExtent, ExtentScope, KindBucketSlice, KindDispatchView, KindSlice, SeededCounts,
 };
@@ -11,19 +11,20 @@ use crate::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
+use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-use crate::run::concepts::prefix_match::service::{SpanBytes, eval_condition, resolve_span};
+use crate::run::concepts::prefix_match::service as prefix_match;
+use crate::run::concepts::prefix_match::service::SpanBytes;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
-
+use MatcherEvalStatus::{EmptyOwn, HitsOwn, MultiOwn};
+use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::FileSummary;
-use ryo_tree::tree_read::types::Presence;
+use ryo_tree::tree_read::types::{FileSummary, Presence};
 
 /// Advance `file_epoch` in O(1), clearing `states` and span caches only on 32-bit wraparound.
 pub(crate) fn bump_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
@@ -83,7 +84,7 @@ fn resolve_dispatch<'a>(
         cache
             .kind_words
             .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-        build_kind_dispatch(
+        prefix_anchors::build_kind_dispatch(
             &program.matchers,
             kind_words,
             &mut cache.kind_offsets,
@@ -103,10 +104,7 @@ fn spill_prior_direct_hits(
     hit_positions: &[Position],
     multi_hits: &mut Vec<PrefixHit>,
 ) {
-    if !matches!(
-        state.status,
-        MatcherEvalStatus::HitsOwn | MatcherEvalStatus::HitsWhole
-    ) {
+    if !matches!(state.status, HitsOwn | MatcherEvalStatus::HitsWhole) {
         return;
     }
     let prev_start = usize::try_from(state.hit_start.0).unwrap_or(0);
@@ -119,8 +117,8 @@ fn spill_prior_direct_hits(
             });
         }
     }
-    state.status = if state.status == MatcherEvalStatus::HitsOwn {
-        MatcherEvalStatus::MultiOwn
+    state.status = if state.status == HitsOwn {
+        MultiOwn
     } else {
         MatcherEvalStatus::MultiWhole
     };
@@ -129,13 +127,13 @@ fn spill_prior_direct_hits(
 /// Promote an `Empty*` status to `Multi*` once a hit is staged into `multi_hits`.
 const fn mark_multi_staged(status: MatcherEvalStatus) -> MatcherEvalStatus {
     match status {
-        MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::MultiOwn => MatcherEvalStatus::MultiOwn,
+        EmptyOwn | MultiOwn => MultiOwn,
         MatcherEvalStatus::EmptyWhole | MatcherEvalStatus::MultiWhole => {
             MatcherEvalStatus::MultiWhole
         }
         other @ (MatcherEvalStatus::Unevaluated
         | MatcherEvalStatus::Fallback
-        | MatcherEvalStatus::HitsOwn
+        | HitsOwn
         | MatcherEvalStatus::HitsWhole
         | MatcherEvalStatus::AllKindsOwn
         | MatcherEvalStatus::AllKindsWhole
@@ -176,9 +174,7 @@ fn finalize_multi_hits(scratch: &mut PrefixScratch) {
             state.hit_start = PrefixHitOffset(start);
             state.hit_end = PrefixHitOffset(end);
             state.status = match state.status {
-                MatcherEvalStatus::EmptyOwn
-                | MatcherEvalStatus::HitsOwn
-                | MatcherEvalStatus::MultiOwn => MatcherEvalStatus::HitsOwn,
+                EmptyOwn | HitsOwn | MultiOwn => HitsOwn,
                 MatcherEvalStatus::EmptyWhole
                 | MatcherEvalStatus::HitsWhole
                 | MatcherEvalStatus::MultiWhole
@@ -258,7 +254,7 @@ fn seed_active_states(
             continue;
         };
         let init_status = match (&matcher.plan, extent) {
-            (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => MatcherEvalStatus::EmptyOwn,
+            (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => EmptyOwn,
             (MatcherPlan::SingleNode { .. }, NativeExtent::Whole) => MatcherEvalStatus::EmptyWhole,
             (_, NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
             (_, NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
@@ -317,10 +313,7 @@ fn collect_kind_active(
             continue;
         };
         if matches!(condition, PrefixCondition::Always) {
-            let is_own = matches!(
-                state.status,
-                MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::AllKindsOwn
-            );
+            let is_own = matches!(state.status, EmptyOwn | MatcherEvalStatus::AllKindsOwn);
             let slice = if is_own { own_ids } else { ids };
             if !slice.is_empty() {
                 state.status = if is_own {
@@ -347,7 +340,7 @@ pub(super) struct PrefixEvalService<I, M, P> {
 }
 impl<I, M, P> PrefixEvalService<I, M, P>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
@@ -359,8 +352,8 @@ where
     }
 }
 
-impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
-    super::interface::PrefixEvalServicePort for PrefixEvalService<I, M, P>
+impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+    PrefixEvalServicePort for PrefixEvalService<I, M, P>
 {
     fn run_active_pass(
         &self,
@@ -428,7 +421,7 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
         );
     }
 }
-impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
     PrefixEvalService<I, M, P>
 {
     /// Scan all present kind buckets with the active single-node matchers.
@@ -554,7 +547,6 @@ impl<I: instrumentation::Instruments, M: PrefixMatchServicePort, P: PrefixPatter
             if let (Some(matcher), Some(state)) =
                 (program.matchers.get(idx), scratch.states.get_mut(idx))
             {
-                use MatcherEvalStatus::{EmptyOwn, HitsOwn, MultiOwn};
                 let slice = if matches!(state.status, EmptyOwn | HitsOwn | MultiOwn) {
                     bucket.own_ids
                 } else {
@@ -641,7 +633,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 Some(TextBytes::from([].as_slice()))
             };
             let span = if self.slice.any_needs_span == Presence::Present {
-                resolve_span(self.slice.input.tree, self.slice.input.source, pos)
+                prefix_match::resolve_span(self.slice.input.tree, self.slice.input.source, pos)
             } else {
                 SpanBytes::NoSpan
             };
@@ -677,7 +669,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                     state.status = MatcherEvalStatus::Fallback;
                     continue;
                 }
-                match eval_condition(
+                match prefix_match::eval_condition(
                     condition,
                     &self.slice.program.predicates,
                     self.slice.kind_word,
@@ -720,10 +712,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
             return;
         };
         let direct_hits = required_kinds.len() == 1
-            && matches!(
-                state.status,
-                MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::EmptyWhole
-            );
+            && matches!(state.status, EmptyOwn | MatcherEvalStatus::EmptyWhole);
         if !direct_hits {
             spill_prior_direct_hits(mid, state, hit_positions, multi_hits);
         }
@@ -747,11 +736,11 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 return;
             }
             let span = if self.slice.any_needs_span == Presence::Present {
-                resolve_span(self.slice.input.tree, self.slice.input.source, pos)
+                prefix_match::resolve_span(self.slice.input.tree, self.slice.input.source, pos)
             } else {
                 SpanBytes::NoSpan
             };
-            match eval_condition(
+            match prefix_match::eval_condition(
                 condition,
                 &self.slice.program.predicates,
                 self.slice.kind_word,
@@ -786,13 +775,13 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 state.hit_start = PrefixHitOffset(start);
                 state.hit_end = PrefixHitOffset(end);
                 state.status = match state.status {
-                    MatcherEvalStatus::EmptyOwn => MatcherEvalStatus::HitsOwn,
+                    EmptyOwn => HitsOwn,
                     MatcherEvalStatus::EmptyWhole
                     | MatcherEvalStatus::Unevaluated
                     | MatcherEvalStatus::Fallback
-                    | MatcherEvalStatus::HitsOwn
+                    | HitsOwn
                     | MatcherEvalStatus::HitsWhole
-                    | MatcherEvalStatus::MultiOwn
+                    | MultiOwn
                     | MatcherEvalStatus::MultiWhole
                     | MatcherEvalStatus::AllKindsOwn
                     | MatcherEvalStatus::AllKindsWhole

@@ -1,14 +1,16 @@
 //! Project through a real prepared worker including a repeated column and first bad name.
-use crate::test_dispatch::{hosted_rowset, numeric_shape};
+use crate::cases::Recipe;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::test_tables::{TestTable, TestWriter};
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanInput, ProjectArguments, test_tables::TestTable,
-    test_worker,
+    AntijoinArguments, CountedRows, GroupCountArguments, NoColumnNamedFault, NodeTable,
+    OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments, SetArguments,
+    StepInputs, UnionArguments, test_dispatch, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, RowNumber, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/project/service_test.rs";
 fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
@@ -78,7 +80,7 @@ fn projection(columns: &[u32]) -> OperatorCall {
 }
 
 fn anti(key: u32) -> OperatorCall {
-    OperatorCall::Antijoin(crate::AntijoinArguments {
+    OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec![key.to_string().into()],
@@ -87,13 +89,13 @@ fn anti(key: u32) -> OperatorCall {
 }
 
 fn binary() -> [OperatorCall; 3] {
-    let args = crate::SetArguments {
+    let args = SetArguments {
         left: 0.into(),
         right: 1.into(),
-        written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
+        written_inputs: StepInputs(vec![0.into(), 1.into()]),
     };
     [
-        OperatorCall::Union(crate::UnionArguments {
+        OperatorCall::Union(UnionArguments {
             left: 0.into(),
             right: 1.into(),
             extra: Vec::new(),
@@ -104,11 +106,11 @@ fn binary() -> [OperatorCall; 3] {
 }
 
 fn count() -> OperatorCall {
-    OperatorCall::GroupCount(crate::GroupCountArguments {
+    OperatorCall::GroupCount(GroupCountArguments {
         from: 0.into(),
         keys: vec!["0".to_owned().into()],
         count: "count".to_owned().into(),
-        distinct: crate::CountedRows::Every,
+        distinct: CountedRows::Every,
     })
 }
 
@@ -189,7 +191,7 @@ fn rowsets_succeeds() {
             ROWSETS,
             label,
             &wanted,
-            &hosted_rowset(&call, sources).unwrap(),
+            &test_dispatch::hosted_rowset(&call, sources).unwrap(),
         );
     }
 }
@@ -197,12 +199,10 @@ fn rowsets_succeeds() {
 /// Main's bag projection is a table gather. Build 139's Project always deduplicates.
 #[test]
 fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
-    use crate::test_tables::TestWriter;
-    use ryo_table::{
-        table::{schema::ColumnNumber, types::RowNumber},
-        table_write::interface::TableWriteServicePort as _,
-    };
-    let table = TestTable::from_rows(&numeric_shape(2), &[&[1, 10], &[1, 20], &[2, 30]]);
+    let table = TestTable::from_rows(
+        &test_dispatch::numeric_shape(2),
+        &[&[1, 10], &[1, 20], &[2, 30]],
+    );
     let rows = [0, 1, 2].map(RowNumber::from);
     for (label, columns, expected) in [
         (
@@ -216,13 +216,8 @@ fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
             vec![vec![], vec![], vec![]],
         ),
     ] {
-        let mut writer = TestWriter::new(&numeric_shape(columns.len()));
-        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
-            &mut writer,
-            &table.reader(),
-            &rows,
-            &columns,
-        );
+        let mut writer = TestWriter::new(&test_dispatch::numeric_shape(columns.len()));
+        RowWriteServicePort::gather(&mut writer, &table.reader(), &rows, &columns);
         crate::cases::check(ROWSETS, label, &expected, &writer.finish().rows_as_words());
     }
 }
@@ -233,13 +228,16 @@ fn rowsets_refuses() {
     // Build 139 projects each leaf by the left names: an extra right column is accepted.
     // With the sides reversed a required name is absent, and only then must union refuse.
     let wider = [(1, &[&[1][..], &[2]][..]), (2, &[&[1, 2][..]][..])];
-    assert_eq!(hosted_rowset(&union, &wider).unwrap(), [vec![1], vec![2]]);
-    let error = hosted_rowset(&union, &[wider[1], wider[0]]).unwrap_err();
+    assert_eq!(
+        test_dispatch::hosted_rowset(&union, &wider).unwrap(),
+        [vec![1], vec![2]]
+    );
+    let error = test_dispatch::hosted_rowset(&union, &[wider[1], wider[0]]).unwrap_err();
     let OperatorFault::NoColumnNamed(detail) = error else {
         panic!("expected missing right column")
     };
-    let crate::NoColumnNamedFault { name, shape } = *detail;
-    assert_eq!(shape, numeric_shape(1));
+    let NoColumnNamedFault { name, shape } = *detail;
+    assert_eq!(shape, test_dispatch::numeric_shape(1));
     crate::cases::check(
         ROWSETS,
         "union_refuses_unlike_columns",
@@ -254,7 +252,8 @@ fn rowsets_refuses() {
             ROWSETS,
             label,
             &OperatorFault::ShapeMismatch,
-            &hosted_rowset(&call, &[(1, &[&[1], &[2]]), (2, &[&[1, 2]])]).unwrap_err(),
+            &test_dispatch::hosted_rowset(&call, &[(1, &[&[1], &[2]]), (2, &[&[1, 2]])])
+                .unwrap_err(),
         );
     }
     for (label, operation, requested_name) in [
@@ -268,15 +267,15 @@ fn rowsets_refuses() {
             inputs
         };
         let OperatorFault::NoColumnNamed(hosted_detail) =
-            hosted_rowset(&operation, used).unwrap_err()
+            test_dispatch::hosted_rowset(&operation, used).unwrap_err()
         else {
             panic!("wrong missing-column fault")
         };
-        let crate::NoColumnNamedFault {
+        let NoColumnNamedFault {
             name: missing,
             shape: actual,
         } = *hosted_detail;
-        assert_eq!(actual, numeric_shape(2));
+        assert_eq!(actual, test_dispatch::numeric_shape(2));
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }
     let mut work = test_worker::restore(
@@ -284,7 +283,7 @@ fn rowsets_refuses() {
         ryo_symbols::factory::new(Off),
         &count(),
         [PlanInput::Relation(0.into())],
-        &[numeric_shape(1)],
+        &[test_dispatch::numeric_shape(1)],
         vec![],
         Off,
     )
@@ -305,13 +304,13 @@ fn physical_project() -> Result<(), OperatorFault> {
         source,
         "a_projection_runs_it",
         &true,
-        &crate::test_dispatch::project_entered("operators.kernel.project")?,
+        &test_dispatch::project_entered("operators.kernel.project")?,
     );
     crate::cases::check(
         source,
         "a_union_does_not_run_it",
         &false,
-        &crate::test_dispatch::union_entered("operators.kernel.project")?,
+        &test_dispatch::union_entered("operators.kernel.project")?,
     );
     Ok(())
 }
@@ -321,9 +320,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Project, super::factory::new),
-        crate::OperatorName::Project,
+        OperatorName::Project,
         &[0],
         crate::cases::projected(&[("key", CellKind::Number), ("node", CellKind::Node)]),
-        crate::cases::Recipe::Columns(&[3, 0]),
+        Recipe::Columns(&[3, 0]),
     );
 }

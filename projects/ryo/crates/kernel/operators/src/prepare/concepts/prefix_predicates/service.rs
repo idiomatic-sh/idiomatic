@@ -1,8 +1,9 @@
 //! Compile `Select` scalar predicates into deduplicated byte predicates.
-
+use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
@@ -10,23 +11,23 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
-use ryo_symbols::lookup::types::TextId;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve a non-null symbol `LiteralWord` to its owned dictionary bytes.
-fn symbol_bytes(
-    word: LiteralWord,
-    symbols: &ryo_symbols::intern::types::Dictionary,
-) -> Option<PrefixPatternBytes> {
+fn symbol_bytes(word: LiteralWord, symbols: &Dictionary) -> Option<PrefixPatternBytes> {
     if word.0 == u64::MAX {
         return None;
     }
     let Ok(id) = u32::try_from(word.0) else {
         return None;
     };
-    let bytes: &[u8] =
-        ryo_symbols::lookup::types::TextBytes::from(&symbols[TextId::from(id)]).into();
+    let bytes: &[u8] = TextBytes::from(&symbols[TextId::from(id)]).into();
     Some(PrefixPatternBytes(bytes.into()))
 }
 
@@ -167,8 +168,8 @@ fn or_expr(
 #[inline]
 pub(crate) fn resolve_col_map(
     cols: PrefixColMap<'_>,
-    source: crate::steps::types::SourceOrdinal,
-    col: ryo_table::table::schema::ColumnNumber,
+    source: SourceOrdinal,
+    col: ColumnNumber,
 ) -> Option<PrefixOutCol> {
     let Ok(idx) = usize::try_from(u32::from(col)) else {
         return None;
@@ -247,7 +248,7 @@ fn compile_membership(
     col: PrefixPhysicalCol,
     words: &[LiteralWord],
     membership: Membership,
-    symbols: &ryo_symbols::intern::types::Dictionary,
+    symbols: &Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<CompiledExpr> {
     let inside = membership == Membership::Inside;
@@ -360,7 +361,7 @@ fn compile_compare_scalar(
     right: &Scalar,
     target_reg: PrefixReg,
     cols: PrefixColMap<'_>,
-    symbols: &ryo_symbols::intern::types::Dictionary,
+    symbols: &Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<CompiledExpr> {
     let (col, word) = match (left, right) {
@@ -407,7 +408,7 @@ pub(crate) fn compile_reg_scalar(
     scalar: &Scalar,
     target_reg: PrefixReg,
     cols: PrefixColMap<'_>,
-    symbols: &ryo_symbols::intern::types::Dictionary,
+    symbols: &Dictionary,
     compiler: &mut PrefixCompiler,
     preserve_fault_shape: Presence,
 ) -> Option<CompiledExpr> {
@@ -504,7 +505,7 @@ pub(crate) fn compile_reg_scalar(
 pub(crate) fn compile_scalar(
     scalar: &Scalar,
     cols: &[PrefixOutCol],
-    symbols: &ryo_symbols::intern::types::Dictionary,
+    symbols: &Dictionary,
     compiler: &mut PrefixCompiler,
     preserve_fault_shape: Presence,
 ) -> Option<CompiledExpr> {
@@ -758,11 +759,8 @@ pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
     needs
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::PrefixPredicatesServicePort for Owner
-{
+impl<Owner: ObservationServicePort> PrefixPredicatesServicePort for Owner {
     fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::bind_kinds)).into();
         let start = kit.enter(point);

@@ -1,16 +1,16 @@
 //! Select one constructor per request and inspect its returned production graph.
 use super::interface::WorkerServicePort;
-use crate::{
-    EmissionModeSnapshot, PreparedProgram, PreparedSnapshot, SnapshotServicePort as _,
-    prefix::interface::PrefixServicePort as _,
-};
+use crate::prefix::interface::PrefixServicePort as _;
+use crate::{EmissionModeSnapshot, PreparedProgram, PreparedSnapshot, SnapshotServicePort as _};
 use instrumentation::Off;
-use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::Presence;
+use std::cell::Cell;
 
 #[test]
 fn each_selection_builds_only_the_requested_graph() {
     let tree = crate::builder::empty_tree();
-    let calls = std::cell::Cell::new((0_usize, 0_usize));
+    let calls = Cell::new((0_usize, 0_usize));
     let codec = |kit| {
         let (codecs, prefixes) = calls.get();
         calls.set((codecs + 1, prefixes));

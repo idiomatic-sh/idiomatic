@@ -1,12 +1,16 @@
 //! Complete structural class identities observed through the file worker.
+use crate::cases::Recipe;
+use crate::test_dispatch::hosted_rowset;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, PlanInput, SubtreeClassArguments, test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments,
+    SubtreeClassArguments, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use rustc_hash::FxHasher;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::hash::Hasher as _;
 
 /// Named columns supplied by the four physical relations.
 fn shape(fields: &[&str]) -> Shape {
@@ -69,9 +73,7 @@ fn subtree_class_case_table() {
 
 /// These two genuinely unequal two-word keys produce the same full `FxHash` even after a family tag.
 #[test]
-fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), crate::OperatorFault> {
-    use crate::test_dispatch::hosted_rowset;
-    use std::hash::Hasher as _;
+fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), OperatorFault> {
     let cancel = if usize::BITS == 64 {
         0xf135_7aea_2e62_a9c5_u64.wrapping_neg()
     } else {
@@ -79,7 +81,7 @@ fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), crate:
         u64::from(multiplier.wrapping_mul(multiplier).wrapping_neg())
     };
     let hash = |family: Option<u64>, pair: [u64; 2]| {
-        let mut state = rustc_hash::FxHasher::default();
+        let mut state = FxHasher::default();
         for word in family.into_iter().chain(pair) {
             state.write_u64(word);
         }
@@ -88,8 +90,8 @@ fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), crate:
     for family in [None, Some(1)] {
         assert_eq!(hash(family, [0, 0]), hash(family, [1, cancel]));
     }
-    let name = |n: usize| ryo_table::table::types::ColumnName::from(n.to_string());
-    let project = OperatorCall::Project(crate::ProjectArguments {
+    let name = |n: usize| ColumnName::from(n.to_string());
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![name(0), name(1)],
     });
@@ -208,9 +210,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(SubtreeClass, super::factory::new),
-        crate::OperatorName::SubtreeClass,
+        OperatorName::SubtreeClass,
         &[0, 1, 2, 3],
         crate::cases::appended(&[("output", CellKind::Number)]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }

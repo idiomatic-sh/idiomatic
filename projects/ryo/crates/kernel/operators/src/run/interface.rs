@@ -1,12 +1,20 @@
 //! Worker data loans and kernel invocation.
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::{
     BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber, PreparedProgram,
 };
+pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
 use crate::run::types::{
     FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
 };
 use crate::steps::types::{PlanNodeId, RelationInput};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::CellWord;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+
 /// Evaluate a prepared graph with worker-local buffers.
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
@@ -19,9 +27,9 @@ use crate::steps::types::{PlanNodeId, RelationInput};
 /// struct MissingRunner;
 /// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::Run<S> for MissingRunner {}
 /// ```
-pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: Sync {
+pub trait Run<S: WorkerTablesServicePort>: Sync {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
-    type Prefix: crate::prefix::interface::PrefixServicePort;
+    type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Make the requested node with the worker’s current inputs, or return its fault.
@@ -44,16 +52,16 @@ pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: 
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded_files: &[ryo_table::table::types::CellWord],
+        excluded_files: &[CellWord],
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Result<(), OperatorFault>;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
-pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
+pub trait PlanInputs<S: WorkerTablesServicePort> {
     /// Semantic tree borrowed from the file owner.
-    type TreeReader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+    type TreeReader: TreeLookupServicePort;
     /// Borrow the relation rows or return their original failure.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
     /// Fill the given relation on its first demanded read.
@@ -65,7 +73,7 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<S>,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault>;
     /// Read the rows handed off for this frontier.
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;
@@ -76,13 +84,13 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     /// Read a rule’s bound observation.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table>;
     /// Borrow the open file’s semantic tree.
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
+    fn tree(&self) -> &FileColumns;
     /// Bound syntax lookup for these columns.
     fn tree_reader(&self) -> &Self::TreeReader;
     /// Report the current file or cross-file phase.
     fn phase(&self) -> RunPhase<'_>;
     /// Borrow the dictionary words identifying kinds.
-    fn kind_words(&self) -> &[ryo_table::table::types::CellWord];
+    fn kind_words(&self) -> &[CellWord];
     /// Read the field names available in this file.
     fn field_words(&self) -> FieldWords<'_>;
     /// Identify the portion of the native tree available to this relation.
@@ -90,4 +98,3 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     /// Identify kinds carrying text.
     fn text_kinds(&self) -> &[TextCarriage];
 }
-pub use crate::run::concepts::resources::interface::{RenderRows, Resources};

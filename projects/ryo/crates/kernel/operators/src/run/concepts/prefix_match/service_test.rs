@@ -1,6 +1,5 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
-
 use super::service::{SpanBytes, eval_condition, resolve_span};
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
@@ -10,10 +9,9 @@ use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::TextCarriage;
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::interface::TreeReadServicePort as _,
-};
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[test]
 fn resolve_text_respects_carriage_and_decoded_override() {
@@ -24,7 +22,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     sink.leave_node(3.into());
     let read = sink.finished();
 
-    let omitted = super::factory::new(instrumentation::Off, read.lookup().clone())
+    let omitted = super::factory::new(Off, read.lookup().clone())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),
@@ -33,7 +31,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
         )
         .expect("omitted");
     assert_eq!(<&[u8]>::from(omitted), b"");
-    let decoded = super::factory::new(instrumentation::Off, read.lookup().clone())
+    let decoded = super::factory::new(Off, read.lookup().clone())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),

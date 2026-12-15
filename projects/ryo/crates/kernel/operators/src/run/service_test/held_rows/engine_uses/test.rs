@@ -1,9 +1,11 @@
 //! Two engine borrows or a dependent projection may read the same completed producer.
 #![cfg(test)]
-use crate::NodeRows;
-use crate::run::service::{counts, ended, rows, table};
-use crate::test_streams::{all_selected, file, node, output, project, relation};
+use crate::run::service as run;
+use crate::run::service::rows;
+use crate::test_streams::{all_selected, node, output, relation};
+use crate::{NodeRows, NodeTable, test_streams};
 use instrumentation::Off;
+
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/engine_uses/test.rs";
 #[test]
 fn succeeds() {
@@ -32,9 +34,9 @@ fn succeeds() {
             .iter()
             .any(|action| matches!(action, Action::Run(1)));
         if has_reader {
-            calls.push((project(&["node"]), vec![node(0)]));
+            calls.push((test_streams::project(&["node"]), vec![node(0)]));
         }
-        let mut worker = file(
+        let mut worker = test_streams::file(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
@@ -49,7 +51,7 @@ fn succeeds() {
                 Action::Run(0) => assert_eq!(output(&mut worker, 0).unwrap(), producer),
                 Action::Run(id) => assert_eq!(output(&mut worker, id).unwrap(), [vec![0], vec![1]]),
                 Action::Borrow => {
-                    let crate::NodeTable::Materialized(value) = table(&worker.worker, 0.into())
+                    let NodeTable::Materialized(value) = run::table(&worker.worker, 0.into())
                     else {
                         panic!("producer was released before the engine read it")
                     };
@@ -62,8 +64,8 @@ fn succeeds() {
                 NodeRows::Materialized(_)
             ));
         }
-        let executions = u64::from(counts(&worker.worker).step_runs);
-        ended(&mut worker.worker);
+        let executions = u64::from(run::counts(&worker.worker).step_runs);
+        run::ended(&mut worker.worker);
         assert!(matches!(rows(&worker.worker, 0.into()), NodeRows::Absent));
         for handle in readers {
             assert_eq!(handle.rows_as_words(), producer);

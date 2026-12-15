@@ -1,13 +1,19 @@
 //! Read complete digest/count rows in encounter order through a hosted source.
+use crate::cases::Recipe;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use crate::{
-    GroupDigestArguments, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    test_tables::TestTable, test_worker,
+    GroupDigestArguments, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput,
+    test_dispatch, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/digest/test.rs";
 const REDUCTION: &str = "crates/ryo/crates/operators/src/domain/reduction/service_test.rs";
@@ -179,12 +185,9 @@ fn historical_group_digest() {
 }
 #[test]
 fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
     let fixture_words = ryo_symbols::factory::new(Off);
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let first_id = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"a".as_slice().into()),
     ));
@@ -238,26 +241,23 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(GroupDigest, super::factory::new),
-        crate::OperatorName::GroupDigest,
+        OperatorName::GroupDigest,
         &[0],
         crate::cases::projected(&[
             ("key", CellKind::Number),
             ("digest", CellKind::Number),
             ("count", CellKind::Number),
         ]),
-        crate::cases::Recipe::Read,
+        Recipe::Read,
     );
 }
 
 /// Exercise the digest writer for the historical aggregate field-order contract.
 pub(crate) fn check_digest_order(source_path: &str) {
-    use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-    use crate::test_dispatch::numeric_shape;
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    let mut writer = crate::test_tables::TestWriter::new(&numeric_shape(2));
-    let source = TestTable::from_rows(&numeric_shape(0), &[&[]]);
-    let keys: &[crate::test_tables::TestCursor<'_>] = &[];
-    crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+    let source = TestTable::from_rows(&test_dispatch::numeric_shape(0), &[&[]]);
+    let keys: &[TestCursor<'_>] = &[];
+    RowWriteServicePort::append(
         &mut writer,
         &source.reader().with_count(
             0.into(),

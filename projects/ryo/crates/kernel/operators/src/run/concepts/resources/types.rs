@@ -1,5 +1,7 @@
 //! Captured file paths, borrowed bytes and renderer arguments.
 use crate::operator_catalog::errors::{RenderContext, RenderReason};
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::types::Position;
 
 /// Shared path against which captures are matched.
 #[derive(Clone, Debug)]
@@ -25,7 +27,7 @@ pub enum RenderOutcome {
     /// This node does not render in this context.
     NotApplicable,
     /// ID of the rendered spelling.
-    Rendered(ryo_symbols::lookup::types::TextId),
+    Rendered(TextId),
     /// The renderer rejected this context.
     Unsupported(RenderReason),
 }
@@ -48,7 +50,7 @@ impl<'a> From<OpenFileBytes<'a>> for &'a [u8] {
 #[derive(Debug)]
 pub struct RenderRequest<'a> {
     /// Element position in the current tree.
-    pub node: ryo_table::table::types::Position,
+    pub node: Position,
     /// Syntax rendering context.
     pub context: &'a RenderContext,
 }

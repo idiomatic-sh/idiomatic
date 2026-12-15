@@ -1,15 +1,25 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
-
-use super::service::prescreen_union_matchers;
-use crate::PlanInputs as _;
+use super::interface::PrefixUnionServicePort as _;
+use super::service;
+use super::types::UnionMaterialize;
 use crate::compare::types::LiteralWord;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PatternKindDispatch, PrefixCondition, PrefixDedup, PrefixFingerprint,
-    PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram, UnionBranch,
+    PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    SyntaxPrefixProgram, UnionBranch,
 };
+use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::types::FieldWords;
+use crate::test_tables::Store;
+use crate::test_worker::Context;
+use crate::{
+    FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, PlanInputs as _,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
@@ -72,32 +82,28 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
         union_active: vec![PrefixMatcherId(2)],
         ..PrefixScratch::default()
     };
-    prescreen_union_matchers(&program, &mut scratch);
+    service::prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
 
     scratch.states[1].status = MatcherEvalStatus::Fallback;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     scratch.union_active.push(PrefixMatcherId(2));
-    prescreen_union_matchers(&program, &mut scratch);
+    service::prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
 }
 
 #[test]
 fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
-    use super::interface::PrefixUnionServicePort as _;
-    use super::types::UnionMaterialize;
-    use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
-    use crate::{NativeExtent, NodeTable, OperatorFault};
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         &[(
-            &crate::OperatorCall::Base(0.into()),
-            &[crate::PlanInput::Relation(0.into())],
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
         )],
         &[crate::test_dispatch::numeric_shape(1)],
         Vec::new(),
-        instrumentation::Off,
+        Off,
     )
     .unwrap();
     work.plan.as_mut().prefix.matchers = Box::from([PrefixMatcher {
@@ -119,7 +125,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let pass = crate::run::concepts::prefix_match::factory::new(
         kit.clone(),
         work.input.tree_reader().clone(),
@@ -130,19 +136,16 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     let tables =
         crate::run::concepts::prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
     let owner = super::factory::new(kit.clone(), patterns, tables);
-    let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+    let columns = HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
         text_kinds: work.input.text_kinds(),
         field_words: match work.input.field_words() {
-            crate::run::types::FieldWords::Fixed(words)
-            | crate::run::types::FieldWords::File(words) => words,
+            FieldWords::Fixed(words) | FieldWords::File(words) => words,
         },
     };
 
-    let run = |worker: &mut crate::FileBuffers<crate::test_tables::Store>,
-               context: &mut crate::test_worker::Context<_>,
-               register| {
+    let run = |worker: &mut FileBuffers<Store>, context: &mut Context<_>, register| {
         let branches = [UnionBranch {
             matcher: PrefixMatcherId(0),
             output: Box::from([PrefixOutCol::Tree(

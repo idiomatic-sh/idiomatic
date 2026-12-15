@@ -1,7 +1,10 @@
 //! Construct the worker behind its contract.
 use super::interface::WorkerServicePort;
-use crate::{SnapshotServicePort, prefix::interface::PrefixServicePort};
+use super::service::WorkerService;
+use crate::SnapshotServicePort;
+use crate::prefix::interface::PrefixServicePort;
 use instrumentation::Instruments;
+
 /// Bind both constructors to the worker recorder.
 pub(crate) fn new<I, C, P, S, F>(kit: I, codec: C, prefix: P) -> impl WorkerServicePort
 where
@@ -11,5 +14,5 @@ where
     S: SnapshotServicePort + Clone + Send + Sync,
     F: PrefixServicePort,
 {
-    super::service::WorkerService::new(kit, codec, prefix)
+    WorkerService::new(kit, codec, prefix)
 }

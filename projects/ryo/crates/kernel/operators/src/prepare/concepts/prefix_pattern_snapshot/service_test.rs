@@ -1,5 +1,4 @@
 //! Unit proofs for [`super::service`] tree-pattern snapshot and bounds checks.
-
 use super::interface::PrefixPatternSnapshotServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
@@ -12,12 +11,13 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     PrefixConditionSnapshot, SnapshotWord, TreePatternSnapshot,
 };
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let owner = super::factory::new(kit.clone());
     check(&owner);
     let recorded = kit.snapshot().unwrap();

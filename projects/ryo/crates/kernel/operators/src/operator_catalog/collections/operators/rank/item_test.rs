@@ -1,14 +1,15 @@
 //! Exercise compiled rank layers through the physical worker and its actual symbol dictionary.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanConstant, PlanInput, RankArguments,
-    test_tables::TestTable, test_worker,
+    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanConstant, PlanInput, RankArguments,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/rank/test.rs";
@@ -24,8 +25,7 @@ fn layers(sets: &[&[&str]]) -> PlanConstant {
 }
 fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Symbol,
@@ -65,7 +65,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
                 let [id, rank] = row.as_slice() else {
                     panic!("expected the spelling and rank")
                 };
-                let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                let bytes = <&[u8]>::from(TextBytes::from(
                     &work.context.dictionary[u32::try_from(*id).unwrap().into()],
                 ));
                 (str::from_utf8(bytes).unwrap().to_owned(), *rank)
@@ -146,9 +146,9 @@ fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
         crate::cases::sample!(Rank, super::factory::new),
-        crate::OperatorName::Rank,
+        OperatorName::Rank,
         &[0],
         crate::cases::appended(&[("output", CellKind::Number)]),
-        crate::cases::Recipe::Ranks,
+        Recipe::Ranks,
     );
 }

@@ -1,19 +1,21 @@
 //! Precomputation of static `StopFlags`, `StopDeps`, and frame-gate producer metadata.
-
+use super::interface::StopMetaServicePort;
 use crate::compare::types::{Comparator, Membership, Scalar};
-use crate::operands::types::FileDomain;
-use crate::operands::types::{CountMark, CountedRows};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{CountMark, CountedRows, FileDomain};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service::plan_index;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
-use crate::steps::types::PlanNodeId;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::table::{schema::ColumnNumber, types::CellKind};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::{Instruments as _, MeasurementCount};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Statically resolved native tree backing for one operator source.
@@ -70,11 +72,8 @@ pub(crate) fn frame_gate_producer<'a>(
     bound.producers.first()
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::StopMetaServicePort for Owner
-{
+impl<Owner: ObservationServicePort> StopMetaServicePort for Owner {
     fn populate_stop_metadata(&self, graph: &mut PreparedProgram) {
-        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::populate_stop_metadata)).into();
         let start = kit.enter(point);
@@ -96,7 +95,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         }
         kit.leave(
             start,
-            &[instrumentation::MeasurementCount {
+            &[MeasurementCount {
                 name: crate::prepare::constants::ROWS_IN.into(),
                 value: u64::try_from(count).unwrap_or(u64::MAX).into(),
             }],
@@ -209,7 +208,7 @@ fn static_tree_source<'a>(
             })
         }
         (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
-            let base = nodes.get(plan_index(*base_id).0)?;
+            let base = nodes.get(demands::plan_index(*base_id).0)?;
             if !matches!(base.call, OperatorCall::Base(_))
                 || base.fault.is_some()
                 || base.lifetime != StepScope::PerFile
@@ -234,14 +233,14 @@ fn static_tree_source<'a>(
 fn select_condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
-        crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) => {
+        BoundOperation::Select(selection) => {
             Some(crate::operator_catalog::concepts::select_execution::service::condition(selection))
         }
-        crate::kernels::concepts::recipe::types::BoundOperation::Read
-        | crate::kernels::concepts::recipe::types::BoundOperation::Pattern(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Ranks(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Columns(_)
-        | crate::kernels::concepts::recipe::types::BoundOperation::Rows(_) => None,
+        BoundOperation::Read
+        | BoundOperation::Pattern(_)
+        | BoundOperation::Ranks(_)
+        | BoundOperation::Columns(_)
+        | BoundOperation::Rows(_) => None,
     }
 }
 

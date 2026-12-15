@@ -1,30 +1,40 @@
 //! Catalog and execution behavior for the group-digest operator.
-use crate::kernels::concepts::unary::interface::UnaryIo;
+use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::GroupDigestArguments;
 use crate::run::concepts::resources::interface::Resources as _;
 use crate::run::concepts::resources::service as groups;
-
-use crate::operator_catalog::types::GroupDigestArguments;
+use crate::run::concepts::row_groups::schema::{Group, Groups};
+use instrumentation::Instruments as _;
+use rustc_hash::{FxHashSet, FxHasher};
+use ryo_relations::row_writer::types::ReportText;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use std::hash::Hasher as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, first, named, pick};
-use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
-    let mut output = pick(source, &arguments.keys)?;
-    let _distinct_column = named(source, &arguments.distinct)?;
+    let source = columns::first(shapes)?;
+    let mut output = columns::pick(source, &arguments.keys)?;
+    let _distinct_column = columns::named(source, &arguments.distinct)?;
     output.extend([
-        field(&arguments.digest, CellKind::Number),
-        field(&arguments.count, CellKind::Number),
+        columns::field(&arguments.digest, CellKind::Number),
+        columns::field(&arguments.count, CellKind::Number),
     ]);
     Ok(output.into())
 }
@@ -33,11 +43,9 @@ fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, O
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct ValueDigest(u64);
 
-impl<'scan, Session>
-    crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort
-    for Session
+impl<'scan, Session> GroupDigestKernelServicePort for Session
 where
-    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session: UnaryServicePort<'scan>,
 {
     type Arguments = GroupDigestArguments;
     /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
@@ -45,12 +53,8 @@ where
         &mut self,
         shape: &Shape,
         arguments: &GroupDigestArguments,
-        file: ryo_table::table::types::CellWord,
+        file: CellWord,
     ) -> Result<(), OperatorFault> {
-        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-        use instrumentation::Instruments as _;
-        use ryo_table::stored_read::interface::StoredReadServicePort as _;
-        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
         let owner = self.worker();
         let UnaryIo {
             source,
@@ -61,25 +65,19 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    ordinal, ordinals, row_numbers,
-                };
-
-                use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                use std::hash::Hasher as _;
-                let columns = ordinals(shape, &arguments.keys)?;
+                let columns = columns::ordinals(shape, &arguments.keys)?;
                 let keys = source.cursors(&columns);
-                let at = ordinal(shape, &arguments.distinct)?;
+                let at = columns::ordinal(shape, &arguments.distinct)?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
-                let mut groups = Groups::<rustc_hash::FxHashSet<ValueDigest>>::default();
-                for index in row_numbers(source.rows())? {
+                let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
+                for index in columns::row_numbers(source.rows())? {
                     let word = distinct.at(index);
                     let value = u64::from(word);
-                    let mut hash = rustc_hash::FxHasher::default();
+                    let mut hash = FxHasher::default();
                     match kind {
                         CellKind::Symbol => {
-                            hash.write(<&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                            hash.write(<&[u8]>::from(TextBytes::from(
                                 &resources.symbols()[u32::try_from(value)
                                     .map_err(|_cause| OperatorFault::ShapeMismatch)?
                                     .into()],
@@ -90,12 +88,7 @@ where
                         CellKind::Number => hash.write_i64(value.cast_signed()),
                         CellKind::Node => hash.write_u64((u64::from(file) << 32) | value),
                         CellKind::Span if value == u64::MAX => {
-                            hash.write(
-                                <&str>::from(
-                                    ryo_relations::row_writer::types::ReportText::UNLOCATED,
-                                )
-                                .as_bytes(),
-                            );
+                            hash.write(<&str>::from(ReportText::UNLOCATED).as_bytes());
                         }
                         CellKind::Span => hash.write_i64((value >> u32::BITS).cast_signed()),
                     }
@@ -104,7 +97,7 @@ where
                         groups::data(&mut groups, group)?.insert(ValueDigest(hash.finish()));
                 }
                 let mut hashes = Vec::new();
-                for crate::run::concepts::row_groups::schema::Group {
+                for Group {
                     first,
                     value: values,
                 } in groups::ordered(groups)
@@ -112,7 +105,7 @@ where
                     hashes.clear();
                     hashes.extend(values);
                     hashes.sort_unstable();
-                    let mut digest = rustc_hash::FxHasher::default();
+                    let mut digest = FxHasher::default();
                     for value in &hashes {
                         digest.write_u64(value.0);
                     }

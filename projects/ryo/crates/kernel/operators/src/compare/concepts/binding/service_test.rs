@@ -1,16 +1,26 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
-
+use super::interface::BindingServicePort;
+use super::schema::{BoundColumns, BoundSelect, SelectBindStep, SelectBinder};
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::schema::ScalarCell;
+use crate::compare::service::{CompareService, verdict};
 use crate::compare::types::{
-    ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
+    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership, PlanConstant,
+    PlanExpression, PredicateOutcome, RowComparison, Scalar, SourceAlias,
 };
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::test_worker::Context;
+use crate::{CountMark, FunctionItems, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::collections::BTreeMap;
 
 mod literals;
 
@@ -22,8 +32,7 @@ fn binds_columns_literals_and_patterns() {
     }]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::Matches,
@@ -35,12 +44,9 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-    .expect("valid pattern binds");
+    let bound = PureBinder::new(ryo_symbols::factory::new(Off), Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("valid pattern binds");
     assert!(matches!(bound, Scalar::Test(..)));
     assert!(admission.is_none());
 
@@ -54,12 +60,9 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred = PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
-    .expect("invalid regex is deferred to reached rows");
+    let deferred = PureBinder::new(ryo_symbols::factory::new(Off), Off)
+        .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("invalid regex is deferred to reached rows");
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),
@@ -69,10 +72,6 @@ fn binds_columns_literals_and_patterns() {
 
 #[test]
 fn folds_28_leaf_or_into_one_member_set_and_candidate() {
-    use crate::compare::types::{Comparator, ExpressionPair, Membership, RowComparison};
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::candidates;
-
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("id").into(),
@@ -85,8 +84,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let leaf = |idx: usize| {
@@ -109,12 +107,9 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
         });
     }
 
-    let bound = PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-    .expect("28-leaf Or binds");
+    let bound = PureBinder::new(ryo_symbols::factory::new(Off), Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("28-leaf Or binds");
     assert!(admission.is_none());
     let Scalar::MemberSet(left, CellKind::Symbol, set, Membership::Inside) = &bound else {
         panic!("expected folded Scalar::MemberSet, got {bound:?}");
@@ -125,7 +120,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
             if usize::from(*src) == 0 && u32::from(*col) == 1
     ));
     assert_eq!(set.words.len(), 28);
-    let cand = candidates(&bound, 1.into());
+    let cand = select_execution::candidates(&bound, 1.into());
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };
@@ -135,13 +130,6 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
 
 #[test]
 fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
-    use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-    use crate::compare::schema::ScalarCell;
-    use crate::compare::service::verdict;
-    use crate::compare::types::{
-        Comparator, ExpressionPair, Membership, PredicateOutcome, RowComparison,
-    };
-
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("kind").into(),
@@ -154,8 +142,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let ne_text = |name: &str| {
@@ -191,12 +178,9 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         })),
     });
 
-    let bound = PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-    .expect("And of NotEqual binds");
+    let bound = PureBinder::new(ryo_symbols::factory::new(Off), Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("And of NotEqual binds");
     let Scalar::And(left, right) = &bound else {
         panic!("expected And(MemberSet, eq_kind), got {bound:?}");
     };
@@ -211,13 +195,13 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ));
 
     // Verify u64::MAX (absent) fails OutsidePresent (matching `col != lit`) while holding Outside (`not in`).
-    let mut res = crate::test_worker::Context {
-        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
+    let mut res = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         dictionary: symbols,
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         bytes: Vec::new(),
     };
-    let worker = CompareService::new(crate::FunctionItems::all(), instrumentation::Off);
+    let worker = CompareService::new(FunctionItems::all(), Off);
     let mut res = worker.evaluation(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
@@ -237,9 +221,8 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
-    let kit = instrumentation::recording::Recorder::default();
-    let kernels =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let kit = Recorder::default();
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     check(&super::factory::new(&kit, &kernels));
     let snapshot = kit.snapshot().expect("binding faults close their own call");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
@@ -249,12 +232,8 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     assert_eq!(point.outcomes["Failed"], 3);
 }
 
-fn check(service: &impl super::interface::BindingServicePort) {
-    use super::schema::SelectBinder;
-    use super::schema::{BoundColumns, BoundSelect, SelectBindStep};
-    use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
-    let mut symbols =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+fn check(service: &impl BindingServicePort) {
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
     let args = SelectArguments {
         sources: vec![],
@@ -318,19 +297,18 @@ fn check(service: &impl super::interface::BindingServicePort) {
     assert_eq!((kind, word), (CellKind::Flag, 1_u64.into()));
 }
 
-use crate::compare::service::CompareService;
 /// Test-owned pure binding with explicitly chosen scalar instruments.
 #[cfg(test)]
 pub(crate) struct PureBinder<I, Words> {
     pub(super) dictionaries: Words,
-    pub(super) functions: CompareService<I, crate::FunctionItems>,
+    pub(super) functions: CompareService<I, FunctionItems>,
 }
-impl<I: instrumentation::Instruments, Words> PureBinder<I, Words> {
+impl<I: Instruments, Words> PureBinder<I, Words> {
     /// Construct a pure test binder with its selected kit.
     pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
         Self {
             dictionaries,
-            functions: CompareService::new(crate::FunctionItems::all(), instruments),
+            functions: CompareService::new(FunctionItems::all(), instruments),
         }
     }
 }

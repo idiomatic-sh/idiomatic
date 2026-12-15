@@ -1,23 +1,21 @@
 //! Choose a pattern anchor using the active seed states and native posting counts.
-use super::types::AnchorChoice;
-use super::types::{ChildCountOutcome, EvalOutcome, GuardEvalCtx};
+use super::types::{AnchorChoice, ChildCountOutcome, EvalOutcome, GuardEvalCtx};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, ChildCountSpec, NodeCheck, PatternGuard,
+    BytePredicate, ChildCountSpec, NodeCheck, PatternGuard, PrefixReg, TreePattern,
 };
-use crate::prepare::concepts::prefix::types::{PrefixReg, TreePattern};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Position;
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 /// Choose a starting register before walking the pattern.
-pub(crate) trait PrefixMatchServicePort:
-    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-{
+pub(crate) trait PrefixMatchServicePort: ObservationServicePort {
     /// Prefer fused seeds and break ties by static branching cost.
     fn select_rarest_anchor<'a>(
         &self,
@@ -28,7 +26,7 @@ pub(crate) trait PrefixMatchServicePort:
         postings: impl Fn(PrefixReg) -> Count,
     ) -> Option<AnchorChoice<'a>>;
     /// Configured syntax lookup.
-    type Reader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+    type Reader: TreeLookupServicePort;
     /// Resolve syntax positions through the reader selected by the worker.
     fn reader(&self) -> &Self::Reader;
     /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
@@ -57,15 +55,15 @@ pub(crate) trait PrefixMatchServicePort:
     /// Check that a text-carrying token has either a decoded value or an in-bounds span.
     fn validate_text_span(
         &self,
-        tree: &ryo_tree::tree_read::types::FileColumns,
+        tree: &FileColumns,
         source: OpenFileBytes<'_>,
         text_kinds: &[TextCarriage],
         at: Position,
-    ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
+    ) -> Result<(), OperatorFault>;
     /// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
     fn resolve_text<'file>(
         &self,
-        tree: &'file ryo_tree::tree_read::types::FileColumns,
+        tree: &'file FileColumns,
         source: OpenFileBytes<'file>,
         pos: Position,
         carriage: TextCarriage,

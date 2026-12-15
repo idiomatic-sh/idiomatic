@@ -1,11 +1,14 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use crate::compare::service::{CompareService, holds};
-use crate::{CompareServicePort as _, Function, PredicateOutcome};
+use crate::cases::ScalarCase;
+use crate::compare::service as compare;
+use crate::compare::service::CompareService;
+use crate::{CompareServicePort as _, Function, FunctionItems, PredicateOutcome};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "regex_directive",
@@ -25,7 +28,7 @@ fn matching_fixtures_contract_rows() {
         let bound = compare
             .bind(Function::Matches, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = compare::holds(&bound, left.as_bytes().into());
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs",
             label,
@@ -36,7 +39,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     let bound = compare
         .bind(Function::Matches, b"^ok$".as_slice().into())
         .expect("valid regex");
@@ -44,12 +47,12 @@ fn matching_use_case_test_rows() {
         "crates/ryo/crates/matching/src/inbound/use_cases/matching/use_case_test.rs",
         "regex_match",
         &PredicateOutcome::Holds,
-        &holds(&bound, b"ok".as_slice().into()),
+        &compare::holds(&bound, b"ok".as_slice().into()),
     );
 }
 #[test]
 fn regex_refuses() {
-    let service = CompareService::new(crate::FunctionItems::all(), Off);
+    let service = CompareService::new(FunctionItems::all(), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::OperatorFault::InvalidPattern(_))
@@ -63,7 +66,7 @@ fn regex_refuses() {
 }
 #[test]
 fn regex_refusal() {
-    let service = CompareService::new(crate::FunctionItems::all(), Off);
+    let service = CompareService::new(FunctionItems::all(), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::OperatorFault::InvalidPattern(_))
@@ -78,12 +81,12 @@ fn regex_refusal() {
 
 #[test]
 fn function_contract() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
         &kit,
         Function::Matches,
-        &crate::cases::ScalarCase::Predicate {
+        &ScalarCase::Predicate {
             right: b"^a[0-9]+$",
             accepted: &[b"a17"],
             rejected: &[b"xa17"],

@@ -1,6 +1,14 @@
 //! The integer successor comparison.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
+use crate::compare::types::{
+    BoundComparison, BoundPredicate, BoundSuccessor, Function, SuccessorInteger,
+};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
 /// Read the signed decimal integer spelling used by the original successor test.
-fn integer(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<SuccessorInteger> {
+fn integer(text: TextBytes<'_>) -> Option<SuccessorInteger> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -17,22 +25,14 @@ fn integer(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<SuccessorI
     };
     Some(SuccessorInteger(number))
 }
-use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
-use crate::compare::types::{BoundComparison, BoundPredicate, SuccessorInteger};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct IntegerSuccessorItem<Owner>(pub(super) Owner);
 impl<Owner: ObservationServicePort> FunctionsItem for IntegerSuccessorItem<Owner> {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::IntegerSuccessor;
-    fn apply(
-        &self,
-        input: FunctionInput<'_>,
-    ) -> Result<FunctionResult, crate::operator_catalog::errors::OperatorFault> {
-        let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input
-        else {
-            return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
+    const NAME: Function = Function::IntegerSuccessor;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Bind(PredicateInput::Single(right)) = input else {
+            return Err(OperatorFault::WrongBinding);
         };
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
@@ -45,9 +45,8 @@ impl<Owner: ObservationServicePort> FunctionsItem for IntegerSuccessorItem<Owner
     }
 }
 
-use crate::compare::types::BoundSuccessor;
-impl From<ryo_symbols::lookup::types::TextBytes<'_>> for BoundSuccessor {
-    fn from(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Self {
+impl From<TextBytes<'_>> for BoundSuccessor {
+    fn from(text: TextBytes<'_>) -> Self {
         Self(integer(text))
     }
 }

@@ -1,10 +1,28 @@
 //! Run and observe the physical operator selected for historical inputs.
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_worker::{Inputs, Work};
+use crate::{
+    CountedRows, FileBuffers, FunctionItems, GroupCountArguments, NodeTable, OperatorCall,
+    OperatorFault, PlanInput, PlanInputs, PlanNodeId, PreparedProgram, Resources, Run as _,
+    ScalarFamily, StopAnswer, Stops, UnionArguments,
+};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::io::Write as _;
+use std::process::Command;
+use std::sync::Arc;
 
 /// Run an authored rowset against separately numbered hosted populations.
 pub(crate) fn hosted_rowset(
-    call: &crate::OperatorCall,
+    call: &OperatorCall,
     populations: &[(usize, &[&[u64]])],
-) -> Result<Vec<Vec<u64>>, crate::OperatorFault> {
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let shapes = populations
         .iter()
         .map(|(width, _)| numeric_shape(*width))
@@ -12,34 +30,34 @@ pub(crate) fn hosted_rowset(
     let tables = populations
         .iter()
         .zip(&shapes)
-        .map(|((_, rows), shape)| crate::test_tables::TestTable::from_rows(shape, rows))
+        .map(|((_, rows), shape)| TestTable::from_rows(shape, rows))
         .collect();
     let sources =
-        (0..u32::try_from(populations.len()).unwrap()).map(|n| crate::PlanInput::Hosted(n.into()));
+        (0..u32::try_from(populations.len()).unwrap()).map(|n| PlanInput::Hosted(n.into()));
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         call,
         sources,
         &shapes,
         vec![],
-        instrumentation::Off,
+        Off,
     )?;
     work.input.hosted = tables;
     match crate::test_worker::execute(&mut work)? {
-        crate::NodeTable::Materialized(table) => Ok(table.rows_as_words()),
-        crate::NodeTable::Empty => Ok(vec![]),
-        crate::NodeTable::Absent => Err(crate::OperatorFault::NotRun),
+        NodeTable::Materialized(table) => Ok(table.rows_as_words()),
+        NodeTable::Empty => Ok(vec![]),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 
 /// Schema with one numbered column per input field.
-pub(crate) fn numeric_shape(width: usize) -> ryo_table::table::schema::Shape {
-    ryo_table::table::schema::Shape::from(
+pub(crate) fn numeric_shape(width: usize) -> Shape {
+    Shape::from(
         (0..width)
-            .map(|column| ryo_table::table::types::ShapeColumn {
+            .map(|column| ShapeColumn {
                 name: column.to_string().into(),
-                kind: ryo_table::table::types::CellKind::Number,
+                kind: CellKind::Number,
             })
             .collect::<Vec<_>>(),
     )
@@ -47,25 +65,25 @@ pub(crate) fn numeric_shape(width: usize) -> ryo_table::table::schema::Shape {
 
 /// Execute a captured physical lowering and verify its output before inspecting its kernel point.
 pub(crate) fn entered_kernel(
-    call: &crate::OperatorCall,
-    populations: &[(&ryo_table::table::schema::Shape, &[&[u64]])],
+    call: &OperatorCall,
+    populations: &[(&Shape, &[&[u64]])],
     expected: &[&[u64]],
     point: &str,
-) -> Result<bool, crate::OperatorFault> {
-    let recorder = instrumentation::recording::Recorder::default();
+) -> Result<bool, OperatorFault> {
+    let recorder = Recorder::default();
     let tables = populations
         .iter()
-        .map(|(shape, rows)| crate::test_tables::TestTable::from_rows(shape, rows))
+        .map(|(shape, rows)| TestTable::from_rows(shape, rows))
         .collect();
     let shapes = populations
         .iter()
         .map(|(shape, _)| (*shape).clone())
         .collect::<Vec<_>>();
     let sources = (0..u32::try_from(populations.len()).expect("fixture relation count"))
-        .map(|id| crate::PlanInput::Relation(id.into()));
+        .map(|id| PlanInput::Relation(id.into()));
     let mut worker = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(instrumentation::Off),
+        ryo_symbols::factory::new(Off),
         call,
         sources,
         &shapes,
@@ -73,15 +91,15 @@ pub(crate) fn entered_kernel(
         recorder.clone(),
     )?;
     match crate::test_worker::execute(&mut worker)? {
-        crate::NodeTable::Materialized(table) => assert_eq!(
+        NodeTable::Materialized(table) => assert_eq!(
             table.rows_as_words(),
             expected,
             "materialized kernel output"
         ),
-        crate::NodeTable::Empty => {
+        NodeTable::Empty => {
             assert!(expected.is_empty(), "kernel unexpectedly returned no rows");
         }
-        crate::NodeTable::Absent => return Err(crate::OperatorFault::NotRun),
+        NodeTable::Absent => return Err(OperatorFault::NotRun),
     }
     let snapshot = recorder
         .snapshot()
@@ -95,9 +113,9 @@ pub(crate) fn entered_kernel(
 }
 
 /// Observe the competing union using distinct values on each side.
-pub(crate) fn union_entered(point: &str) -> Result<bool, crate::OperatorFault> {
+pub(crate) fn union_entered(point: &str) -> Result<bool, OperatorFault> {
     let shape = numeric_shape(1);
-    let union = crate::OperatorCall::Union(crate::UnionArguments {
+    let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
@@ -111,7 +129,7 @@ pub(crate) fn union_entered(point: &str) -> Result<bool, crate::OperatorFault> {
 }
 
 /// Observe projection on a duplicate input and verify first-occurrence behavior.
-pub(crate) fn project_entered(point: &str) -> Result<bool, crate::OperatorFault> {
+pub(crate) fn project_entered(point: &str) -> Result<bool, OperatorFault> {
     entered_kernel(
         &crate::test_streams::project(&["0"]),
         &[(&numeric_shape(1), &[&[3], &[3], &[7]])],
@@ -120,12 +138,12 @@ pub(crate) fn project_entered(point: &str) -> Result<bool, crate::OperatorFault>
     )
 }
 /// Observe group counting on the same input; its repeated key contributes twice.
-pub(crate) fn group_entered(point: &str) -> Result<bool, crate::OperatorFault> {
-    let call = crate::OperatorCall::GroupCount(crate::GroupCountArguments {
+pub(crate) fn group_entered(point: &str) -> Result<bool, OperatorFault> {
+    let call = OperatorCall::GroupCount(GroupCountArguments {
         from: 0.into(),
         keys: vec!["0".to_owned().into()],
         count: "count".to_owned().into(),
-        distinct: crate::CountedRows::Every,
+        distinct: CountedRows::Every,
     });
     entered_kernel(
         &call,
@@ -135,7 +153,7 @@ pub(crate) fn group_entered(point: &str) -> Result<bool, crate::OperatorFault> {
     )
 }
 /// Observe extension independently of filtering and projection.
-pub(crate) fn extend_entered(point: &str) -> Result<bool, crate::OperatorFault> {
+pub(crate) fn extend_entered(point: &str) -> Result<bool, OperatorFault> {
     entered_kernel(
         &crate::test_streams::extend(vec![("extra", crate::test_streams::number(5))]),
         &[(&numeric_shape(1), &[&[3], &[7]])],
@@ -146,7 +164,6 @@ pub(crate) fn extend_entered(point: &str) -> Result<bool, crate::OperatorFault> 
 
 /// Publish the checked historical input and case name to the suite's receipt stream.
 pub(crate) fn report_case(origin: &str, label: &str) {
-    use std::io::Write as _;
     writeln!(std::io::stderr().lock(), "OP_CASE\t{origin}\t{label}")
         .expect("write checked operator case");
 }
@@ -155,7 +172,7 @@ pub(crate) fn report_case(origin: &str, label: &str) {
 pub(crate) fn verify_worker_switches(qualification: &str) {
     let binary = std::env::current_exe().unwrap();
     for enabled in [false, true] {
-        let mut run = std::process::Command::new(&binary);
+        let mut run = Command::new(&binary);
         let _configured = run.args(["--exact", qualification]);
         for flag in [
             "VEC_OLD_SELECT",
@@ -181,21 +198,14 @@ pub(crate) fn verify_worker_switches(qualification: &str) {
 /// Run the restored public plan with physical table tracing enabled. The driver
 /// must be opened through the table port and read through its borrowed cursors.
 pub(crate) fn execute_with_driver_cursors<I>(
-    work: crate::test_worker::Work<
-        I,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
-) -> Result<crate::NodeTable<crate::test_tables::TestTable>, crate::OperatorFault>
+    work: Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+) -> Result<NodeTable<TestTable>, OperatorFault>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    use crate::Run as _;
-    use crate::test_tables::{PORTS, PortCall, Store};
-    let address = std::sync::Arc::as_ptr(work.input.tables[0].as_ref()).addr();
-    let mut buffers = crate::FileBuffers::from(Store::<true>::default());
-    let mut input = crate::test_worker::Inputs::<_, true>::from(work.input);
+    let address = Arc::as_ptr(work.input.tables[0].as_ref()).addr();
+    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let mut input = Inputs::<_, true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
     let result = work.driver.run(
@@ -220,30 +230,26 @@ where
 
 /// Default-independent policy for measuring the decisions made within the frame.
 pub(crate) struct Proceed<P>(pub(crate) P);
-impl<P> crate::ScalarFamily for Proceed<P> {
-    type Selection = crate::FunctionItems;
+impl<P> ScalarFamily for Proceed<P> {
+    type Selection = FunctionItems;
 }
-impl<
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-> crate::Stops<S> for Proceed<Prefix>
-{
+impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> Stops<S> for Proceed<Prefix> {
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.0
     }
     fn stopped<P, R>(
         &self,
-        _: &crate::PreparedProgram,
-        _: crate::PlanNodeId,
-        _: &mut crate::FileBuffers<S>,
+        _: &PreparedProgram,
+        _: PlanNodeId,
+        _: &mut FileBuffers<S>,
         _: &mut P,
         _: &mut R,
-    ) -> crate::StopAnswer
+    ) -> StopAnswer
     where
-        P: crate::PlanInputs<S>,
-        R: crate::Resources,
+        P: PlanInputs<S>,
+        R: Resources,
     {
-        crate::StopAnswer::Proceed
+        StopAnswer::Proceed
     }
 }

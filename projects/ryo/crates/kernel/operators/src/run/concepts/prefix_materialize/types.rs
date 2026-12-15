@@ -1,14 +1,15 @@
 //! Output specifications for materializing prefix matches.
-use crate::prepare::concepts::prefix::types::ChildCountSpec;
-use crate::prepare::concepts::prefix::types::PrefixDedup;
-use crate::prepare::concepts::prefix::types::PrefixOutCol;
-use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
-use crate::run::types::NativeExtent;
+use crate::prefix::types::MatcherFileState;
+use crate::prepare::concepts::prefix::types::{
+    ChildCountSpec, PrefixDedup, PrefixMatcherId, PrefixOutCol, SyntaxPrefixProgram,
+};
+use crate::run::types::{NativeExtent, TextCarriage};
 use crate::steps::types::PlanNodeId;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_tree::tree_read::types::{FileColumns, Presence};
+
 /// Output specification for materializing prefix hit tuples.
 pub(crate) struct WriteSpec<'a> {
     /// Compiled prefix program supplying predicates and constant texts.
@@ -38,19 +39,19 @@ pub(crate) struct PendingMatcher<'a> {
     /// Program owning the matcher.
     pub program: &'a SyntaxPrefixProgram,
     /// Index within that program.
-    pub matcher_id: crate::prepare::concepts::prefix::types::PrefixMatcherId,
+    pub matcher_id: PrefixMatcherId,
 }
 
 /// File columns and vocabulary slices used while projecting matches.
 pub(crate) struct HitColumns<'a> {
     /// Native syntax columns.
-    pub tree: &'a ryo_tree::tree_read::types::FileColumns,
+    pub tree: &'a FileColumns,
     /// Interned syntax kinds.
     pub kind_words: &'a [CellWord],
     /// Interned field labels.
     pub field_words: &'a [CellWord],
     /// Whether each kind carries a token.
-    pub text_kinds: &'a [crate::run::types::TextCarriage],
+    pub text_kinds: &'a [TextCarriage],
 }
 
 /// An immediately usable cell or a spelling awaiting interning.
@@ -58,7 +59,7 @@ pub(crate) enum ProjectedWord<'a> {
     /// Already represented in physical table form.
     Ready(CellWord),
     /// Text to intern in the active file dictionary.
-    Text(ryo_symbols::lookup::types::TextBytes<'a>),
+    Text(TextBytes<'a>),
 }
 
 /// File and matcher data selected by the active prefix pass.
@@ -68,7 +69,7 @@ pub(crate) struct MatchSource<'a> {
     /// Visibility agreed by the matcher and its sources.
     pub extent: NativeExtent,
     /// Epoch-checked initial matcher state.
-    pub initial: crate::prefix::types::MatcherFileState,
+    pub initial: MatcherFileState,
     /// Data borrowed from the same input that supplied the syntax reader.
     pub columns: HitColumns<'a>,
 }

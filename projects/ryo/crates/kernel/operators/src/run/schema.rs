@@ -1,10 +1,11 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
+use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {
@@ -20,8 +21,8 @@ impl<S: Tables> AsRef<S> for FileBuffers<S> {
     }
 }
 
-impl<S: Tables> std::fmt::Debug for FileBuffers<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<S: Tables> Debug for FileBuffers<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileBuffers))
             .field(stringify!(counts), &self.scratch.counts)
             .field(stringify!(file_slots), &self.scratch.frame.len())
@@ -30,8 +31,8 @@ impl<S: Tables> std::fmt::Debug for FileBuffers<S> {
     }
 }
 
-impl<S: Tables> std::fmt::Debug for NodeRows<'_, S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<S: Tables> Debug for NodeRows<'_, S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Absent => f.write_str(stringify!(Absent)),
             Self::Empty => f.write_str(stringify!(Empty)),
@@ -48,11 +49,11 @@ impl<S: Tables> std::fmt::Debug for NodeRows<'_, S> {
 #[derive(Clone, Copy)]
 pub(crate) struct FactSource<'a> {
     /// Prepared graph holding declared provider demands.
-    pub program: &'a crate::prepare::types::PreparedProgram,
+    pub program: &'a PreparedProgram,
     /// Physical source bound to this logical input.
     pub relation: RelationInput,
     /// Required width, resolved at preparation.
-    pub shape: &'a ryo_table::table::schema::Shape,
+    pub shape: &'a Shape,
 }
 
 /// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.

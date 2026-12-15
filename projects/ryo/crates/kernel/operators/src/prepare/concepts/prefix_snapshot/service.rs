@@ -1,5 +1,4 @@
 //! Snapshot and validated restore for [`SyntaxPrefixProgram`].
-
 use super::interface::PrefixSnapshotServicePort;
 use super::types::{
     BytePredicateSnapshot, ChildCountIndex, MatcherIndex, MatcherPlanSnapshot, OptionalEdges,
@@ -17,15 +16,14 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPatternBytes, PrefixPhysicalCol, PrefixReg, PrefixTextId, ProbeStep, SyntaxPrefixProgram,
     TreePattern, UnionBranch,
 };
-use crate::prepare::concepts::prefix_anchors::service::{
-    build_kind_dispatch_words, build_pattern_dispatch_words, compute_fingerprint_from_parts,
-};
+use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::prepare::concepts::prefix_pattern_snapshot::interface::PrefixPatternSnapshotServicePort;
 use crate::prepare::concepts::snapshot::types::{PatternString, PreparedRestoreFault};
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
 use instrumentation::Instruments;
+use regex::bytes::Regex;
 use ryo_table::table::types::Count;
 
 /// Deferred union matcher awaiting target matcher validation.
@@ -205,7 +203,7 @@ fn validate_pattern_seeds(
 /// Restore deduplicated byte predicates against the compiled regex and glob pools.
 fn restore_predicates(
     preds: Vec<BytePredicateSnapshot>,
-    regexes: &[regex::bytes::Regex],
+    regexes: &[Regex],
     globs: &[TextGlobProgram],
 ) -> Result<Vec<BytePredicate>, PreparedRestoreFault> {
     preds
@@ -516,7 +514,7 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
     fn restore_prefix(
         &self,
         snap: SyntaxPrefixSnapshot,
-        regexes: &[regex::bytes::Regex],
+        regexes: &[Regex],
         globs: &[TextGlobProgram],
         nodes: &[BoundNode],
     ) -> Result<SyntaxPrefixProgram, PreparedRestoreFault> {
@@ -592,17 +590,18 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
                         .into_iter()
                         .map(|word| LiteralWord(word.0))
                         .collect();
-                    build_kind_dispatch_words(
+                    prefix_anchors::build_kind_dispatch_words(
                         &matchers,
                         &literal_words,
                         &mut kind_offsets,
                         &mut kind_entries,
                     );
-                    let pat_disp = build_pattern_dispatch_words(&matchers, &literal_words);
+                    let pat_disp =
+                        prefix_anchors::build_pattern_dispatch_words(&matchers, &literal_words);
                     (literal_words, pat_disp)
                 };
 
-                let fingerprint = compute_fingerprint_from_parts(
+                let fingerprint = prefix_anchors::compute_fingerprint_from_parts(
                     nodes,
                     &predicates,
                     &texts,

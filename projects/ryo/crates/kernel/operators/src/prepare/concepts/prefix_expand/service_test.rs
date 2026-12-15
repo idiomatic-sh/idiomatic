@@ -1,26 +1,31 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
-
 use super::interface::PrefixExpandServicePort;
 use super::service::intern_text;
+use crate::PrepareService;
 use crate::compare::types::{LiteralText, LiteralWord, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
 use crate::operator_catalog::types::ExtendArguments;
-use crate::prepare::concepts::prefix::schema::PrefixCompiler;
-use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixTextId};
+use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::{
+    MatcherPlan, PrefixAtom, PrefixDedup, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol,
+    PrefixReg, PrefixTextId,
+};
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::steps::types::StepNumber;
-use ryo_table::table::types::{CellKind, CellWord, ColumnName};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 
 #[test]
 fn extend_values_handle_number_flag_text_and_reject_absent() {
-    let words = ryo_symbols::factory::new(instrumentation::Off);
-    let binder = crate::PrepareService::new(
-        crate::test_worker::kernels(words.clone(), instrumentation::Off),
-        words,
-        instrumentation::Off,
-    );
-    let dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(instrumentation::Off),
-        &ryo_symbols::lookup::types::FrozenDictionary::default(),
+    let words = ryo_symbols::factory::new(Off);
+    let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let dictionary = InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
+        &FrozenDictionary::default(),
     );
     let mut compiler = PrefixCompiler::default();
     let args = ExtendArguments {
@@ -72,9 +77,9 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
 
 #[test]
 fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+    let kit = Recorder::default();
+    let owner = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
@@ -97,27 +102,20 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
 
 #[test]
 fn register_distinct_kind_filters() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let words = ryo_symbols::factory::new(kit);
 
-    let service =
-        crate::PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
+    let service = PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
     check(&service);
 }
 
 fn check(service: &impl PrefixExpandServicePort) {
-    use crate::prepare::concepts::prefix::schema::CompiledExpr;
-    use crate::prepare::concepts::prefix::types::{
-        MatcherPlan, PrefixAtom, PrefixDedup, PrefixMatcherId, PrefixPhysicalCol, PrefixReg,
-    };
-    use crate::prepare::concepts::prefix_fields::service::tree_source_chain;
-    use ryo_table::table::{schema::Shape, types::ShapeColumn};
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
     let mut compiler = PrefixCompiler::default();
-    let unconstrained = tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
+    let unconstrained = prefix_fields::tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
     assert_eq!(
         service
             .register_chain_matcher(&unconstrained, &mut compiler)
@@ -125,7 +123,7 @@ fn check(service: &impl PrefixExpandServicePort) {
         None
     );
     let branches = [10_u64, 20].map(|kind| {
-        let mut chain = tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
+        let mut chain = prefix_fields::tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
         chain.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         chain
     });

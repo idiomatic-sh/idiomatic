@@ -1,9 +1,31 @@
 //! Prepare shared typed nodes over immutable source shapes.
+use super::kernels::SelectGraph;
+use crate::fixtures::{Invocation, Oracle};
+use crate::tables::TestTable;
 use divan::Bencher;
-use instrumentation::Off;
-use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
-use ryo_symbols::intern::interface::InternServicePort as _;
-use std::hint::black_box;
+use instrumentation::{Instruments, Off};
+use ops::StopDepsSnapshot::{None, One};
+use ops::prepare::service as plan;
+use ryo_operators as ops;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::{
+    CompareService, Demand, FunctionItems, KernelPrepare as _, KernelsService, LogicalNode,
+    NodeTable, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
+    PartitionSubgraphSnapshot, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
+    PreparedProgram, PreparedSnapshot, ProjectArguments, SnapshotServicePort, StepScope,
+};
+use ryo_relations::catalog::types::Relation;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::hint;
+use std::marker::PhantomData;
 
 /// Construct the planner with the supplied kernels.
 pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
@@ -11,22 +33,19 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ops::PrepareService::new(black_box(kernels.clone()), dictionaries.clone(), Off)
+            PrepareService::new(hint::black_box(kernels.clone()), dictionaries.clone(), Off)
         });
     });
 }
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ops::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    Off,
-                ),
-                black_box(compare.clone()),
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                hint::black_box(compare.clone()),
                 dictionaries.clone(),
                 Off,
             )
@@ -38,21 +57,19 @@ pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            black_box(kernels.clone()).with(ops::OperatorName::Project, kernels.clone())
+            hint::black_box(kernels.clone()).with(OperatorName::Project, kernels.clone())
         });
     });
 }
 /// Install union preparation after an existing replacement.
 pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let swapped = kernels
-        .clone()
-        .with(ops::OperatorName::Project, kernels.clone());
+    let swapped = kernels.clone().with(OperatorName::Project, kernels.clone());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             ops::kernels::service::with(
-                black_box(swapped.clone()),
-                ops::OperatorName::Union,
+                hint::black_box(swapped.clone()),
+                OperatorName::Union,
                 kernels.clone(),
             )
         });
@@ -62,29 +79,28 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = ops::PrepareService::new(kernels, dictionaries.clone(), Off);
-    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+    let service = PrepareService::new(kernels, dictionaries.clone(), Off);
+    let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
     });
-    let sources = [ops::PlanInput::Relation(0.into())];
+    let sources = [PlanInput::Relation(0.into())];
     let mut graph = ops::prepare::service::logical_program();
     ops::prepare::service::input(&mut graph, sources[0], crate::test_operations::schema());
     for _ in 0..size {
         let _node = ops::prepare::service::node(
             &mut graph,
-            ops::LogicalNode {
+            LogicalNode {
                 call: &call,
-                inputs: ops::PlanInputList(&sources),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(&sources),
+                scope: StepScope::PerFile,
             },
         );
     }
-    let mut dictionary =
-        dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     bencher.bench_local(|| {
         crate::fixtures::checked(
-            service.prepare(black_box(&graph), &[], &mut dictionary),
+            service.prepare(hint::black_box(&graph), &[], &mut dictionary),
             "registered graph prepares",
         )
     });
@@ -93,25 +109,24 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = ops::PrepareService::new(kernels.clone(), dictionaries.clone(), Off);
+    let service = PrepareService::new(kernels.clone(), dictionaries.clone(), Off);
     let schema = crate::test_operations::schema();
-    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+    let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
     });
-    let sources = [ops::PlanInput::Relation(0.into())];
+    let sources = [PlanInput::Relation(0.into())];
     let mut graph = ops::prepare::service::logical_program();
     ops::prepare::service::input(&mut graph, sources[0], schema.clone());
     let id = ops::prepare::service::node(
         &mut graph,
-        ops::LogicalNode {
+        LogicalNode {
             call: &call,
-            inputs: ops::PlanInputList(&sources),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&sources),
+            scope: StepScope::PerFile,
         },
     );
-    let mut dictionary =
-        dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let program = crate::fixtures::checked(
         service.prepare(&graph, &[], &mut dictionary),
         "projection prepares",
@@ -119,31 +134,32 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             crate::fixtures::checked(
-                kernels.prepare(black_box(&program), id, &[&schema], &[], &mut dictionary),
+                kernels.prepare(
+                    hint::black_box(&program),
+                    id,
+                    &[&schema],
+                    &[],
+                    &mut dictionary,
+                ),
                 "kernel binds",
             )
         });
     });
 }
 
-use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-
 /// Bind the two original input layouts and check the union output independently.
 pub(crate) struct PrepareReplay;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
-    ReplayCase<I, (I, Words)> for PrepareReplay
-{
+impl<Words: InternServicePort, I: Instruments> ReplayCase<I, (I, Words)> for PrepareReplay {
     const OPERATION: OperationId = OperationId::new("prepare-union");
     type Prepared = (
-        ops::PrepareService<ops::KernelsService<ops::CompareService<I>, I, Words>, I, Words>,
-        ops::OperatorCall,
-        Vec<ryo_table::table::schema::Shape>,
-        ryo_symbols::intern::types::Dictionary,
+        PrepareService<KernelsService<CompareService<I>, I, Words>, I, Words>,
+        OperatorCall,
+        Vec<Shape>,
+        Dictionary,
     );
-    type Expected = crate::fixtures::Oracle;
+    type Expected = Oracle;
     type Output<'a>
-        = Result<ryo_table::table::schema::Shape, ops::OperatorFault>
+        = Result<Shape, OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -164,17 +180,17 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
             .iter()
             .enumerate()
             .map(|(i, shape)| {
-                let source = ops::PlanInput::Supplied(i.into());
+                let source = PlanInput::Supplied(i.into());
                 ops::prepare::service::input(&mut logical, source, shape.clone());
                 source
             })
             .collect::<Vec<_>>();
         let node = ops::prepare::service::node(
             &mut logical,
-            ops::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: ops::PlanInputList(&sources),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(&sources),
+                scope: StepScope::PerFile,
             },
         );
         service
@@ -191,7 +207,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
 
 /// Plan and row oracle bound to a single replay kit.
 type UnionSetup<I, Words> =
-    Preparation<<PrepareReplay as ReplayCase<I, (I, Words)>>::Prepared, crate::fixtures::Oracle>;
+    Preparation<<PrepareReplay as ReplayCase<I, (I, Words)>>::Prepared, Oracle>;
 /// Restore the same two union schemas for shape and demand checks.
 fn union_inputs<I, Words>(
     dictionaries: Words,
@@ -201,11 +217,11 @@ fn union_inputs<I, Words>(
 ) -> Result<UnionSetup<I, Words>, ReplayError>
 where
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let data = crate::fixtures::invocation(capture, false, operation)?;
-    let dictionary = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let service = ops::PrepareService::new(
+    let dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let service = PrepareService::new(
         crate::builder::kernels(dictionaries.clone(), kit.clone()),
         dictionaries,
         kit,
@@ -218,49 +234,36 @@ where
 
 /// Demand all physical columns in the original two union operands.
 pub(crate) struct DemandReplay;
-impl<Words: ryo_symbols::intern::interface::InternServicePort>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)> for DemandReplay
-{
+impl<Words: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, Words)> for DemandReplay {
     const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
-    type Prepared = <PrepareReplay as ReplayCase<
-        ryo_replay::ComponentKit,
-        (ryo_replay::ComponentKit, Words),
-    >>::Prepared;
-    type Expected = crate::fixtures::Oracle;
-    type Output<'a> = Result<(ops::PreparedProgram, ops::PlanNodeId), ops::OperatorFault>;
+    type Prepared = <PrepareReplay as ReplayCase<ComponentKit, (ComponentKit, Words)>>::Prepared;
+    type Expected = Oracle;
+    type Output<'a> = Result<(PreparedProgram, PlanNodeId), OperatorFault>;
 
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries) = kit;
         union_inputs(
-
             dictionaries.clone(),
             capture,
             kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
-            <Self as ReplayCase<
-                ryo_replay::RecordingKit,
-                (ryo_replay::RecordingKit, Words),
-            >>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, Words)>>::OPERATION,
         )
     }
     fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        use ops::prepare::service as plan;
         let mut logical = plan::logical_program();
-        let inputs = [
-            ops::PlanInput::Relation(0.into()),
-            ops::PlanInput::Relation(1.into()),
-        ];
+        let inputs = [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())];
         for (source, shape) in inputs.iter().zip(shapes.iter()) {
             plan::input(&mut logical, *source, shape.clone());
         }
         let node = plan::node(
             &mut logical,
-            ops::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: ops::PlanInputList(&inputs),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(&inputs),
+                scope: StepScope::PerFile,
             },
         );
         plan::emit(&mut logical, 0.into(), node, 0.into());
@@ -272,7 +275,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
     where
         Self::Prepared: 'a,
     {
-        use ops::prepare::service as plan;
         let Ok((program, node)) = actual else {
             checks.check(
                 "prepared-union",
@@ -287,7 +289,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
         ] {
             let matching = demands.len() == 2
                 && demands.iter().enumerate().all(|(input, demand)| {
-                    let ops::Demand::Columns(columns) = &demand.demand else {
+                    let Demand::Columns(columns) = &demand.demand else {
                         return false;
                     };
                     usize::try_from(u32::from(demand.input)) == Ok(input)
@@ -319,13 +321,10 @@ pub(crate) trait BindingTarget {
     /// Entry recorded by the owning planner.
     const POINT: &'static str;
     /// Reconstruct the logical call and its historical table answer.
-    fn invocation(capture: &Capture) -> Result<crate::fixtures::Invocation, ReplayError>;
+    fn invocation(capture: &Capture) -> Result<Invocation, ReplayError>;
 }
 /// Decode the captured project invocation and its independent row answer.
-fn projection(
-    capture: &Capture,
-    operation: OperationId,
-) -> Result<crate::fixtures::Invocation, ReplayError> {
+fn projection(capture: &Capture, operation: OperationId) -> Result<Invocation, ReplayError> {
     crate::fixtures::invocation(capture, true, operation)
 }
 /// Give each preparation entry its own operation, source point and invocation decoder.
@@ -381,30 +380,29 @@ target!(
 );
 
 /// Measure one preparation service and execute the resulting graph to check the recipe.
-pub(crate) struct BindingReplay<T>(std::marker::PhantomData<T>);
+pub(crate) struct BindingReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     T: BindingTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
-    for BindingReplay<T>
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for BindingReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
-        ops::OperatorCall,
-        Vec<ryo_table::table::schema::Shape>,
-        Vec<crate::tables::TestTable>,
-        ryo_replay::ComponentKit,
+        OperatorCall,
+        Vec<Shape>,
+        Vec<TestTable>,
+        ComponentKit,
         Words,
         Option<(Tree, Prefix)>,
     );
-    type Expected = crate::fixtures::Oracle;
-    type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
+    type Expected = Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
+        kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
         let data = T::invocation(capture)?;
@@ -426,8 +424,8 @@ impl<
     fn run(
         (call, shapes, tables, kit, dictionaries, slot): &mut Self::Prepared,
     ) -> Self::Output<'_> {
-        let file_tree = slot.take().ok_or(ops::OperatorFault::NotRun)?;
-        let sources = (0..shapes.len()).map(|ordinal| ops::PlanInput::Supplied(ordinal.into()));
+        let file_tree = slot.take().ok_or(OperatorFault::NotRun)?;
+        let sources = (0..shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
         let mut work = crate::fixtures::restore_bound(
             file_tree,
             dictionaries.clone(),
@@ -454,18 +452,18 @@ pub(crate) trait SelectionPlanTarget {
     /// The measured production entry.
     const POINT: &'static str;
     /// The source of the captured single-file node table.
-    fn nodes() -> ops::PlanInput<'static>;
+    fn nodes() -> PlanInput<'static>;
     /// Closed subgraphs permitted by this source's file scope.
-    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot>;
+    fn partitions() -> Vec<PartitionSubgraphSnapshot>;
 }
 /// Bound node stop dependencies.
 pub(crate) struct StopMetadata;
 impl SelectionPlanTarget for StopMetadata {
-    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot> {
+    fn partitions() -> Vec<PartitionSubgraphSnapshot> {
         Vec::new()
     }
-    fn nodes() -> ops::PlanInput<'static> {
-        ops::PlanInput::Supplied(0.into())
+    fn nodes() -> PlanInput<'static> {
+        PlanInput::Supplied(0.into())
     }
     const OPERATION: OperationId = OperationId::new("prepare.stop-metadata");
     const POINT: &'static str =
@@ -474,10 +472,10 @@ impl SelectionPlanTarget for StopMetadata {
 /// Closed subgraphs reached through join operands.
 pub(crate) struct Partitions;
 impl SelectionPlanTarget for Partitions {
-    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot> {
+    fn partitions() -> Vec<PartitionSubgraphSnapshot> {
         // The filter projects id as its first column. Its join partner is a supplied table,
         // so only the filter can receive a file-local probe through the original node id.
-        vec![ops::PartitionSubgraphSnapshot {
+        vec![PartitionSubgraphSnapshot {
             target_node: 0.into(),
             target_column: 0.into(),
             entry_id: 0.into(),
@@ -487,10 +485,10 @@ impl SelectionPlanTarget for Partitions {
             subgraph_nodes: vec![0.into()],
         }]
     }
-    fn nodes() -> ops::PlanInput<'static> {
-        ops::PlanInput::Catalog {
+    fn nodes() -> PlanInput<'static> {
+        PlanInput::Catalog {
             input: 0.into(),
-            relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+            relation: Relation::SyntaxTree,
             slot: 0.into(),
         }
     }
@@ -499,45 +497,29 @@ impl SelectionPlanTarget for Partitions {
         "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs";
 }
 /// Check the prepared graph and its returned rows after measuring the selected planner entry.
-pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
+pub(crate) struct SelectionPlanReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
-    S: ops::SnapshotServicePort + 'static,
-    F: FnOnce(ryo_replay::ComponentKit) -> S,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
+    S: SnapshotServicePort + 'static,
+    F: FnOnce(ComponentKit) -> S,
+    Prefix: PrefixServicePort + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
     T: SelectionPlanTarget,
-> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F)>
-    for SelectionPlanReplay<T>
+> ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)> for SelectionPlanReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (
-        super::kernels::SelectGraph,
-        ryo_replay::ComponentKit,
-        Words,
-        Option<(Tree, Prefix)>,
-        S,
-    );
-    type Expected = crate::fixtures::Oracle;
-    type Output<'a> = Result<
-        (
-            ops::PreparedSnapshot,
-            ops::NodeTable<crate::tables::TestTable>,
-        ),
-        ops::OperatorFault,
-    >;
+    type Prepared = (SelectGraph, ComponentKit, Words, Option<(Tree, Prefix)>, S);
+    type Expected = Oracle;
+    type Output<'a> = Result<(PreparedSnapshot, NodeTable<TestTable>), OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
+        kit: ((RecordingKit, Words, (Tree, Bind)), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let ((kit, dictionaries, (file, bind)), snapshots) = kit;
-        let (graph, expected) = super::kernels::SelectGraph::decode(
+        let (graph, expected) = SelectGraph::decode(
             capture,
-            <Self as ReplayCase<
-                ryo_replay::RecordingKit,
-                ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
-            >>::OPERATION,
+            <Self as ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)>>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
         let prefix = bind(observer.clone(), &file);
@@ -554,7 +536,7 @@ impl<
         })
     }
     fn run((graph, kit, dictionaries, slot, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
-        let file_tree = slot.take().ok_or(ops::OperatorFault::NotRun)?;
+        let file_tree = slot.take().ok_or(OperatorFault::NotRun)?;
         let mut work = graph.bind(file_tree, dictionaries.clone(), kit.clone(), T::nodes())?;
         let snapshot = snapshots.snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
@@ -563,7 +545,6 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        use ops::StopDepsSnapshot::{None, One};
         let (snapshot, table) = match actual {
             Ok(answer) => answer,
             Err(fault) => return crate::fixtures::verify(expected, Err(fault), checks),

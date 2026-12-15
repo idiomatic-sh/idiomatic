@@ -1,15 +1,15 @@
 //! Insertion-ordered snapshot pools and their deduplication indices.
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::SymbolSet;
-
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
 use crate::prepare::concepts::snapshot::types::{
     CallPoolId, GlobPoolEntry, PatternString, ShapePoolId, SymbolSetPoolId, WordList,
 };
+use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
-use ryo_table::table::types::Count;
-use ryo_table::table::{schema::Shape, types::ShapeColumn};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, ShapeColumn};
 
 /// Newtype key wrapping schema columns for pool deduplication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -45,7 +45,7 @@ pub(crate) struct RestoredPools {
     /// Restored `Shape` handles.
     pub(crate) shapes: Vec<Shape>,
     /// Compiled `regex::bytes::Regex` handles compiled once per unique pattern.
-    pub(crate) regexes: Vec<regex::bytes::Regex>,
+    pub(crate) regexes: Vec<Regex>,
     /// Compiled `TextGlobProgram` handles compiled once per unique entry.
     pub(crate) globs: Vec<TextGlobProgram>,
     /// Restored `OperatorCall` pool.

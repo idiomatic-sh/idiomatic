@@ -1,27 +1,51 @@
 //! Program and input construction for executable worker examples.
 use crate::tables::{Store, TestTable};
-use instrumentation::Instruments;
-use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
-use ryo_table::table::{schema::Shape, types::CellWord};
+use instrumentation::{Instruments, Off};
+use ops::prepare::service as preparing;
+use ops::prepare::service::PrepareService;
+use ops::run::service::RunService;
+use ryo_operators as ops;
+use ryo_operators::compare::service::CompareService;
+use ryo_operators::kernels::service::KernelsService;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::stops::service::StopsService;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::{
+    AdmittedSubjects, BoundObservationPlace, CapturePath,
+    CompareService as RyoOperatorsCompareService, Demand, FactRows, FieldWords, FileBuffers,
+    FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber,
+    KernelsService as RyoOperatorsKernelsService, LogicalNode, NativeExtent, NodeTable,
+    OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, PlanInput,
+    PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, RelationInput,
+    RenderOutcome, RenderRequest, RenderRows, Resources, Run as _, RunPhase,
+    RunService as RyoOperatorsRunService, ScalarSelectionServicePort, StepScope,
+    StopsService as RyoOperatorsStopsService, TextCarriage,
+};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I, Words>
+) -> KernelsService<CompareService<I>, I, Words>
 where
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
-    ops::kernels::service::KernelsService::new(
-        &ryo_operators::OperatorCatalogService::new(
-            ryo_operators::OperatorItems::all(),
-            kit.clone(),
-        ),
-        ops::compare::service::CompareService::new(
-            ryo_operators::FunctionItems::all(),
-            kit.clone(),
-        ),
+    KernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        CompareService::new(FunctionItems::all(), kit.clone()),
         dictionaries,
         kit,
     )
@@ -45,9 +69,9 @@ pub(crate) struct Inputs<Tree, const COUNTED: bool = false> {
     /// Interned tree-syntax field names.
     pub grammar_fields: TestTable,
     /// Carriage policy for native text cells.
-    pub text_policy: Vec<ops::TextCarriage>,
+    pub text_policy: Vec<TextCarriage>,
     /// Whether a native relation has already been filled.
-    pub extent: ops::NativeExtent,
+    pub extent: NativeExtent,
 }
 /// Replay the same physical input against the counted store without changing any rows or resources.
 impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
@@ -78,28 +102,28 @@ impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
         }
     }
 }
-impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
-    PlanInputs<Store<COUNTED>> for Inputs<Tree, COUNTED>
+impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputs<Store<COUNTED>>
+    for Inputs<Tree, COUNTED>
 {
     type TreeReader = Tree::Lookup;
-    fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
+    fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
             .ok()
             .and_then(|index| self.tables.get(index))
         {
-            Some(table) => ops::FactRows::Lent(table.clone()),
-            None => ops::FactRows::Refused(ops::OperatorFault::NotRun),
+            Some(table) => FactRows::Lent(table.clone()),
+            None => FactRows::Refused(OperatorFault::NotRun),
         }
     }
     fn fill(
         &mut self,
-        relation: ops::RelationInput,
-        _: &ops::Demand,
-        _: &mut ops::FileBuffers<Store<COUNTED>>,
-        _: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<(), ops::OperatorFault> {
+        relation: RelationInput,
+        _: &Demand,
+        _: &mut FileBuffers<Store<COUNTED>>,
+        _: &mut Dictionary,
+    ) -> Result<(), OperatorFault> {
         if std::mem::take(&mut self.fail_next_fill) {
-            return Err(ops::OperatorFault::Fill(
+            return Err(OperatorFault::Fill(
                 String::from("relation provider refused").into(),
             ));
         }
@@ -107,50 +131,50 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
             .ok()
             .and_then(|index| self.tables.get(index))
             .map(|_| ())
-            .ok_or(ops::OperatorFault::NotRun)
+            .ok_or(OperatorFault::NotRun)
     }
-    fn frontier(&self, _: ops::FrontierPlace) -> ops::HeldRows<TestTable> {
-        ops::HeldRows::Withheld(0.into())
+    fn frontier(&self, _: FrontierPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(0.into())
     }
-    fn hosted(&self, number: ops::HostedNumber) -> ops::HeldRows<TestTable> {
+    fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         usize::try_from(u32::from(number))
             .ok()
             .and_then(|index| self.hosted.get(index))
             .cloned()
-            .map_or(ops::HeldRows::Withheld(0.into()), ops::HeldRows::Held)
+            .map_or(HeldRows::Withheld(0.into()), HeldRows::Held)
     }
-    fn supplied(&self, number: ops::InputNumber) -> ops::HeldRows<TestTable> {
+    fn supplied(&self, number: InputNumber) -> HeldRows<TestTable> {
         self.tables
             .get(usize::from(number))
             .cloned()
-            .map_or(ops::HeldRows::Withheld(0.into()), ops::HeldRows::Held)
+            .map_or(HeldRows::Withheld(0.into()), HeldRows::Held)
     }
-    fn observation(&self, _: ops::BoundObservationPlace) -> ops::HeldRows<TestTable> {
-        ops::HeldRows::Withheld(0.into())
+    fn observation(&self, _: BoundObservationPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(0.into())
     }
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
     }
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn phase(&self) -> ops::RunPhase<'_> {
+    fn phase(&self) -> RunPhase<'_> {
         if self.closed {
-            ops::RunPhase::AfterLastFile(ops::AdmittedSubjects(&[]))
+            RunPhase::AfterLastFile(AdmittedSubjects(&[]))
         } else {
-            ops::RunPhase::File(self.file)
+            RunPhase::File(self.file)
         }
     }
     fn kind_words(&self) -> &[CellWord] {
         self.grammar_kinds.vocabulary_words()
     }
-    fn field_words(&self) -> ops::FieldWords<'_> {
-        ops::FieldWords::File(self.grammar_fields.vocabulary_words())
+    fn field_words(&self) -> FieldWords<'_> {
+        FieldWords::File(self.grammar_fields.vocabulary_words())
     }
-    fn native_extent(&self, _: ops::RelationInput) -> ops::NativeExtent {
+    fn native_extent(&self, _: RelationInput) -> NativeExtent {
         self.extent
     }
-    fn text_kinds(&self) -> &[ops::TextCarriage] {
+    fn text_kinds(&self) -> &[TextCarriage] {
         &self.text_policy
     }
 }
@@ -159,28 +183,26 @@ pub(crate) struct Context<Words> {
     /// Worker word operations.
     pub dictionaries: Words,
     /// Captured renderer spellings by syntax context and requested node.
-    pub rendered: std::collections::BTreeMap<String, Vec<Option<String>>>,
+    pub rendered: BTreeMap<String, Vec<Option<String>>>,
     /// Per-worker interned text.
-    pub dictionary: ryo_symbols::intern::types::Dictionary,
+    pub dictionary: Dictionary,
     /// Contents of the open source file.
     pub bytes: Vec<u8>,
 }
-impl<Words: ryo_symbols::intern::interface::InternServicePort> ops::RenderRows
-    for &mut Context<Words>
-{
+impl<Words: InternServicePort> RenderRows for &mut Context<Words> {
     fn render<'a>(
         &mut self,
-        requests: impl Iterator<Item = ops::RenderRequest<'a>>,
-        mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
-    ) -> Result<(), ops::OperatorFault> {
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault> {
         for request in requests {
             let text = self
                 .rendered
                 .get(request.context.as_ref())
                 .and_then(|words| words.get(usize::try_from(u32::from(request.node)).ok()?))
                 .and_then(Option::as_ref);
-            let outcome = text.map_or(ops::RenderOutcome::NotApplicable, |word| {
-                ops::RenderOutcome::Rendered(
+            let outcome = text.map_or(RenderOutcome::NotApplicable, |word| {
+                RenderOutcome::Rendered(
                     self.dictionaries
                         .intern(&mut self.dictionary, word.as_bytes().into()),
                 )
@@ -190,42 +212,34 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> ops::RenderRows
         Ok(())
     }
 }
-impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Context<Words> {
-    fn find_word(
-        &self,
-        text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextLookup {
+impl<Words: InternServicePort> Resources for Context<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.dictionary, text)
     }
-    fn intern_word(
-        &mut self,
-        text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextId {
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
         self.dictionaries.intern(&mut self.dictionary, text)
     }
-    fn words(&self) -> &ryo_symbols::intern::types::Dictionary {
+    fn words(&self) -> &Dictionary {
         &self.dictionary
     }
 
     type Render<'a> = &'a mut Self;
-    fn path(&self, _: CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    fn path(&self, _: CellWord) -> TextBytes<'_> {
         b"django/input.py".as_slice().into()
     }
-    fn capture_path(&self, _: CellWord) -> Result<ops::CapturePath, ops::OperatorFault> {
-        Ok(ops::capture_path(
-            std::path::Path::new("django/input.py").into(),
-        ))
+    fn capture_path(&self, _: CellWord) -> Result<CapturePath, OperatorFault> {
+        Ok(ops::capture_path(Path::new("django/input.py").into()))
     }
-    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
+    fn absent_word(&self) -> TextId {
         u32::MAX.into()
     }
     fn renderer(&mut self) -> Self::Render<'_> {
         self
     }
-    fn source(&self) -> ops::OpenFileBytes<'_> {
+    fn source(&self) -> OpenFileBytes<'_> {
         self.bytes.as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary {
         &mut self.dictionary
     }
 }
@@ -233,25 +247,17 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Con
 pub(crate) fn restore<Tree, I, Words, Inputs>(
     file_tree: Tree,
     dictionaries: Words,
-    op: &ops::OperatorCall,
+    op: &OperatorCall,
     inputs: Inputs,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<
-    Work<
-        I,
-        Tree,
-        Words,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words, Inputs>,
-    >,
-    ops::OperatorFault,
->
+) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words, Inputs>>, OperatorFault>
 where
-    Inputs: IntoIterator<Item = ops::PlanInput<'static>>,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Inputs: IntoIterator<Item = PlanInput<'static>>,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let sources = inputs.into_iter().collect::<Vec<_>>();
     restore_graph(
@@ -267,49 +273,33 @@ where
 pub(crate) fn restore_graph<'plan, Tree, I, Words>(
     file_tree: Tree,
     dictionaries: Words,
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<
-    Work<
-        I,
-        Tree,
-        Words,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
-    >,
-    ops::OperatorFault,
->
+) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
-    let base = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let base = dictionaries.layer(&FrozenDictionary::default());
     using_dictionary(file_tree, dictionaries, steps, shapes, tables, kit, base)
 }
 /// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
 pub(crate) fn using_dictionary<'plan, Tree, I, Words>(
     file_tree: Tree,
     dictionaries: Words,
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<
-    Work<
-        I,
-        Tree,
-        Words,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<Tree, I, Words>,
-    >,
-    ops::OperatorFault,
->
+    dictionary: Dictionary,
+) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let scan = prefix(kit.clone(), &file_tree);
     using_dictionary_bound(
@@ -326,17 +316,17 @@ where
 pub(crate) fn using_dictionary_bound<'plan, Tree, I, Words, Prefix>(
     file_tree: (Tree, Prefix),
     dictionaries: Words,
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<Work<I, Tree, Words, Prefix>, ops::OperatorFault>
+    dictionary: Dictionary,
+) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
 where
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Prefix: PrefixServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Words: InternServicePort,
 {
     let (file_tree, scan) = file_tree;
     with_selection(
@@ -346,39 +336,38 @@ where
         tables,
         kit,
         dictionary,
-        ops::FunctionItems::all(),
+        FunctionItems::all(),
     )
 }
 /// Prepare and execute with the same configured scalar selection.
 pub(crate) fn with_selection<'plan, Tree, I, Fns, Words, Prefix>(
     (file_tree, dictionaries, prefix): (Tree, Words, Prefix),
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::intern::types::Dictionary,
+    dictionary: Dictionary,
     items: Fns,
-) -> Result<Work<I, Tree, Words, Prefix, Fns>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words, Prefix, Fns>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: PrefixServicePort,
+    Words: InternServicePort,
 {
-    use ops::{prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
     for (index, shape) in shapes.iter().enumerate() {
         preparing::input(
             &mut logical,
-            ops::PlanInput::Supplied(index.into()),
+            PlanInput::Supplied(index.into()),
             shape.clone(),
         );
         preparing::input(
             &mut logical,
-            ops::PlanInput::Relation(
+            PlanInput::Relation(
                 u32::try_from(index)
-                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?
+                    .map_err(|_too_large| OperatorFault::MissingInput)?
                     .into(),
             ),
             shape.clone(),
@@ -387,20 +376,18 @@ where
     for (_, inputs) in steps {
         for &source in *inputs {
             let number = match source {
-                ops::PlanInput::Tree(tree) => tree.relation,
-                ops::PlanInput::Hosted(number) => u32::from(number).into(),
-                ops::PlanInput::Observation(place) => u32::from(place.input).into(),
-                ops::PlanInput::Catalog { input, .. } => input,
-                ops::PlanInput::Frontier(place) => u32::try_from(usize::from(place.input))
-                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?
+                PlanInput::Tree(tree) => tree.relation,
+                PlanInput::Hosted(number) => u32::from(number).into(),
+                PlanInput::Observation(place) => u32::from(place.input).into(),
+                PlanInput::Catalog { input, .. } => input,
+                PlanInput::Frontier(place) => u32::try_from(usize::from(place.input))
+                    .map_err(|_too_large| OperatorFault::MissingInput)?
                     .into(),
-                ops::PlanInput::Supplied(_)
-                | ops::PlanInput::Node(_)
-                | ops::PlanInput::Relation(_) => continue,
+                PlanInput::Supplied(_) | PlanInput::Node(_) | PlanInput::Relation(_) => continue,
             };
             if let Some(shape) = shapes.get(
                 usize::try_from(u32::from(number))
-                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?,
+                    .map_err(|_too_large| OperatorFault::MissingInput)?,
             ) {
                 preparing::input(&mut logical, source, shape.clone());
             }
@@ -409,40 +396,36 @@ where
     let nodes = steps.iter().map(|&(call, inputs)| {
         preparing::node(
             &mut logical,
-            ops::LogicalNode {
+            LogicalNode {
                 call,
-                inputs: ops::PlanInputList(inputs),
-                scope: ops::StepScope::PerFile,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
             },
         )
     });
-    let node = nodes.last().ok_or(ops::OperatorFault::MissingInput)?;
+    let node = nodes.last().ok_or(OperatorFault::MissingInput)?;
     let mut context = Context {
         dictionaries: dictionaries.clone(),
-        rendered: std::collections::BTreeMap::new(),
+        rendered: BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let compare = ops::CompareService::new(items.clone(), kit.clone());
-    let kernels = ops::KernelsService::new(
-        &ops::OperatorCatalogService::new(ops::OperatorItems::all(), kit.clone()),
+    let compare = RyoOperatorsCompareService::new(items.clone(), kit.clone());
+    let kernels = RyoOperatorsKernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         compare,
         dictionaries.clone(),
         kit.clone(),
     );
-    let plan = preparing::PrepareService::new(kernels.clone(), dictionaries, kit.clone()).prepare(
+    let plan = PrepareService::new(kernels.clone(), dictionaries, kit.clone()).prepare(
         &logical,
         &[],
         context.symbols(),
     )?;
     Ok(Work {
-        driver: running::RunService::new(
-            kernels,
-            ops::stops::service::StopsService::new(items, prefix, kit.clone()),
-            kit,
-        ),
+        driver: RunService::new(kernels, StopsService::new(items, prefix, kit.clone()), kit),
         plan,
-        worker: ops::FileBuffers::from(Store::<false>::default()),
+        worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables,
             hosted: Vec::new(),
@@ -453,58 +436,58 @@ where
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
-            extent: ops::NativeExtent::Filled,
+            extent: NativeExtent::Filled,
         },
         context,
         node,
     })
 }
 /// A test worker with the same scalar selection type at each boundary.
-type Driver<I, Words, Prefix, Fns> = ops::RunService<
-    ops::KernelsService<ops::CompareService<I, Fns>, I, Words, ops::OperatorItems, Fns>,
-    ops::StopsService<I, Prefix, Fns>,
+type Driver<I, Words, Prefix, Fns> = RyoOperatorsRunService<
+    RyoOperatorsKernelsService<RyoOperatorsCompareService<I, Fns>, I, Words, OperatorItems, Fns>,
+    RyoOperatorsStopsService<I, Prefix, Fns>,
     I,
 >;
 
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments, Tree, Words, Prefix, Fns = ops::FunctionItems> {
+pub(crate) struct Work<I: Instruments, Tree, Words, Prefix, Fns = FunctionItems> {
     /// Execution services built with the caller’s observer.
     pub driver: Driver<I, Words, Prefix, Fns>,
     /// Retained file-local tables and intermediate results.
-    pub worker: ops::FileBuffers<Store>,
+    pub worker: FileBuffers<Store>,
     /// Compiled logical program.
-    pub plan: ops::PreparedProgram,
+    pub plan: PreparedProgram,
     /// Physical sources visible to this invocation.
     pub input: Inputs<Tree>,
     /// Render and dictionary resources for this file.
     pub context: Context<Words>,
     /// Final requested output node.
-    pub node: ops::PlanNodeId,
+    pub node: PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
 pub(crate) fn execute<Tree, I, Fns, Words, Prefix>(
     work: &mut Work<I, Tree, Words, Prefix, Fns>,
-) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
+) -> Result<NodeTable<TestTable>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: PrefixServicePort,
+    Words: InternServicePort,
 {
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
 pub(crate) fn at<Tree, I, Fns, Words, Prefix>(
     work: &mut Work<I, Tree, Words, Prefix, Fns>,
-    node: ops::PlanNodeId,
-) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
+    node: PlanNodeId,
+) -> Result<NodeTable<TestTable>, OperatorFault>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     I: Instruments,
-    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
-    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
+    Prefix: PrefixServicePort,
+    Words: InternServicePort,
 {
     work.driver.run(
         &work.plan,
@@ -517,26 +500,16 @@ where
 }
 
 /// Select the same unmeasured file storage for every operator fixture.
-pub(crate) fn empty_tree() -> impl ryo_tree::tree_read::interface::TreeReadServicePort {
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let lookup = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    )
-    .row_lookup();
-    ryo_tree::factory::new(instrumentation::Off, lookup).empty()
+pub(crate) fn empty_tree() -> impl TreeReadServicePort {
+    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    ryo_tree::factory::new(Off, lookup).empty()
 }
 
 /// Bind the recorder and the lookup belonging to this fixture's file.
-pub(crate) fn prefix<I, Tree>(
-    kit: I,
-    tree: &Tree,
-) -> impl ryo_operators::prefix::interface::PrefixServicePort + use<I, Tree>
+pub(crate) fn prefix<I, Tree>(kit: I, tree: &Tree) -> impl PrefixServicePort + use<I, Tree>
 where
     I: Instruments,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
 {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
     ops::factory::new(kit, tree.lookup().clone()).prefix()
 }

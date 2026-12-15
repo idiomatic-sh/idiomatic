@@ -2,21 +2,23 @@
 #![cfg(test)]
 use crate::compare::types::{AnswerScope, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::concepts::select_execution::service::condition;
+use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::test_tables::TestTable;
-use crate::test_worker::{self, Work};
+use crate::test_worker::Work;
 use crate::{
     CountMark, ExpressionColumn, Function, FunctionCall, NodeTable, OperatorCall, PlanConstant,
     PlanExpression, PlanInput, ProbeMark, Resources as _, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias,
+    SelectSource, SelectedColumns, SourceAlias, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
 
@@ -41,9 +43,9 @@ pub(in super::super) fn worker(
     pattern: &str,
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     prepared_select(names, pattern, Function::GlobAny, false)
 }
@@ -56,9 +58,9 @@ pub(in super::super) fn prepared_select(
     join: bool,
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl PrefixServicePort + use<>,
 > {
     select_with(names, pattern, function, join, std::convert::identity)
 }
@@ -71,9 +73,9 @@ fn select_with<F>(
     condition: F,
 ) -> Work<
     Off,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<F>,
-    impl ryo_symbols::intern::interface::InternServicePort + use<F>,
-    impl ryo_operators::prefix::interface::PrefixServicePort + use<F>,
+    impl TreeReadServicePort + use<F>,
+    impl InternServicePort + use<F>,
+    impl PrefixServicePort + use<F>,
 >
 where
     F: FnOnce(PlanExpression) -> PlanExpression,
@@ -141,12 +143,7 @@ where
 
 /// Count actual predicate computations inside this worker's bound literal.
 pub(in super::super) fn measured(
-    worker: &Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    worker: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> usize {
     let bound = worker.worker.scratch.steps[0]
         .as_ref()
@@ -154,10 +151,10 @@ pub(in super::super) fn measured(
     let BoundOperation::Select(selection) = &bound.as_ref().as_ref().data else {
         panic!("expected select")
     };
-    let predicate = if let Scalar::Not(inner) = condition(selection) {
+    let predicate = if let Scalar::Not(inner) = select_execution::condition(selection) {
         inner.as_ref()
     } else {
-        condition(selection)
+        select_execution::condition(selection)
     };
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = predicate else {
         panic!("expected worker matcher")
@@ -168,9 +165,9 @@ pub(in super::super) fn measured(
 pub(in super::super) fn kept(
     worker: &mut Work<
         Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl PrefixServicePort,
     >,
 ) -> Vec<Vec<u64>> {
     let NodeTable::Materialized(result) = test_worker::execute(worker).expect("valid select")
@@ -254,7 +251,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected select")
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = condition(select) else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = select_execution::condition(select) else {
         panic!("expected worker slot")
     };
     assert_eq!(
@@ -329,7 +326,7 @@ fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected an actual select")
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *condition(select) else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *select_execution::condition(select) else {
         panic!("expected retained literal")
     };
     let pages = &work.worker.scratch.answers.matchers[slot.0];

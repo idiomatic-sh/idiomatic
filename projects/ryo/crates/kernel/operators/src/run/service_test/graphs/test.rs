@@ -1,16 +1,22 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
+use crate::test_observed::{Observed, Supply};
+use crate::test_tables::TestTable;
+use crate::test_worker::Work;
 use crate::{
-    Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, NodeTable,
-    OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
-    test_tables::TestTable, test_worker,
+    Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, Function,
+    FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark,
+    RowComparison, RowCondition, Run as _, SelectArguments, SelectItem, SelectSource,
+    SelectedColumns, SourceAlias, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::cell::{Cell, RefCell};
 
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/graphs/test.rs";
@@ -50,12 +56,7 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
     )
 }
 fn output(
-    work: &mut test_worker::Work<
-        Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    >,
+    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -82,8 +83,8 @@ pub(in crate::run::service_test) fn complete(
 }
 
 pub(in crate::run::service_test) fn self_match(field: &str) -> OperatorCall {
-    crate::test_streams::select(PlanExpression::Call(crate::FunctionCall {
-        function: crate::Function::Matches,
+    crate::test_streams::select(PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
         arguments: vec![
             crate::test_streams::column(field),
             crate::test_streams::column(field),
@@ -150,11 +151,11 @@ pub(in crate::run::service_test) fn joined(
     residual: bool,
     protect: bool,
 ) -> Result<
-    test_worker::Work<
+    Work<
         Off,
-        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
-        impl ryo_symbols::intern::interface::InternServicePort + use<>,
-        impl ryo_operators::prefix::interface::PrefixServicePort + use<>,
+        impl TreeReadServicePort + use<>,
+        impl InternServicePort + use<>,
+        impl PrefixServicePort + use<>,
     >,
     OperatorFault,
 > {
@@ -275,8 +276,6 @@ fn succeeds() -> Result<(), OperatorFault> {
 
 /// The original driver and edge filters fail on distinct rows with distinct patterns.
 fn check_graph_fault_order() -> Result<(), OperatorFault> {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
     let fixture_words = ryo_symbols::factory::new(Off);
     let defines = crate::test_streams::defines_shape();
     let schema: Shape = [
@@ -292,8 +291,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     })
     .to_vec()
     .into();
-    let mut dictionary =
-        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let [valid, driver_fault, edge_fault] = ["f", "(", "["].map(|pattern| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, pattern.as_bytes().into()),
@@ -366,8 +364,6 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
 /// A plain two-input join must not ask a refusing partner when its driver is empty.
 #[test]
 fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault> {
-    use crate::Run as _;
-    use crate::test_observed::{Observed, Supply};
     let shape = shape();
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
@@ -381,10 +377,10 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
         )?;
         let mut provider = Observed {
             input: &mut run.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: Vec::new(),
             supply: Supply::Refuse(1.into()),
-            external: std::cell::Cell::default(),
+            external: Cell::default(),
         };
         let result = run.driver.run(
             &run.plan,

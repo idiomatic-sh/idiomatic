@@ -1,7 +1,8 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
+use crate::operator_catalog::types::OperatorName;
 
 /// Static ordered slice of query-language operator identities.
-pub(crate) type OperatorList = &'static [crate::operator_catalog::types::OperatorName];
+pub(crate) type OperatorList = &'static [OperatorName];
 
 /// Apply one consumer to the complete typed collection in its declared order.
 macro_rules! collection {
@@ -44,6 +45,7 @@ macro_rules! collection {
         }
     };
 }
+
 pub(crate) use collection;
 
 /// Declare the argument variants from the item collection.
