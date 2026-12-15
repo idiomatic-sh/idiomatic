@@ -1,35 +1,34 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
 
+use crate::compare::types::LiteralWord;
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{
-    ChainLink, ChainState, CompiledExpr, MatcherKey, PredKey, PrefixCompiler, StepResult,
+    ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
+    StepResult,
 };
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, CheckPolarity, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan,
-    PatternCountLit, PatternGuard, PrefixAtom, PrefixDedup, PrefixMatcher, PrefixMatcherId,
+    BytePredicate, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan, PatternCountLit,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPhysicalCol,
     PrefixReg, PrefixTextId, UnionBranch,
 };
+use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort as _;
 use crate::prepare::concepts::prefix_fields::service::{
-    TextBucketSink, build_node_check, collect_chain_text_buckets, promote_rhs_to_upstream,
+    build_node_check, is_pure_single_node, is_selective_seed_condition, promote_rhs_to_upstream,
 };
-use crate::prepare::concepts::prefix_patterns::service::{
-    merge_opt_rel, merged_rel_option, output_determines_all_regs, resolve_input_chain,
+use crate::prepare::concepts::prefix_patterns::service::output_determines_all_regs;
+use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort as _;
+use crate::prepare::concepts::prefix_predicates::service::{
+    and_expr, condition_needs, extract_kinds, intern_predicate,
 };
-use crate::prepare::concepts::prefix_predicates::service::{and_expr, intern_predicate};
-use crate::prepare::concepts::prefix_probes::service::{
-    chain_to_existential_check, resolve_antijoin_pair,
-};
-use crate::prepare::types::{BoundGraph, BoundNode, Producer};
+use crate::prepare::types::{BoundNode, Producer};
 use crate::steps::types::RelationInput;
-use crate::steps::types::SourceOrdinal;
+
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::{
     schema::{ColumnNumber, Shape},
@@ -321,96 +320,41 @@ pub(crate) fn compile_union(
     Some(flattened)
 }
 
-/// Push a `Project` across every branch of a fused `Union`.
-fn compile_union_project(
-    branches: &[ChainState],
-    col_ordinals: &[ColumnNumber],
-    project_fn: fn(&ChainState, &[ColumnNumber]) -> Option<ChainState>,
-) -> Option<Vec<ChainState>> {
-    let mut out = Vec::with_capacity(branches.len());
-    for branch in branches {
-        out.push(project_fn(branch, col_ordinals)?);
-    }
-    Some(out)
-}
-
-/// Push a single-source `Select(Distinct)` across every branch of a fused `Union`.
-/// `Select(All)` is declined because `Union` deduplicates rows before downstream projection.
-pub(crate) fn compile_union_select_with<F>(
-    branches: &[ChainState],
-    selection: &Selection,
-    symbols: &ryo_symbols::intern::types::Dictionary,
+/// Intern or reuse a deduplicated `SingleNode` [`PrefixMatcherId`].
+fn intern_single_node_matcher(
     compiler: &mut PrefixCompiler,
-    mut compile_branch: F,
-) -> Option<Vec<ChainState>>
-where
-    F: FnMut(
-        &ChainState,
-        &Selection,
-        &ryo_symbols::intern::types::Dictionary,
-        &mut PrefixCompiler,
-    ) -> Option<ChainState>,
-{
-    if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some() {
+    relation: RelationInput,
+    required_kinds: Box<[LiteralWord]>,
+    condition: PrefixCondition,
+    reads_base_text: Presence,
+) -> Option<PrefixMatcherId> {
+    let key = MatcherKey::SingleNode {
+        relation,
+        required_kinds: required_kinds.clone(),
+        condition: condition.clone(),
+        reads_base_text,
+    };
+    if let Some(&existing) = compiler.matcher_index.get(&key) {
+        return Some(existing);
+    }
+    let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
         return None;
-    }
-    let mut out = Vec::with_capacity(branches.len());
-    for branch in branches {
-        out.push(compile_branch(branch, selection, symbols, compiler)?);
-    }
-    Some(out)
-}
-
-/// Compile an `Antijoin` whose right-hand input is a fused `Union` by attaching one `NotExists`
-/// check per branch onto `left` (`NOT EXISTS (B1 OR ... OR Bk)` == `AND_i NOT EXISTS Bi`).
-pub(crate) fn compile_antijoin_union(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    args: &AntijoinArguments,
-    chains: &[Option<ChainState>],
-    right_branches: &[ChainState],
-    tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
-) -> Option<ChainState> {
-    if args.left_on.len() != args.right_on.len()
-        || args.left_on.is_empty()
-        || right_branches.is_empty()
-    {
-        return None;
-    }
-    let left_res = resolve_input_chain(
-        graph,
-        bound,
-        SourceOrdinal::from(0_usize),
-        chains,
-        tree_source_fn,
-    )?;
-    let mut left = left_res.chain;
-    if left.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    let left_shape = bound.source_shapes.first()?;
-    let right_shape = bound.source_shapes.get(1)?;
-    for branch in right_branches {
-        if branch.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        left.elements_rel =
-            merged_rel_option(merge_opt_rel(left.elements_rel, branch.elements_rel)?);
-        left.edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, branch.edges_rel)?);
-        let pair = resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
-        let check =
-            chain_to_existential_check(branch, pair.rhs, pair.host, CheckPolarity::NotExists)?;
-        collect_chain_text_buckets(
-            branch,
-            &mut TextBucketSink {
-                kinds: &mut left.rhs_text_kinds,
-                fields: &mut left.rhs_text_fields,
-                all_spans: &mut left.rhs_all_spans,
-            },
-        );
-        left.checks.push(check);
-    }
-    Some(left)
+    };
+    let id = PrefixMatcherId(raw_id);
+    let needs = condition_needs(&condition);
+    compiler.matchers.push(PrefixMatcher {
+        relation,
+        edges_relation: None,
+        plan: MatcherPlan::SingleNode {
+            required_kinds,
+            condition,
+            reads_base_text,
+            needs_text: needs.text,
+            needs_span: needs.span,
+        },
+    });
+    let _old = compiler.matcher_index.insert(key, id);
+    Some(id)
 }
 
 impl<
@@ -418,11 +362,84 @@ impl<
         + crate::compare::concepts::binding::interface::BindingServicePort,
 > super::interface::PrefixExpandServicePort for Owner
 {
+    /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
+    fn register_chain_matcher(
+        &self,
+        chain: &ChainState,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<PrefixNodeBinding> {
+        if is_pure_single_node(chain) == Presence::Present {
+            let relation = chain.elements_rel?;
+            let reg = chain.regs.first()?;
+            let KindConstraint::Only(required) = extract_kinds(&reg.expr, reg.reads_base_text)
+            else {
+                return None;
+            };
+            let condition = self.bind_kinds(&reg.expr, &required)?;
+            let matcher = intern_single_node_matcher(
+                compiler,
+                relation,
+                required.into_boxed_slice(),
+                condition,
+                reg.reads_base_text,
+            )?;
+            return Some(PrefixNodeBinding {
+                matcher,
+                output: chain.output_cols.clone(),
+                dedup: chain.dedup,
+                mode: chain.mode,
+            });
+        }
+
+        let relation = chain.elements_rel?;
+        let mut built = self.build_tree_pattern(chain)?;
+        for node in &mut built.pattern.nodes {
+            if !node.required_kinds.is_empty()
+                && is_selective_seed_condition(&node.condition, &compiler.predicates)
+                    == Presence::Present
+            {
+                node.seed = intern_single_node_matcher(
+                    compiler,
+                    relation,
+                    node.required_kinds.clone(),
+                    node.condition.clone(),
+                    node.reads_base_text,
+                );
+            }
+        }
+        let pattern = Box::new(built.pattern);
+        let key = MatcherKey::TreePattern {
+            relation,
+            edges_relation: chain.edges_rel,
+            pattern: pattern.clone(),
+        };
+        let matcher = if let Some(&existing) = compiler.matcher_index.get(&key) {
+            existing
+        } else {
+            let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
+                return None;
+            };
+            let id = PrefixMatcherId(raw_id);
+            compiler.matchers.push(PrefixMatcher {
+                relation,
+                edges_relation: chain.edges_rel,
+                plan: MatcherPlan::TreePattern(pattern),
+            });
+            let _old = compiler.matcher_index.insert(key, id);
+            id
+        };
+        Some(PrefixNodeBinding {
+            matcher,
+            output: built.remapped_output,
+            dedup: chain.dedup,
+            mode: chain.mode,
+        })
+    }
+
     fn register_union_matcher(
         &self,
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
-        register_chain: impl Fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
     ) -> Option<PrefixNodeBinding> {
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();
@@ -437,7 +454,7 @@ impl<
                 if branch.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                let binding = register_chain(branch, compiler)?;
+                let binding = self.register_chain_matcher(branch, compiler)?;
                 if binding.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
@@ -601,8 +618,11 @@ impl<
                     return None;
                 };
                 if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
-                    return compile_union_project(branches, col_ordinals, compile_project)
-                        .map(StepResult::Union);
+                    let mut projected = Vec::with_capacity(branches.len());
+                    for branch in branches {
+                        projected.push(compile_project(branch, col_ordinals)?);
+                    }
+                    return Some(StepResult::Union(projected));
                 }
                 chains
                     .get(src_idx)

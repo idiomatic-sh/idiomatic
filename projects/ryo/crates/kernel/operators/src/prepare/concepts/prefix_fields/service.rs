@@ -2,10 +2,11 @@
 
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
 use crate::prepare::concepts::prefix::schema::{
-    ChainState, KindConstraint, PrefixColMap, RegState,
+    ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    FieldCondition, NodeCheck, PrefixCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    BytePredicate, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition, PrefixDedup,
+    PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_predicates::service::{
     condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
@@ -429,5 +430,148 @@ pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBuck
         } else {
             *sink.all_spans = Presence::Present;
         }
+    }
+}
+
+use crate::steps::types::RelationInput;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+
+/// Map a physical column ordinal (`0..=4`) of `TreeForm::Elements` to [`PrefixPhysicalCol`].
+fn physical_col(ordinal: ColumnNumber) -> Option<PrefixPhysicalCol> {
+    match u32::from(ordinal) {
+        0 => Some(PrefixPhysicalCol::Id),
+        1 => Some(PrefixPhysicalCol::Kind),
+        2 => Some(PrefixPhysicalCol::Text),
+        3 => Some(PrefixPhysicalCol::File),
+        4 => Some(PrefixPhysicalCol::Span),
+        _ => None,
+    }
+}
+
+/// Build the initial [`ChainState`] for a direct `BoundSource::Tree { form: Elements, .. }`.
+pub(crate) fn tree_source_chain(
+    relation: RelationInput,
+    columns: &[ColumnNumber],
+    shape: &Shape,
+) -> Option<ChainState> {
+    let width = shape.as_ref().len();
+    let mut output_cols = Vec::with_capacity(width);
+    let mut reads_base_text = Presence::Absent;
+    if columns.is_empty() {
+        for idx in 0..width {
+            let Ok(raw_idx) = u32::try_from(idx) else {
+                return None;
+            };
+            let col = physical_col(ColumnNumber::from(raw_idx))?;
+            if col == PrefixPhysicalCol::Text {
+                reads_base_text = Presence::Present;
+            }
+            output_cols.push(PrefixOutCol::Tree(PrefixReg(0), col));
+        }
+    } else {
+        if columns.len() != width {
+            return None;
+        }
+        for &ord in columns {
+            let col = physical_col(ord)?;
+            if col == PrefixPhysicalCol::Text {
+                reads_base_text = Presence::Present;
+            }
+            output_cols.push(PrefixOutCol::Tree(PrefixReg(0), col));
+        }
+    }
+    Some(ChainState {
+        elements_rel: Some(relation),
+        edges_rel: None,
+        regs: vec![RegState {
+            expr: CompiledExpr::True,
+            field: field_always(),
+            must_have_parent: Presence::Absent,
+            reads_base_text,
+            unfiltered_text_source: reads_base_text,
+        }],
+        links: Vec::new(),
+        guards: Vec::new(),
+        checks: Vec::new(),
+        child_counts: Vec::new(),
+        upstream_text_kinds: Vec::new(),
+        upstream_text_fields: Vec::new(),
+        rhs_text_kinds: Vec::new(),
+        rhs_text_fields: Vec::new(),
+        upstream_all_spans: Presence::Absent,
+        rhs_all_spans: Presence::Absent,
+        output_cols: output_cols.into_boxed_slice(),
+        dedup: PrefixDedup::None,
+        mode: PrefixMaterializeMode::Direct,
+    })
+}
+
+/// Whether `chain` is a pure Wave C3b single-register `Elements` chain with no multi-hop structure.
+pub(crate) fn is_pure_single_node(chain: &ChainState) -> Presence {
+    let pure = chain.regs.len() == 1
+        && chain.elements_rel.is_some()
+        && chain.edges_rel.is_none()
+        && chain.links.is_empty()
+        && chain.guards.is_empty()
+        && chain.checks.is_empty()
+        && chain.child_counts.is_empty()
+        && chain.upstream_text_kinds.is_empty()
+        && chain.upstream_text_fields.is_empty()
+        && chain.rhs_text_kinds.is_empty()
+        && chain.rhs_text_fields.is_empty()
+        && chain.upstream_all_spans == Presence::Absent
+        && chain.rhs_all_spans == Presence::Absent
+        && chain.regs.first().is_some_and(|reg| {
+            field_is_always(&reg.field) == Presence::Present
+                && reg.must_have_parent == Presence::Absent
+        })
+        && chain.output_cols.iter().all(|col| {
+            !matches!(
+                col,
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::Ordinal | PrefixPhysicalCol::Field)
+                    | PrefixOutCol::ChildCount(..)
+            )
+        });
+    if pure {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Whether `condition` contains a positive selective byte/span predicate worth seeding eagerly
+/// as a shared `SingleNode` matcher (skipping negated `!=` / `not in` filters that match ~99%).
+pub(crate) fn is_selective_seed_condition(
+    condition: &PrefixCondition,
+    predicates: &[BytePredicate],
+) -> Presence {
+    let selective = match condition {
+        PrefixCondition::Always | PrefixCondition::Tree(_) => false,
+        PrefixCondition::All(atoms) => atoms.iter().any(|atom| match *atom {
+            PrefixAtom::SpanRegex(_) => true,
+            PrefixAtom::Text(pid) => predicates
+                .get(usize::try_from(pid.0).unwrap_or(usize::MAX))
+                .is_some_and(|pred| {
+                    matches!(
+                        pred,
+                        BytePredicate::Eq(_)
+                            | BytePredicate::InSet(_)
+                            | BytePredicate::StartsWith(_)
+                            | BytePredicate::EndsWith(_)
+                            | BytePredicate::Regex(_)
+                            | BytePredicate::Glob(_)
+                    )
+                }),
+            PrefixAtom::NotText(_)
+            | PrefixAtom::KindEq(_)
+            | PrefixAtom::KindNe(_)
+            | PrefixAtom::KindIn(_)
+            | PrefixAtom::KindNotIn(_) => false,
+        }),
+    };
+    if selective {
+        Presence::Present
+    } else {
+        Presence::Absent
     }
 }

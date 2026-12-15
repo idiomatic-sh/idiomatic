@@ -1,15 +1,20 @@
-//! Register syntax unions made up of direct branches.
+//! Expand syntax projections and extend chains.
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
-use crate::prepare::concepts::prefix::types::PrefixNodeBinding;
 
+use crate::prepare::concepts::prefix::types::PrefixNodeBinding;
 /// Expand and register branches while preserving the projection of each syntax chain.
 pub(crate) trait PrefixExpandServicePort {
-    /// Intern a deduplicated `MatcherPlan::Union` over already-registerable `Direct` branch chains.
+    /// Reuse an equivalent single-node or anchored multi-register matcher.
+    fn register_chain_matcher(
+        &self,
+        chain: &ChainState,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<PrefixNodeBinding>;
+    /// Register a union after all branches prove directly materializable.
     fn register_union_matcher(
         &self,
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
-        register_chain: impl Fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
     ) -> Option<PrefixNodeBinding>;
     /// Compile the constant columns appended by an `Extend` operator, returning `None` for any fault-prone
     /// constant (preserving `OperatorFault::WrongBinding` parity even on 0-row inputs).

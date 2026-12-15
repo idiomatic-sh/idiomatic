@@ -4,8 +4,6 @@ use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap, PrefixCompiler};
 use crate::prepare::types::{BoundGraph, BoundNode};
-use crate::steps::types::RelationInput;
-use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Resolve the sources of a syntax join and bind its predicates to the resulting registers.
 pub(crate) trait PrefixPatternsServicePort {
@@ -15,7 +13,6 @@ pub(crate) trait PrefixPatternsServicePort {
         graph: &BoundGraph,
         bound: &BoundNode,
         chains: &[Option<ChainState>],
-        tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
     ) -> Option<[ResolvedInputChain; 2]>;
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(

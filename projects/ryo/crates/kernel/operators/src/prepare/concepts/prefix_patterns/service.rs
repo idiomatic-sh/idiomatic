@@ -17,7 +17,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service::{
     always_node_check, and_field, build_node_check, compile_field_scalar, field_always,
-    field_is_false, promote_rhs_to_upstream,
+    field_is_false, promote_rhs_to_upstream, tree_source_chain,
 };
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_reg_scalar, extract_kinds, resolve_col_map,
@@ -450,14 +450,12 @@ impl<
         graph: &BoundGraph,
         bound: &BoundNode,
         chains: &[Option<ChainState>],
-        tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
     ) -> Option<[ResolvedInputChain; 2]> {
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
-        let resolve =
-            |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains, tree_source_fn);
+        let resolve = |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains);
         let result =
             resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
         let outcome = if result.is_some() {
@@ -730,14 +728,13 @@ pub(crate) fn resolve_input_chain(
     bound: &BoundNode,
     ordinal: SourceOrdinal,
     chains: &[Option<ChainState>],
-    tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
 ) -> Option<ResolvedInputChain> {
     let idx = usize::from(ordinal);
     let mut resolved = match (bound.producers.get(idx), bound.sources.get(idx)) {
         (Some(Producer::Relation(rel)), Some(BoundSource::Tree { form, columns, .. })) => {
             let shape = bound.source_shapes.get(idx)?;
             let chain = match form {
-                TreeForm::Elements => tree_source_fn(*rel, columns, shape)?,
+                TreeForm::Elements => tree_source_chain(*rel, columns, shape)?,
                 TreeForm::Edges => edges_source_chain(*rel, columns, shape)?,
                 TreeForm::Places | TreeForm::TokenLinks => return None,
             };

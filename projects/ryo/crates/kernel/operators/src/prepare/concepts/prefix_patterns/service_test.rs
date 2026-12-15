@@ -63,7 +63,6 @@ fn edges_chain_maps_physical_columns_and_child_determines_parent() {
 #[test]
 fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     use super::interface::PrefixPatternsServicePort as _;
-    use crate::prepare::concepts::prefix::service::tree_source_chain;
     use crate::{OperatorCall, PlanInput, TreeForm, TreeInput, UnionArguments};
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
@@ -100,7 +99,6 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
             work.plan.as_ref(),
             crate::prepare::service::bound_node(&work.plan, work.node),
             &[],
-            tree_source_chain,
         )
     };
     assert!(attempt([tree(0), PlanInput::Relation(1.into())]).is_none());

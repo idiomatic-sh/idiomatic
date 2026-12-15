@@ -599,7 +599,7 @@ impl<
         let result = if ctx.selection.admission.is_some() {
             None
         } else {
-            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains, ctx.tree_source_fn)
+            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains)
                 .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
         };
         let outcome = if result.is_some() {

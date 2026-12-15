@@ -25,8 +25,8 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
 #[test]
 fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() {
     use super::interface::PrefixSemijoinsServicePort as _;
-    use crate::prepare::concepts::prefix::service::tree_source_chain;
     use crate::prepare::concepts::prefix::types::{FieldCondition, PrefixReg};
+    use crate::prepare::concepts::prefix_fields::service::tree_source_chain;
     use ryo_table::table::{
         schema::Shape,
         types::{CellKind, ShapeColumn},

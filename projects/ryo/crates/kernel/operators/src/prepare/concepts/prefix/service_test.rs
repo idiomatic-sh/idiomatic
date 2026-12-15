@@ -14,20 +14,13 @@ use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
-fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
-    let dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+fn csr_dispatch_indexes_each_matching_kind() {
     let kit = instrumentation::Off;
-    let owner = crate::PrepareService::new(
-        crate::KernelsService::new(
-            &crate::OperatorCatalogService::new(crate::OperatorItems::all(), kit),
-            crate::CompareService::new(crate::FunctionItems::all(), kit),
-            ryo_symbols::factory::new(kit),
-            kit,
-        ),
-        ryo_symbols::factory::new(kit),
-        kit,
-    );
-    let empty = owner.compile_program(&BoundGraph::default(), &[], &dict);
+    let words = ryo_symbols::factory::new(kit);
+    let dictionary = words.layer(&FrozenDictionary::default());
+    let service =
+        crate::PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
+    let empty = service.compile_program(&BoundGraph::default(), &[], &dictionary);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
 
