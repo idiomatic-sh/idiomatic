@@ -78,8 +78,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
         service.column_number(&shape, "not present".into()),
         Err(error.clone())
     );
-    let crate::table::schema::ShapeStorage::Indexed(backing) = std::borrow::Borrow::borrow(&shape)
-    else {
+    let crate::table::schema::ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
         panic!("wide shape must admit indexing")
     };
     assert!(
@@ -137,8 +136,7 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
                 })
                 .collect::<Vec<_>>(),
         );
-        let super::schema::ShapeStorage::Indexed(backing) = std::borrow::Borrow::borrow(&shape)
-        else {
+        let super::schema::ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
             panic!("wide schema must be indexable")
         };
         let budget = width * comparisons;

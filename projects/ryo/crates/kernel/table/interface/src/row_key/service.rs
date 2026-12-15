@@ -15,15 +15,15 @@ impl From<&[CellWord]> for InlineKey {
             && let Ok(length) = u8::try_from(cells.len())
         {
             prefix.copy_from_slice(cells);
-            InlineKey::from(Storage::Inline(InlineLength(length), inline))
+            Self(Storage::Inline(InlineLength(length), inline))
         } else {
-            InlineKey::from(Storage::Heap(cells.to_vec()))
+            Self(Storage::Heap(cells.to_vec()))
         }
     }
 }
 impl Borrow<[CellWord]> for InlineKey {
     fn borrow(&self) -> &[CellWord] {
-        match self.as_ref() {
+        match &self.0 {
             Storage::Inline(len, words) => words.get(..usize::from(len.0)).unwrap_or_default(),
             Storage::Heap(words) => words,
         }

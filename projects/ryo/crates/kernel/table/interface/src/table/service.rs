@@ -3,7 +3,6 @@
 use super::errors::TableError;
 use super::schema::{ColumnNumber, Shape};
 use super::types::{CellWord, ColumnName, Half, NameText, ReservedWords, WordMap, WordRenumbering};
-use super::types::{FileDictionary, ReservedDictionary};
 
 use std::sync::Arc;
 
@@ -41,13 +40,9 @@ fn dictionary_id(word: CellWord) -> Half {
 impl std::ops::Index<CellWord> for WordMap {
     type Output = Half;
     fn index(&self, index: CellWord) -> &Self::Output {
-        let dictionary = self.as_ref();
         let raw = u64::from(index);
-        let reserved = dictionary.reserved.as_ref();
-        if let Some(number) = dictionary
-            .prefix
-            .get(usize::try_from(raw).unwrap_or(usize::MAX))
-        {
+        let reserved = &self.reserved;
+        if let Some(number) = self.prefix.get(usize::try_from(raw).unwrap_or(usize::MAX)) {
             return number;
         }
         match u32::try_from(raw) {
@@ -73,37 +68,30 @@ impl From<ColumnName> for String {
 
 impl core::fmt::Debug for WordMap {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let dictionary = self.as_ref();
         let identifiers = core::fmt::from_fn(|output| {
             output
                 .debug_list()
-                .entries(dictionary.prefix.iter().copied().map(u32::from))
+                .entries(self.prefix.iter().copied().map(u32::from))
                 .finish()
         });
         f.debug_struct(stringify!(WordMap))
             .field(stringify!(prefix), &identifiers)
-            .field(stringify!(reserved), &dictionary.reserved)
+            .field(stringify!(reserved), &self.reserved)
             .finish()
     }
 }
 
 impl core::fmt::Debug for ReservedWords {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let reserved = self.as_ref();
         let words = core::fmt::from_fn(|output| {
             output
                 .debug_map()
-                .entries(
-                    reserved
-                        .words
-                        .iter()
-                        .map(|(file, run)| (file, u32::from(*run))),
-                )
+                .entries(self.words.iter().map(|(file, run)| (file, u32::from(*run))))
                 .finish()
         });
         f.debug_struct(stringify!(ReservedWords))
             .field(stringify!(words), &words)
-            .field(stringify!(absent), &u32::from(reserved.absent))
+            .field(stringify!(absent), &u32::from(self.absent))
             .finish()
     }
 }
@@ -153,14 +141,12 @@ impl<
         self.lookup
     }
     fn word_map(&self, base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {
-        FileDictionary {
+        WordMap {
             prefix: base.0.to_vec(),
             reserved,
         }
-        .into()
     }
     fn own(&self, map: &mut WordMap, file_word: CellWord, run_word: CellWord) {
-        let map = map.as_mut();
         assert_eq!(
             usize::try_from(u64::from(file_word)),
             Ok(map.prefix.len()),
@@ -172,16 +158,15 @@ impl<
         CellWord::from(u64::from(u32::from(map[file_word])))
     }
     fn reserved_words(&self, absent: CellWord) -> ReservedWords {
-        ReservedDictionary {
+        ReservedWords {
             absent: dictionary_id(absent),
             words: Arc::default(),
         }
-        .into()
     }
     fn reserve(&self, reserved: &mut ReservedWords, file_word: CellWord, run_word: CellWord) {
         let file = dictionary_id(file_word);
         let run = dictionary_id(run_word);
-        let _previous = Arc::make_mut(&mut reserved.as_mut().words).insert(file, run);
+        let _previous = Arc::make_mut(&mut reserved.words).insert(file, run);
     }
     fn column_number(&self, shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
         let spelling = <&str>::from(name);
