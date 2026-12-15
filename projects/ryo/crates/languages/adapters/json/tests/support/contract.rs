@@ -188,13 +188,22 @@ impl From<Stretch> for Cell {
     }
 }
 
-/// Expected decoded rows for one relation fixture.
+/// Expected result for one relation fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Expected {
     /// Relation folder name.
     pub(crate) relation: &'static str,
-    /// Expected rows in decoded `Cell` form.
+    /// Expected decoded rows and fill status.
+    pub(crate) reading: Reading,
+}
+
+/// One read of a projected tree relation or a provider-owned fact relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Rows in the fixture's independent node numbering.
     pub(crate) rows: Vec<Vec<Cell>>,
+    /// Native tree projections bypass fact filling and have no fill status.
+    pub(crate) answer: Option<ryo_language::FactAnswer>,
 }
 
 /// Trait converting one typed expected row into a `Vec<Cell>`.
@@ -214,9 +223,15 @@ where
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
+    let answer = match Row::FOLDER {
+        "syntax_tree" | "syntax_child" | "semantic_syntax" | "semantic_child" => None,
+        _ => Some(ryo_language::FactAnswer::Answered(
+            ryo_language::FillExtent::Asked,
+        )),
+    };
     Expected {
         relation: Row::FOLDER,
-        rows: out,
+        reading: Reading { rows: out, answer },
     }
 }
 

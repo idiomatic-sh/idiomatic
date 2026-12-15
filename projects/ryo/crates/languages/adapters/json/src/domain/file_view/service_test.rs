@@ -1,6 +1,6 @@
 //! Cases for `FileViewService`: decoded token recording/lookup and source span slicing.
 
-use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
+use super::interface::{FileViewReadServicePort as _, FileViewServicePort as _};
 use super::types::{
     ByteBounds, DecodedString, DecodedStringArena, Decodings, ElementText, JsonFile, JsonScratch,
     JsonSyntax, Modelled, TextSliceBounds,
@@ -59,8 +59,9 @@ impl PartialEq<Opened<'_>> for JsonFile<'_> {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
+fn check<W, I>(service: &W, storage: I)
 where
+    W: super::interface::FileViewServicePort<Instruments = I>,
     I: ryo_language::Instruments + std::fmt::Debug,
 {
     let raw = r#""a\nb""#;
@@ -106,7 +107,7 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        crate::fixtures::reading::file_reader(service, &mut scratch)
+        W::Reader::from((service, &mut scratch))
             .open(ryo_language::TreeRead::finished(sink).as_ref(), &request),
         Opened {
             source: raw.as_bytes(),
