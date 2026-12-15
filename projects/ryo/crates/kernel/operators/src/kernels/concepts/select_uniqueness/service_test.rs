@@ -271,7 +271,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
     builder.emit(&mut logical, 0.into(), cnt_id, 0.into());
 
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let prepare = crate::prepare::factory::new(
+    let prepare = crate::builder::planner(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -411,7 +411,7 @@ fn build_group_min_pair_plan(
     builder.emit(&mut logical, 0.into(), anti_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let prepare = crate::prepare::factory::new(
+    let prepare = crate::builder::planner(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

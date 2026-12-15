@@ -1,5 +1,5 @@
 //! Verify static closed partition-keyed subgraph precomputation at prepare time.
-use super::interface::SubgraphServicePort as _;
+use super::interface::SubgraphServicePort;
 use super::service::compute_static_partition_entry;
 use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
@@ -7,7 +7,6 @@ use crate::operands::types::{
 };
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     FaultRisk, LogicalNode, PartitionTarget, PlanInput, PlanInputList, PreparedProgram,
@@ -35,13 +34,7 @@ use std::ops::Index;
 fn empty_program_has_no_precomputed_partition_subgraphs() {
     let mut program = PreparedProgram::default();
     let kit = Recorder::default();
-    let planner = PrepareService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
-        kit.clone(),
-    );
+    let planner = super::factory::new(kit.clone());
     planner.precompute_partition_subgraphs(&mut program);
     assert!(program.as_ref().partition_subgraphs.is_empty());
     let snapshot = kit.snapshot().expect("empty plan closes");
@@ -119,7 +112,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     );
     builder.emit(&mut logical, 0.into(), order_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -193,7 +186,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     );
     builder.emit(&mut logical, 0.into(), span_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -217,9 +210,13 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
 
 #[test]
 fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
+    check(&super::factory::new(Off));
+}
+
+fn check(subgraphs: &impl SubgraphServicePort) {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(
+    let service = crate::builder::planner(
         test_worker::kernels(words.clone(), Off),
         words.clone(),
         crate::builder::relation_catalog(Off),
@@ -227,17 +224,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         Off,
     );
     let select = pass_through_select();
-    let anti = OperatorCall::Antijoin(AntijoinArguments {
-        left: 0.into(),
-        right: 1.into(),
-        left_on: vec!["id".to_owned().into()],
-        right_on: vec!["id".to_owned().into()],
-    });
-    let catalog = PlanInput::Catalog {
-        input: 0.into(),
-        relation: Relation::SyntaxTree,
-        slot: 0.into(),
-    };
+    let (anti, catalog) = antijoin_inputs();
     for (count, expected) in [
         (11_u32, ProbeReachability::None),
         (12, ProbeReachability::HeavyPartition),
@@ -276,7 +263,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
             },
         );
         builder.emit(&mut logical, 0.into(), join, 0.into());
-        let plan = service
+        let mut plan = service
             .prepare(&logical, &[], &mut dictionary)
             .expect("closed right partition");
         let partitions = &plan.as_ref().partition_subgraphs;
@@ -287,16 +274,30 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         }];
         assert_eq!(entry.entry_id, 0.into());
         assert_eq!(entry.subgraph_nodes.len(), links.len());
-        let codec =
-            test_worker::worker(Off, test_worker::empty_tree().lookup().clone()).snapshots();
-        let snapshot = codec.snapshot_prepared(&plan);
-        let restored = codec
-            .restore_prepared(snapshot.clone())
-            .expect("the preparer's own partition is valid");
+        verify_snapshot(&plan);
         assert_eq!(
-            codec.snapshot_prepared(&restored).partition_subgraphs,
-            snapshot.partition_subgraphs
+            Index::index(plan.as_ref(), last).profile.probe_reachable,
+            expected
         );
+        assert_eq!(
+            Index::index(plan.as_ref(), join).profile.probe_reachable,
+            expected
+        );
+
+        plan.0.partition_subgraphs.clear();
+        for node in &mut plan.0.nodes {
+            node.profile.probe_reachable = ProbeReachability::None;
+        }
+        let key = PartitionTarget {
+            node: last,
+            column: 0.into(),
+        };
+        assert!(!plan.as_ref().partition_subgraphs.contains_key(&key));
+        subgraphs.precompute_partition_subgraphs(&mut plan);
+        let published = &plan.as_ref().partition_subgraphs;
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[&key].entry_id, 0.into());
+        assert_eq!(published[&key].subgraph_nodes.len(), links.len());
         assert_eq!(
             Index::index(plan.as_ref(), last).profile.probe_reachable,
             expected
@@ -306,4 +307,31 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
             expected
         );
     }
+}
+
+fn verify_snapshot(plan: &PreparedProgram) {
+    let codec = test_worker::worker(Off, test_worker::empty_tree().lookup().clone()).snapshots();
+    let snapshot = codec.snapshot_prepared(plan);
+    let restored = codec
+        .restore_prepared(snapshot.clone())
+        .expect("the preparer's own partition is valid");
+    assert_eq!(
+        codec.snapshot_prepared(&restored).partition_subgraphs,
+        snapshot.partition_subgraphs
+    );
+}
+
+fn antijoin_inputs() -> (OperatorCall, PlanInput<'static>) {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["id".to_owned().into()],
+        right_on: vec!["id".to_owned().into()],
+    });
+    let catalog = PlanInput::Catalog {
+        input: 0.into(),
+        relation: Relation::SyntaxTree,
+        slot: 0.into(),
+    };
+    (anti, catalog)
 }

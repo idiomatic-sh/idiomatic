@@ -19,7 +19,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = ryo_operators::prepare::factory::new(
+    let prepare = crate::builder::planner(
         crate::builder::kernels(words.clone(), Off),
         words.clone(),
         crate::builder::relation_catalog(Off),

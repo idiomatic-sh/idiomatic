@@ -104,7 +104,7 @@ where
     );
     builder.emit(&mut logical, 0.into(), node, 0.into());
     let words = context.dictionaries.clone();
-    let plan = ryo_operators::prepare::factory::new(
+    let plan = builder::planner(
         builder::kernels(words.clone(), Off),
         words.clone(),
         builder::relation_catalog(Off),

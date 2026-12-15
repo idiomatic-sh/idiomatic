@@ -1,5 +1,6 @@
 //! Bind logical operator graphs into prepared nodes, schemas, and recipes.
-pub(in crate::prepare) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 #[cfg(test)]
 mod service_test;

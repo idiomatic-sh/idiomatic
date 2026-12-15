@@ -408,7 +408,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
-    let prepare = crate::prepare::factory::new(
+    let prepare = crate::builder::planner(
         KernelsService::new(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,

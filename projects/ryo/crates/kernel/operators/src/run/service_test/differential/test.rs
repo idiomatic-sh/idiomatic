@@ -1246,7 +1246,7 @@ fn prepare_real_plan(
     }
     builder.emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = crate::prepare::factory::new(
+    let plan = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

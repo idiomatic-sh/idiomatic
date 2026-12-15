@@ -23,9 +23,9 @@ use crate::{
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::interface::PrepareServicePort as _, prepare::service::PrepareService,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    prepare::types::TreeForm, prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -75,7 +75,7 @@ fn connectivity_requires_link_between_all_registers() {
 #[test]
 fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
+    let owner = crate::builder::planner(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),

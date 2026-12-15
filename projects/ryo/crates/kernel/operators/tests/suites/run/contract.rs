@@ -487,7 +487,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         kernels.clone(),
         Off,
     );
-    let prepare = ryo_operators::prepare::factory::new(
+    let prepare = builder::planner(
         swapped,
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

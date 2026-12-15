@@ -3,7 +3,6 @@ use super::interface::StopMetaServicePort;
 use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, CountedRows, FileDomain};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{
@@ -14,7 +13,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
@@ -73,9 +72,20 @@ pub(crate) fn frame_gate_producer<'a>(
     bound.producers.first()
 }
 
-impl<Owner: ObservationServicePort> StopMetaServicePort for Owner {
+/// Precompute stop conditions for the selected execution plan.
+pub(super) struct StopMetaService<I> {
+    /// Records planning operations for this worker.
+    instruments: I,
+}
+impl<I> StopMetaService<I> {
+    /// Install the selected planning dependencies.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> StopMetaServicePort for StopMetaService<I> {
     fn populate_stop_metadata(&self, graph: &mut PreparedProgram) {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::populate_stop_metadata)).into();
         let start = kit.enter(point);
 

@@ -1,6 +1,5 @@
 //! Gather physical demand from each rule's reachable inputs.
 use super::interface::DemandsServicePort;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{
     Comparator, ExpressionColumn, Function, LiteralText, PlanConstant, PlanExpression as Expr,
     PlanExpression, SourceAlias,
@@ -8,25 +7,22 @@ use crate::compare::types::{
 use crate::operands::types::{
     EdgeKeys, OptionalColumn, OutputColumn, RowCondition, SelectedColumns, Side,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, SelectArguments};
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
 use crate::prepare::types::{
     BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber, InputSet,
-    InternedShapeBucket, InternedShapeHash, InternedShapeIndex, InternedShapes, LogicalProgram,
-    PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary, StepTest,
+    LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary,
+    StepTest,
 };
 use crate::steps::types::{NodeAddress, PlanNodeId};
-use instrumentation::Instruments as _;
-use rustc_hash::{FxHashMap, FxHasher};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use instrumentation::Instruments;
+use rustc_hash::FxHashMap;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count};
-use std::collections::hash_map::Entry;
-use std::hash::{Hash as _, Hasher as _};
 
 /// Merge multiple physical projections of the same provider in first-demand order.
 fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
@@ -42,14 +38,30 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
+/// Collect physical demands using the selected literal dictionary.
+pub(super) struct DemandsService<I, W> {
+    /// Records planning operations for this worker.
+    instruments: I,
+    /// Interns literal words in the plan dictionary.
+    dictionaries: W,
+}
+impl<I, W> DemandsService<I, W> {
+    /// Install the selected planning dependencies.
+    pub(super) fn new(dictionaries: W, instruments: I) -> Self {
+        Self {
+            instruments,
+            dictionaries,
+        }
+    }
+}
+impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService<I, W> {
     fn collect_demands(
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
         admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
     ) -> Result<(), OperatorFault> {
-        self.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::collect_demands)).into(),
             || {
                 let graph = &mut graph.0;
@@ -149,9 +161,7 @@ impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
         expr: &Expr,
         symbols: &mut Dictionary,
         output: &mut Vec<StepTest>,
-    ) where
-        Self: BindingWordsServicePort,
-    {
+    ) {
         if let PlanExpression::And(pair) = expr {
             self.tests(select, shapes, &pair.left, symbols, output);
             self.tests(select, shapes, &pair.right, symbols, output);
@@ -199,7 +209,7 @@ impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
                 literals: words
                     .into_iter()
                     .map(|text| {
-                        self.literals()
+                        self.dictionaries
                             .intern(symbols, text.as_ref().as_bytes().into())
                     })
                     .collect(),
@@ -213,10 +223,7 @@ impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
         output: &Shape,
         scope: StepScope,
         symbols: &mut Dictionary,
-    ) -> StepSummary
-    where
-        Self: BindingWordsServicePort,
-    {
+    ) -> StepSummary {
         let mut predicates = Vec::new();
         if let Call::Select(select) = call
             && let RowCondition::Tested(expression) = &select.condition
@@ -257,11 +264,7 @@ pub(crate) fn plan_index(node: PlanNodeId) -> NodeAddress {
 }
 
 /// Resolve a named input column when its schema is available.
-pub(crate) fn read_column(
-    shapes: &[&Shape],
-    input: InputNumber,
-    name: &ColumnName,
-) -> Option<ColumnNumber> {
+fn read_column(shapes: &[&Shape], input: InputNumber, name: &ColumnName) -> Option<ColumnNumber> {
     let Ok(column) =
         ColumnNumber::try_from((*shapes.get(usize::from(input))?, name.as_ref().into()))
     else {
@@ -271,7 +274,7 @@ pub(crate) fn read_column(
 }
 
 /// Trace one output column to the input that supplies its values.
-pub(crate) fn source(
+fn source(
     select: &SelectArguments,
     shapes: &[&Shape],
     column: &ExpressionColumn,
@@ -696,35 +699,4 @@ fn failure(call: &Call, inputs: &[&Shape], scope: StepScope) -> RowFailure {
         | Call::Union(_)
         | Call::Words(_) => RowFailure::Never,
     }
-}
-
-/// Deduplicate an owned `Shape` against `interned` so identical shapes share one `Arc`.
-pub(in crate::prepare) fn intern_shape(interned: &mut InternedShapes, shape: Shape) -> Shape {
-    let cols = shape.as_ref();
-    let mut hasher = FxHasher::default();
-    cols.hash(&mut hasher);
-    let key = InternedShapeHash(hasher.finish());
-    if let Some(bucket) = interned.buckets.get(&key) {
-        for idx in std::iter::once(bucket.first).chain(bucket.extra.iter().copied()) {
-            if let Some(existing) = interned.shapes.get(idx.0)
-                && existing.as_ref() == cols
-            {
-                return existing.clone();
-            }
-        }
-    }
-    let idx = InternedShapeIndex(interned.shapes.len());
-    interned.shapes.push(shape.clone());
-    match interned.buckets.entry(key) {
-        Entry::Vacant(slot) => {
-            let _bucket = slot.insert(InternedShapeBucket {
-                first: idx,
-                extra: Vec::new(),
-            });
-        }
-        Entry::Occupied(mut slot) => {
-            slot.get_mut().extra.push(idx);
-        }
-    }
-    shape
 }

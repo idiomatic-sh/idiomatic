@@ -1060,7 +1060,7 @@ fn shield_a_prefix_differential_oracle_300_plans() {
         let _id = fixture_words.intern(&mut dict, sp.as_bytes().into());
     }
     let frozen = fixture_words.freeze(dict);
-    let prep = crate::prepare::factory::new(
+    let prep = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
@@ -1210,7 +1210,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
         builder.emit(&mut logical, idx.into(), node, 0.into());
         node
     });
-    let program = crate::prepare::factory::new(
+    let program = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
@@ -1345,7 +1345,7 @@ fn prepare_coloring_test_program(
     );
     builder.emit(&mut logical, 0.into(), first_node, 0.into());
     builder.emit(&mut logical, 1.into(), second_node, 0.into());
-    let program = crate::prepare::factory::new(
+    let program = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
@@ -1540,7 +1540,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         },
     );
     builder.emit(&mut logical, 0.into(), sel_id, 0.into());
-    let program = crate::prepare::factory::new(
+    let program = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
@@ -1655,7 +1655,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         },
     );
     builder.emit(&mut logical, 0.into(), second_id, 0.into());
-    let program = crate::prepare::factory::new(
+    let program = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
@@ -1758,7 +1758,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     builder.emit(&mut logical, 0.into(), not_ne_id, 0.into());
     builder.emit(&mut logical, 1.into(), false_or_id, 0.into());
     builder.emit(&mut logical, 2.into(), true_and_or_id, 0.into());
-    let program = crate::prepare::factory::new(
+    let program = builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

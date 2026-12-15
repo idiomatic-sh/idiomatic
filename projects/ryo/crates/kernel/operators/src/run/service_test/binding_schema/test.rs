@@ -158,7 +158,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         );
         builder.emit(&mut logical, 7.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let plan = crate::prepare::factory::new(
+        let plan = crate::builder::planner(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             crate::builder::relation_catalog(Off),

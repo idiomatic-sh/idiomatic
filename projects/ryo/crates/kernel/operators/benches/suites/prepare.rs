@@ -45,7 +45,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ryo_operators::prepare::factory::new(
+            crate::builder::planner(
                 hint::black_box(kernels.clone()),
                 dictionaries.clone(),
                 crate::builder::relation_catalog(Off),
@@ -114,7 +114,7 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = ryo_operators::prepare::factory::new(
+    let service = crate::builder::planner(
         kernels,
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
@@ -151,7 +151,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = ryo_operators::prepare::factory::new(
+    let service = crate::builder::planner(
         kernels.clone(),
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
@@ -209,7 +209,7 @@ pub(crate) fn planner(
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
     (
-        ryo_operators::prepare::factory::new(
+        crate::builder::planner(
             kernels,
             dictionaries.clone(),
             catalog,

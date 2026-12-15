@@ -113,7 +113,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -213,7 +213,7 @@ where
         },
     );
     builder.emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

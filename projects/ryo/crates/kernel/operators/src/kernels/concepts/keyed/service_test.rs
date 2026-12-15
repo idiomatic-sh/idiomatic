@@ -152,7 +152,7 @@ fn prepare_probed_antijoin_plan(
     );
     builder.emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

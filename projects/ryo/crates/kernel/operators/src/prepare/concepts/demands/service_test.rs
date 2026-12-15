@@ -1,18 +1,17 @@
 //! Verify physical provider demand collection across rules.
-use super::interface::DemandsServicePort as _;
+use super::interface::DemandsServicePort;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
     RowComparison, SourceAlias,
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
+use crate::operator_catalog::types::{OperatorCall, UnionArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::{Gate, InputSet, StepScope, StepTest};
 use crate::prepare::types::{PreparedProgram, Producer};
-use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorName, prepare::service::PrepareService,
-};
+use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::FxHashMap;
@@ -27,11 +26,7 @@ fn collects_empty_demands_for_empty_program() {
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
     let recorder = Recorder::default();
-    let observation = crate::compare::factory::new(
-        FunctionItems,
-        crate::builder::globs(&recorder),
-        recorder.clone(),
-    );
+    let observation = super::factory::new(ryo_symbols::factory::new(Off), recorder.clone());
     observation
         .collect_demands(&mut prepared, &logical, &faults)
         .expect("empty program collects");
@@ -72,13 +67,7 @@ fn test_select_fixture() -> (Shape, SelectArguments) {
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
     let words = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
-        Off,
-    );
+    let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -152,13 +141,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
     let words = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
-        Off,
-    );
+    let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -211,13 +194,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
 #[test]
 fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     let kit = Recorder::default();
-    let planner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
-        kit.clone(),
-    );
+    let planner = super::factory::new(ryo_symbols::factory::new(Off), kit.clone());
     let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
@@ -262,4 +239,83 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     assert_eq!(measured.calls, 5);
     assert_eq!(measured.outcomes["Failed"], 4);
     assert_eq!(measured.outcomes["Succeeded"], 1);
+}
+
+#[test]
+fn demanded_inputs_and_tests_follow_the_declared_operation() {
+    check(&super::factory::new(ryo_symbols::factory::new(Off), Off));
+}
+
+fn check(service: &impl DemandsServicePort) {
+    let mut graph = PreparedProgram::default();
+    let mut program = LogicalProgram::default();
+    let faults = FxHashMap::default();
+    assert_eq!(
+        service.collect_demands(&mut graph, &program, &faults),
+        Ok(())
+    );
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    builder.emit(&mut program, 0.into(), 0.into(), 0.into());
+    assert_eq!(
+        service.collect_demands(&mut graph, &program, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+
+    let (shape, select) = test_select_fixture();
+    let words = ryo_symbols::factory::new(Off);
+    let mut dictionary = words.layer(&FrozenDictionary::default());
+    let literal = words.intern(&mut dictionary, b"ident".as_slice().into());
+    let condition = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: "kind".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+            "ident".to_owned().into(),
+        ))),
+    });
+    let expected = vec![StepTest {
+        input: 0.into(),
+        column: 0.into(),
+        function: Function::GlobAny,
+        literals: Box::new([literal]),
+    }];
+    let mut tests = Vec::new();
+    assert_ne!(tests, expected);
+    service.tests(&select, &[&shape], &condition, &mut dictionary, &mut tests);
+    assert_eq!(tests, expected);
+
+    let base = OperatorCall::Base(0.into());
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+        extra: Vec::new(),
+    });
+    let required = Gate::AllOf(InputSet(Box::new([0.into()])));
+    let alternatives = Gate::AnyOf(InputSet(Box::new([0.into(), 1.into()])));
+    assert_eq!(
+        service
+            .describe(
+                &base,
+                &[&shape],
+                &shape,
+                StepScope::PerFile,
+                &mut dictionary
+            )
+            .gate,
+        required
+    );
+    assert_eq!(
+        service
+            .describe(
+                &union,
+                &[&shape, &shape],
+                &shape,
+                StepScope::PerFile,
+                &mut dictionary
+            )
+            .gate,
+        alternatives
+    );
 }

@@ -839,7 +839,7 @@ where
             kernels, worker, ..
         },
     ) = file_tree;
-    let plan = ryo_operators::prepare::factory::new(
+    let plan = builder::planner(
         kernels,
         dictionaries.clone(),
         builder::relation_catalog(kit.clone()),

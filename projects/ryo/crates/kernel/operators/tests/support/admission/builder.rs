@@ -137,7 +137,7 @@ pub(crate) fn admit(
         },
     );
     builder.emit(&mut logical, 7.into(), node, 0.into());
-    ryo_operators::prepare::factory::new(
+    crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

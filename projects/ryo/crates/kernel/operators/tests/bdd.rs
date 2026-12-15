@@ -258,7 +258,7 @@ fn plan(input: &str) -> String {
         },
     );
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    match ryo_operators::prepare::factory::new(
+    match builder::planner(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

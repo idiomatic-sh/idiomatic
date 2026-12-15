@@ -5,7 +5,6 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::schema::{Conjuncts, ProjectionKey};
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::prepare::concepts::demands::service as demands;
@@ -14,7 +13,7 @@ use crate::prepare::types::{
     ProbeReachability, Producer, StaticPartitionEntry, StepScope,
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName};
@@ -490,9 +489,20 @@ pub(crate) fn compute_static_partition_entry(
     })
 }
 
-impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
+/// Discover closed partition subgraphs in the bound plan.
+pub(super) struct SubgraphService<I> {
+    /// Records planning operations for this worker.
+    instruments: I,
+}
+impl<I> SubgraphService<I> {
+    /// Install the selected planning dependencies.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> SubgraphServicePort for SubgraphService<I> {
     fn precompute_partition_subgraphs(&self, program: &mut PreparedProgram) {
-        let kit = self.operation_observer();
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::precompute_partition_subgraphs)).into();
         let start = kit.enter(point);
         let entries = discover_partitions(program);

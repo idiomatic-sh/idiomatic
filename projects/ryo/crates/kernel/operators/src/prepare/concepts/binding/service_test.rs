@@ -1,8 +1,9 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
-use super::interface::BindingServicePort as _;
+use super::interface::BindingServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service::PrepareService;
+use crate::prepare::types::EmissionMode;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
@@ -38,16 +39,19 @@ fn binds_logical_projection_graph() {
     );
     builder.emit(&mut logical, 0.into(), n, 0.into());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let prepare = PrepareService::new(
-        kernels,
+    let prepare = crate::builder::planner(
+        kernels.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
         crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let skeleton = prepare
-        .build_graph(&logical, &mut symbols)
+    let binding = super::factory::new(crate::builder::relation_catalog(Off), Off);
+    let demands =
+        crate::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off);
+    let skeleton = binding
+        .build_graph(&kernels, &demands, &logical, &mut symbols)
         .expect("graph builds");
     assert_eq!(skeleton.as_ref().nodes.len(), 1);
     let prepared = prepare
@@ -59,7 +63,7 @@ fn binds_logical_projection_graph() {
 #[test]
 fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding() {
     let kit = Recorder::default();
-    let service = PrepareService::new(
+    let service = crate::builder::planner(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
@@ -87,7 +91,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     for program in [&forward, &missing_output] {
         assert!(matches!(
             service.prepare(program, &[], &mut symbols),
-            Err(crate::operator_catalog::errors::OperatorFault::WrongOperation)
+            Err(OperatorFault::WrongOperation)
         ));
     }
     let snapshot = kit.snapshot().expect("graph faults close both services");
@@ -103,13 +107,9 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
 fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     let words = ryo_symbols::factory::new(Off);
     let mut symbols = words.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
-        Off,
-    );
+    let kernels = crate::test_worker::kernels(words.clone(), Off);
+    let demands = crate::prepare::concepts::demands::factory::new(words, Off);
+    let service = super::factory::new(crate::builder::relation_catalog(Off), Off);
     let requested = ColumnName::from("absent".to_owned());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -135,7 +135,7 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
         );
     }
     let bound = service
-        .build_graph(&logical, &mut symbols)
+        .build_graph(&kernels, &demands, &logical, &mut symbols)
         .expect("valid graph ordinals");
     let [rejected, missing] = bound.as_ref().nodes.as_slice() else {
         panic!("both faulty nodes must keep their ordinal");
@@ -143,18 +143,62 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     assert_eq!(rejected.source_shapes, std::slice::from_ref(&shape));
     assert_eq!(
         rejected.fault,
-        Some(
-            crate::operator_catalog::errors::OperatorFault::NoColumnNamed(Box::new(
-                crate::operator_catalog::errors::NoColumnNamedFault {
-                    name: requested,
-                    shape
-                }
-            ))
-        )
+        Some(OperatorFault::NoColumnNamed(Box::new(
+            crate::operator_catalog::errors::NoColumnNamedFault {
+                name: requested,
+                shape
+            }
+        )))
     );
     assert_eq!(missing.source_shapes, []);
+    assert_eq!(missing.fault, Some(OperatorFault::MissingInput));
+}
+
+#[test]
+fn binding_rejects_a_dangling_output_and_accepts_its_declared_producer() {
+    check(&super::factory::new(
+        crate::builder::relation_catalog(Off),
+        Off,
+    ));
+}
+
+fn check(service: &impl BindingServicePort) {
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let words = ryo_symbols::factory::new(Off);
+    let mut symbols = words.layer(&FrozenDictionary::default());
+    let kernels = crate::test_worker::kernels(words.clone(), Off);
+    let demands = crate::prepare::concepts::demands::factory::new(words, Off);
+    let mut program = LogicalProgram::default();
+    builder.emit(&mut program, 0.into(), 0.into(), 0.into());
     assert_eq!(
-        missing.fault,
-        Some(crate::operator_catalog::errors::OperatorFault::MissingInput)
+        service
+            .build_graph(&kernels, &demands, &program, &mut symbols)
+            .map(|value| value.as_ref().emission),
+        Err(OperatorFault::WrongOperation)
+    );
+    let source = PlanInput::Relation(0.into());
+    let inputs = [source];
+    let call = OperatorCall::Base(0.into());
+    builder.input(
+        &mut program,
+        source,
+        Shape::from(vec![ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        }]),
+    );
+    let _node = builder.node(
+        &mut program,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    assert_eq!(
+        service
+            .build_graph(&kernels, &demands, &program, &mut symbols)
+            .map(|value| value.as_ref().emission),
+        Ok(EmissionMode::Declared)
     );
 }

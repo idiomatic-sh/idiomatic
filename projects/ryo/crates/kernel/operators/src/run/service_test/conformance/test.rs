@@ -334,7 +334,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         );
         builder.emit(&mut logical, 3.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let plan = crate::prepare::factory::new(
+        let plan = crate::builder::planner(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             crate::builder::relation_catalog(Off),

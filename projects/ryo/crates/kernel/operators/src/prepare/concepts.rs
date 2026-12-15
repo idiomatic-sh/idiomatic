@@ -1,5 +1,5 @@
-pub(crate) mod binding;
-pub(crate) mod demands;
+pub mod binding;
+pub mod demands;
 pub mod logical_program;
 pub(crate) mod predicates;
 pub mod prefix;
@@ -15,5 +15,5 @@ pub mod prefix_probes;
 pub mod prefix_semijoins;
 pub mod prefix_snapshot;
 pub mod step_snapshot;
-pub(crate) mod stop_meta;
-pub(crate) mod subgraph;
+pub mod stop_meta;
+pub mod subgraph;

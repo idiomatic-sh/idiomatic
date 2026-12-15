@@ -150,7 +150,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     for ordinal in [4_u32, 5, u32::MAX] {
         builder.emit(&mut authored, ordinal.into(), root, 0.into());
     }
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

@@ -266,7 +266,7 @@ impl SelectGraph {
                 kernels, worker, ..
             },
         ) = file_tree;
-        let prepare = ryo_operators::prepare::factory::new(
+        let prepare = builder::planner(
             kernels,
             dictionaries.clone(),
             builder::relation_catalog(kit.clone()),

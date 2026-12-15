@@ -229,7 +229,7 @@ fn prepare_catalog(logical: &LogicalProgram<'_>) -> PreparedProgram {
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    crate::prepare::factory::new(
+    crate::builder::planner(
         kernels,
         symbols.clone(),
         crate::builder::relation_catalog(Off),

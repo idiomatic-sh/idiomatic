@@ -1,28 +1,28 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
 use super::interface::BindingServicePort;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::interface::DemandsServicePort;
 use crate::prepare::concepts::demands::service as demands;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
-    BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapes, LogicalProgram,
-    MultiplicityBlindness, NodeProfile, PlanInput, PreparedProgram, ProbeReachability, Producer,
-    RelationDeps, RelationMask, RelationOverflow, RowFailure, ScanSelectivity, StepScope, StopDeps,
-    StopFlags, SubgraphWeight, TraversalCost,
+    BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapeBucket,
+    InternedShapeHash, InternedShapeIndex, InternedShapes, LogicalProgram, MultiplicityBlindness,
+    NodeProfile, PlanInput, PreparedProgram, ProbeReachability, Producer, RelationDeps,
+    RelationMask, RelationOverflow, RowFailure, ScanSelectivity, StepScope, StopDeps, StopFlags,
+    SubgraphWeight, TraversalCost,
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::Instruments as _;
-use rustc_hash::FxHashSet;
+use instrumentation::Instruments;
+use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RowScope;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
+use std::collections::hash_map::Entry;
+use std::hash::{Hash as _, Hasher as _};
 
 /// Translate a borrowed plan source to the owned reference kept by a worker.
 fn producer(source: PlanInput<'_>) -> Producer {
@@ -296,7 +296,7 @@ fn compute_relation_deps(inputs: &[PlanInput<'_>], graph: &PreparedProgram) -> R
 fn compute_node_profile(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
-    is_clean: bool,
+    file_domain: FileDomain,
     fault: Option<&OperatorFault>,
     fails: &RowFailure,
     graph: &PreparedProgram,
@@ -332,31 +332,43 @@ fn compute_node_profile(
         } else {
             FaultRisk::Clean
         },
-        file_domain: if is_clean {
-            FileDomain::SingleFileClean
-        } else {
-            FileDomain::General
-        },
+        file_domain,
         multiplicity_blind: MultiplicityBlindness::Observing,
         relation_deps,
         probe_reachable: ProbeReachability::None,
     }
 }
 
-impl<K, I, Words, C: CatalogServicePort, P> PrepareService<K, I, Words, C, P> {
+/// Bind graph inputs using the selected relation catalog.
+pub(super) struct BindingService<I, C> {
+    /// Records planning operations for this worker.
+    instruments: I,
+    /// Resolves the file scope of catalog relations.
+    catalog: C,
+}
+impl<I, C> BindingService<I, C> {
+    /// Install the selected planning dependencies.
+    pub(super) fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            instruments,
+            catalog,
+        }
+    }
+}
+impl<I, C: CatalogServicePort> BindingService<I, C> {
     /// Only known file-local catalog rows, trees and clean producers qualify.
     fn file_local_inputs(
         &self,
         scope: StepScope,
         inputs: &[PlanInput<'_>],
         graph: &PreparedProgram,
-    ) -> bool {
-        scope == StepScope::PerFile
+    ) -> FileDomain {
+        if scope == StepScope::PerFile
             && !inputs.is_empty()
             && inputs.iter().all(|input| match input {
                 PlanInput::Tree(_) => true,
                 PlanInput::Catalog { relation, .. } => {
-                    self.as_ref().scope_of(*relation) == RowScope::File
+                    self.catalog.scope_of(*relation) == RowScope::File
                 }
                 PlanInput::Node(id) => graph
                     .as_ref()
@@ -369,23 +381,23 @@ impl<K, I, Words, C: CatalogServicePort, P> PrepareService<K, I, Words, C, P> {
                 | PlanInput::Supplied(_)
                 | PlanInput::Observation(_) => false,
             })
+        {
+            FileDomain::SingleFileClean
+        } else {
+            FileDomain::General
+        }
     }
 }
 
-impl<K, I, Words, C, P> BindingServicePort for PrepareService<K, I, Words, C, P>
-where
-    C: CatalogServicePort,
-    Self: ObservationServicePort
-        + OperatorShapeServicePort<OperatorCall>
-        + DemandsServicePort
-        + BindingWordsServicePort,
-{
+impl<I: Instruments, C: CatalogServicePort + Sync> BindingServicePort for BindingService<I, C> {
     fn build_graph(
         &self,
+        shapes: &impl OperatorShapeServicePort<OperatorCall>,
+        demands: &impl DemandsServicePort,
         logical: &LogicalProgram<'_>,
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        self.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::build_graph)).into(),
             || {
                 validate_ordinals(logical)?;
@@ -397,8 +409,7 @@ where
                     EmissionMode::Declared
                 };
                 let mut interned_shapes = InternedShapes::default();
-                let empty_shape =
-                    demands::intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
+                let empty_shape = intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
                 for (node, scope) in logical
                     .as_ref()
                     .nodes
@@ -415,23 +426,19 @@ where
                     // Retain every resolved input when the call itself fails. A missing
                     // source instead invalidates the entire input list and its consumers.
                     let (source_shapes, output, fault) = match sources {
-                        Ok(inputs) => match self.shape_of(node.call, &inputs) {
-                            Ok(shape) => (
-                                inputs,
-                                demands::intern_shape(&mut interned_shapes, shape),
-                                None,
-                            ),
+                        Ok(inputs) => match shapes.shape_of(node.call, &inputs) {
+                            Ok(shape) => (inputs, intern_shape(&mut interned_shapes, shape), None),
                             Err(fault) => (inputs, empty_shape.clone(), Some(fault)),
                         },
                         Err(fault) => (Vec::new(), empty_shape.clone(), Some(fault)),
                     };
                     let summary =
-                        self.describe(node.call, &source_shapes, &output, node.scope, symbols);
-                    let is_clean = self.file_local_inputs(node.scope, node.inputs.0, &graph);
+                        demands.describe(node.call, &source_shapes, &output, node.scope, symbols);
+                    let file_domain = self.file_local_inputs(node.scope, node.inputs.0, &graph);
                     let profile = compute_node_profile(
                         node.call,
                         node.inputs.0,
-                        is_clean,
+                        file_domain,
                         fault.as_ref(),
                         &summary.fails,
                         &graph,
@@ -444,9 +451,7 @@ where
                     }
                     let owned_source_shapes = source_shapes
                         .into_iter()
-                        .map(|shape_ref| {
-                            demands::intern_shape(&mut interned_shapes, shape_ref.clone())
-                        })
+                        .map(|shape_ref| intern_shape(&mut interned_shapes, shape_ref.clone()))
                         .collect();
                     graph.0.nodes.push(BoundNode {
                         call: node.call.clone(),
@@ -704,4 +709,35 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
         return Err(OperatorFault::WrongOperation);
     }
     Ok(())
+}
+
+/// Deduplicate an owned `Shape` against `interned` so identical shapes share one `Arc`.
+fn intern_shape(interned: &mut InternedShapes, shape: Shape) -> Shape {
+    let cols = shape.as_ref();
+    let mut hasher = FxHasher::default();
+    cols.hash(&mut hasher);
+    let key = InternedShapeHash(hasher.finish());
+    if let Some(bucket) = interned.buckets.get(&key) {
+        for idx in std::iter::once(bucket.first).chain(bucket.extra.iter().copied()) {
+            if let Some(existing) = interned.shapes.get(idx.0)
+                && existing.as_ref() == cols
+            {
+                return existing.clone();
+            }
+        }
+    }
+    let idx = InternedShapeIndex(interned.shapes.len());
+    interned.shapes.push(shape.clone());
+    match interned.buckets.entry(key) {
+        Entry::Vacant(slot) => {
+            let _bucket = slot.insert(InternedShapeBucket {
+                first: idx,
+                extra: Vec::new(),
+            });
+        }
+        Entry::Occupied(mut slot) => {
+            slot.get_mut().extra.push(idx);
+        }
+    }
+    shape
 }

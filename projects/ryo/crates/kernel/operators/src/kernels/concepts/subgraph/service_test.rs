@@ -164,7 +164,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     );
     builder.emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

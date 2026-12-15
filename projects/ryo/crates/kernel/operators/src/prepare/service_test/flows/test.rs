@@ -118,7 +118,7 @@ fn emitted(
     for (rule, &root) in (0_u32..).zip(roots) {
         builder.emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = crate::prepare::factory::new(
+    work.plan = crate::builder::planner(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

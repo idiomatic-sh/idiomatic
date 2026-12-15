@@ -9,8 +9,7 @@ use crate::{
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorItems, operator_catalog::types::ProjectArguments,
     operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
-    prepare::service::PrepareService, prepare::types::ColumnOrigin, prepare::types::Gate,
-    prepare::types::StepScope,
+    prepare::types::ColumnOrigin, prepare::types::Gate, prepare::types::StepScope,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -33,13 +32,7 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(
-        crate::test_worker::kernels(dictionaries.clone(), Off),
-        dictionaries.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(dictionaries, Off),
-        Off,
-    );
+    let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["file", "name"]
             .map(|name| ShapeColumn {
@@ -93,13 +86,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
 #[test]
 fn projection_and_exclusion_keep_only_proven_column_origins() {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(
-        crate::test_worker::kernels(dictionaries.clone(), Off),
-        dictionaries.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(dictionaries, Off),
-        Off,
-    );
+    let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["first", "second"]
             .map(|name| ShapeColumn {

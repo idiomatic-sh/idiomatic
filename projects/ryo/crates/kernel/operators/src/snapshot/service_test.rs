@@ -139,7 +139,7 @@ fn sample_filter_call() -> OperatorCall {
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let prepare = crate::prepare::factory::new(
+    let prepare = crate::builder::planner(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

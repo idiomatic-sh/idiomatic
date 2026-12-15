@@ -1,24 +1,21 @@
 //! Unit tests for static `StopFlags` and `StopDeps` precomputation.
-use super::interface::StopMetaServicePort as _;
+use super::interface::StopMetaServicePort;
 use super::service::has_stop_flag;
-use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
-use crate::prepare::service::PrepareService;
+use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::constants::{STOP_FLAG_BASE_FACT, STOP_FLAG_FILE, STOP_FLAG_KIND};
+use crate::prepare::types::{PlanInput, StopDeps};
 use crate::prepare::types::{PreparedProgram, StopFlags};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {
     let mut graph = PreparedProgram::default();
     let kit = Recorder::default();
-    let planner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
-        kit.clone(),
-    );
+    let planner = super::factory::new(kit.clone());
     planner.populate_stop_metadata(&mut graph);
     let snapshot = kit.snapshot().expect("empty program closes its span");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -38,4 +35,33 @@ fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {
         has_stop_flag(STOP_FLAG_KIND, STOP_FLAG_FILE),
         Presence::Absent
     );
+}
+
+#[test]
+fn relation_base_replaces_stale_stop_flags_and_predecessors() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl StopMetaServicePort) {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let mut graph = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Base(0.into()),
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap()
+    .plan;
+    graph.0.nodes[0].stop_flags = STOP_FLAG_FILE;
+    graph.0.nodes[0].stop_deps = StopDeps::One(1.into());
+    assert_ne!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
+    service.populate_stop_metadata(&mut graph);
+    assert_eq!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
+    assert!(matches!(graph.as_ref().nodes[0].stop_deps, StopDeps::None));
 }

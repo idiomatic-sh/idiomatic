@@ -1,18 +1,15 @@
 //! Bind logical plans to reusable kernel recipes.
 use super::concepts::demands::service as demands_service;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
-use crate::prepare::concepts::binding::interface::BindingServicePort as _;
-use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use crate::prepare::concepts::binding::interface::BindingServicePort;
+use crate::prepare::concepts::demands::interface::DemandsServicePort;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
-use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
-use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
+use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
+use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, DirectRelationInput, FaultRisk, InputNumber, InputSet,
@@ -22,69 +19,59 @@ use crate::prepare::types::{
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count};
 use std::ops::Index;
 use std::sync::{Arc, Mutex};
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub(super) struct PrepareService<K, I, Words, C, P> {
-    /// Kernels used to bind or execute the prepared call.
+pub(super) struct PrepareService<K, B, D, M, S, P, I> {
+    /// Resolve shapes and prepare their reusable recipes.
     kernels: K,
-    /// Resolve catalog scope before planning per-file execution.
-    catalog: C,
-    /// Resolve literals during planning.
-    dictionaries: Words,
-    /// Compiler selected independently of the kernel recipes.
+    /// Validate dependencies and construct the bound graph.
+    binding: B,
+    /// Determine input columns and compile conservative row tests.
+    demands: D,
+    /// Precompute static emptiness propagation.
+    stops: M,
+    /// Discover closed partitions for probe execution.
+    subgraphs: S,
+    /// Compile syntax prefixes.
     prefixes: P,
-    /// Observer supplied by the composition root.
+    /// Record graph preparation.
     instruments: I,
 }
-impl<K: KernelPrepareServicePort, I, Words, C, P> OperatorShapeServicePort<OperatorCall>
-    for PrepareService<K, I, Words, C, P>
-{
-    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        self.kernels.shape_of(call, inputs)
-    }
-}
-
-impl<K, I: Instruments, Words, C, P> ObservationServicePort for PrepareService<K, I, Words, C, P> {
-    type Kit = I;
-
-    fn operation_observer(&self) -> &I {
-        &self.instruments
-    }
-}
-
 impl<
     K: KernelPrepareServicePort,
-    I: Instruments,
-    Words: InternServicePort,
-    C: CatalogServicePort + Sync,
+    B: BindingServicePort,
+    D: DemandsServicePort,
+    M: StopMetaServicePort,
+    S: SubgraphServicePort,
     P: PrefixCompilationServicePort + Sync,
-> PrepareService<K, I, Words, C, P>
+    I: Instruments,
+> PrepareService<K, B, D, M, S, P, I>
 {
-    /// Install one kernel owner for both schema derivation and recipe binding.
+    /// Retain the stages selected by the caller.
     pub(super) fn new(
         kernels: K,
-        dictionaries: Words,
-        catalog: C,
+        binding: B,
+        demands: D,
+        stops: M,
+        subgraphs: S,
         prefixes: P,
         instruments: I,
     ) -> Self {
         Self {
             kernels,
-            catalog,
-            dictionaries,
+            binding,
+            demands,
+            stops,
+            subgraphs,
             prefixes,
             instruments,
         }
     }
-
     /// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
     fn bind_program(
         &self,
@@ -92,10 +79,13 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        let mut graph = self.build_graph(logical, symbols)?;
+        let mut graph = self
+            .binding
+            .build_graph(&self.kernels, &self.demands, logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
-        self.collect_demands(&mut graph, logical, &admission_faults)?;
-        self.precompute_partition_subgraphs(&mut graph);
+        self.demands
+            .collect_demands(&mut graph, logical, &admission_faults)?;
+        self.subgraphs.precompute_partition_subgraphs(&mut graph);
         let prefix = self
             .prefixes
             .compile_program(graph.as_ref(), kind_words, symbols);
@@ -156,17 +146,19 @@ impl<
                 node.profile.subgraph_may_fault = FaultRisk::MayFault;
             }
         }
-        self.populate_stop_metadata(graph);
+        self.stops.populate_stop_metadata(graph);
         Ok(faults)
     }
 }
 impl<
     K: KernelPrepareServicePort,
-    I: Instruments,
-    Words: InternServicePort,
-    C: CatalogServicePort + Sync,
+    B: BindingServicePort,
+    D: DemandsServicePort,
+    M: StopMetaServicePort,
+    S: SubgraphServicePort,
     P: PrefixCompilationServicePort + Sync,
-> PrepareServicePort for PrepareService<K, I, Words, C, P>
+    I: Instruments,
+> PrepareServicePort for PrepareService<K, B, D, M, S, P, I>
 {
     fn prepare(
         &self,
@@ -197,15 +189,6 @@ impl<
             ],
         );
         answer
-    }
-}
-
-impl<K, I, Words: InternServicePort, C, P> BindingWordsServicePort
-    for PrepareService<K, I, Words, C, P>
-{
-    type Words = Words;
-    fn literals(&self) -> &Words {
-        &self.dictionaries
     }
 }
 
@@ -300,12 +283,6 @@ fn schema_fault(
             | OperatorFault::ShapeMismatch),
         ) => Some(fault),
         _ => None,
-    }
-}
-
-impl<K, I, Words, C: CatalogServicePort, P> AsRef<C> for PrepareService<K, I, Words, C, P> {
-    fn as_ref(&self) -> &C {
-        &self.catalog
     }
 }
 

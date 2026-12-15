@@ -347,7 +347,7 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = ryo_operators::prepare::factory::new(
+    let plan = builder::planner(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

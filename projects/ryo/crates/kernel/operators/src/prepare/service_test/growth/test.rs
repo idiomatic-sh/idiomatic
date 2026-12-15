@@ -107,7 +107,7 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
         );
     }
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepare = crate::prepare::factory::new(
+    let prepare = crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

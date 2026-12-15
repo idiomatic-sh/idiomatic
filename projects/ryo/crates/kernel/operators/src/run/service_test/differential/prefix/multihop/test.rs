@@ -333,7 +333,7 @@ impl<'a> OwnedPlan<'a> {
                 0.into(),
             );
         }
-        crate::prepare::factory::new(
+        builder::planner(
             builder::kernels(words.clone(), kit.clone()),
             words.clone(),
             builder::relation_catalog(kit.clone()),

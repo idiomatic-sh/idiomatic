@@ -27,7 +27,7 @@ use ryo_operators::operator_catalog::types::OperatorItems;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort;
 use ryo_operators::prepare::types::BoundObservationPlace;
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::prepare::types::FrontierPlace;
@@ -561,7 +561,7 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let plan = ryo_operators::prepare::factory::new(
+    let plan = planner(
         kernels,
         dictionaries.clone(),
         relation_catalog(kit.clone()),
@@ -707,4 +707,24 @@ where
     let joins = prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone());
     let expand = prefix_expand::factory::new(kit.clone(), words, predicates, anchors.clone());
     prefix_compilation::factory::new(kit, patterns, anchors, probes, semijoins, joins, expand)
+}
+
+/// Assemble preparation for tests and replay using the same worker instruments in every stage.
+pub(crate) fn planner(
+    kernels: impl KernelPrepareServicePort,
+    dictionaries: impl InternServicePort,
+    catalog: impl CatalogServicePort + Sync,
+    prefixes: impl PrefixCompilationServicePort + Sync,
+    kit: impl Instruments,
+) -> impl PrepareServicePort {
+    use ops::prepare::concepts::{binding, demands, stop_meta, subgraph};
+    ops::prepare::factory::new(
+        kernels,
+        binding::factory::new(catalog, kit.clone()),
+        demands::factory::new(dictionaries, kit.clone()),
+        stop_meta::factory::new(kit.clone()),
+        subgraph::factory::new(kit.clone()),
+        prefixes,
+        kit,
+    )
 }

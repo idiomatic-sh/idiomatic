@@ -57,7 +57,7 @@ fn prepared_and_refused_metadata() {
     builder.emit(&mut program, 0.into(), first, 0.into());
     builder.emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

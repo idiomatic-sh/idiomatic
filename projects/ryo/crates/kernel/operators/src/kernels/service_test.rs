@@ -236,7 +236,7 @@ fn swapped_kernel_answers_its_operator() {
         worker(ryo_symbols::factory::new(Off), Off),
         Off,
     );
-    let plan = crate::prepare::factory::new(
+    let plan = crate::builder::planner(
         swapped.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
