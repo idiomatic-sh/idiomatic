@@ -1,14 +1,16 @@
 //! Prepare shared typed nodes over immutable source shapes.
 use super::kernels::SelectGraph;
+use crate::fixtures::Services;
 use crate::fixtures::{Invocation, Oracle};
-use crate::tables::TestTable;
+use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ops::StopDepsSnapshot::{None, One};
 use ops::prepare::service as plan;
 use ryo_operators as ops;
-use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, Demand, FunctionItems, KernelsService, LogicalNode, NodeTable, OperatorCall,
     OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PartitionSubgraphSnapshot,
@@ -62,19 +64,26 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Install a preparation replacement for projection.
 pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = ops::factory::new(Off, crate::builder::empty_tree().lookup().clone());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            hint::black_box(kernels.clone()).with(OperatorName::Project, kernels.clone())
+            worker.replace::<Store, _, _>(
+                hint::black_box(kernels.clone()),
+                OperatorName::Project,
+                kernels.clone(),
+            )
         });
     });
 }
 /// Install union preparation after an existing replacement.
 pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let swapped = kernels.clone().with(OperatorName::Project, kernels.clone());
+    let worker = ops::factory::new(Off, crate::builder::empty_tree().lookup().clone());
+    let swapped =
+        worker.replace::<Store, _, _>(kernels.clone(), OperatorName::Project, kernels.clone());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ops::kernels::service::with(
+            worker.replace::<Store, _, _>(
                 hint::black_box(swapped.clone()),
                 OperatorName::Union,
                 kernels.clone(),
@@ -408,8 +417,9 @@ target!(
 /// Measure one preparation service and execute the resulting graph to check the recipe.
 pub(crate) struct BindingReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: BindingTarget,
@@ -422,7 +432,7 @@ impl<
         Vec<TestTable>,
         ComponentKit,
         Words,
-        Option<(Tree, Prefix)>,
+        Option<(Tree, Services<K, D>)>,
     );
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
@@ -433,8 +443,8 @@ impl<
         let (kit, dictionaries, (file, bind)) = kit;
         let data = T::invocation(capture)?;
         let observer = kit.at_point(T::POINT);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
         Ok(Preparation {
             prepared: (
                 data.call,
@@ -525,17 +535,24 @@ impl SelectionPlanTarget for Partitions {
 /// Check the prepared graph and its returned rows after measuring the selected planner entry.
 pub(crate) struct SelectionPlanReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
     S: SnapshotServicePort + 'static,
     F: FnOnce(ComponentKit) -> S,
-    Prefix: PrefixServicePort + 'static,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: SelectionPlanTarget,
 > ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)> for SelectionPlanReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (SelectGraph, ComponentKit, Words, Option<(Tree, Prefix)>, S);
+    type Prepared = (
+        SelectGraph,
+        ComponentKit,
+        Words,
+        Option<(Tree, Services<K, D>)>,
+        S,
+    );
     type Expected = Oracle;
     type Output<'a> = Result<(PreparedSnapshot, NodeTable<TestTable>), OperatorFault>;
     fn prepare(
@@ -548,8 +565,8 @@ impl<
             <Self as ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)>>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
         Ok(Preparation {
             prepared: (
                 graph,

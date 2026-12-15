@@ -76,7 +76,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         )
         .map_err(io::Error::other)
     };
-    let execute = |work: &mut builder::Work<Off, _, _, _>, verify: bool| {
+    let execute = |work: &mut builder::Work<_, _, _>, verify: bool| {
         let answer = builder::execute(work).map_err(io::Error::other)?;
         let NodeTable::Materialized(table) = &answer else {
             return Err(io::Error::other("ordered study returned no rows"));

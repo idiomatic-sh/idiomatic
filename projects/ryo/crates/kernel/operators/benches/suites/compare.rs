@@ -1,7 +1,8 @@
 //! Price literal binding, alternative globs, and evaluation of a prebound predicate.
 use crate::builder::{Context, Work};
+use crate::fixtures::Services;
 use crate::projection::ProjectionKit;
-use crate::tables::TestTable;
+use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
@@ -9,7 +10,8 @@ use op::match_binding::interface::MatchBindingServicePort as _;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
 use ryo_operators::compare::service as compare;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     BoundComparison, CompareService, CompareServicePort as _, CountMark, ExpressionColumn,
     Function, FunctionItems, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput,
@@ -296,15 +298,16 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ProjectionKit, &Tree) -> Prefix,
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(ProjectionKit, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: ScalarCase,
 > ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for TextReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (Work<ProjectionKit, Tree, Words, Prefix>, ProjectionKit);
+    type Prepared = (Work<Tree, Words, D>, ProjectionKit);
     type Expected = String;
     type Output<'a> = (
         Result<(NodeTable<TestTable>, &'a Dictionary), OperatorFault>,
@@ -359,9 +362,9 @@ impl<
             count: CountMark::Unmarked,
         });
         let observer = ProjectionKit::new(&kit);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
-        let prepared = builder::using_dictionary_bound(
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
+        let prepared = fixtures::restore_dictionary(
             file_tree,
             dictionaries.clone(),
             &[(&call, &[PlanInput::Supplied(0.into())])],
@@ -427,7 +430,11 @@ impl<
 macro_rules! scalar_case {
     ($suite:ident,TextReplay,$case:ident,$manifest:expr) => {
         $suite.run_with::<TextReplay<$case>, _>($manifest, |kit| {
-            crate::fixtures::bind_scan(crate::builder::empty_tree(), kit, crate::builder::prefix)
+            crate::fixtures::bind_scan(
+                crate::builder::empty_tree(),
+                crate::fixtures::bind_words(kit),
+                crate::fixtures::services,
+            )
         })
     };
     ($suite:ident,PredicateReplay,$case:ident,$manifest:expr) => {

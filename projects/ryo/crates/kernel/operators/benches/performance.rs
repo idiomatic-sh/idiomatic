@@ -58,7 +58,20 @@ fn replay() -> Result<(), ReplayError> {
     projection::function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
-    let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
+    let bind_scan = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services::<ryo_replay::ComponentKit, _, _>,
+        )
+    };
+    let bind_worker = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services::<ryo_replay::RecordingKit, _, _>,
+        )
+    };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
     suite.run_with::<PartitionReplay<false>, _>(&partition, bind_scan)?;
     suite.run_with::<PartitionReplay<true>, _>(&partition, bind_scan)?;
@@ -85,8 +98,8 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
-    suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, bind_worker)?;
+    suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, bind_worker)?;
     suite
         .run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, Install>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, ResolveInput>, _>(
@@ -95,7 +108,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, FirstRows>, _>(
         &run_dir, bind_scan,
     )?;
-    suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, fixtures::bind_words)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
@@ -105,9 +118,22 @@ fn replay() -> Result<(), ReplayError> {
 
 /// Measure each selection and physical operator against its recorded fixture.
 fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
-    let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
+    let bind_scan = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services::<ryo_replay::ComponentKit, _, _>,
+        )
+    };
+    let bind_worker = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services::<ryo_replay::RecordingKit, _, _>,
+        )
+    };
     let select = Capture::manifest(&kernels_dir.join("select"));
-    suite.run_with::<SelectReplay, _>(&select, fixtures::bind_worker)?;
+    suite.run_with::<SelectReplay, _>(&select, bind_worker)?;
     let with_snapshots = |kit| (bind_scan(kit), |observer| plan_snapshots(observer));
     suite.run_with::<SelectionPlanReplay<StopMetadata>, _>(&select, with_snapshots)?;
     suite.run_with::<SelectionPlanReplay<Partitions>, _>(&select, with_snapshots)?;
@@ -116,21 +142,15 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     suite.run_with::<BindingReplay<Selection>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Multiplicity>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Candidates>, _>(&band, bind_scan)?;
-    suite.run_with::<BandReplay, _>(
-        &Capture::manifest(&kernels_dir.join("band")),
-        fixtures::bind_worker,
-    )?;
-    suite.run_with::<AxisReplay, _>(
-        &Capture::manifest(&kernels_dir.join("axis")),
-        fixtures::bind_worker,
-    )?;
+    suite.run_with::<BandReplay, _>(&Capture::manifest(&kernels_dir.join("band")), bind_worker)?;
+    suite.run_with::<AxisReplay, _>(&Capture::manifest(&kernels_dir.join("axis")), bind_worker)?;
     suite.run_with::<AntijoinReplay, _>(
         &Capture::manifest(&kernels_dir.join("antijoin")),
-        fixtures::bind_worker,
+        bind_worker,
     )?;
     suite.run_with::<CaptureReplay, _>(
         &Capture::manifest(&kernels_dir.join("capture")),
-        fixtures::bind_worker,
+        bind_worker,
     )?;
     suite.run_with::<IsolatedReplay<BandReplay>, _>(
         &Capture::manifest(&kernels_dir.join("band")),
@@ -291,11 +311,11 @@ kernel_subjects!(
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
         syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
-            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| plan_snapshots(observer))
+            (crate::fixtures::bind_scan(crate::builder::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services), |observer| plan_snapshots(observer))
         });
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
-        syntax_case!($suite; $replay, $case, $manifest, $op, $point, |kit:ryo_replay::RecordingKit| crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix));
+        syntax_case!($suite; $replay, $case, $manifest, $op, $point, |kit:ryo_replay::RecordingKit| crate::fixtures::bind_scan(crate::builder::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services));
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal, $bind:expr) => {
         struct $case;
@@ -311,7 +331,13 @@ macro_rules! syntax_case {
 fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     edge_replays(suite, directory)?;
     let aliases = Capture::manifest(&directory.join("prefix-aliases"));
-    let bind_worker = |kit| fixtures::bind_scan(builder::empty_tree(), kit, suites::worker::bind);
+    let bind_worker = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            suites::worker::bind,
+        )
+    };
     suite.run_with::<WorkerReplay<true>, _>(&aliases, bind_worker)?;
     suite.run_with::<WorkerReplay<false>, _>(&aliases, bind_worker)?;
     let union = Capture::manifest(&directory.join("prefix-union"));

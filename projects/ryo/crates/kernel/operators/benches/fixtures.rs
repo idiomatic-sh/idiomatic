@@ -12,15 +12,13 @@ use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelRun, PreparedStep};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::stops::interface::Stops;
 use ryo_operators::{
-    AntijoinArguments, Comparator, CompareService, CountMark, ExpressionColumn, ExpressionPair,
-    FileBuffers, FunctionItems, KernelsService, LogicalNode, NativeExtent, NodeTable, OperatorCall,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorShape, OrderArguments,
-    PlanExpression, PlanInput, PlanInputList, PlanInputs, PlanNodeId, PlanNumber, PrepareService,
-    PreparedProgram, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
-    ScalarBindingsServicePort as _, ScalarFamily, SelectArguments, SelectItem, SelectedColumns,
-    SourceAlias, StepScope, StopsService, UnionArguments, WholeNumber,
+    AntijoinArguments, Comparator, CountMark, ExpressionColumn, ExpressionPair, FileBuffers,
+    FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault,
+    OperatorShape, OrderArguments, PlanExpression, PlanInput, PlanInputList, PlanInputs,
+    PlanNodeId, PlanNumber, PrepareService, PreparedProgram, ProbeMark, ProjectArguments,
+    Resources, RowComparison, RowCondition, ScalarFamily, SelectArguments, SelectItem,
+    SelectedColumns, SourceAlias, StepScope, StopsService, UnionArguments, WholeNumber,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -298,18 +296,89 @@ pub(crate) fn invocation(
     })
 }
 
+/// Kernel preparation and execution share the same configured operations.
+pub(crate) struct Services<K, D> {
+    /// Prepare the same kernels used by the driver.
+    pub(crate) kernels: K,
+    /// Execute prepared operations on the replay's store.
+    pub(crate) driver: D,
+}
+
+/// Bind only after the replay has selected its observer and populated its tree.
+pub(crate) fn services<I, Tree, Words>(
+    kit: I,
+    tree: &Tree,
+    dictionaries: Words,
+) -> Services<
+    impl KernelPrepareServicePort + use<I, Tree, Words>,
+    impl RunServicePort<Store> + use<I, Tree, Words>,
+>
+where
+    I: Instruments,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+{
+    with_prefix(kit.clone(), builder::prefix(kit, tree), dictionaries)
+}
+
+/// Preserve an explicitly selected prefix for the worker construction replay.
+pub(crate) fn with_prefix<I, Prefix, Words>(
+    kit: I,
+    prefix: Prefix,
+    dictionaries: Words,
+) -> Services<impl KernelPrepareServicePort, impl RunServicePort<Store>>
+where
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Words: InternServicePort,
+{
+    let kernels = builder::kernels(dictionaries, kit.clone());
+    let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
+    let driver = op::run::factory::new::<Store, Store<true>, _, _, _>(kernels.clone(), stops, kit);
+    Services { kernels, driver }
+}
+
+/// Prepare the graph with the kernels already bound to the replay driver.
+pub(crate) fn restore_dictionary<'plan, Tree, I, Words, K, D>(
+    (tree, Services { kernels, driver }): (Tree, Services<K, D>),
+    dictionaries: Words,
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: Dictionary,
+) -> Result<Work<Tree, Words, D>, OperatorFault>
+where
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
+    Tree: TreeReadServicePort,
+    I: Instruments,
+    Words: InternServicePort,
+{
+    builder::with_driver(
+        (tree, dictionaries, driver),
+        steps,
+        shapes,
+        tables,
+        kit,
+        dictionary,
+        kernels,
+    )
+}
+
 /// Restore a replay using its already selected syntax worker.
-pub(crate) fn restore_bound<Tree, I, Words, Inputs, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(crate) fn restore_bound<Tree, I, Words, Inputs, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     op: &OperatorCall,
     inputs: Inputs,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
+) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Inputs: IntoIterator<Item = PlanInput<'static>>,
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -326,37 +395,39 @@ where
     )
 }
 /// Restore a replay using its already selected syntax worker.
-pub(crate) fn restore_graph_bound<'plan, Tree, I, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(crate) fn restore_graph_bound<'plan, Tree, I, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
+) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     I: Instruments,
     Words: InternServicePort,
 {
     let base = dictionaries.layer(&FrozenDictionary::default());
-    builder::using_dictionary_bound(file_tree, dictionaries, steps, shapes, tables, kit, base)
+    restore_dictionary(file_tree, dictionaries, steps, shapes, tables, kit, base)
 }
 
 /// A captured worker together with its independently recorded answer.
-type PreparedWork<I, Tree, Words, Prefix> = Preparation<Work<I, Tree, Words, Prefix>, Oracle>;
+type PreparedWork<Tree, Words, D> = Preparation<Work<Tree, Words, D>, Oracle>;
 /// Build one worker over the captured source tables.
-pub(crate) fn prepare<Tree, I, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(crate) fn prepare<Tree, I, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     cap: &Capture,
     kit: I,
     project: bool,
     op: OperationId,
-) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
+) -> Result<PreparedWork<Tree, Words, D>, ReplayError>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     I: Instruments,
     Words: InternServicePort,
@@ -365,14 +436,15 @@ where
 }
 
 /// Restore a decoded worker with one supplied source per captured table.
-pub(crate) fn prepare_invocation<Tree, I, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(crate) fn prepare_invocation<Tree, I, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     data: Invocation,
     kit: I,
-) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
+) -> Result<PreparedWork<Tree, Words, D>, ReplayError>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     I: Instruments,
     Words: InternServicePort,
@@ -649,14 +721,15 @@ fn partition_steps(
 }
 
 /// Restore and bind all supplied relations before the measured probe.
-pub(crate) fn partition_work<Tree, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(crate) fn partition_work<Tree, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     input: PartitionInput,
     kit: ComponentKit,
-) -> Result<Work<ComponentKit, Tree, Words, Prefix>, ReplayError>
+) -> Result<Work<Tree, Words, D>, ReplayError>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
@@ -692,25 +765,23 @@ where
     for symbol in input.symbols {
         let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }
-    let operators = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
-    let compare = CompareService::new(FunctionItems::all(), kit.clone());
-    let (file_tree, prefix) = file_tree;
-    let stop_policy = StopsService::new(compare.selected_functions().clone(), prefix, kit.clone());
-    let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
+    let (
+        file_tree,
+        Services {
+            kernels,
+            driver: driver_service,
+        },
+    ) = file_tree;
     let plan = PrepareService::new(
-        kernels.clone(),
+        kernels,
         dictionaries.clone(),
         ryo_relations::factory::new(kit.clone()),
-        kit.clone(),
+        kit,
     )
     .prepare(&graph, &[], &mut dictionary)
     .map_err(err)?;
     Ok(Work {
-        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
-            kernels,
-            stop_policy,
-            kit,
-        ),
+        driver: driver_service,
         plan,
         worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
@@ -782,26 +853,12 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
     }
 }
 
-/// Prepare a recording kit and the fixture storage before each sample.
-pub(crate) fn bind_worker(
-    kit: RecordingKit,
-) -> (
-    RecordingKit,
-    impl InternServicePort,
-    (impl TreeReadServicePort, impl PrefixServicePort),
-) {
-    let tree = builder::empty_tree();
-    let prefix = builder::prefix(kit.clone(), &tree);
-    let (kit, dictionaries) = bind_words(kit);
-    (kit, dictionaries, (tree, prefix))
-}
 /// Defer binding until the case selects its component recorder and populates its file.
-pub(crate) fn bind_scan<Tree, Bind>(
+pub(crate) fn bind_scan<Tree, Words, Bind>(
     tree: Tree,
-    kit: RecordingKit,
+    (kit, dictionaries): (RecordingKit, Words),
     bind: Bind,
-) -> (RecordingKit, impl InternServicePort, (Tree, Bind)) {
-    let (kit, dictionaries) = bind_words(kit);
+) -> (RecordingKit, Words, (Tree, Bind)) {
     (kit, dictionaries, (tree, bind))
 }
 

@@ -74,8 +74,9 @@ impl<
         };
         let prefix = scanner.prefix();
         let snapshots = codec.snapshots();
+        let services = crate::fixtures::with_prefix(kit.clone(), prefix, words.clone());
         let mut work =
-            match prefix::compile_prefix((tree, prefix), words.clone(), input, kit.clone()) {
+            match prefix::compile_prefix((tree, services), words.clone(), input, kit.clone()) {
                 Ok(work) => work,
                 Err(fault) => return Ok(Err(fault)),
             };

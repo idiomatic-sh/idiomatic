@@ -1,9 +1,11 @@
 //! Construct the observer-backed stop service.
 use crate::builder::Work;
-use crate::tables::TestTable;
+use crate::fixtures::Services;
+use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     FunctionItems, OperatorCall, PlanInput, ProjectArguments, StopAnswer, Stops as _, StopsService,
 };
@@ -97,14 +99,16 @@ pub(crate) fn stops_proceed(bencher: Bencher<'_, '_>, size: u32) {
 /// The original projection produced fifteen rows, so its source must pass admission.
 pub(crate) struct StopsReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for StopsReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for StopsReplay
 {
     const OPERATION: OperationId = OperationId::new("stop-project");
-    type Prepared = (StopsService<I, Prefix>, Work<I, Tree, Words, Prefix>);
+    type Prepared = (StopsService<I, D::Prefix>, Work<Tree, Words, D>);
     type Expected = StopAnswer;
     type Output<'a>
         = StopAnswer
@@ -112,17 +116,19 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
-        let prefix = file_tree.1.clone();
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let prefix = services.driver.prefix().clone();
+        let file_tree = (tree, services);
         let result = crate::fixtures::prepare(
             file_tree,
             dictionaries.clone(),
             capture,
             kit.clone(),
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
             return Err(crate::fixtures::err(

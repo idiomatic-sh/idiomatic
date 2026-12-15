@@ -1,12 +1,13 @@
 //! Price and verify actual relational row kernels.
 use crate::builder::{Context, Inputs, Work};
+use crate::fixtures::Services;
 use crate::fixtures::{CapturedTable, DirectKernel, Invocation, Oracle, select_item};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
@@ -31,14 +32,16 @@ use std::marker::PhantomData;
 /// Run one complete captured invocation and verify its independent row answer.
 pub(crate) struct ProjectReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for ProjectReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for ProjectReplay
 {
     const OPERATION: OperationId = OperationId::new("project");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, OperatorFault>
@@ -46,16 +49,18 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
         fixtures::prepare(
             file_tree,
             dictionaries.clone(),
             capture,
             kit,
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -175,15 +180,16 @@ impl SelectGraph {
         ))
     }
     /// Install the graph including the downstream antijoin that makes the join distinct.
-    pub(crate) fn bind<Tree, I, Words, Prefix>(
+    pub(crate) fn bind<Tree, I, Words, K, D>(
         &self,
-        file_tree: (Tree, Prefix),
+        file_tree: (Tree, Services<K, D>),
         dictionaries: Words,
         kit: I,
         node_source: PlanInput<'_>,
-    ) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
+    ) -> Result<Work<Tree, Words, D>, OperatorFault>
     where
-        Prefix: PrefixServicePort,
+        K: KernelPrepareServicePort,
+        D: RunServicePort<Store>,
         Tree: TreeReadServicePort,
         I: Instruments,
         Words: InternServicePort,
@@ -228,18 +234,16 @@ impl SelectGraph {
             dictionary: dictionaries.layer(&FrozenDictionary::default()),
             bytes: b"fixture text".to_vec(),
         };
-        let kernels = builder::kernels(dictionaries.clone(), kit.clone());
+        let (file_tree, Services { kernels, driver }) = file_tree;
         let prepare = PrepareService::new(
-            kernels.clone(),
+            kernels,
             dictionaries,
             ryo_relations::factory::new(kit.clone()),
-            kit.clone(),
+            kit,
         );
         let plan = Prepare::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;
-        let (file_tree, prefix) = file_tree;
-        let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
         let prepared = Work {
-            driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(kernels, stops, kit),
+            driver,
             plan,
             worker: FileBuffers::from(Store::<false>::default()),
             input: Inputs {
@@ -265,14 +269,16 @@ impl SelectGraph {
 /// Run a captured 1-source filter feeding a 2-source equality join with blind distinct projection.
 pub(crate) struct SelectReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for SelectReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for SelectReplay
 {
     const OPERATION: OperationId = OperationId::new("select");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, OperatorFault>
@@ -280,12 +286,14 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
         let (input, expected) = SelectGraph::decode(
             capture,
-            <Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
         )?;
         let prepared = input
             .bind(
@@ -480,14 +488,16 @@ pub(crate) fn band_invocation(
 /// Run a captured multi-equality band join exercising `operators.kernel.select.band`.
 pub(crate) struct BandReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for BandReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for BandReplay
 {
     const OPERATION: OperationId = OperationId::new("band");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, OperatorFault>
@@ -495,15 +505,17 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
         fixtures::prepare_invocation(
             file_tree,
             dictionaries.clone(),
             band_invocation(
                 capture,
-                <Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION,
+                <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
             )?,
             kit,
         )
@@ -522,14 +534,16 @@ impl<
 /// Run a captured transitive descendant `Axis` traversal over a multi-depth syntax forest.
 pub(crate) struct AxisReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for AxisReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for AxisReplay
 {
     const OPERATION: OperationId = OperationId::new("axis");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, OperatorFault>
@@ -537,11 +551,12 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
-        if capture
-            .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
+        if capture.operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION)?
             != 1
         {
             return Err(fixtures::err("expected one original axis invocation"));
@@ -591,14 +606,16 @@ impl<
 /// Run a captured multi-key `Antijoin` with a heavily skewed first key column.
 pub(crate) struct AntijoinReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for AntijoinReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for AntijoinReplay
 {
     const OPERATION: OperationId = OperationId::new("antijoin");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, OperatorFault>
@@ -606,11 +623,12 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
-        if capture
-            .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
+        if capture.operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION)?
             != 1
         {
             return Err(fixtures::err("expected one original antijoin invocation"));
@@ -681,14 +699,16 @@ fn decode_capture_row(
 /// Run a captured 1-to-many pattern `Capture` and verify every decoded capture spelling.
 pub(crate) struct CaptureReplay;
 impl<
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Prefix))> for CaptureReplay
+> ReplayCase<I, (I, Words, (Tree, Bind))> for CaptureReplay
 {
     const OPERATION: OperationId = OperationId::new("capture");
-    type Prepared = Work<I, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = CaptureExpected;
     type Output<'a>
         = Result<(NodeTable<TestTable>, &'a Dictionary), OperatorFault>
@@ -696,11 +716,12 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Prefix)),
+        kit: (I, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
-        if capture
-            .operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION)?
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
+        if capture.operation_count(<Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION)?
             != 1
         {
             return Err(fixtures::err("expected one original capture invocation"));
@@ -751,7 +772,7 @@ impl<
             separator,
         });
         let sources = [PlanInput::Supplied(0.into())];
-        let prepared = builder::using_dictionary_bound(
+        let prepared = fixtures::restore_dictionary(
             file_tree,
             dictionaries.clone(),
             &[(&call, &sources)],
@@ -932,11 +953,12 @@ physical_operation!(
 /// Run the measured production body below the regular kernel dispatch.
 pub(crate) struct IsolatedReplay<T, Scope = Item>(PhantomData<(T, Scope)>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
-    T: ReplayCase<ComponentKit, (ComponentKit, Words, (Tree, Prefix))>,
+    T: ReplayCase<ComponentKit, (ComponentKit, Words, (Tree, Bind))>,
     Scope: PhysicalOperation<T>,
 > ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for IsolatedReplay<T, Scope>
 where
@@ -955,9 +977,7 @@ where
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
         let observer = Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
-        T::prepare(capture, (observer, dictionaries, file_tree))
+        T::prepare(capture, (observer, dictionaries, (file, bind)))
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         T::run(state)

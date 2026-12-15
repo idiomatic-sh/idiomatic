@@ -3,16 +3,18 @@ use super::operator_catalog;
 use super::operator_catalog::{PrefixInput, SyntaxQuery};
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
+use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use ops::prepare::service as plan;
 use ryo_operators as ops;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput,
-    PlanInputList, PrefixPassInput, Prepare as _, PrepareService, PreparedRestoreFault,
-    SnapshotServicePort, StepScope, StopsService, TreeForm, TreeInput,
+    FileBuffers, LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput, PlanInputList,
+    PrefixPassInput, Prepare as _, PrepareService, PreparedRestoreFault, SnapshotServicePort,
+    StepScope, TreeForm, TreeInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -26,14 +28,15 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 /// Compile a captured prefix before activating any file-local matchers.
-pub(super) fn compile_prefix<Tree, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+pub(super) fn compile_prefix<Tree, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     input: &PrefixInput,
     kit: ComponentKit,
-) -> Result<Work<ComponentKit, Tree, Words, Prefix>, OperatorFault>
+) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
@@ -82,23 +85,18 @@ where
         .last()
         .ok_or(OperatorFault::MissingInput)?;
     plan::emit(&mut logical, 0.into(), node, 0.into());
-    let kernels = builder::kernels(dictionaries.clone(), kit.clone());
+    let (tree, Services { kernels, driver }) = file_tree;
     let plan = PrepareService::new(
-        kernels.clone(),
+        kernels,
         dictionaries.clone(),
         ryo_relations::factory::new(kit.clone()),
-        kit.clone(),
+        kit,
     )
     .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;
-    let (tree, prefix) = file_tree;
     let worker = FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();
     Ok(Work {
-        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
-            kernels,
-            StopsService::new(FunctionItems::all(), prefix, kit.clone()),
-            kit,
-        ),
+        driver,
         plan,
         worker,
         input: Inputs {
@@ -125,12 +123,7 @@ where
 
 /// Activate a fresh worker against either the original plan or its validated snapshot.
 pub(super) fn activate_prefix(
-    work: &mut Work<
-        ComponentKit,
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl PrefixServicePort,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) {
     let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
     scan.begin_active_selection(&mut work.worker);
@@ -150,14 +143,15 @@ pub(super) fn activate_prefix(
 }
 
 /// Bind and activate the original file's syntax prefix.
-fn prefix_work<Tree, Words, Prefix>(
-    file_tree: (Tree, Prefix),
+fn prefix_work<Tree, Words, K, D>(
+    file_tree: (Tree, Services<K, D>),
     dictionaries: Words,
     input: &PrefixInput,
     kit: ComponentKit,
-) -> Result<Work<ComponentKit, Tree, Words, Prefix>, OperatorFault>
+) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
-    Prefix: PrefixServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
@@ -194,15 +188,21 @@ pub(super) fn prefix_fixture(
 /// Price compilation while verifying all resulting prefix hits.
 pub(crate) struct PrefixReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: PrefixTarget,
 > ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PrefixReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (PrefixInput, ComponentKit, Words, Option<(Tree, Prefix)>);
+    type Prepared = (
+        PrefixInput,
+        ComponentKit,
+        Words,
+        Option<(Tree, Services<K, D>)>,
+    );
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
     fn prepare(
@@ -217,8 +217,8 @@ impl<
         let mut file = file;
         input.populate(&mut file);
         let observer = kit.at_point(T::POINT);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
         Ok(Preparation {
             prepared: (input, observer, dictionaries, Some(file_tree)),
             expected,
@@ -252,15 +252,16 @@ pub(crate) trait PrefixTarget {
 /// Time hit materialization after compiling and activating the prefix.
 pub(crate) struct HitReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
-    Prefix: PrefixServicePort + 'static,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: PrefixTarget,
 > ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for HitReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = Work<ComponentKit, Tree, Words, Prefix>;
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
     fn prepare(
@@ -275,8 +276,8 @@ impl<
         let mut file = file;
         input.populate(&mut file);
         let observer = kit.at_point(T::POINT);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
         let mut work =
             compile_prefix(file_tree, dictionaries, &input, observer).map_err(fixtures::err)?;
         let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
@@ -342,17 +343,18 @@ impl<
 /// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
 pub(crate) struct SnapshotReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree) -> Prefix,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
     S: SnapshotServicePort + 'static,
     F: FnOnce(ComponentKit) -> S,
-    Prefix: PrefixServicePort + 'static,
+    K: KernelPrepareServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: PrefixTarget,
 > ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)> for SnapshotReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (Work<ComponentKit, Tree, Words, Prefix>, S);
+    type Prepared = (Work<Tree, Words, D>, S);
     type Expected = Oracle;
     type Output<'a> = Result<Result<NodeTable<TestTable>, OperatorFault>, PreparedRestoreFault>;
     fn prepare(
@@ -367,8 +369,8 @@ impl<
         let mut file = file;
         input.populate(&mut file);
         let observer = kit.at_point(T::POINT);
-        let prefix = bind(observer.clone(), &file);
-        let file_tree = (file, prefix);
+        let services = bind(observer.clone(), &file, dictionaries.clone());
+        let file_tree = (file, services);
         let work = compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
             .map_err(fixtures::err)?;
         Ok(Preparation {
