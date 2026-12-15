@@ -54,19 +54,7 @@ pub(crate) trait WorkerRecipeServicePort: Tables + Sized {
 }
 
 /// Replace frame slots and release owned tables through this worker's selected store.
-pub(crate) trait FrameStorageServicePort: Tables + Sized {
-    /// Count a completed or gated-empty evaluation, recording the node only on its first run.
-    fn count_run(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        node: PlanNodeId,
-    );
-    /// Invalidate restricted results and their stops without marking static last use.
-    fn clear_temporary_subgraph(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        nodes: &[PlanNodeId],
-    );
+pub(in crate::run) trait FrameStorageServicePort: Tables + Sized {
     /// Evict a node only if it still owns its slot, returning owned tables to this worker.
     fn release_frame_slot(
         &mut self,

@@ -5,6 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
+#[cfg(test)]
 use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable};
 #[cfg(test)]
@@ -52,6 +53,12 @@ use ryo_tree::tree_read::types::Presence;
 /// }
 /// impl<S: WorkerTablesServicePort> AsMut<FileBuffers<S>> for Client<S> {
 ///     fn as_mut(&mut self) -> &mut FileBuffers<S> { &mut self.0 }
+/// }
+/// impl<S: WorkerTablesServicePort> std::borrow::Borrow<FileBuffers<S>> for Client<S> {
+///     fn borrow(&self) -> &FileBuffers<S> { &self.0 }
+/// }
+/// impl<S: WorkerTablesServicePort> std::borrow::BorrowMut<FileBuffers<S>> for Client<S> {
+///     fn borrow_mut(&mut self) -> &mut FileBuffers<S> { &mut self.0 }
 /// }
 /// fn require_frame<S: WorkerTablesServicePort, W: WorkerFrameServicePort<S>>() {}
 /// fn check<S: WorkerTablesServicePort>() { require_frame::<S, Client<S>>(); }
@@ -164,12 +171,4 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     /// Check that the selected driver and worker storage are paired.
     #[cfg(test)]
     fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
-}
-
-/// Only the retained buffers and the worker that owns them share this implementation.
-pub(crate) trait FrameOwner<S: WorkerTablesServicePort> {
-    /// Lend the existing frame to read-only operations.
-    fn frame_ref(&self) -> &FileBuffers<S>;
-    /// Lend the existing frame exclusively during an update.
-    fn frame_mut(&mut self) -> &mut FileBuffers<S>;
 }

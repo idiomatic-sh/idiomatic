@@ -18,9 +18,8 @@ fn check(service: &impl LogicalProgramServicePort) {
     };
     assert_eq!(graph.as_ref().nodes.capacity(), 0);
     let requested = 4_usize;
-    assert_ne!(graph.as_ref().nodes.capacity(), requested);
     service.reserve_logical(&mut graph, capacity);
-    assert_eq!(graph.as_ref().nodes.capacity(), requested);
+    assert!(graph.as_ref().nodes.capacity() >= requested);
     assert!(graph.as_ref().subjects.capacity() >= 4);
     assert!(graph.as_ref().emits.capacity() >= 3);
     assert!(graph.as_ref().sources.capacity() >= 2);

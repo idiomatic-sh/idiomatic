@@ -9,6 +9,7 @@ use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::schema::SlotReplacement;
@@ -164,7 +165,7 @@ impl<S: Tables> WorkerRecipeServicePort for S {
     }
 }
 
-impl<S: Tables> FrameStorageServicePort for S {
+impl<S: Tables> FrameAccountingServicePort for S {
     fn count_run(
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
@@ -199,7 +200,8 @@ impl<S: Tables> FrameStorageServicePort for S {
             }
         }
     }
-
+}
+impl<S: Tables> FrameStorageServicePort for S {
     fn release_frame_slot(
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
