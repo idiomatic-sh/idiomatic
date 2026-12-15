@@ -22,16 +22,16 @@ use ryo_table::{ColumnName, ShapeColumn};
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
 #[derive(Clone)]
-pub struct LanguageRegistrations<K: Instruments = InstrumentsOff> {
+pub struct LanguageRegistrations<K: Instruments = InstrumentsOff, Words = ()> {
     /// The caller's instruments shared by language providers and query execution.
     pub(crate) kit: K,
     /// Factories retaining this bundle's instruments.
-    pub(crate) workers: WorkerFactories<K>,
+    pub(crate) workers: WorkerFactories<K, Words>,
     /// Registered language connections in registration order.
     pub(crate) connections: Vec<LanguageConnection<K>>,
 }
 
-impl<K: Instruments> fmt::Debug for LanguageRegistrations<K> {
+impl<K: Instruments, Words> fmt::Debug for LanguageRegistrations<K, Words> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LanguageRegistrations))
             .field(stringify!(connections), &self.connections.len())
@@ -61,17 +61,25 @@ pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, Regist
 impl<K: Instruments> LanguageRegistrations<K> {
     /// Select the recorder for provider registration, validation, and all query workers.
     #[must_use = "register providers and pass this bundle to an SDK entry"]
-    pub fn instrumented(kit: K) -> Self {
-        Self {
+    pub fn instrumented(
+        kit: K,
+    ) -> LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>> {
+        LanguageRegistrations {
             workers: WorkerFactories {
-                dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+                dictionaries: ryo_symbols::factory::new(kit.clone()),
                 trees: ryo_tree::FileTreeFactory::new(kit.clone()),
             },
             kit,
             connections: Vec::new(),
         }
     }
+}
 
+impl<K, Words> LanguageRegistrations<K, Words>
+where
+    K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
+{
     /// Register a linked provider using this bundle's instruments and dictionary factory.
     /// Bind the file classifier and observation context in [`ryo_language::ProjectDependencies`]
     /// with the supplied instruments. Call the provider's `factory::new` with the kit, dependencies,
@@ -84,7 +92,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
     where
         F: FnOnce(
             K,
-            ryo_language::DictionaryFactory<K>,
+            Words,
             &mut ProviderRegistrar<ryo_language::SymbolTableService>,
         ) -> Result<LanguageConnection<K>, ryo_language::FixedNamesError>,
     {
@@ -99,7 +107,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
     /// Register a custom walk factory and project engine built with the bundle's kit.
     ///
     /// The bundle calls `make_factory` once. Return a factory such as
-    /// `|kit| move || MyWalk::new(kit.clone())` to give each reader its own walk.
+    /// `|kit, words| move || MyWalk::new(kit.clone(), words.clone())` to give each reader its own walk.
     ///
     /// # Errors
     /// Returns [`RegistrationError`] for invalid fixed names, duplicate languages, conflicting
@@ -108,14 +116,14 @@ impl<K: Instruments> LanguageRegistrations<K> {
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        make_factory: impl FnOnce(K) -> F,
+        make_factory: impl FnOnce(K, Words) -> F,
         make_project: impl FnOnce(K) -> P,
     ) -> Result<LanguageNumber, RegistrationError>
     where
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = K>>,
         P: ProjectEngine + 'static,
     {
-        let workers = make_factory(self.kit.clone());
+        let workers = make_factory(self.kit.clone(), self.workers.dictionaries.clone());
         let mut registrar = ProviderRegistrar(ryo_language::SymbolTableService);
         let numbered = NumberedWalk::try_from((
             workers,

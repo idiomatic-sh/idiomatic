@@ -71,7 +71,7 @@ fn request_from_sources(sources: Vec<CaseSource>) -> QueryRequest {
 fn linter_new_composition(bencher: Bencher<'_, '_>) {
     bencher.bench(|| {
         black_box(Linter::new(
-            LanguageRegistrations::default(),
+            LanguageRegistrations::instrumented(instrumentation::Off),
             WorkerPool::current_thread(InstrumentsOff),
             cache::off(),
         ))
@@ -82,7 +82,7 @@ fn linter_new_composition(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
         cache::off(),
     );
@@ -95,7 +95,7 @@ fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
         cache::memory(),
     );
@@ -107,7 +107,7 @@ fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
 /// Benchmarks single-query validation via `Validator::validate`.
 #[divan::bench]
 fn query_validate_files(bencher: Bencher<'_, '_>) {
-    let validator = Validator::new(LanguageRegistrations::<InstrumentsOff>::default());
+    let validator = Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
     let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
     bencher.bench_local(|| {
         black_box(validator.validate(ValidateRequest {

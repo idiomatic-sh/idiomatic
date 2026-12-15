@@ -759,7 +759,7 @@ fn walk_matching_files(
 fn build_registrations<K: Instruments>(
     py_target: &str,
     kit: K,
-) -> Result<LanguageRegistrations<K>, String> {
+) -> Result<LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>, String> {
     let mut regs = LanguageRegistrations::instrumented(kit);
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,

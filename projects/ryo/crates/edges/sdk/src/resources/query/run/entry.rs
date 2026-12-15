@@ -26,7 +26,10 @@ impl Linter<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn new<C, S>(
-        languages: LanguageRegistrations<InstrumentsOff>,
+        languages: LanguageRegistrations<
+            InstrumentsOff,
+            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+        >,
         pool: WorkerPool<S>,
         cache: C,
     ) -> Linter<impl LintEntryServicePort>
@@ -41,7 +44,7 @@ impl Linter<()> {
     /// session `report` sink.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn instrumented<C, K, R, S>(
-        languages: LanguageRegistrations<K>,
+        languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
         pool: WorkerPool<S>,
         cache: C,
         report: R,
@@ -73,7 +76,10 @@ impl Runner<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn new<S>(
-        languages: LanguageRegistrations<InstrumentsOff>,
+        languages: LanguageRegistrations<
+            InstrumentsOff,
+            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+        >,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>
@@ -87,7 +93,7 @@ impl Runner<()> {
     /// recording instrumentation points on the registration bundle's kit.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn instrumented<K, S>(
-        languages: LanguageRegistrations<K>,
+        languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>

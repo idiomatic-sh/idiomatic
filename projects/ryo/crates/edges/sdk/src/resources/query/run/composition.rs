@@ -38,7 +38,7 @@ use ryo_engine::{
     UnboundedBudget, Verdict, WitnessRunService,
 };
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, Intern, LanguageConnection, LanguageError,
+    Dictionary, FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError,
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
     ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, UnknownReasons,
 };
@@ -83,12 +83,6 @@ use ryo_table::PackTables;
 use ryo_tree::LocateService;
 use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
-
-impl Default for LanguageRegistrations<InstrumentsOff> {
-    fn default() -> Self {
-        Self::instrumented(InstrumentsOff)
-    }
-}
 
 impl<I: Instruments> SchedulerOutboundPort for DefaultScheduler<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
@@ -254,39 +248,44 @@ type SdkProjector<I> = ryo_relations::form::service::FormService<
     I,
 >;
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
-type SdkProjectPopulation<K> =
-    ProjectPopulation<PackedTable, K, SymbolTableService, SdkProjector<K>>;
+type SdkProjectPopulation<K, Words> =
+    ProjectPopulation<PackedTable, K, SymbolTableService, SdkProjector<K>, Words>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
-type SdkRun<K> = RunService<KernelsService<CompareService<K>, K>, StopsService<K>, K>;
+type SdkRun<K, Words> = RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K>, K>;
 
 /// Concrete operator preparer type wired into program loading and binding.
-type SdkPrepare<K> = PrepareService<KernelsService<CompareService<K>, K>, K>;
+type SdkPrepare<K, Words> = PrepareService<KernelsService<CompareService<K>, K, Words>, K, Words>;
 
 /// Concrete cross-file service specialized for the SDK composition root.
-type SdkCrossFileService<K, B, CS, M> = CrossFileService<SdkCrossFileEnv<K, B, CS, M>>;
+type SdkCrossFileService<K, Words, B, CS, M> =
+    CrossFileService<SdkCrossFileEnv<K, Words, B, CS, M>>;
 
 /// Static [`LoadEnv`] binding parsing, lowering, preparation, terms, and kit `K`.
 #[derive(Debug)]
-struct SdkLoadEnv<K>(PhantomData<K>);
+struct SdkLoadEnv<K, Words>(PhantomData<(K, Words)>);
 
-impl<K: Instruments> LoadEnv for SdkLoadEnv<K> {
-    type Dictionaries = ryo_language::DictionaryFactory<K>;
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> LoadEnv
+    for SdkLoadEnv<K, Words>
+{
+    type Dictionaries = Words;
     type Parse = ParseService<SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>, K>;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
-    type Prepare = SdkPrepare<K>;
+    type Prepare = SdkPrepare<K, Words>;
     type Terms = TermsService;
     type Instruments = K;
 }
 
 /// Static [`BindEnv`] binding lowering, preparation, relation catalog, and kit `K`.
 #[derive(Debug)]
-pub(super) struct SdkBindEnv<K>(PhantomData<K>);
+pub(super) struct SdkBindEnv<K, Words>(PhantomData<(K, Words)>);
 
-impl<K: Instruments> BindEnv for SdkBindEnv<K> {
-    type Dictionaries = ryo_language::DictionaryFactory<K>;
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> BindEnv
+    for SdkBindEnv<K, Words>
+{
+    type Dictionaries = Words;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
-    type Prepare = SdkPrepare<K>;
+    type Prepare = SdkPrepare<K, Words>;
     type Catalog = CatalogService;
     type Instruments = K;
 }
@@ -310,7 +309,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut impl Intern,
+        words: &mut Dictionary,
     ) -> Screens {
         self.0
             .prepare_screens(programs, requirements, bound, admitted, target, words)
@@ -345,9 +344,12 @@ impl<T: Screen> Screen for SharedScreen<T> {
 
 /// Static [`ScreenEnv`] binding pricing, clauses, witness checks, and static catalogs.
 #[derive(Debug)]
-pub(super) struct SdkScreenEnv<K>(PhantomData<K>);
+pub(super) struct SdkScreenEnv<K, Words>(PhantomData<(K, Words)>);
 
-impl<K: Instruments> ScreenEnv for SdkScreenEnv<K> {
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ScreenEnv
+    for SdkScreenEnv<K, Words>
+{
+    type Dictionaries = Words;
     type Price = PriceService<K>;
     type Clauses = ClausesService<K>;
     type WitnessRun = WitnessRunService<K>;
@@ -359,30 +361,35 @@ impl<K: Instruments> ScreenEnv for SdkScreenEnv<K> {
 
 /// Static [`ScreeningPassEnv`] binding the shared screen service, symbol table, and kit `K`.
 #[derive(Debug)]
-pub(super) struct SdkPassEnv<K>(PhantomData<K>);
+pub(super) struct SdkPassEnv<K, Words>(PhantomData<(K, Words)>);
 
-impl<K: Instruments> ScreeningPassEnv for SdkPassEnv<K> {
-    type Screen = SharedScreen<ScreenService<SdkScreenEnv<K>>>;
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ScreeningPassEnv
+    for SdkPassEnv<K, Words>
+{
+    type Dictionaries = Words;
+    type Screen = SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>;
     type Symbols = SymbolTableService;
     type Instruments = K;
 }
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and per-worker language openers.
 #[derive(Debug)]
-pub(super) struct SdkScanEnv<K>(PhantomData<K>);
+pub(super) struct SdkScanEnv<K, Words>(PhantomData<(K, Words)>);
 
-impl<K: Instruments> ScanEnv for SdkScanEnv<K> {
-    type Dictionaries = ryo_language::DictionaryFactory<K>;
+impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ScanEnv
+    for SdkScanEnv<K, Words>
+{
+    type Dictionaries = Words;
     type Trees = ryo_tree::FileTreeFactory<K>;
     type Host = RequestHosts;
-    type Project = SdkProjectPopulation<K>;
+    type Project = SdkProjectPopulation<K, Words>;
     type Stores = SdkStores<K>;
     type Locate = LocateService<K>;
     type Openers = RegisteredOpeners<LanguagePortService<K>>;
-    type ScreeningPass = ScreeningPassService<SdkPassEnv<K>>;
-    type Run = SdkRun<K>;
-    type Bind = BindService<SdkBindEnv<K>>;
-    type PrepareScreens = SharedScreen<ScreenService<SdkScreenEnv<K>>>;
+    type ScreeningPass = ScreeningPassService<SdkPassEnv<K, Words>>;
+    type Run = SdkRun<K, Words>;
+    type Bind = BindService<SdkBindEnv<K, Words>>;
+    type PrepareScreens = SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<K>;
@@ -393,9 +400,9 @@ impl<K: Instruments> ScanEnv for SdkScanEnv<K> {
 /// Static [`CrossFileEnv`] parameterized over kit `K`, rule budget `B`, cross-file spread
 /// `CS`, and missing-contribution resolver `M`.
 #[derive(Debug)]
-struct SdkCrossFileEnv<K, B, CS, M> {
+struct SdkCrossFileEnv<K, Words, B, CS, M> {
     /// Measuring kit type marker.
-    kit: PhantomData<K>,
+    kit: PhantomData<(K, Words)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Cross-file spread type marker.
@@ -404,9 +411,10 @@ struct SdkCrossFileEnv<K, B, CS, M> {
     missing: PhantomData<M>,
 }
 
-impl<K, B, CS, M> CrossFileEnv for SdkCrossFileEnv<K, B, CS, M>
+impl<K, Words, B, CS, M> CrossFileEnv for SdkCrossFileEnv<K, Words, B, CS, M>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
@@ -423,7 +431,7 @@ where
             Self::Dictionaries,
         >,
     >;
-    type Dictionaries = ryo_language::DictionaryFactory<K>;
+    type Dictionaries = Words;
     type Trees = ryo_tree::FileTreeFactory<K>;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<K>>;
@@ -433,7 +441,7 @@ where
     type Operators = OperatorCatalogService<K>;
     type Symbols = SymbolTableService;
     type Projector = SdkProjector<Self::Instruments>;
-    type Run = SdkRun<K>;
+    type Run = SdkRun<K, Words>;
     type Locate = LocateService<K>;
     type Spread = CS;
     type Budget = B;
@@ -457,6 +465,7 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
     type Instruments = T::Instruments;
     type Symbols = T::Symbols;
     type Projector = T::Projector;
+    type Dictionaries = T::Dictionaries;
 
     fn project_population<O>(
         &self,
@@ -468,6 +477,7 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
         Self::Instruments,
         Self::Symbols,
         Self::Projector,
+        Self::Dictionaries,
     >
     where
         O: FileProject,
@@ -480,18 +490,25 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
         prefix: &ryo_language::FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>) {
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl ryo_engine::CrossFileSink<Self::Store, Self::Instruments> + 'a {
+        self.0.file(handover)
+    }
+
+    fn receive(&self, handover: &mut Handover<Self::Store>) {
         self.0.receive(handover);
     }
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store, Self::Instruments>,
+        handed: Handovers<Self::Store>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -628,9 +645,9 @@ impl<T: RefusalOutboundPort> RefusalOutboundPort for SharedRefusal<T> {
 }
 
 /// Static `PipelineEnv` over shared once-built engine services and a per-root or memory corpus.
-struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
+struct SdkQueryEnv<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     /// Measuring kit type marker.
-    kit: PhantomData<K>,
+    kit: PhantomData<(K, Words)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -653,10 +670,11 @@ struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     refusal: PhantomData<Rf>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> PipelineEnv
-    for SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+impl<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf> PipelineEnv
+    for SdkQueryEnv<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
@@ -668,8 +686,8 @@ where
     R: SessionReportOutboundPort,
     Rf: RefusalOutboundPort,
 {
-    type CrossFile = SharedCrossFile<SdkCrossFileService<K, B, CS, M>>;
-    type Scan = SharedScan<ScanService<SdkScanEnv<K>>>;
+    type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, B, CS, M>>;
+    type Scan = SharedScan<ScanService<SdkScanEnv<K, Words>>>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -683,9 +701,9 @@ where
 
 /// Static `RowsEnv` extending the shared services with a concrete [`MemoryOutboundPort`] and
 /// [`SdkHeadings`].
-struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
+struct SdkRowsEnv<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit type marker.
-    kit: PhantomData<K>,
+    kit: PhantomData<(K, Words)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -710,10 +728,11 @@ struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     memory: PhantomData<Mem>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> RowsEnv
-    for SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
+impl<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> RowsEnv
+    for SdkRowsEnv<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
@@ -726,8 +745,8 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = SharedCrossFile<SdkCrossFileService<K, B, CS, M>>;
-    type Scan = SharedScan<ScanService<SdkScanEnv<K>>>;
+    type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, B, CS, M>>;
+    type Scan = SharedScan<ScanService<SdkScanEnv<K, Words>>>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -743,17 +762,17 @@ where
 
 /// Kernel services built once per composition and shared via `Arc` into scan, cross-file, loader,
 /// validator, and headings collaborators without duplicate construction.
-struct KernelServices<K: Instruments> {
+struct KernelServices<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> {
     /// Shared syntax parser service.
     syntax: SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>,
     /// Comparison kernel service.
-    compare: CompareService<K>,
+    screen: SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>,
     /// Operator catalog service.
     operators: OperatorCatalogService<K>,
     /// Kernel preparation service.
-    prepare: SdkPrepare<K>,
+    prepare: SdkPrepare<K, Words>,
     /// Operator graph runner service.
-    run: SdkRun<K>,
+    run: SdkRun<K, Words>,
     /// Shared plan lowering and typing service.
     lower: SharedLower<LowerService<SdkLowerEnv<K>>>,
     /// Shared front RyoQL check service.
@@ -761,18 +780,19 @@ struct KernelServices<K: Instruments> {
 }
 
 /// All constructed collaborators wired together once by [`compose`].
-pub(crate) struct ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) struct ComposedParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
-    scan: SharedScan<ScanService<SdkScanEnv<K>>>,
+    scan: SharedScan<ScanService<SdkScanEnv<K, Words>>>,
     /// Constructed cross-file engine.
-    cross_file: SharedCrossFile<SdkCrossFileService<K, B, CS, M>>,
+    cross_file: SharedCrossFile<SdkCrossFileService<K, Words, B, CS, M>>,
     /// Linked languages port shared across query and cross-file execution.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Rule-group loader port.
@@ -791,9 +811,11 @@ where
     kit: K,
 }
 
-impl<K, B, S, CS, M, Ld, Pg, C, R, Rf> Clone for ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
+impl<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf> Clone
+    for ComposedParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort + Clone,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
@@ -817,14 +839,15 @@ where
 }
 
 /// Supplied collaborators handed into the single [`compose`] function.
-pub(crate) struct QueryRunParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) struct QueryRunParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
 {
     /// Factories selected when registering the providers.
-    workers: WorkerFactories<K>,
+    workers: WorkerFactories<K, Words>,
     /// Pre-built kernel services reused across scan, cross-file, load, and validate.
-    kernels: KernelServices<K>,
+    kernels: KernelServices<K, Words>,
     /// Shared store factory.
     stores: SdkStores<K>,
     /// Root-accurate missing-contribution resolver for cross-file collection.
@@ -855,11 +878,12 @@ where
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Wire the scan and cross-file services from the ports chosen by the SDK.
-pub(crate) fn compose<K, B, S, CS, M, Ld, Pg, C, R, Rf>(
-    parts: QueryRunParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
-) -> ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) fn compose<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>(
+    parts: QueryRunParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>,
+) -> ComposedParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
@@ -868,68 +892,64 @@ where
     let kit = parts.kit;
     let kernels = parts.kernels;
 
-    let bind = BindService::<SdkBindEnv<K>>::new(
+    let bind = BindService::<SdkBindEnv<K, Words>>::new(
         kernels.lower,
         kernels.prepare,
         CatalogService,
         parts.workers.dictionaries.clone(),
         kit.clone(),
     );
-    let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
-        ScreenParts {
-            price: PriceService::new(kit.clone()),
-            clauses: ClausesService::new(kit.clone()),
-            witness_run: WitnessRunService::new(kit.clone()),
-            compare: kernels.compare,
-            exact: ExactService::new(CatalogService, kernels.operators.clone(), kit.clone()),
-            description: DescriptionService,
+    let screen = kernels.screen;
+    let pass = ScreeningPassService::<SdkPassEnv<K, Words>>::new(
+        screen.clone(),
+        SymbolTableService,
+        parts.workers.dictionaries.clone(),
+        kit.clone(),
+    );
+    let locate = LocateService::new(kit.clone());
+    let openers = RegisteredOpeners::from_shared(Arc::clone(&parts.language.0));
+    let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K, Words>>::new(
+        ScanParts {
+            pass,
+            run: kernels.run.clone(),
+            stores: parts.stores.clone(),
+            bind,
+            prepare_screens: screen,
+            locate: locate.clone(),
+            catalog: CatalogService,
+            terms: TermsService,
+            operators: kernels.operators.clone(),
+            symbols: SymbolTableService,
+            openers,
+            dictionaries: parts.workers.dictionaries.clone(),
+            trees: parts.workers.trees.clone(),
             instruments: kit.clone(),
         },
     )));
-    let pass =
-        ScreeningPassService::<SdkPassEnv<K>>::new(screen.clone(), SymbolTableService, kit.clone());
-    let locate = LocateService::new(kit.clone());
-    let openers = RegisteredOpeners::from_shared(Arc::clone(&parts.language.0));
-    let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K>>::new(ScanParts {
-        pass,
-        run: kernels.run.clone(),
-        stores: parts.stores.clone(),
-        bind,
-        prepare_screens: screen,
-        locate: locate.clone(),
+    let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
+        SdkCrossFileEnv<K, Words, B, _, M>,
+    >::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory::default(),
+        language: parts.language.clone(),
+        stores: parts.stores,
         catalog: CatalogService,
-        terms: TermsService,
-        operators: kernels.operators.clone(),
+        description: DescriptionService,
+        operators: kernels.operators,
         symbols: SymbolTableService,
-        openers,
+        run: kernels.run,
+        locate,
+        spread: parts.spread,
+        budget: parts.budget,
+        missing: parts.missing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
         dictionaries: parts.workers.dictionaries.clone(),
         trees: parts.workers.trees.clone(),
         instruments: kit.clone(),
     })));
-    let cross_file = SharedCrossFile(Arc::new(
-        CrossFileService::<SdkCrossFileEnv<K, B, _, M>>::new(CrossFileParts {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: parts.language.clone(),
-            stores: parts.stores,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: kernels.operators,
-            symbols: SymbolTableService,
-            run: kernels.run,
-            locate,
-            spread: parts.spread,
-            budget: parts.budget,
-            missing: parts.missing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
-            dictionaries: parts.workers.dictionaries.clone(),
-            trees: parts.workers.trees.clone(),
-            instruments: kit.clone(),
-        }),
-    ));
     ComposedParts {
         scan,
         cross_file,
@@ -998,16 +1018,24 @@ impl<K: Instruments> RunComposer<K> {
     }
 
     /// Builds every kernel service once for `self.kit`.
-    fn build_kernel_services(&self) -> KernelServices<K> {
+    fn build_kernel_services<Words>(&self, dictionaries: &Words) -> KernelServices<K, Words>
+    where
+        Words: ryo_language::Dictionaries<Instruments = K>,
+    {
         let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let operator_items = ryo_operators::OperatorItems::all();
         let function_items = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(function_items.clone(), self.kit.clone());
         let operators = OperatorCatalogService::new(operator_items, self.kit.clone());
-        let kernels = KernelsService::new(&operators, compare.clone(), self.kit.clone());
+        let kernels = KernelsService::new(
+            &operators,
+            compare.clone(),
+            dictionaries.clone(),
+            self.kit.clone(),
+        );
         let stops = StopsService::new(function_items, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
-        let prepare = PrepareService::new(kernels, self.kit.clone());
+        let prepare = PrepareService::new(kernels, dictionaries.clone(), self.kit.clone());
         let lower = SharedLower(Arc::new(
             ryo_plan::factory::new(LowerParts {
                 sessions: SdkLowerEnv {
@@ -1065,9 +1093,21 @@ impl<K: Instruments> RunComposer<K> {
             ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), self.kit.clone()),
             self.kit.clone(),
         )));
+        let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K, Words>>::new(
+            ScreenParts {
+                dictionaries: dictionaries.clone(),
+                price: PriceService::new(self.kit.clone()),
+                clauses: ClausesService::new(self.kit.clone()),
+                witness_run: WitnessRunService::new(self.kit.clone()),
+                compare,
+                exact: ExactService::new(CatalogService, operators.clone(), self.kit.clone()),
+                description: DescriptionService,
+                instruments: self.kit.clone(),
+            },
+        )));
         KernelServices {
             syntax,
-            compare,
+            screen,
             operators,
             prepare,
             run,
@@ -1077,19 +1117,22 @@ impl<K: Instruments> RunComposer<K> {
     }
 
     /// Constructs the shared load, refusal, and path-glob ports once from `kernels` and `language`.
-    fn build_shared_ports(
+    fn build_shared_ports<Words>(
         &self,
-        kernels: &KernelServices<K>,
+        kernels: &KernelServices<K, Words>,
         language: &SharedLanguage<LanguagePortService<K>>,
         pack_cache: PackCachePolicy,
-        workers: &WorkerFactories<K>,
+        workers: &WorkerFactories<K, Words>,
     ) -> SharedRunPorts<
-        impl LoadOutboundPort + use<K>,
-        impl RefusalOutboundPort + use<K>,
-        impl PathGlobsOutboundPort + use<K>,
-    > {
+        impl LoadOutboundPort + use<K, Words>,
+        impl RefusalOutboundPort + use<K, Words>,
+        impl PathGlobsOutboundPort + use<K, Words>,
+    >
+    where
+        Words: ryo_language::Dictionaries<Instruments = K>,
+    {
         let parse = ParseService::new(kernels.syntax.clone(), self.kit.clone());
-        let loader = LoadService::<SdkLoadEnv<K>>::new(
+        let loader = LoadService::<SdkLoadEnv<K, Words>>::new(
             parse,
             kernels.lower.clone(),
             kernels.prepare.clone(),
@@ -1102,7 +1145,11 @@ impl<K: Instruments> RunComposer<K> {
         let prefixes =
             ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, self.kit.clone());
         let plans = ryo_operators::PreparedSnapshotService::new(steps, prefixes, self.kit.clone());
-        let snapshots = ryo_programs::ProgramSnapshotService::new(plans, self.kit.clone());
+        let snapshots = ryo_programs::ProgramSnapshotService::new(
+            plans,
+            workers.dictionaries.clone(),
+            self.kit.clone(),
+        );
         let load = SharedLoad(Arc::new(
             ryo_query::outbound::load::factory::programs_with_blake3_cache(
                 loader,
@@ -1131,12 +1178,13 @@ impl<K: Instruments> RunComposer<K> {
     }
 
     /// Builds a `QueryUseCase` from already-composed shared parts and a concrete `corpus`.
-    fn instantiate_query_use_case<B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
+    fn instantiate_query_use_case<Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
         &self,
-        parts: &ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
+        parts: &ComposedParts<K, Words, B, S, CS, M, Ld, Pg, C, R, Rf>,
         corpus: Co,
-    ) -> impl QueryUseCase + use<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+    ) -> impl QueryUseCase + use<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
     where
+        Words: ryo_language::Dictionaries<Instruments = K>,
         B: RuleBudget,
         S: SchedulerOutboundPort + Clone,
         CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
@@ -1148,28 +1196,28 @@ impl<K: Instruments> RunComposer<K> {
         R: SessionReportOutboundPort,
         Rf: RefusalOutboundPort,
     {
-        ryo_query::factory::new(
-            PipelineParts::<SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>> {
-                scan: parts.scan.clone(),
-                cross_file: parts.cross_file.clone(),
-                language: parts.language.clone(),
-                load: parts.load.clone(),
-                corpus,
-                path_globs: parts.path_globs.clone(),
-                cache: parts.cache.clone(),
-                session_report: parts.session_report.clone(),
-                refusal: parts.refusal.clone(),
-                scheduler: parts.scheduler.clone(),
-                instruments: self.kit.clone(),
-            },
-        )
+        ryo_query::factory::new(PipelineParts::<
+            SdkQueryEnv<K, Words, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
+        > {
+            scan: parts.scan.clone(),
+            cross_file: parts.cross_file.clone(),
+            language: parts.language.clone(),
+            load: parts.load.clone(),
+            corpus,
+            path_globs: parts.path_globs.clone(),
+            cache: parts.cache.clone(),
+            session_report: parts.session_report.clone(),
+            refusal: parts.refusal.clone(),
+            scheduler: parts.scheduler.clone(),
+            instruments: self.kit.clone(),
+        })
         .bind_findings()
     }
 
     /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
     fn build_linter<C, R, S>(
         self,
-        languages: LanguageRegistrations<K>,
+        languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
         pool: WorkerPool<S>,
         cache: C,
         report: R,
@@ -1197,7 +1245,7 @@ impl<K: Instruments> RunComposer<K> {
         let closed_workers = shared_cache.closed_workers(pool.workers);
         let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
         let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
-        let kernels = self.build_kernel_services();
+        let kernels = self.build_kernel_services(&workers.dictionaries);
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
         let SharedRunPorts {
             load,
@@ -1249,13 +1297,14 @@ impl<K: Instruments> RunComposer<K> {
 
     /// Builds a composed [`Runner`] over an injected [`MemoryOutboundPort`] so services are wired once and
     /// `memory.budget()` is probed exactly once per [`Runner::run`] invocation.
-    fn build_runner_with_memory<S, M>(
+    fn build_runner_with_memory<S, M, Words>(
         self,
-        languages: LanguageRegistrations<K>,
+        languages: LanguageRegistrations<K, Words>,
         pool: WorkerPool<S>,
         memory_port: M,
     ) -> Runner<impl RunEntryServicePort>
     where
+        Words: ryo_language::Dictionaries<Instruments = K>,
         S: SchedulerOutboundPort + 'static,
         M: MemoryOutboundPort + 'static,
     {
@@ -1275,7 +1324,7 @@ impl<K: Instruments> RunComposer<K> {
             corpus: PhantomData,
         };
         let missing = SdkMissingContribution::new(disk_factory.clone());
-        let kernels = self.build_kernel_services();
+        let kernels = self.build_kernel_services(&workers.dictionaries);
         let headings = collect_named_declarations(&linked.0)
             .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
@@ -1289,51 +1338,40 @@ impl<K: Instruments> RunComposer<K> {
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
         let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
 
-        let bind = BindService::<SdkBindEnv<K>>::new(
+        let bind = BindService::<SdkBindEnv<K, Words>>::new(
             kernels.lower,
             kernels.prepare,
             CatalogService,
             workers.dictionaries.clone(),
             self.kit.clone(),
         );
-        let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
-            ScreenParts {
-                price: PriceService::new(self.kit.clone()),
-                clauses: ClausesService::new(self.kit.clone()),
-                witness_run: WitnessRunService::new(self.kit.clone()),
-                compare: kernels.compare,
-                exact: ExactService::new(
-                    CatalogService,
-                    kernels.operators.clone(),
-                    self.kit.clone(),
-                ),
-                description: DescriptionService,
-                instruments: self.kit.clone(),
-            },
-        )));
-        let pass = ScreeningPassService::<SdkPassEnv<K>>::new(
+        let screen = kernels.screen;
+        let pass = ScreeningPassService::<SdkPassEnv<K, Words>>::new(
             screen.clone(),
             SymbolTableService,
+            workers.dictionaries.clone(),
             self.kit.clone(),
         );
         let locate = LocateService::new(self.kit.clone());
         let openers = RegisteredOpeners::from_shared(Arc::clone(&language.0));
-        let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K>>::new(ScanParts {
-            pass,
-            run: kernels.run.clone(),
-            stores: stores.clone(),
-            bind,
-            prepare_screens: screen,
-            locate: locate.clone(),
-            catalog: CatalogService,
-            terms: TermsService,
-            operators: kernels.operators.clone(),
-            symbols: SymbolTableService,
-            openers,
-            dictionaries: workers.dictionaries.clone(),
-            trees: workers.trees.clone(),
-            instruments: self.kit.clone(),
-        })));
+        let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K, Words>>::new(
+            ScanParts {
+                pass,
+                run: kernels.run.clone(),
+                stores: stores.clone(),
+                bind,
+                prepare_screens: screen,
+                locate: locate.clone(),
+                catalog: CatalogService,
+                terms: TermsService,
+                operators: kernels.operators.clone(),
+                symbols: SymbolTableService,
+                openers,
+                dictionaries: workers.dictionaries.clone(),
+                trees: workers.trees.clone(),
+                instruments: self.kit.clone(),
+            },
+        )));
         let session_report = SharedSessionReport(Arc::new(
             ryo_query::outbound::session_report::factory::off(self.kit.clone()),
         ));
@@ -1366,16 +1404,17 @@ impl<K: Instruments> RunComposer<K> {
 
 /// Composed tabular query executor held inside [`Runner`], reusing all once-built services across
 /// repeated `run` invocations while probing the injected memory port once per call.
-struct RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
+struct RunEntryService<K, Words, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     S: SchedulerOutboundPort + Clone,
     M: MemoryOutboundPort,
     D: DiskCorpusFactory,
     F: MissingContribution,
 {
     /// Shared per-file scan engine.
-    scan: SharedScan<ScanService<SdkScanEnv<K>>>,
+    scan: SharedScan<ScanService<SdkScanEnv<K, Words>>>,
     /// Shared linked languages port.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Shared rule-group loader port.
@@ -1397,7 +1436,7 @@ where
     /// Shared operator catalog.
     operators: OperatorCatalogService<K>,
     /// Shared operator runner.
-    run: SdkRun<K>,
+    run: SdkRun<K, Words>,
     /// Shared tree locator.
     locate: LocateService<K>,
     /// Disk corpus factory for per-call roots.
@@ -1409,15 +1448,16 @@ where
     /// Shared memory port probed once per `run` call.
     memory_port: SharedMemory<M>,
     /// Registration factories retained for per-run cross-file execution.
-    workers: WorkerFactories<K>,
+    workers: WorkerFactories<K, Words>,
     /// Active measuring kit.
     kit: K,
 }
 
-impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunEntryServicePort
-    for RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
+impl<K, Words, S, M, D, F, Ld, Pg, C, R, Rf> RunEntryServicePort
+    for RunEntryService<K, Words, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
     S: SchedulerOutboundPort + Clone + 'static,
     M: MemoryOutboundPort + 'static,
     D: DiskCorpusFactory + Clone + 'static,
@@ -1449,34 +1489,34 @@ where
             .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
         let corpus = RoundDiskCorpus::new(root_key, self.disk_factory.clone());
 
-        let cross_file = SharedCrossFile(Arc::new(
-            CrossFileService::<SdkCrossFileEnv<K, _, _, F>>::new(CrossFileParts {
-                populations: ryo_engine::ProjectPopulationFactory::default(),
-                language: self.language.clone(),
-                stores: self.stores.clone(),
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators: self.operators.clone(),
-                symbols: SymbolTableService,
-                run: self.run.clone(),
-                locate: self.locate.clone(),
-                spread: ryo_query::factory::new((self.closed_scheduler.clone(), self.kit.clone()))
-                    .spread(),
-                budget: resident_budget,
-                missing: self.missing.clone(),
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(self.kit.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
-                    self.kit.clone(),
-                ),
-                dictionaries: self.workers.dictionaries.clone(),
-                trees: self.workers.trees.clone(),
-                instruments: self.kit.clone(),
-            }),
-        ));
+        let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
+            SdkCrossFileEnv<K, Words, _, _, F>,
+        >::new(CrossFileParts {
+            populations: ryo_engine::ProjectPopulationFactory::default(),
+            language: self.language.clone(),
+            stores: self.stores.clone(),
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: self.operators.clone(),
+            symbols: SymbolTableService,
+            run: self.run.clone(),
+            locate: self.locate.clone(),
+            spread: ryo_query::factory::new((self.closed_scheduler.clone(), self.kit.clone()))
+                .spread(),
+            budget: resident_budget,
+            missing: self.missing.clone(),
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(self.kit.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
+                self.kit.clone(),
+            ),
+            dictionaries: self.workers.dictionaries.clone(),
+            trees: self.workers.trees.clone(),
+            instruments: self.kit.clone(),
+        })));
 
         let rows = ryo_query::factory::new((
-            RowsPorts::<SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+            RowsPorts::<SdkRowsEnv<_, Words, _, _, _, _, _, _, _, _, _, _, _>> {
                 scan: self.scan.clone(),
                 cross_file,
                 language: self.language.clone(),
@@ -1501,7 +1541,10 @@ where
 /// silent session report sink.
 pub(super) fn build_silent_linter<C, S>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<InstrumentsOff>,
+    languages: LanguageRegistrations<
+        InstrumentsOff,
+        impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+    >,
     pool: WorkerPool<S>,
     cache: C,
 ) -> Linter<impl LintEntryServicePort>
@@ -1521,7 +1564,7 @@ where
 /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
 pub(super) fn build_linter<C, K, R, S>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<K>,
+    languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
     pool: WorkerPool<S>,
     cache: C,
     report: R,
@@ -1539,7 +1582,10 @@ where
 /// Builds a full production [`Runner`] once with silent instrumentation (`InstrumentsOff`).
 pub(super) fn build_silent_runner<S>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<InstrumentsOff>,
+    languages: LanguageRegistrations<
+        InstrumentsOff,
+        impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+    >,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
 ) -> Runner<impl RunEntryServicePort>
@@ -1558,7 +1604,7 @@ where
 /// `kit`.
 pub(super) fn build_runner<K, S>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<K>,
+    languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
 ) -> Runner<impl RunEntryServicePort>
@@ -1574,7 +1620,7 @@ where
 /// failure-propagation behavior without touching the host OS probe.
 pub(super) fn build_runner_with_memory<K, S, M>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<K>,
+    languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
     pool: WorkerPool<S>,
     memory_port: M,
 ) -> Runner<impl RunEntryServicePort>

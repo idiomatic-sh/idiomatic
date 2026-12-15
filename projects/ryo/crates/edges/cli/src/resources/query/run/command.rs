@@ -122,20 +122,22 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter, R: Rende
 }
 
 /// Composed `query run` command entry owning its borrowed process edge.
-pub(crate) struct RunCommand<'a, I, R> {
+pub(crate) struct RunCommand<'a, I, R, Words> {
     /// Edge carrying root, skips, worker count, render, registered languages, and kit.
-    edge: &'a crate::edge::Edge<I, R>,
+    edge: &'a crate::edge::Edge<I, R, Words>,
 }
 
-impl<'a, I, R> RunCommand<'a, I, R> {
+impl<'a, I, R, Words> RunCommand<'a, I, R, Words> {
     /// Constructs a `query run` command bound to `edge`.
     #[must_use = "invoke run() or answer() on RunCommand"]
-    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R>) -> Self {
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R, Words>) -> Self {
         Self { edge }
     }
 }
 
-impl<I: instrumentation::Instruments, R: Render> RunCommand<'_, I, R> {
+impl<I: instrumentation::Instruments, R: Render, Words: ryo_language::Dictionaries<Instruments = I>>
+    RunCommand<'_, I, R, Words>
+{
     /// Runs `query run`: checks its arguments once through its schemas, composes one
     /// [`RunExecutor`] from [`super::composition::RunSettings`], calls `RowsUseCase::rows` first
     /// (while progress draws cleanly without an open pager), and only then opens the render's

@@ -105,7 +105,10 @@ impl Validator<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke validate() on the constructed Validator"]
     pub fn new(
-        languages: LanguageRegistrations<InstrumentsOff>,
+        languages: LanguageRegistrations<
+            InstrumentsOff,
+            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+        >,
     ) -> Validator<impl ValidateEntryServicePort> {
         build_silent_validator(languages)
     }
@@ -114,7 +117,7 @@ impl Validator<()> {
     /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
     pub fn instrumented<I>(
-        languages: LanguageRegistrations<I>,
+        languages: LanguageRegistrations<I, impl ryo_language::Dictionaries<Instruments = I>>,
     ) -> Validator<impl ValidateEntryServicePort>
     where
         I: Instruments,
@@ -126,7 +129,10 @@ impl Validator<()> {
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
 #[must_use = "invoke validate() on the returned Validator"]
 fn build_silent_validator(
-    languages: LanguageRegistrations<InstrumentsOff>,
+    languages: LanguageRegistrations<
+        InstrumentsOff,
+        impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+    >,
 ) -> Validator<impl ValidateEntryServicePort> {
     build_validator(languages)
 }
@@ -134,7 +140,7 @@ fn build_silent_validator(
 /// Builds a [`Validator`] wired once from `languages` and its own kit.
 #[must_use = "invoke validate() on the returned Validator"]
 fn build_validator<I>(
-    languages: LanguageRegistrations<I>,
+    languages: LanguageRegistrations<I, impl ryo_language::Dictionaries<Instruments = I>>,
 ) -> Validator<impl ValidateEntryServicePort>
 where
     I: Instruments,

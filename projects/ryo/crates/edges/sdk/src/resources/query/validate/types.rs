@@ -7,7 +7,7 @@ use core::fmt;
 /// ```
 /// use ryo::query::{LanguageRegistrations, QueryText, RyoQlQuery, ValidateRequest, Validator};
 ///
-/// let validator = Validator::new(LanguageRegistrations::default());
+/// let validator = Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
 /// let query = RyoQlQuery::try_from(QueryText::from(String::from(
 ///     "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
 /// )))
