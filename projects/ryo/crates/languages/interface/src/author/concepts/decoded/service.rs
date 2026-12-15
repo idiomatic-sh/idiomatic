@@ -66,7 +66,11 @@ impl<I: Instruments> DecodedService<I> {
 impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         self.instruments.measure_leaf(
-            PointName::from(concat!(module_path!(), "::Binary64Writer.binary64_text")),
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(Binary64Writer.binary64_text)
+            )),
             || spell(bits, buffer),
         )
     }
@@ -141,12 +145,9 @@ fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
             written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
         }
     }
-    match storage
-        .get(..written)
-        .and_then(|slice| std::str::from_utf8(slice).ok())
-    {
-        Some(text) => NameText::from(text),
-        None => NameText::default(),
+    match storage.get(..written).map(std::str::from_utf8) {
+        Some(Ok(text)) => NameText::from(text),
+        Some(Err(_)) | None => NameText::default(),
     }
 }
 

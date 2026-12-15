@@ -11,7 +11,7 @@ use crate::domain::node::types::Numbered;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::syntax_files;
-use ryo_language::{AuthorInputsServicePort as _, Flag};
+use ryo_language::{Flag, ProjectInputsServicePort as _};
 
 /// A source.
 type Input = &'static str;

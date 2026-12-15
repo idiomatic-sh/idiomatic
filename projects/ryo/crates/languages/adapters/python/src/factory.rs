@@ -55,9 +55,9 @@ use crate::settings::Settings;
 use crate::types::PythonWalk;
 use crate::types::{ModelLookups, PythonSemantics, SemanticProvider};
 use rows::annotation_evaluation;
-use ryo_language::ProjectInputsServicePort as _;
 #[cfg(test)]
 use ryo_language::CellsService;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 #[cfg(test)]
 use ryo_language::walk::interface::SyntaxServicePort;

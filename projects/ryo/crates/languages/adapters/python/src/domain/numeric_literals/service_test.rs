@@ -12,9 +12,9 @@ use crate::fixtures::syntax_files::{self, SyntaxFixture};
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
 use ryo_language::{
-    AuthorInputsServicePort as _, ByteSpan, Decoded, DecodedText, Dictionaries, Elements, FileId,
-    FileTrees, Flag, FloatBits, FloatBuffer, FrozenDictionary, NameText, NumericLiteralRow, Offset,
-    Position, PropertyId, Symbol,
+    ByteSpan, Decoded, DecodedText, Dictionaries, Elements, FileId, FileTrees, Flag, FloatBits,
+    FloatBuffer, FrozenDictionary, NameText, NumericLiteralRow, Offset, Position,
+    ProjectInputsServicePort as _, PropertyId, Symbol,
 };
 use ryo_replay::PointProbe;
 

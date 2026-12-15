@@ -1,5 +1,5 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
-use super::interface::DecodedServicePort as _;
+use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
@@ -11,7 +11,7 @@ use instrumentation::Off;
 use instrumentation::PointName;
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{NameText, Offset, Position};
-use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{KindBits, PropertyId};
 
 /// Formats a decimal string parsed as binary64 through `DecodedService::binary64_text`.
 fn spelled(written: &str) -> String {
@@ -64,6 +64,20 @@ fn assert_all_exactness(rows: &[(&str, &str)], expected: Flag) {
 
 #[test]
 fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl DecodedServicePort) {
+    let mut buffer = FloatBuffer::default();
+    let bits = FloatBits::from((-0.0_f64).to_bits());
+    assert_eq!(
+        service.binary64_text(bits, &mut buffer),
+        NameText::from("-0.0")
+    );
+    assert_eq!(
+        service.exact_digits(NameText::from("15"), decoded("1.5")),
+        Flag::Raised
+    );
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = BuildersService.table_builder(
         &mut elements,
@@ -87,17 +101,21 @@ fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
     BuildersService.leave_node(&mut builder, Offset::from(10_u32));
 
     assert_eq!(
-        super::factory::new(Off).decoded_at(&elements, Position::from(1_u32)),
+        service.property_at(&elements, Position::from(1_u32), PropertyId::default()),
+        DecodedText::Text(NameText::from("A")),
+    );
+    assert_eq!(
+        service.decoded_at(&elements, Position::from(1_u32)),
         DecodedText::Text(NameText::from("A")),
         "decoded token preserves its decoded text"
     );
     assert_eq!(
-        super::factory::new(Off).decoded_at(&elements, Position::from(2_u32)),
+        service.decoded_at(&elements, Position::from(2_u32)),
         DecodedText::Unrecorded,
         "plain token has no decoded text"
     );
     assert_eq!(
-        super::factory::new(Off).decoded_at(&elements, Position::from(0_u32)),
+        service.decoded_at(&elements, Position::from(0_u32)),
         DecodedText::Unrecorded,
         "node without property has no decoded text"
     );
@@ -111,7 +129,7 @@ fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
         *byte = 0xff_u8;
     }
     assert_eq!(
-        super::factory::new(Off).decoded_at(&elements, Position::from(1_u32)),
+        service.decoded_at(&elements, Position::from(1_u32)),
         DecodedText::NotUtf8,
         "corrupted non-UTF-8 decoded bytes report NotUtf8"
     );
