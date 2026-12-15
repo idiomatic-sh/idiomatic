@@ -127,3 +127,9 @@ pub(crate) const POINT_READER_OPEN: &[u8] = b"store.reader.open";
 
 /// Acquire a read-only view over shared packed cells.
 pub(crate) const POINT_PACKED_OPEN: &[u8] = b"store.packed.open";
+
+/// Open the answer reader.
+pub(crate) const POINT_ANSWER_READER_OPEN: &[u8] = b"store.answer_reader.open";
+
+/// Open the answer writer.
+pub(crate) const POINT_ANSWER_WRITER_OPEN: &[u8] = b"store.answer_writer.open";

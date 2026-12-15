@@ -530,13 +530,14 @@ where
 }
 
 /// Exercise the allocated answer writer by publishing the captured key and its one-based row.
-pub(crate) struct AnswersReplay;
-impl<F> ReplayCase<RecordingKit, F> for AnswersReplay
+pub(crate) struct AnswersReplay<P>(std::marker::PhantomData<P>);
+impl<F, P> ReplayCase<RecordingKit, F> for AnswersReplay<P>
 where
+    P: crate::builder::AnswerPoint,
     F: TablesServicePort + Clone + Send + 'static,
     F::Store: 'static,
 {
-    const OPERATION: OperationId = OperationId::new("store.tables.answers");
+    const OPERATION: OperationId = P::POINT;
     type Prepared = (Worker<F>, PreparedShape<F>, Vec<u64>);
     type Expected = Vec<u64>;
     type Output<'a> = <F::Store as WorkerTablesServicePort>::Answers;
@@ -544,17 +545,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (factory, keys) = source_rows(
-            capture,
-            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
-            kit,
-        )?;
-        let mut store = factory.worker(WorkerShare(Count::from(1)));
-        let step = store.prepare(&file_word_shape());
-        Ok(Preparation {
-            expected: keys.clone(),
-            prepared: (store, step, keys),
-        })
+        crate::builder::prepare_answers(capture, P::POINT, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let mut writer = state

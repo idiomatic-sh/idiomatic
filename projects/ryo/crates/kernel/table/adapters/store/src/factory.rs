@@ -219,7 +219,21 @@ pub(crate) fn bind(
                 move |block| tables::concepts::packed_reader::factory::new(block, &inspect_kit),
                 kit.clone(),
             );
-            let answers = answer_rows::factory::new(kit.clone());
+            let answer_kit = kit.clone();
+            let answers = answer_rows::factory::new(
+                move |shape, capacity| {
+                    let read_kit = answer_kit.clone();
+                    tables::concepts::answer_writer::factory::new(
+                        shape,
+                        capacity,
+                        move |decl, rows| {
+                            tables::concepts::answer_reader::factory::new(decl, rows, &read_kit)
+                        },
+                        &answer_kit,
+                    )
+                },
+                kit.clone(),
+            );
             let shapes = prepared_shape::factory::new(kit.clone());
             let readers = worker_reader::factory::new(kit.clone());
             store::factory::new(

@@ -538,3 +538,48 @@ pub(crate) fn verify_packed(
             .ok_or_else(|| ReplayError::new("packed rows differ from reference order")),
     );
 }
+
+/// The answer publication workload observes one selected phase per run.
+pub(crate) trait AnswerPoint {
+    /// Captured operation whose timing span is checked.
+    const POINT: OperationId;
+}
+
+/// Worker, declared schema and keys for the answer writer.
+type AnswerInput<F> = (Worker<F>, PreparedShape<F>, Vec<u64>);
+
+/// Bind one capture to the selected answer phase outside the measured operation.
+pub(crate) fn prepare_answers<F>(
+    capture: &Capture,
+    operation: OperationId,
+    kit: F,
+) -> Result<Preparation<AnswerInput<F>, Vec<u64>>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let (factory, keys) = source_rows(capture, operation, kit)?;
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&file_word_shape());
+    Ok(Preparation {
+        expected: keys.clone(),
+        prepared: (store, step, keys),
+    })
+}
+
+/// Record the rows phase of answer publication.
+pub(crate) struct AnswerRows;
+impl AnswerPoint for AnswerRows {
+    const POINT: OperationId = OperationId::new("store.tables.answers");
+}
+
+/// Record the reader phase of answer publication.
+pub(crate) struct AnswerReader;
+impl AnswerPoint for AnswerReader {
+    const POINT: OperationId = OperationId::new("store.answer_reader.open");
+}
+
+/// Record the writer phase of answer publication.
+pub(crate) struct AnswerWriter;
+impl AnswerPoint for AnswerWriter {
+    const POINT: OperationId = OperationId::new("store.answer_writer.open");
+}

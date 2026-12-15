@@ -1,7 +1,11 @@
 //! Private sub-concepts decomposing the store's tables implementation.
 
+/// Borrow submitted answers and the two trailing location columns.
+pub(crate) mod answer_reader;
 /// Packed answer rows reported per rule and file.
 pub(crate) mod answer_rows;
+/// Bind an answer location to each submitted row.
+pub(crate) mod answer_writer;
 /// Row deduplication and sorted unique-key iteration.
 pub(crate) mod distinct;
 /// Lazy per-column index storage and lookup.

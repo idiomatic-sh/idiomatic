@@ -35,6 +35,8 @@ sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 "store.reader.translate" = "src/tables/concepts/worker_column/service.rs"
 "store.tables.prepare" = "src/tables/concepts/prepared_shape/service.rs"
 "store.tables.answers" = "src/tables/concepts/answer_rows/service.rs"
+"store.answer_writer.open" = "src/tables/concepts/answer_writer/service.rs"
+"store.answer_reader.open" = "src/tables/concepts/answer_reader/service.rs"
 "store.tables.renumber" = "src/tables/concepts/packed_table/service.rs"
 "store.table.owned" = "src/tables/concepts/worker_table/service.rs"
 "store.pack.slice" = "src/tables/concepts/packed_words/service.rs"
@@ -55,6 +57,8 @@ sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 "store.reader.translate" = 1
 "store.tables.prepare" = 1
 "store.tables.answers" = 1
+"store.answer_writer.open" = 1
+"store.answer_reader.open" = 1
 "store.tables.renumber" = 1
 "store.table.owned" = 1
 "store.pack.slice" = 1
@@ -301,6 +305,18 @@ point = "store.packed.open"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "store.answer_reader.open"
+point = "store.answer_reader.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.answer_writer.open"
+point = "store.answer_writer.open"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "store.packed.open" = ["file-key-shape", "ordered-file-keys"]
 "store.kept_indexes.build" = ["recorded-postings"]
@@ -316,6 +332,8 @@ counts = {}
 "store.reader.translate" = ["initial-ordinals", "cached-ordinals"]
 "store.tables.prepare" = ["file-key-shape", "ordered-file-keys"]
 "store.tables.answers" = ["answer-shape", "located-rows"]
+"store.answer_writer.open" = ["answer-shape", "located-rows"]
+"store.answer_reader.open" = ["answer-shape", "located-rows"]
 "store.tables.renumber" = ["file-key-shape", "ordered-file-keys", "remapped-home"]
 "store.table.owned" = ["file-key-shape", "ordered-file-keys"]
 "store.pack.slice" = ["file-key-shape", "ordered-file-keys"]

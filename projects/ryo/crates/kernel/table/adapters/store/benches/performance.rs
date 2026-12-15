@@ -71,9 +71,18 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<tables::PrepareReplay, _>(&subject_dir, |kit| {
         stores(kit.at_point("store.tables.prepare"))
     })?;
-    suite.run_corpus_matrix_with::<tables::AnswersReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.answers"))
-    })?;
+    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerRows>, _>(
+        &subject_dir,
+        |kit| stores(kit.at_point("store.tables.answers")),
+    )?;
+    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerReader>, _>(
+        &subject_dir,
+        |kit| stores(kit.at_point("store.answer_reader.open")),
+    )?;
+    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerWriter>, _>(
+        &subject_dir,
+        |kit| stores(kit.at_point("store.answer_writer.open")),
+    )?;
     suite.run_corpus_matrix_with::<tables::ReceiveReplay, _>(&subject_dir, |kit| {
         stores(kit.at_point("store.tables.renumber"))
     })?;

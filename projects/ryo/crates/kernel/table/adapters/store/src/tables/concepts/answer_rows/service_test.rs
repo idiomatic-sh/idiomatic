@@ -15,11 +15,27 @@ use ryo_table::table::types::RowNumber;
 
 #[test]
 fn answer_rows_read_back_the_located_cells_and_places() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(
+        |shape, room| {
+            super::super::answer_writer::factory::new(
+                shape,
+                room,
+                |decl, rows| {
+                    super::super::answer_reader::factory::new(decl, rows, &instrumentation::Off)
+                },
+                &instrumentation::Off,
+            )
+        },
+        instrumentation::Off,
+    ));
 }
 fn check(service: &impl super::interface::AnswerRowsServicePort) {
     let shape = test_shape(&[("node", CellKind::Node), ("sym", CellKind::Symbol)]);
 
+    assert_eq!(
+        service.open(&shape, 0.into()).finish().width(),
+        Count::from(4)
+    );
     let mut answer_writer = service.open(&shape, RowCount::from(3));
 
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
