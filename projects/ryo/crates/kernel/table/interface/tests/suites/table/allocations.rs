@@ -1,13 +1,11 @@
 //! table allocations checks.
-use crate::blocks;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use ryo_table::{
-    table::types::CellKind, table::types::CellWord, table::types::RowNumber,
-    table_read::interface::TableReadServicePort as _,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use dhat::Profiler;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 /// The retained constructor ignores pooled room and reserves exact space.
 #[test]
@@ -19,15 +17,15 @@ fn a_retained_table_reads_as_written() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number; 2]);
     let big = written(&mut store, &schema, 10000);
     store.release(big);
     let retained = crate::live_bytes();
-    let before = blocks();
+    let before = crate::blocks();
     let mut writer = store.write_retained(&schema, 37.into());
-    let delta = blocks() - before;
+    let delta = crate::blocks() - before;
     assert_eq!(delta, 3, "outer column array and one allocation per column");
     writer.row(&[1.into(), 2.into()]);
     let kept = writer.finish();
@@ -67,7 +65,7 @@ fn keys_survive_one_batched_probe() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number; 2]);
     for data in [
@@ -84,9 +82,9 @@ fn keys_survive_one_batched_probe() {
         probe(&mut store, keys, &mut result);
         assert_eq!(result, numbers(&[1, 2, 3]), "recursive probe order");
         drop(clone);
-        let before = blocks();
+        let before = crate::blocks();
         let warm = store.each_key(&table, 0.into());
-        assert_eq!(blocks(), before, "warm backing reused");
+        assert_eq!(crate::blocks(), before, "warm backing reused");
         drop(warm);
     }
 }
@@ -101,20 +99,20 @@ fn rows_of_borrows_the_rows_of_one_key() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number]);
     let table = rows(&mut store, &schema, &[&[9], &[3], &[9]]);
     let read = store.read(&table);
     let first = read.rows_of(0.into(), 9.into()).0;
     assert_eq!(first, [0, 2].map(RowNumber::from), "matching ordinals");
-    let before = blocks();
+    let before = crate::blocks();
     assert!(
         std::ptr::eq(first, read.rows_of(0.into(), 9.into()).0),
         "same posting list"
     );
     assert!(read.rows_of(0.into(), 1.into()).0.is_empty(), "missing key");
-    assert_eq!(blocks(), before, "warm lookup");
+    assert_eq!(crate::blocks(), before, "warm lookup");
 }
 
 /// One gather, distinct and release allocate per set.
@@ -127,7 +125,7 @@ fn set_calls_allocate_per_set_not_per_cell() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut measured = None;
     for count in [1000, 4000, 100_000] {
         let mut store = CountingStore::default();
@@ -148,9 +146,9 @@ fn set_calls_allocate_per_set_not_per_cell() {
             store.release(out);
         };
         pass();
-        let before = blocks();
+        let before = crate::blocks();
         pass();
-        let delta = blocks() - before;
+        let delta = crate::blocks() - before;
         if let Some(previous) = measured {
             assert_eq!(previous, delta, "constant allocations at {count}");
         }
@@ -168,7 +166,7 @@ fn write_release_allocations_are_equal_at_n_and_4n() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let calls = |count| {
         let mut store = CountingStore::default();
         let schema = shape(&[CellKind::Number]);
@@ -176,10 +174,10 @@ fn write_release_allocations_are_equal_at_n_and_4n() {
             let table = written(&mut store, &schema, count);
             store.release(table);
         }
-        let before = blocks();
+        let before = crate::blocks();
         let table = written(&mut store, &schema, count);
         store.release(table);
-        blocks() - before
+        crate::blocks() - before
     };
     let count = calls(1000);
     assert_eq!(count, calls(4000), "warm write/release at 4N");
@@ -192,9 +190,9 @@ fn local_table_allocation_checks() {
     if !crate::isolated(concat!(module_path!(), "::local_table_allocation_checks")) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
-    let before = blocks();
+    let _profile = Profiler::builder().testing().build();
+    let before = crate::blocks();
     let allocation = std::hint::black_box(Box::new(9_u64));
-    assert_eq!(blocks(), before + 1);
+    assert_eq!(crate::blocks(), before + 1);
     assert_eq!(*allocation, 9);
 }

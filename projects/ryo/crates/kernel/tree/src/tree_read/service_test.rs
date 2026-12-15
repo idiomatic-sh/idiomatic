@@ -1,12 +1,23 @@
 //! Ordered postings, structural reads and index invalidation.
-use crate::tree_write::service_test::{small, trees};
+use super::interface::TreeReadServicePort;
+use crate::numbering::interface::NumberingServicePort as _;
+use crate::tree_events::interface::TreeEventsServicePort as _;
+use crate::tree_lookup::interface::TreeLookupServicePort as _;
+use crate::tree_read::types::*;
+use crate::tree_reports::interface::TreeReportsServicePort as _;
+use crate::tree_write::service_test;
+use crate::trees::interface::TreesServicePort;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::types::ByteSpan;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{ByteSpan, Count, Position};
+use std::panic::AssertUnwindSafe;
 
 #[test]
 fn kinds_present_holds_each_written_kind_only() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     for kind in [1, 2, 10, 11, 12] {
         assert_eq!(read.presence_of(kind.into()), Presence::Present);
@@ -16,8 +27,8 @@ fn kinds_present_holds_each_written_kind_only() {
 
 #[test]
 fn parent_probe_includes_each_attached_root_and_concrete_child() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let root = writer_state.embed(
         1.into(),
         EmbeddedText {
@@ -36,7 +47,7 @@ fn parent_probe_includes_each_attached_root_and_concrete_child() {
 #[test]
 fn start_and_end_probes_answer_each_element_at_its_offset() {
     let recorder = Recorder::default();
-    let mut tree = trees(recorder.clone()).empty();
+    let mut tree = service_test::trees(recorder.clone()).empty();
     let writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -61,8 +72,8 @@ fn start_and_end_probes_answer_each_element_at_its_offset() {
 }
 #[test]
 fn a_second_file_leaves_nothing_of_the_first() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(read.starting_at(0.into()).count(), 2);
     assert_eq!(read.ending_at(1.into()).count(), 1);
@@ -79,8 +90,8 @@ fn a_second_file_leaves_nothing_of_the_first() {
 }
 #[test]
 fn forms_follow_segment_token_boundaries() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let _root = writer_state.embed(
         1.into(),
         EmbeddedText {
@@ -107,8 +118,8 @@ fn forms_follow_segment_token_boundaries() {
 }
 #[test]
 fn whole_host_keeps_logical_token_text() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let _root = writer_state.embed(
         0.into(),
         EmbeddedText {
@@ -130,7 +141,7 @@ fn whole_host_keeps_logical_token_text() {
 }
 #[test]
 fn absent_ids_have_zero_span_and_exclusive_end() {
-    let tree = trees(instrumentation::Off).empty();
+    let tree = service_test::trees(Off).empty();
     assert_eq!(
         tree.span_of(4.into()),
         ByteSpan {
@@ -144,8 +155,8 @@ fn absent_ids_have_zero_span_and_exclusive_end() {
 }
 #[test]
 fn unused_probes_stay_empty() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     let columns = &read.as_ref();
     assert!(
@@ -159,8 +170,8 @@ fn unused_probes_stay_empty() {
 }
 #[test]
 fn classifier_reads_do_not_publish_indexes() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let mut fields = writer_state.take_fields();
     for (index, field) in fields.iter_mut().enumerate() {
         let prefix_tree = &*writer_state;
@@ -184,7 +195,7 @@ fn classifier_reads_do_not_publish_indexes() {
 
 #[test]
 fn classification_can_look_ahead_at_later_siblings() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let sink = tree.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
@@ -195,7 +206,7 @@ fn classification_can_look_ahead_at_later_siblings() {
     let mut fields = sink.take_fields();
     for (index, field) in fields.iter_mut().enumerate() {
         let read = &*sink;
-        let at = ryo_table::table::types::Position::from(u32::try_from(index).unwrap());
+        let at = Position::from(u32::try_from(index).unwrap());
         *field = {
             assert_eq!(usize::from(read.element_count()), 3);
             assert_eq!(read.ids_of_kind(3.into()), [2.into()]);
@@ -215,7 +226,7 @@ fn classification_can_look_ahead_at_later_siblings() {
 
 #[test]
 fn an_inferred_position_never_owns_a_source_finding() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     for inferred in [&[1, 6, 9][..], &[4][..], &[][..]] {
         let parser = tree.writer(2.into());
         parser.enter_node(1.into(), 0.into(), 0.into());
@@ -242,7 +253,7 @@ fn an_inferred_position_never_owns_a_source_finding() {
 
 #[test]
 fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
-    let default_tree = trees(instrumentation::Off).empty();
+    let default_tree = service_test::trees(Off).empty();
     for probe in [0_u16, 7_u16, u16::MAX] {
         assert_eq!(default_tree.ids_of_kind(probe.into()), &[]);
     }
@@ -255,7 +266,7 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
         0_usize
     );
 
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let empty_writer = tree.writer(16.into());
     let empty_read = empty_writer.finished();
     for probe in [0_u16, 7_u16, u16::MAX] {
@@ -293,7 +304,7 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
 
 #[test]
 fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let sink = tree.writer(32.into());
     sink.enter_node(3.into(), 0.into(), 0.into());
     sink.token(15.into(), 1.into(), 0.into(), 1.into());
@@ -339,8 +350,8 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
     assert_eq!(read.as_ref().topology.by_kind.offsets.len(), 201_usize);
 
     for kind in (0_u16..=205_u16).chain([u16::MAX]) {
-        let expected: Vec<ryo_table::table::types::Position> = (0_u32..total)
-            .map(ryo_table::table::types::Position::from)
+        let expected: Vec<Position> = (0_u32..total)
+            .map(Position::from)
             .filter(|&pos| read.kind_of(pos) == kind.into())
             .collect();
         let actual = read.ids_of_kind(kind.into());
@@ -355,7 +366,7 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
 
 #[test]
 fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let sink = tree.writer(8.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
     sink.token(5.into(), 0.into(), 0.into(), 1.into());
@@ -397,8 +408,8 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
 
 #[test]
 fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let plain = writer_state.finished();
     assert_eq!(plain.has_embedded_segments(), Presence::Absent);
 
@@ -417,7 +428,7 @@ fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
 
 #[test]
 fn missing_child_ranges_are_empty_even_when_other_nodes_have_children() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let sink = tree.writer(2.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(0.into(), 0.into(), 0.into(), 1.into());
@@ -428,12 +439,11 @@ fn missing_child_ranges_are_empty_even_when_other_nodes_have_children() {
 
 #[test]
 fn kind_iteration_keeps_the_highest_bit_and_never_wraps_an_out_of_range_word() {
-    use crate::numbering::interface::NumberingServicePort as _;
     let mut masks = vec![MaskWord::default(); 1023];
     masks.extend([MaskWord::from(1_u64 << 63_u32), MaskWord::from(1_u64)]);
     let set = KindsPresent(masks);
     assert_eq!(
-        super::super::numbering::factory::new(instrumentation::Off)
+        super::super::numbering::factory::new(Off)
             .kinds(&set)
             .collect::<Vec<_>>(),
         [KindBits::from(u16::MAX)]
@@ -455,7 +465,7 @@ fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
     }
 
     let recorder = Recorder::default();
-    let factory = trees(recorder.clone());
+    let factory = service_test::trees(recorder.clone());
     let worker = factory.clone();
     let first = file(&factory, 2);
     let second = file(&worker, 7);
@@ -479,14 +489,9 @@ fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
 
 #[test]
 fn lazy_indexes_keep_their_own_measurements_across_file_reuse() {
-    use ryo_table::table::interface::TableServicePort as _;
     let recorder = Recorder::default();
-    let lookup = ryo_table::factory::new(
-        recorder.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    )
-    .row_lookup();
-    let mut tree = crate::factory::new(instrumentation::Off, lookup).empty();
+    let lookup = ryo_table::factory::new(recorder.clone(), IndexSpare::default()).row_lookup();
+    let mut tree = crate::factory::new(Off, lookup).empty();
     let worker = std::thread::current().id();
     for start in [0_u32, 4] {
         let sink = tree.writer(2.into());
@@ -513,23 +518,15 @@ fn lazy_indexes_keep_their_own_measurements_across_file_reuse() {
     assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 4);
 }
 
-use crate::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort,
-};
-
 mod events;
 mod reports;
 /// Interrupt a structured writer before its first closing event.
-fn interrupt(service: &mut impl super::interface::TreeReadServicePort) {
+fn interrupt(service: &mut impl TreeReadServicePort) {
     service.enter_node(3.into(), 1.into(), 0.into());
     service.decoded_token(2.into(), 2.into(), 0.into(), 1.into(), "unfinished".into());
     assert_eq!(service.element_count(), 1.into());
 }
-fn check(service: &mut impl super::interface::TreeReadServicePort) {
-    use crate::tree_lookup::interface::TreeLookupServicePort as _;
+fn check(service: &mut impl TreeReadServicePort) {
     let columns = FileColumns {
         present: [KindBits::from(2)].into_iter().collect(),
         ..FileColumns::default()
@@ -558,7 +555,7 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
     service.publish_fields(classified);
     assert_eq!(service.field_of(token), assigned);
     assert_eq!(service.finished().element_count(), 2.into());
-    let root = ryo_table::table::types::Position::from(0);
+    let root = Position::from(0);
     assert_eq!(
         (service.kind_of(root), service.implied_of(root)),
         (1.into(), Implied::No)
@@ -618,42 +615,33 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
         (service.has_embedded_segments(), service.attached_roots()),
         (Presence::Absent, roots)
     );
-    let empty = ryo_table::table::types::Count::from(0);
+    let empty = Count::from(0);
     assert_ne!(service.element_count(), empty);
     service.clear();
     assert_eq!(service.element_count(), empty);
 }
 #[test]
 fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
-    use ryo_table::table::interface::TableServicePort as _;
     check(&mut super::factory::new(
-        instrumentation::Off,
-        ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )
-        .row_lookup(),
-        crate::numbering::factory::new(instrumentation::Off),
+        Off,
+        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+        crate::numbering::factory::new(Off),
         crate::tree_lookup::factory::new(
-            instrumentation::Off,
-            ryo_table::factory::new(
-                instrumentation::Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )
-            .row_lookup(),
-            crate::numbering::factory::new(instrumentation::Off),
-            crate::tree_text::factory::new(instrumentation::Off),
+            Off,
+            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+            crate::numbering::factory::new(Off),
+            crate::tree_text::factory::new(Off),
         ),
-        crate::tree_write::factory::new(instrumentation::Off),
+        crate::tree_write::factory::new(Off),
     ));
 }
 
 #[test]
 fn abandoned_field_classification_cannot_finish_and_does_not_poison_reuse() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let sink = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let sink = service_test::small(&mut tree);
     let fields = sink.take_fields();
-    let finish = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let finish = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let _stale = sink.finished();
     }))
     .expect_err("unpaired field operation");
@@ -661,7 +649,7 @@ fn abandoned_field_classification_cannot_finish_and_does_not_poison_reuse() {
         finish.downcast_ref::<&str>(),
         Some(&"return classified fields before finishing")
     );
-    let take = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let take = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let _second = sink.take_fields();
     }))
     .expect_err("unpaired field operation");
@@ -680,12 +668,12 @@ fn abandoned_field_classification_cannot_finish_and_does_not_poison_reuse() {
 
 #[test]
 fn publishing_an_unpaired_column_cannot_duplicate_postings() {
-    let mut tree = trees(instrumentation::Off).empty();
-    let sink = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let sink = service_test::small(&mut tree);
     let mut fields = sink.take_fields();
     fields.fill(3.into());
     sink.publish_fields(fields.clone());
-    let publish = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let publish = std::panic::catch_unwind(AssertUnwindSafe(|| {
         sink.publish_fields(fields);
     }))
     .expect_err("unpaired field operation");
@@ -701,8 +689,7 @@ fn publishing_an_unpaired_column_cannot_duplicate_postings() {
 
 #[test]
 fn lookup_uses_supplied_columns_when_the_worker_holds_a_different_file() {
-    use crate::tree_lookup::interface::TreeLookupServicePort as _;
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let writer = tree.writer(2.into());
     writer.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
     writer.leave_node(1.into());

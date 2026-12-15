@@ -1,10 +1,11 @@
 // Decode and size-check the recorded table workload before each timed sample.
 use ryo_replay::{Capture, OperationId, ReplayError};
+use serde::de::DeserializeOwned;
 
 /// Decode the versioned capture into the case's declared input and expected results.
 pub(crate) fn fixture<T>(capture: &Capture) -> Result<T, ReplayError>
 where
-    T: serde::de::DeserializeOwned,
+    T: DeserializeOwned,
 {
     let bytes = capture
         .only_input()?

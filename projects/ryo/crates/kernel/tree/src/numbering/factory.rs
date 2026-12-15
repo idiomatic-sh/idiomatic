@@ -1,6 +1,8 @@
 //! Configure a measured tree component.
-use super::{interface::NumberingServicePort, service::NumberingService};
+use super::interface::NumberingServicePort;
+use super::service::NumberingService;
+use instrumentation::Instruments;
 /// Bind a worker's measurement kit.
-pub(crate) fn new(instruments: impl instrumentation::Instruments) -> impl NumberingServicePort {
+pub(crate) fn new(instruments: impl Instruments) -> impl NumberingServicePort {
     NumberingService::new(instruments)
 }

@@ -1,6 +1,7 @@
 //! Build and borrow the same warmed file while observing native allocations.
 
-use std::hint::black_box;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::hint;
 
 /// Write the root and its tokens with the same sequence as the historical allocation observer.
 pub(crate) fn token_file(tree: &mut impl TreeReadServicePort, n: u32) {
@@ -21,7 +22,7 @@ pub(crate) fn read(tree: &impl TreeReadServicePort, n: u32) {
     for i in 0..n {
         let position = i.into();
         let kind = tree.kind_of(position);
-        let _values = black_box((
+        let _values = hint::black_box((
             kind,
             tree.parent_of(position),
             tree.field_of(position),
@@ -32,5 +33,3 @@ pub(crate) fn read(tree: &impl TreeReadServicePort, n: u32) {
         ));
     }
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort;

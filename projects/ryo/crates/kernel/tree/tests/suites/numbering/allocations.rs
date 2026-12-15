@@ -1,3 +1,7 @@
+use dhat::Profiler;
+use instrumentation::Off;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::trees::interface::TreesServicePort as _;
 /// Number of distinct grammar kinds exercised in the CSR allocation scaling check.
 const CSR_KINDS: u16 = 200;
 /// Base element count `N` for the `N -> 4N` CSR allocation test.
@@ -28,7 +32,7 @@ where
 
 /// Measure cold CSR build allocations, live bytes, and zero-allocation lookups for `elements`.
 fn measure_cold_csr(elements: u32) -> (impl TreeReadServicePort, u64, usize) {
-    let mut tree = crate::trees(instrumentation::Off).empty();
+    let mut tree = crate::trees(Off).empty();
     let sink = write_multi_kind_body(&mut tree, elements);
 
     let before_blocks = crate::blocks();
@@ -70,7 +74,7 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
     )) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
+    let _prof = Profiler::builder().testing().build();
 
     let (_small_tree, small_blocks, small_bytes) = measure_cold_csr(CSR_BASE_N);
     let (mut large_tree, large_blocks, large_bytes) = measure_cold_csr(CSR_FOUR_N);
@@ -116,7 +120,3 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
         usize::try_from(CSR_BASE_N).unwrap()
     );
 }
-
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};

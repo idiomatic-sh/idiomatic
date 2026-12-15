@@ -1,11 +1,12 @@
 //! Exercises fill behavior through the table ports.
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::{CountingStore, sum_rows};
+use dhat::{HeapStats, Profiler};
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::errors::TableError,
-    table::types::CellKind, worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::CellKind;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 #[test]
 fn a_population_reads_its_pieces_in_file_order() {
@@ -16,7 +17,7 @@ fn a_population_reads_its_pieces_in_file_order() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number]);
     let first = piece(&mut store, &schema, 0, &[&[7], &[5]]);
@@ -71,11 +72,11 @@ fn a_population_reads_its_pieces_in_file_order() {
                 vec![ryo_table::table::types::PackedColumn::Original],
             )
             .expect("carry");
-        let before = dhat::HeapStats::get();
+        let before = HeapStats::get();
         let population = store
             .population(&schema, &[&block, &block])
             .expect("shared pieces");
-        let after = dhat::HeapStats::get();
+        let after = HeapStats::get();
         let allocation = (
             after.total_blocks - before.total_blocks,
             after.total_bytes - before.total_bytes,
@@ -90,7 +91,7 @@ fn a_population_reads_its_pieces_in_file_order() {
             "population length"
         );
         store.release(population);
-        let after_release = dhat::HeapStats::get();
+        let after_release = HeapStats::get();
         assert_eq!(
             after_release.curr_bytes, before.curr_bytes,
             "releasing population must return retained heap bytes to baseline: before={} after_fill={} after_release={}",

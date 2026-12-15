@@ -1,11 +1,11 @@
 //! Measured parser column operations.
 use super::interface::TreeTextServicePort;
-use crate::tree_read::types::PropertyKey;
-use crate::tree_read::types::{FileColumns, FileTreePoint};
-use crate::tree_read::types::{PropertyId, PropertyText};
+use crate::tree_read::types::{
+    Diagnostic, DiagnosticRows, EmbeddedSpan, EmbeddedSpans, FileColumns, FileTreePoint,
+    PropertyId, PropertyKey, PropertyText,
+};
 use instrumentation::Instruments;
-use ryo_table::table::types::NameText;
-use ryo_table::table::types::Position;
+use ryo_table::table::types::{NameText, Position};
 /// A worker-local measured column operation.
 #[derive(Clone)]
 pub(super) struct TreeTextService<I> {
@@ -51,7 +51,6 @@ impl<I: Instruments> TreeTextServicePort for TreeTextService<I> {
     }
 }
 
-use crate::tree_read::types::{Diagnostic, DiagnosticRows, EmbeddedSpan, EmbeddedSpans};
 impl<'a> From<&'a FileColumns> for DiagnosticRows<'a> {
     fn from(columns: &'a FileColumns) -> Self {
         Self {

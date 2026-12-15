@@ -1,15 +1,17 @@
 //! Register store replays across the four-corpus matrix and Divan growth workloads.
 
+use column_pool::{ColumnPoolReplay, RetainedPoolReplay};
+use divan::{Bencher, Divan};
+use io::{Error, Result as IoResult};
+use ryo_replay::{ReplayError, Suite, benches as paired};
+use std::io::{self, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use suites::column_pool;
 #[path = "../tests/support/column_pool/builder.rs"]
 mod builder;
 /// Replay cases and growth workloads for `column_pool` .
 mod suites;
-use divan::Bencher;
-use ryo_replay::benches as paired;
-use ryo_replay::{ReplayError, Suite};
-use std::io::{self, Write as _};
-use std::process::{Command, Stdio};
-use suites::column_pool;
 
 /// Prescribed pool growth workload.
 const OPERATIONS: [&str; 1] = ["column_pool/round"];
@@ -18,14 +20,13 @@ const SIZE: u32 = 64;
 
 /// Replay both pool operations across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
-    let subject_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/column_pool");
+    let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/column_pool");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<column_pool::ColumnPoolReplay, _>(
+    suite.run_corpus_matrix_with::<ColumnPoolReplay, _>(
         &subject_dir,
         ryo_column_pool::factory::new,
     )?;
-    suite.run_corpus_matrix_with::<column_pool::RetainedPoolReplay, _>(
+    suite.run_corpus_matrix_with::<RetainedPoolReplay, _>(
         &subject_dir,
         ryo_column_pool::factory::new,
     )?;
@@ -38,24 +39,24 @@ fn bench_pool_round(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Captures the standard Divan report without wrapping a second clock around measured work.
-fn divan_report(program: &std::path::Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the Divan table and its per-element scaling costs.
-fn measure(samples: u32) -> io::Result<()> {
+fn measure(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -63,15 +64,15 @@ fn measure(samples: u32) -> io::Result<()> {
 }
 
 /// Run the four-corpus replay matrix and paired Divan growth report by default.
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            let samples = count.parse::<u32>().map_err(io::Error::other)?;
-            divan::Divan::default().sample_count(samples).run_benches();
+            let samples = count.parse::<u32>().map_err(Error::other)?;
+            Divan::default().sample_count(samples).run_benches();
         }
         [flag] if flag == "--stock-worker" => {
             paired::worker::run(
@@ -83,9 +84,9 @@ fn main() -> io::Result<()> {
         }
         [flag, reference] if flag == "--compare-growth" => {
             let program = std::env::current_exe()?.canonicalize()?;
-            let reference = std::path::Path::new(reference).canonicalize()?;
+            let reference = Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench"));
+                return Err(Error::other("choose a separate reference bench"));
             }
             writeln!(
                 io::stdout().lock(),
@@ -103,20 +104,20 @@ fn main() -> io::Result<()> {
             paired::comparison::qualify(&OPERATIONS, SIZE, &reference, &program, &receipt)?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "--compare-growth needs one reference bench path",
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+            measure(count.parse::<u32>().map_err(Error::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = measure(3);
             cases.and(measurements)?;
         }
         _ if ryo_replay::selected_from_args(&args) => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(Error::other)?;
         }
         _ => divan::main(),
     }

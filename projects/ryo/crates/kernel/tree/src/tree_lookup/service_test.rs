@@ -1,11 +1,14 @@
 //! Published columns are independent of the service that reads them.
+use super::interface::TreeLookupServicePort;
+use crate::tree_events::interface::TreeEventsServicePort as _;
+use crate::tree_read::interface::TreeReadServicePort as _;
 use crate::tree_read::types::{ElementForm, KindBits, Presence, PropertyText, TokenText};
-use crate::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
-};
-fn check(service: &impl super::interface::TreeLookupServicePort) {
-    let mut file = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+use crate::trees::interface::TreesServicePort as _;
+use instrumentation::Off;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+fn check(service: &impl TreeLookupServicePort) {
+    let mut file = crate::tree_write::service_test::trees(Off).empty();
     let writer = file.writer(4.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.node_property(7.into(), "root".into());
@@ -53,15 +56,10 @@ fn check(service: &impl super::interface::TreeLookupServicePort) {
 }
 #[test]
 fn another_worker_reads_and_releases_the_published_file() {
-    use ryo_table::table::interface::TableServicePort as _;
     check(&super::factory::new(
-        instrumentation::Off,
-        ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )
-        .row_lookup(),
-        crate::numbering::factory::new(instrumentation::Off),
-        crate::tree_text::factory::new(instrumentation::Off),
+        Off,
+        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+        crate::numbering::factory::new(Off),
+        crate::tree_text::factory::new(Off),
     ));
 }

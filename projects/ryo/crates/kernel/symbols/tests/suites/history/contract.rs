@@ -1,12 +1,11 @@
 //! Sibling branches retain separate membership at reused IDs.
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::{
-    interface::LookupServicePort as _,
-    types::{FrozenDictionary, TextLookup},
-};
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
 #[test]
 fn public_contract() {
-    let service = ryo_symbols::factory::new(instrumentation::Off);
+    let service = ryo_symbols::factory::new(Off);
     let mut words = service.layer(&FrozenDictionary::default());
     for slot in 0_u32..128 {
         assert_eq!(

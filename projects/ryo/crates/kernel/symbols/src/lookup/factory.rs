@@ -1,11 +1,13 @@
 //! Bind instruments once when constructing this component.
-use super::{interface::LookupServicePort, service::LookupService};
+use super::interface::LookupServicePort;
+use super::service::LookupService;
+use crate::history::interface::HistoryServicePort;
 use crate::probe::interface::ProbeServicePort;
 use instrumentation::Instruments;
 /// Construct this operation with the instruments and collaborators selected by the caller.
 pub(crate) fn new<I>(
     kit: I,
-    history: impl crate::history::interface::HistoryServicePort<Instruments = I>,
+    history: impl HistoryServicePort<Instruments = I>,
 ) -> impl LookupServicePort + ProbeServicePort
 where
     I: Instruments,

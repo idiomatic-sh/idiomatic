@@ -1,5 +1,8 @@
 //! Character columns, cache reuse, reset and event order.
 use crate::recorder::PointLog;
+use ryo_tree::locate::interface::LocateServicePort as _;
+use ryo_tree::locate::types::*;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 #[test]
 fn locate_conforms() {
@@ -46,8 +49,3 @@ fn tree_enters_every_point() {
         [(reset, true), (reset, false), (fill, true), (fill, false)].repeat(2)
     );
 }
-
-use ryo_tree::{
-    locate::{interface::LocateServicePort as _, types::*},
-    trees::interface::TreesServicePort as _,
-};

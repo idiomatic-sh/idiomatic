@@ -1,8 +1,6 @@
+use crate::table::types::{ByteSpan, CellWord, Count, Position};
 #[test]
 fn scalar_constants_preserve_their_words() {
-    use crate::{
-        table::types::ByteSpan, table::types::CellWord, table::types::Count, table::types::Position,
-    };
     const WORD: CellWord = CellWord(0x1234_5678_9abc_def0_u64);
     const COUNT: Count = Count(37_usize);
     const POSITION: Position = Position(23_u32);

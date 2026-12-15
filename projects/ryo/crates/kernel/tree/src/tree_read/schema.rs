@@ -1,6 +1,7 @@
 //! Schema for position-indexed storage shared by the reader and writer.
 use ryo_table::row_lookup::types::ColumnIndex;
 use ryo_table::table::types::{ByteSpan, Count, Position};
+use std::ops::Range;
 use std::sync::OnceLock;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
@@ -52,7 +53,7 @@ pub(crate) struct Topology {
     /// Original byte range by element.
     pub span: Vec<ByteSpan>,
     /// Range in the flattened source-order child column.
-    pub child_range: Vec<std::ops::Range<Position>>,
+    pub child_range: Vec<Range<Position>>,
     /// Children of each node in source order.
     pub children: Vec<Position>,
     /// Flat per-kind CSR posting lists for each encountered grammar kind.
@@ -94,7 +95,7 @@ pub(crate) struct SegmentRange {
 }
 
 /// Range of UTF-8 bytes within one file text arena.
-type ArenaRange = std::ops::Range<StorageIndex>;
+type ArenaRange = Range<StorageIndex>;
 
 /// A decoded value indexed by its parser identity and kept in the common UTF-8 arena.
 #[derive(Debug)]

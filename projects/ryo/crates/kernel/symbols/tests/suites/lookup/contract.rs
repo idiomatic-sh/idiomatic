@@ -1,15 +1,20 @@
 //! Root exports and reads from mutable and frozen dictionaries.
 
+use core::fmt::Debug;
+use core::hash::Hash;
+use instrumentation::{Instruments as _, Off};
+use ryo_replay::{Capture, OperationId, RecordingKit, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{
     BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup,
 };
+use std::path::Path;
 #[test]
 fn root_contract() {
     fn copy_hash<T>(value: T) -> T
     where
-        T: Copy + Eq + core::hash::Hash + core::fmt::Debug,
+        T: Copy + Eq + Hash + Debug,
     {
         value
     }
@@ -19,7 +24,7 @@ fn root_contract() {
     {
         value
     }
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let text = copy_hash(TextBytes::from(b"word".as_slice()));
     let id: TextId = ordered(copy_hash(symbols.intern(&mut words, text)));
@@ -45,10 +50,8 @@ fn root_contract() {
 
 /// Verify the real lookup's source and call count inside a component dispatch.
 #[test]
-fn measured_worker_lookup_enters_the_dictionary_once() -> Result<(), ryo_replay::ReplayError> {
-    use instrumentation::Instruments as _;
-    use ryo_replay::{Capture, OperationId, RecordingKit};
-    let subject = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/intern");
+fn measured_worker_lookup_enters_the_dictionary_once() -> Result<(), ReplayError> {
+    let subject = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/intern");
     for corpus in Capture::corpus_manifests(&subject)? {
         let capture = Capture::load(&corpus.manifest)?;
         let operation = OperationId::new("symbols.lookup.hit");

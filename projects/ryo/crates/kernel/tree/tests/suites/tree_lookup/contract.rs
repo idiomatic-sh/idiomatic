@@ -1,12 +1,12 @@
 //! Cached postings belong to one publication, even across worker reads.
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_lookup::interface::TreeLookupServicePort as _,
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
-};
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn lookup_observes_the_current_publication() {
-    let trees = crate::trees(instrumentation::Off);
+    let trees = crate::trees(Off);
     let mut tree = trees.empty();
     for start in [0, 2] {
         let writer = tree.writer(2.into());

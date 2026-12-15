@@ -1,24 +1,27 @@
 //! Extend a snapshot's membership directory without rewriting earlier spelling bytes.
 use super::interface::HistoryServicePort;
 use super::types::{BranchDigit, HashShift, PageWrite, VisibleRecord, WriterLine};
+use crate::intern::types::DictionaryPoint;
 use crate::lookup::types::TextBytes;
+use core::hash::BuildHasher;
 use instrumentation::Instruments;
+use std::collections::hash_map::RandomState;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::ops::Index;
 
 use crate::lookup::types::{
     BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, MembershipEdge, OrdinaryIndex,
     PageNode, PendingCount, PendingSegment, SegmentChildren, SegmentList, SegmentRank, SegmentTree,
     SpellingHash, SymbolSlots, TextId, VisibleSlots, WordMeta, WriterFamily,
 };
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicU8, Ordering},
-};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 
 impl Default for WriterFamily {
     fn default() -> Self {
-        let state = std::collections::hash_map::RandomState::new();
-        let low = u128::from(core::hash::BuildHasher::hash_one(&state, 0_u64));
-        let high = u128::from(core::hash::BuildHasher::hash_one(&state, 1_u64));
+        let state = RandomState::new();
+        let low = u128::from(BuildHasher::hash_one(&state, 0_u64));
+        let high = u128::from(BuildHasher::hash_one(&state, 1_u64));
         Self(low | (high << 64))
     }
 }
@@ -277,9 +280,9 @@ impl Drop for CollisionId {
 }
 
 // Formatting a dictionary never recurses down an unbounded full-hash collision chain.
-impl std::fmt::Debug for CollisionId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.id, f)
+impl Debug for CollisionId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.id, f)
     }
 }
 
@@ -318,10 +321,9 @@ impl<I: Instruments> HistoryServicePort for HistoryService<I> {
         part: &Arc<SymbolSlots>,
         line: WriterLine,
     ) -> FragmentHistory {
-        self.kit.measure(
-            crate::intern::types::DictionaryPoint::Publish.into(),
-            || publish_history(prior, part, line),
-        )
+        self.kit.measure(DictionaryPoint::Publish.into(), || {
+            publish_history(prior, part, line)
+        })
     }
 }
 
@@ -531,7 +533,7 @@ pub(super) fn insert_for_test(
     add_to_page(edge, inherited, shift, writer, entry)
 }
 
-impl std::ops::Index<TextId> for FragmentHistory {
+impl Index<TextId> for FragmentHistory {
     type Output = [u8];
     fn index(&self, index: TextId) -> &Self::Output {
         historical_text(self, index).into()

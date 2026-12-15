@@ -1,6 +1,8 @@
 //! Opaque column batches and per-thread pool storage types.
 
+use super::constants;
 use crate::column_pool::constants::{CLASSES, POOL_CELLS};
+use instrumentation::{CountName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::CellWord;
 use std::sync::{Arc, Mutex, RwLock};
@@ -83,9 +85,6 @@ impl Clone for PoolRegistry {
     }
 }
 
-use super::constants;
-use instrumentation::{CountName, PointName, count_literal, point_literal};
-
 /// The store's measuring points; each converts to its stable `store.<area>.<name>` identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PoolPoint {
@@ -102,10 +101,12 @@ pub(crate) enum PoolPoint {
 impl From<PoolPoint> for PointName {
     fn from(point: PoolPoint) -> Self {
         match point {
-            PoolPoint::Take => const { point_literal(constants::POINT_POOL_TAKE) },
-            PoolPoint::Share => const { point_literal(constants::POINT_POOL_SHARE) },
-            PoolPoint::List => const { point_literal(constants::POINT_POOL_LIST) },
-            PoolPoint::Give => const { point_literal(constants::POINT_POOL_GIVE) },
+            PoolPoint::Take => const { instrumentation::point_literal(constants::POINT_POOL_TAKE) },
+            PoolPoint::Share => {
+                const { instrumentation::point_literal(constants::POINT_POOL_SHARE) }
+            }
+            PoolPoint::List => const { instrumentation::point_literal(constants::POINT_POOL_LIST) },
+            PoolPoint::Give => const { instrumentation::point_literal(constants::POINT_POOL_GIVE) },
         }
     }
 }
@@ -121,8 +122,10 @@ pub(crate) enum PoolCount {
 impl From<PoolCount> for CountName {
     fn from(count: PoolCount) -> Self {
         match count {
-            PoolCount::RowsIn => const { count_literal(constants::COUNT_ROWS_IN) },
-            PoolCount::RowsOut => const { count_literal(constants::COUNT_ROWS_OUT) },
+            PoolCount::RowsIn => const { instrumentation::count_literal(constants::COUNT_ROWS_IN) },
+            PoolCount::RowsOut => {
+                const { instrumentation::count_literal(constants::COUNT_ROWS_OUT) }
+            }
         }
     }
 }

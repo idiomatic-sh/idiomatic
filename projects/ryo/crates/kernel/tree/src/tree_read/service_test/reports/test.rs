@@ -1,14 +1,19 @@
 //! Properties and diagnostics retain their producer.
+use super::super::super::interface::TreeReadServicePort;
 use crate::tree_read::types::*;
+use instrumentation::Off;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{Count, Position};
 
-fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
+fn check(service: &mut impl TreeReadServicePort) {
     let _sink = service.writer(8.into());
     assert_eq!(
         service.diagnostics().collect::<Vec<_>>(),
         Vec::<Diagnostic<'_>>::new()
     );
-    let root = ryo_table::table::types::Position::from(0);
-    let one = ryo_table::table::types::Count::from(1);
+    let root = Position::from(0);
+    let one = Count::from(1);
     service.enter_node(1.into(), 0.into(), 0.into());
     let prop = PropertyId::from(7);
     let recorded = PropertyText::Recorded("first".into());
@@ -31,7 +36,7 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     assert_ne!(service.syntax_error_count(), one);
     service.diagnose(0.into(), 1.into(), "bad".into());
     assert_eq!(service.syntax_error_count(), one);
-    let two = ryo_table::table::types::Count::from(2);
+    let two = Count::from(2);
     assert_ne!(service.syntax_error_count(), two);
     service.diagnose_with_metadata(0.into(), 1.into(), "detail".into(), meta);
     assert_eq!(service.syntax_error_count(), two);
@@ -71,25 +76,16 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
 }
 #[test]
 fn properties_and_diagnostics_retain_their_producer() {
-    use ryo_table::table::interface::TableServicePort as _;
     check(&mut super::super::super::factory::new(
-        instrumentation::Off,
-        ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )
-        .row_lookup(),
-        crate::numbering::factory::new(instrumentation::Off),
+        Off,
+        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+        crate::numbering::factory::new(Off),
         crate::tree_lookup::factory::new(
-            instrumentation::Off,
-            ryo_table::factory::new(
-                instrumentation::Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )
-            .row_lookup(),
-            crate::numbering::factory::new(instrumentation::Off),
-            crate::tree_text::factory::new(instrumentation::Off),
+            Off,
+            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+            crate::numbering::factory::new(Off),
+            crate::tree_text::factory::new(Off),
         ),
-        crate::tree_write::factory::new(instrumentation::Off),
+        crate::tree_write::factory::new(Off),
     ));
 }

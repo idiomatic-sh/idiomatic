@@ -1,9 +1,12 @@
 use super::interface::TableServicePort as _;
+use super::schema::{IndexBudget, ShapeStorage as SchemaShapeStorage};
 use super::types as table;
-use crate::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ShapeColumn},
-};
+use super::types::Count;
+use crate::row_lookup::types::IndexSpare;
+use crate::table::errors::TableError;
+use crate::table::schema::{ColumnNumber, Shape, ShapeStorage};
+use crate::table::types::{CellKind, ShapeColumn};
+use instrumentation::Off;
 use std::sync::atomic::Ordering;
 
 #[test]
@@ -18,10 +21,7 @@ fn a_shape_is_send_and_sync() {
 
 #[test]
 fn a_cloned_shape_shares_its_columns() {
-    let service = crate::factory::new(
-        instrumentation::Off,
-        crate::row_lookup::types::IndexSpare::default(),
-    );
+    let service = crate::factory::new(Off, IndexSpare::default());
     let columns: Vec<_> = (0_u32..200)
         .map(|i| ShapeColumn {
             name: format!("column{i}").into(),
@@ -49,10 +49,7 @@ fn a_cloned_shape_shares_its_columns() {
 
 #[test]
 fn a_wide_shape_keeps_first_match_across_shared_lookups() {
-    let service = crate::factory::new(
-        instrumentation::Off,
-        crate::row_lookup::types::IndexSpare::default(),
-    );
+    let service = crate::factory::new(Off, IndexSpare::default());
     let declarations = || {
         (0_u32..256)
             .map(|ordinal| ShapeColumn {
@@ -70,7 +67,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     let shape = Shape::from(declarations());
     let other = Shape::from(declarations());
     let representation = format!("{shape:?}");
-    let error = crate::table::errors::TableError::NoSuchColumn {
+    let error = TableError::NoSuchColumn {
         name: "not present".to_owned().into(),
         shape: other.clone(),
     };
@@ -78,7 +75,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
         service.column_number(&shape, "not present".into()),
         Err(error.clone())
     );
-    let crate::table::schema::ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
+    let ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
         panic!("wide shape must admit indexing")
     };
     assert!(
@@ -122,10 +119,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
 
 #[test]
 fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
-    let service = crate::factory::new(
-        instrumentation::Off,
-        crate::row_lookup::types::IndexSpare::default(),
-    );
+    let service = crate::factory::new(Off, IndexSpare::default());
 
     for (width, comparisons) in [(255_usize, 8_usize), (256, 9), (257, 9)] {
         let shape = Shape::from(
@@ -136,14 +130,14 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
                 })
                 .collect::<Vec<_>>(),
         );
-        let super::schema::ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
+        let SchemaShapeStorage::Indexed(backing) = shape.0.as_ref() else {
             panic!("wide schema must be indexable")
         };
         let budget = width * comparisons;
         assert_eq!(backing.remaining_scan_cost.load(Ordering::Relaxed), budget);
         assert_eq!(
             service.column_number(&shape, "missing".into()),
-            Err(crate::table::errors::TableError::NoSuchColumn {
+            Err(TableError::NoSuchColumn {
                 name: "missing".to_owned().into(),
                 shape: shape.clone()
             })
@@ -157,7 +151,7 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
 
 #[test]
 fn only_indexable_widths_with_a_representable_construction_cost_get_a_budget() {
-    let index_cost = |width: super::types::Count| super::schema::IndexBudget::from(width).cost;
+    let index_cost = |width: Count| IndexBudget::from(width).cost;
     let minimum = super::constants::INDEXABLE_WIDTH;
     assert_eq!(index_cost((minimum - 1).into()), None);
     assert_eq!(index_cost(minimum.into()), Some((minimum * 8).into()));

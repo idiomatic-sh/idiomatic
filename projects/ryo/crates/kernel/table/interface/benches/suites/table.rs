@@ -1,16 +1,20 @@
 //! Replay and synthetic growth cases for table.
 
-use super::row_lookup::{check_count, fixture};
+use super::row_lookup;
 use divan::Bencher;
-use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::{
-    errors::TableError,
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, Half, NameText, ShapeColumn, WordMap, WordRenumbering},
+use instrumentation::{Instruments, Off};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
-use std::hint::black_box;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Half, NameText, ShapeColumn, WordMap, WordRenumbering,
+};
+use std::hint;
 
 /// Construct a schema with a distinct owned name for every column.
 fn columns(count: u32) -> Vec<ShapeColumn> {
@@ -36,15 +40,14 @@ pub(crate) fn shape_from(bencher: Bencher<'_, '_>, count: u32) {
 
 /// Read the columns and find the last name in a schema of this width.
 pub(crate) fn shape_columns(bencher: Bencher<'_, '_>, count: u32) {
-    let service = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(Off, IndexSpare::default());
     let shape = Shape::from(columns(count));
     let last = (count - 1).to_string();
     bencher.bench_local(|| {
-        let _observed = black_box(shape.as_ref());
-        black_box(service.column_number(&shape, NameText::from(black_box(last.as_str()))))
+        let _observed = hint::black_box(shape.as_ref());
+        hint::black_box(
+            service.column_number(&shape, NameText::from(hint::black_box(last.as_str()))),
+        )
     });
 }
 
@@ -53,17 +56,14 @@ pub(crate) fn shape_clone(bencher: Bencher<'_, '_>, count: u32) {
     let shape = Shape::from(columns(count));
     bencher.bench_local(|| {
         for _ in 0..count {
-            let _observed = black_box(shape.clone());
+            let _observed = hint::black_box(shape.clone());
         }
     });
 }
 
 /// Reserve a mapping for each word and snapshot its prefix.
 pub(crate) fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
-    let service = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(Off, IndexSpare::default());
     let prefix: Vec<Half> = (0..count).map(Half::from).collect();
     bencher.bench_local(|| {
         let mut reserved = service.reserved_words(word(u32::MAX));
@@ -76,10 +76,7 @@ pub(crate) fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
 
 /// Add a contiguous file-owned suffix.
 pub(crate) fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
-    let service = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(Off, IndexSpare::default());
     bencher
         .with_inputs(|| {
             service.word_map(WordRenumbering(&[]), service.reserved_words(word(u32::MAX)))
@@ -88,16 +85,13 @@ pub(crate) fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
             for ordinal in 0..count {
                 service.own(map, word(ordinal), word(ordinal + count));
             }
-            let _observed = black_box(map);
+            let _observed = hint::black_box(map);
         });
 }
 
 /// Translate each file id with its already prepared map.
 pub(crate) fn word_map_run_word(bencher: Bencher<'_, '_>, count: u32) {
-    let service = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(Off, IndexSpare::default());
     let prefix: Vec<Half> = (0..count).rev().map(Half::from).collect();
     let map = service.word_map(
         WordRenumbering(&prefix),
@@ -105,7 +99,7 @@ pub(crate) fn word_map_run_word(bencher: Bencher<'_, '_>, count: u32) {
     );
     bencher.bench_local(|| {
         for ordinal in 0..count {
-            let _observed = black_box(service.run_word(&map, black_box(word(ordinal))));
+            let _observed = hint::black_box(service.run_word(&map, hint::black_box(word(ordinal))));
         }
     });
 }
@@ -142,8 +136,8 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         ];
         let mut inputs = Vec::new();
         let mut expected = Vec::new();
-        let columns = fixture::<Fixture>(capture)?.columns;
-        check_count(capture, <Self as ReplayCase<I>>::OPERATION, columns.len())?;
+        let columns = row_lookup::fixture::<Fixture>(capture)?.columns;
+        row_lookup::check_count(capture, <Self as ReplayCase<I>>::OPERATION, columns.len())?;
         for (names, types, asked, result) in columns {
             if names.len() != types.len() {
                 return Err(ReplayError::new("reference schema length mismatch"));
@@ -167,10 +161,7 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         })
     }
     fn run((kit, inputs, result): &mut Self::Prepared) -> Self::Output<'_> {
-        let service = ryo_table::factory::new(
-            kit.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
+        let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
         result.extend(
             inputs
                 .iter()
@@ -178,11 +169,8 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         );
         result
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
         checks.check(
@@ -220,25 +208,22 @@ struct WordInputs {
 
 /// Translate an entire symbol column before it is packed.
 pub(crate) struct TranslateReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for TranslateReplay {
+impl ReplayCase<RecordingKit> for TranslateReplay {
     const OPERATION: OperationId = OperationId::new("table.word_map.translate");
-    type Prepared = (ryo_replay::ComponentKit, WordMap, Vec<CellWord>);
+    type Prepared = (ComponentKit, WordMap, Vec<CellWord>);
     type Expected = Vec<u64>;
     type Output<'a> = Vec<CellWord>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_count(capture, Self::OPERATION, 1)?;
+        row_lookup::check_count(capture, Self::OPERATION, 1)?;
         let input: WordInputs = serde_json::from_slice(capture.file("input.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = serde_json::from_slice(capture.file("expected.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let kit = kit.at_point("table.word_map.translate");
-        let service = ryo_table::factory::new(
-            kit.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
+        let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
         let mut reserved = service.reserved_words(input.absent.into());
         for (file, run) in input.reserved {
             service.reserve(&mut reserved, file.into(), run.into());
@@ -258,17 +243,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for TranslateReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        ryo_table::factory::new(
-            state.0.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )
-        .translate(&state.1, &state.2)
+        ryo_table::factory::new(state.0.clone(), IndexSpare::default())
+            .translate(&state.1, &state.2)
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
         checks.check(
@@ -289,7 +268,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for TranslateReplay {
     }
 }
 
-impl ryo_replay::Counterexample<ColumnNumberReplay> for ColumnNumber {
+impl Counterexample<ColumnNumberReplay> for ColumnNumber {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = (u32::from(*self) ^ 1).into();
         Ok(())

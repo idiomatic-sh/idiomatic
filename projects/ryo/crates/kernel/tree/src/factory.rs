@@ -1,11 +1,11 @@
 //! Bind a worker's tree storage, postings and coordinates once.
-use crate::{
-    locate, numbering, tree_read, tree_text, tree_write, trees::interface::TreesServicePort,
-};
+use crate::trees::interface::TreesServicePort;
+use crate::{locate, numbering, tree_read, tree_text, tree_write};
+use instrumentation::Instruments;
 use ryo_table::row_lookup::interface::RowLookupServicePort;
 /// Configure independently reusable trees and coordinate cursors for one worker.
 pub fn new(
-    instruments: impl instrumentation::Instruments,
+    instruments: impl Instruments,
     indexes: impl RowLookupServicePort + 'static,
 ) -> impl TreesServicePort {
     let kit = instruments.clone();

@@ -1,8 +1,12 @@
-use super::interface::RowLookupServicePort as _;
-use crate::{
-    row_lookup::types::IndexKey, row_lookup::types::IndexSpare, table::types::CellWord,
-    table::types::RowNumber,
-};
+use super::interface::RowLookupServicePort;
+use super::types::{ColumnIndex, NullBucket, PostingStorage};
+use crate::row_lookup::types::{IndexKey, IndexSpare};
+use crate::table::types::{CellWord, RowNumber};
+use instrumentation::recording::Recorder as RecordingRecorder;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use rustc_hash::FxHashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex};
 
 #[test]
 fn the_largest_supported_index_has_a_finite_last_ordinal() {
@@ -24,7 +28,7 @@ fn the_largest_supported_index_has_a_finite_last_ordinal() {
 
 #[test]
 fn an_index_answers_each_keys_rows_in_row_order() {
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
     for base in [0, 1_u64 << 40_u32] {
         let keys = [base + 1, base, base + 1, base + 2, base + 1].map(IndexKey::from);
 
@@ -92,7 +96,7 @@ fn an_index_answers_each_keys_rows_in_row_order() {
 #[test]
 fn a_given_back_index_lends_its_buffers_to_the_next() {
     for base in [0, 1_u64 << 40_u32] {
-        let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+        let mut indexes = super::factory::new(Off, IndexSpare::default());
 
         let mut keys = Vec::with_capacity(128);
         keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
@@ -149,7 +153,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         }
     }
 
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
     let keys = vec![IndexKey::from(0); 65_537];
     let finished = indexes.build(keys.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
@@ -169,7 +173,7 @@ fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
     let finished = indexes.build(input.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
     let original = indexes.as_ref().keys.as_ptr();
-    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let interrupted = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let keys = input.into_iter().enumerate().map(|(pos, key)| {
             assert_ne!(pos, 1, "interrupt after emitting one key");
             key
@@ -196,48 +200,45 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     held.order.reserve(65_537);
     held.fill.reserve(65_537);
     {
-        let mut indexes = super::factory::new(instrumentation::Off, held);
+        let mut indexes = super::factory::new(Off, held);
         let built = indexes.build(std::iter::once(0.into()));
         let _retained_after_built = indexes.give_back(built);
         assert_eq!(indexes.as_ref().order.capacity(), 0);
         assert_eq!(indexes.as_ref().fill.capacity(), 0);
     }
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
     for capacity in [1 << 20_u32, 1, (1 << 20_u32) + 1] {
-        let index = super::types::PostingStorage {
+        let index = PostingStorage {
             offsets: Vec::new(),
             rows: Vec::with_capacity(capacity),
-            spans: rustc_hash::FxHashMap::default(),
+            spans: FxHashMap::default(),
             base: 0.into(),
             present_buckets: 0.into(),
-            null_bucket: super::types::NullBucket::Absent,
+            null_bucket: NullBucket::Absent,
         };
         assert_eq!(
-            indexes.give_back(super::types::ColumnIndex(index)),
+            indexes.give_back(ColumnIndex(index)),
             (1_usize << 20_u32).into()
         );
     }
     assert_eq!(indexes.as_ref().buffers.len(), 1);
     for capacity in std::iter::once(4097).chain(std::iter::repeat_n(2, 65)) {
-        let mut spans = rustc_hash::FxHashMap::default();
+        let mut spans = FxHashMap::default();
         spans.reserve(capacity);
-        let index = super::types::PostingStorage {
+        let index = PostingStorage {
             offsets: Vec::new(),
             rows: Vec::new(),
             spans,
             base: 0.into(),
             present_buckets: 0.into(),
-            null_bucket: super::types::NullBucket::Absent,
+            null_bucket: NullBucket::Absent,
         };
-        let _retained_after_index = indexes.give_back(super::types::ColumnIndex(index));
+        let _retained_after_index = indexes.give_back(ColumnIndex(index));
     }
     let maps = &indexes.as_ref().maps;
     assert_eq!(maps.len(), 64);
     assert!(maps.iter().all(|map| map.capacity() <= 4096));
 }
-
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
@@ -299,7 +300,7 @@ fn table_enters_every_point() {
 
 #[test]
 fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
 
     let base = 42_u64 << 32_u32;
     // Dense node-ID-like keys with a high file-id prefix and embedded NULLs.
@@ -329,7 +330,7 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
 
 #[test]
 fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
 
     let count = 270_000_u64;
     let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
@@ -367,7 +368,7 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
 
 #[test]
 fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() {
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
 
     // 1. Empty input builds an empty index without disturbing spare buffers.
     let empty = indexes.build(std::iter::empty());
@@ -450,7 +451,7 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
 
 #[test]
 fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order() {
-    let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::default());
 
     // High-cardinality oversized (> 65_536) sparse keys: exact lookups + oversized `order` released.
     let total = 70_000_usize;
@@ -496,7 +497,7 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
 
 #[test]
 fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = RecordingRecorder::default();
     let mut indexes = super::factory::new(kit.clone(), IndexSpare::default());
 
     for base in [u64::MAX - 4, 0, 1_u64 << 40_u32] {
@@ -539,7 +540,7 @@ fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     let mut indexes = super::factory::new(kit.clone(), initial);
     let count = usize::try_from(u32::MAX).expect("native width") + 1;
     let oversized = std::iter::repeat_n(IndexKey::from(7), count);
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         drop(indexes.build(oversized));
     }))
     .expect_err("cannot address more than u32::MAX rows");
@@ -552,15 +553,14 @@ fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     assert_eq!(kit.0.lock().expect("events").len(), 0);
 }
 
-fn check(service: &mut impl super::interface::RowLookupServicePort) {
-    use super::types::{ColumnIndex, NullBucket, PostingStorage};
+fn check(service: &mut impl RowLookupServicePort) {
     let expected = ColumnIndex(PostingStorage {
         base: 3.into(),
         present_buckets: 2.into(),
         null_bucket: NullBucket::Absent,
         offsets: vec![0.into(), 2.into(), 3.into()],
         rows: vec![0.into(), 2.into(), 1.into()],
-        spans: rustc_hash::FxHashMap::default(),
+        spans: FxHashMap::default(),
     });
     assert_eq!(
         service.build([3, 4, 3].map(IndexKey::from).into_iter()),
@@ -582,22 +582,19 @@ fn check(service: &mut impl super::interface::RowLookupServicePort) {
         null_bucket: NullBucket::Absent,
         offsets: vec![0.into(), 2.into(), 3.into()],
         rows: vec![0.into(), 2.into(), 1.into()],
-        spans: rustc_hash::FxHashMap::default(),
+        spans: FxHashMap::default(),
     });
     assert_eq!(service.recycle_in(&mut file, returned), 6.into());
     assert_eq!(service.give_back(expected), 6.into());
 }
 #[test]
 fn index_covers_all_input_rows() {
-    check(&mut super::factory::new(
-        instrumentation::Off,
-        IndexSpare::default(),
-    ));
+    check(&mut super::factory::new(Off, IndexSpare::default()));
 }
 
 #[test]
 fn cloning_a_warm_lookup_starts_an_independent_worker_budget() {
-    let mut original = super::factory::new(instrumentation::Off, IndexSpare::default());
+    let mut original = super::factory::new(Off, IndexSpare::default());
     let keys = [1_u64, 0, 1, 2].map(IndexKey::from);
     let first = original.build(keys.into_iter());
     let retained = original.give_back(first);

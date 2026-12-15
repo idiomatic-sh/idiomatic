@@ -1,23 +1,21 @@
 //! Read a finished syntax tree and lazily build its indexes.
 
 use super::types::{
-    AttachedRoot, ChildOrdinal, ElementForm, FieldCode, Implied, KindBits, KindsPresent, Presence,
+    AttachedRoot, ChildOrdinal, ElementForm, FieldCode, FileColumns, Implied, KindBits, KindSet,
+    KindsPresent, Presence,
 };
+use crate::tree_events::interface::TreeEventsServicePort;
+use crate::tree_lookup::interface::TreeLookupServicePort;
 use crate::tree_reports::interface::TreeReportsServicePort;
 use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
+use std::fmt::Debug;
 
 /// Read a finished syntax tree and lazily build its indexes.
 pub trait TreeReadServicePort:
-    TreeReportsServicePort
-    + crate::tree_events::interface::TreeEventsServicePort
-    + AsRef<super::types::FileColumns>
-    + Send
-    + Sync
-    + std::fmt::Debug
-    + 'static
+    TreeReportsServicePort + TreeEventsServicePort + AsRef<FileColumns> + Send + Sync + Debug + 'static
 {
     /// Reader bound with this worker.
-    type Lookup: crate::tree_lookup::interface::TreeLookupServicePort;
+    type Lookup: TreeLookupServicePort;
     /// Lend the file query worker without its writer.
     fn lookup(&self) -> &Self::Lookup;
     /// Yield populated grammar kinds in numeric order.
@@ -31,7 +29,7 @@ pub trait TreeReadServicePort:
     /// Begin a new file, reusing the previous parser storage.
     fn writer(&mut self, kinds: Count) -> &mut Self;
     /// Record additional structural summaries and nearest enclosing kinds.
-    fn structured_writer(&mut self, kinds: Count, sets: &[super::types::KindSet]) -> &mut Self;
+    fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self;
     /// Finish and lend the current file without copying its columns.
     ///
     /// # Panics

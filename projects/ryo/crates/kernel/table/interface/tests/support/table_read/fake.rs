@@ -1,21 +1,21 @@
 //! Borrowed reads, cursor dispatch and ordered piece selection.
-use super::super::stored_read::fake::{CountingPacked, NULL, ordinal, slot};
-use super::super::tables::recorder::{Crossings, add};
-use crate::subject::{
-    column_read::interface::ColumnReadServicePort,
-    row_lookup::types::IndexSpare,
-    stored_read::interface::StoredReadServicePort,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort,
-    table_read::interface::TableReadServicePort,
+use super::super::stored_read::fake;
+use super::super::stored_read::fake::{CountingPacked, NULL};
+use super::super::tables::recorder;
+use super::super::tables::recorder::Crossings;
+use crate::subject::column_read::interface::ColumnReadServicePort;
+use crate::subject::row_lookup::types::{ColumnIndex, IndexSpare};
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber, WordMap,
 };
-use crate::subject::{row_lookup::types::ColumnIndex, table::schema::Shape, table::types::WordMap};
-use ryo_table::{
-    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
-};
+use crate::subject::table_columns::interface::TableColumnsServicePort;
+use crate::subject::table_read::interface::TableReadServicePort;
+use instrumentation::Off;
+use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::DirectSlice;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -62,7 +62,9 @@ impl<'a> CountingReader<'a> {
     /// Read the underlying logical word without incrementing interface counters.
     pub(crate) fn word(self, row: usize, column: usize) -> CellWord {
         match self.source {
-            Source::Piece(piece) => piece.cell(ordinal(row).into(), ordinal(column).into()),
+            Source::Piece(piece) => {
+                piece.cell(fake::ordinal(row).into(), fake::ordinal(column).into())
+            }
             Source::Local(table, raw) => match &table.data {
                 Contents::Written(cols) => cols[column][row],
                 Contents::Filled(cols) if raw => cols[column][row],
@@ -74,7 +76,8 @@ impl<'a> CountingReader<'a> {
                     let mut row = row;
                     for piece in pieces {
                         if row < piece.0.rows {
-                            return piece.cell(ordinal(row).into(), ordinal(column).into());
+                            return piece
+                                .cell(fake::ordinal(row).into(), fake::ordinal(column).into());
                         }
                         row -= piece.0.rows;
                     }
@@ -130,7 +133,7 @@ impl<'a> CountingReader<'a> {
             (false, true) => &self.counters.owned_at,
             (false, false) => &self.counters.owned_cell,
         };
-        add(counter, 1);
+        recorder::add(counter, 1);
     }
     /// Lexicographic ordering for distinct.
     pub(crate) fn compare_rows(self, first: usize, second: usize) -> Ordering {
@@ -149,7 +152,7 @@ impl StoredReadServicePort for CountingReader<'_> {
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         match self.source {
-            Source::Local(table, _) => table.shape.as_ref()[slot(u32::from(column))].kind,
+            Source::Local(table, _) => table.shape.as_ref()[fake::slot(u32::from(column))].kind,
             Source::Piece(schema) => schema.kind(column),
         }
     }
@@ -161,9 +164,9 @@ impl StoredReadServicePort for CountingReader<'_> {
     }
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
         self.count(false);
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         self.ask(column, 8);
-        self.word(slot(u32::from(row)), column)
+        self.word(fake::slot(u32::from(row)), column)
     }
 }
 /// Cursor to one borrowed column.
@@ -175,10 +178,10 @@ pub(crate) struct CountingColumn<'a> {
 impl ColumnReadServicePort for CountingColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.reader.count(true);
-        self.reader.word(slot(u32::from(row)), self.column)
+        self.reader.word(fake::slot(u32::from(row)), self.column)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 impl TableColumnsServicePort for CountingReader<'_> {
@@ -187,9 +190,9 @@ impl TableColumnsServicePort for CountingReader<'_> {
     where
         Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         if matches!(self.source, Source::Local(_, true)) {
-            add(&self.counters.raw_columns, 1);
+            recorder::add(&self.counters.raw_columns, 1);
         }
         self.ask(column, 4);
         CountingColumn {
@@ -204,9 +207,8 @@ impl TableReadServicePort for CountingReader<'_> {
         into.extend_from_slice(self.rows_of(column, key).0);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
-        let column = slot(u32::from(column));
-        let mut indexes =
-            ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+        let column = fake::slot(u32::from(column));
+        let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
         let build = || {
             indexes.build(
                 (0..usize::from(self.rows())).map(|row| u64::from(self.word(row, column)).into()),
@@ -219,10 +221,10 @@ impl TableReadServicePort for CountingReader<'_> {
         indexes.get(index, u64::from(key).into())
     }
     fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         (0..usize::from(self.rows()))
             .filter(move |&row| self.word(row, column) == key)
-            .map(|row| ordinal(row).into())
+            .map(|row| fake::ordinal(row).into())
     }
 }
 /// Ordered in-place view over selected blocks, or a standalone table.

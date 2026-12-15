@@ -1,7 +1,10 @@
 //! Isolated allocation guarantees for the packed dictionary.
 #![cfg(test)]
+use dhat::Alloc;
+use std::io::Write;
+use std::process::Command;
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 
 #[path = "suites/allocations.rs"]
 mod suites;
@@ -11,7 +14,7 @@ fn isolated(qualified: &str) -> bool {
     if std::env::args().skip(1).eq(exact) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(exact)
         .output()
         .expect("run isolated allocation test");
@@ -26,7 +29,7 @@ fn isolated(qualified: &str) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     if std::env::args().any(|arg| arg == "--nocapture") {
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
             .expect("report isolated observation");
     }
     false

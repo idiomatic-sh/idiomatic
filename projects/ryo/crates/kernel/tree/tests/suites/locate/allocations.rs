@@ -1,8 +1,9 @@
 //! The line index is reused when moving between files.
-use ryo_tree::{
-    locate::{interface::LocateServicePort as _, types::Place},
-    trees::interface::TreesServicePort as _,
-};
+use dhat::Profiler;
+use instrumentation::Off;
+use ryo_tree::locate::interface::LocateServicePort as _;
+use ryo_tree::locate::types::Place;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn same_size_file_reuses_the_line_index() {
     if !crate::isolated(concat!(
@@ -11,9 +12,9 @@ fn same_size_file_reuses_the_line_index() {
     )) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
+    let _prof = Profiler::builder().testing().build();
     for n in [256_u32, 1024] {
-        let mut cursor = crate::trees(instrumentation::Off).locate();
+        let mut cursor = crate::trees(Off).locate();
         let data = "a\n".repeat(usize::try_from(n).unwrap());
         let bytes = data.as_bytes().into();
         let end = (2 * n).into();

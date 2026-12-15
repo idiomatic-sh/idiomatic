@@ -1,4 +1,6 @@
 //! Storage for untouched tree columns and source offsets remains lazy.
+use dhat::Profiler;
+use instrumentation::Off;
 use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn fresh_file_and_cursor_defer_storage() {
@@ -8,8 +10,8 @@ fn fresh_file_and_cursor_defer_storage() {
     )) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
-    let workers = crate::trees(instrumentation::Off);
+    let _prof = Profiler::builder().testing().build();
+    let workers = crate::trees(Off);
     for n in [256_u32, 1024] {
         let before = crate::blocks();
         let retained = crate::live_bytes();

@@ -1,6 +1,9 @@
-use super::interface::RowKeyServicePort as _;
+use super::interface::RowKeyServicePort;
 use super::types::InlineKey;
-use crate::table::types::CellWord;
+use crate::table::schema::ColumnNumber;
+use crate::table::types::{CellWord, RowNumber};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::borrow::Borrow as _;
 use std::collections::hash_map::DefaultHasher;
@@ -78,8 +81,7 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
 
 #[test]
 fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
-    use crate::table::{schema::ColumnNumber, types::RowNumber};
-    let recorder = instrumentation::recording::Recorder::default();
+    let recorder = Recorder::default();
     let grouping = super::factory::new(recorder.clone());
     let mut order = vec![RowNumber::from(99)];
     let mut kept = order.clone();
@@ -121,7 +123,7 @@ fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
     assert_ne!(key, InlineKey::from([0_u64.into()].as_slice()));
 }
 
-fn check(service: &impl super::interface::RowKeyServicePort) {
+fn check(service: &impl RowKeyServicePort) {
     let mut order = Vec::new();
     let mut kept = Vec::new();
     let columns = [[5, 2, 5], [1, 1, 1]]
@@ -131,11 +133,11 @@ fn check(service: &impl super::interface::RowKeyServicePort) {
         service.first_rows(columns, 3.into(), &mut order, &mut kept),
         2.into()
     );
-    assert_eq!(kept, [0, 1].map(crate::table::types::RowNumber::from));
-    assert_eq!(order, [1, 0, 2].map(crate::table::types::RowNumber::from));
+    assert_eq!(kept, [0, 1].map(RowNumber::from));
+    assert_eq!(order, [1, 0, 2].map(RowNumber::from));
 }
 
 #[test]
 fn ordered_keys_keep_source_positions() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }

@@ -1,7 +1,7 @@
 //! The `column_pool` contract.
 
-use crate::table::types::Count;
-use crate::table::types::RowCount;
+use super::types::PoolColumns;
+use crate::table::types::{Count, RowCount};
 use crate::tables::types::WorkerShare;
 /// Budgeted column storage shared by a worker group.
 pub trait ColumnPoolServicePort: Clone + Send + Sync {
@@ -39,5 +39,3 @@ pub trait ColumnPoolServicePort: Clone + Send + Sync {
     /// budget.
     fn give_retained(&self, retained_cells: Count, columns: PoolColumns);
 }
-
-use super::types::PoolColumns;

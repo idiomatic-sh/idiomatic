@@ -1,9 +1,14 @@
 //! Exercise every direct public tree observation on one two-element tree.
+use instrumentation::Off;
 use ryo_table::table::types::{ByteSpan, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 #[test]
 fn tree_read_conforms() {
-    let mut tree = crate::trees(instrumentation::Off).empty();
+    let mut tree = crate::trees(Off).empty();
     let writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.decoded_token(2.into(), 1.into(), 0.into(), 1.into(), "x".into());
@@ -46,9 +51,3 @@ fn tree_read_conforms() {
     assert_eq!(read.implied_of(root), Implied::No);
     assert_eq!(read.presence_of(2.into()), Presence::Present);
 }
-
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    trees::interface::TreesServicePort as _,
-};

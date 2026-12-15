@@ -1,23 +1,21 @@
 //! A worker-local fixture for executing the table port without a store dependency.
 
-use super::super::stored_read::fake::{CountingAnswers, CountingPacked, slot};
+use super::super::stored_read::fake;
+use super::super::stored_read::fake::{CountingAnswers, CountingPacked};
 use super::super::table_read::fake::{Contents, CountingPieces, CountingReader, LocalTable};
 use super::super::table_write::fake::{CountingAnswerWriter, CountingWriter};
 use super::recorder::Crossings;
-use crate::subject::{
-    pack_tables::interface::PackTablesServicePort,
-    stored_read::interface::StoredReadServicePort,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
-            RowCount, WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort,
-    worker_tables::interface::WorkerTablesServicePort,
+use crate::subject::pack_tables::interface::PackTablesServicePort;
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount,
+    WordMap, WordRenumbering,
 };
+use crate::subject::table_columns::interface::TableColumnsServicePort;
+use crate::subject::worker_tables::interface::WorkerTablesServicePort;
+use ryo_table::table::types::{Count, WordBinding};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -132,8 +130,7 @@ impl WorkerTablesServicePort for CountingStore {
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
         Rc::clone(slot)
     }
-    fn words_bound(&self, slot: &Self::Validated) -> ryo_table::table::types::WordBinding {
-        use ryo_table::table::types::WordBinding;
+    fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
         if slot.words.get().is_some() {
             WordBinding::Bound
         } else {
@@ -160,12 +157,7 @@ impl WorkerTablesServicePort for CountingStore {
             &self.counters,
         )
     }
-    fn write_prefix(
-        &mut self,
-        shape: &Shape,
-        width: ryo_table::table::types::Count,
-        rows: RowCount,
-    ) -> CountingWriter {
+    fn write_prefix(&mut self, shape: &Shape, width: Count, rows: RowCount) -> CountingWriter {
         CountingWriter::new(
             shape,
             usize::from(rows),
@@ -217,7 +209,7 @@ impl WorkerTablesServicePort for CountingStore {
         )
     }
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Keys {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         let reader = self.read(table);
         let words = table.columns[column].keys.get_or_init(|| {
             let mut words: Vec<_> = (0..table.rows)
@@ -322,7 +314,7 @@ impl WorkerTablesServicePort for CountingStore {
     }
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
         if matches!(table.data, Contents::Population(_))
-            && table.shape.as_ref()[slot(u32::from(column))].kind == CellKind::Node
+            && table.shape.as_ref()[fake::slot(u32::from(column))].kind == CellKind::Node
         {
             KeyReach::FilePieces
         } else {

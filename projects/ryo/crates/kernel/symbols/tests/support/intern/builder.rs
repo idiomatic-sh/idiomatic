@@ -1,5 +1,7 @@
 // Decode a pinned reference dictionary and restore its state outside the measured calls.
 
+use core::array::TryFromSliceError;
+use instrumentation::Off;
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
@@ -36,7 +38,7 @@ pub(crate) struct CapturedWords {
 
 /// Restore the base (shared) and initial writable slots from the reference binary.
 pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let mut reader = capture.file("words.bin")?;
     if take(&mut reader, 4)? != b"RYS1" {
         return Err(ReplayError::new("unknown symbol capture version"));
@@ -109,7 +111,7 @@ fn take<'a>(reader: &mut &'a [u8], count: usize) -> Result<&'a [u8], ReplayError
 /// Read one little-endian u32.
 fn number(reader: &mut &[u8]) -> Result<u32, ReplayError> {
     Ok(u32::from_le_bytes(take(reader, 4)?.try_into().map_err(
-        |error: core::array::TryFromSliceError| ReplayError::new(error.to_string()),
+        |error: TryFromSliceError| ReplayError::new(error.to_string()),
     )?))
 }
 

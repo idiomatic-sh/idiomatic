@@ -4,10 +4,19 @@
     reason = "native modules connect the package's prescribed Cargo suite and support paths"
 )]
 
-use ryo_symbols::intern::interface::InternServicePort as _;
+use builder::Call;
+use core::convert::Infallible;
+use divan::Bencher;
+use instrumentation::Off;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId, TextLookup};
+use std::hint;
+use std::path::Path;
 /// The benchmark and contract targets share the decoder for the crate-owned capture.
 pub(crate) mod builder {
     include!(concat!(
@@ -15,10 +24,6 @@ pub(crate) mod builder {
         "/tests/support/intern/builder.rs"
     ));
 }
-
-use builder::{Call, restore};
-
-use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 
 /// Full reference sequence, including repeated spellings.
 pub(crate) struct InternReplay;
@@ -35,9 +40,7 @@ pub(crate) struct Input<D> {
     ids: Vec<TextId>,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
-    for InternReplay
-{
+impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InternReplay {
     const OPERATION: OperationId = OperationId::new("symbols.intern");
     type Prepared = Input<D>;
     type Expected = Vec<Call>;
@@ -47,7 +50,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
-        let captured = restore(capture)?;
+        let captured = builder::restore(capture)?;
         let ids = Vec::with_capacity(captured.calls.len());
         let calls = captured
             .calls
@@ -75,14 +78,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         state
     }
 
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: &'a Input<D>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: &'a Input<D>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
+        let symbols = ryo_symbols::factory::new(Off);
         checks.check(
             "assigned-ids",
             (actual
@@ -113,9 +113,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
     reason = "Divan's registered growth functions cannot propagate an invalid capture; fail the target"
 )]
 pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
-    let capture =
-        Capture::load(std::path::Path::new(builder::MANIFEST)).expect("pinned growth input");
-    restore(&capture)
+    let capture = Capture::load(Path::new(builder::MANIFEST)).expect("pinned growth input");
+    builder::restore(&capture)
         .expect("valid growth fixture")
         .calls
         .into_iter()
@@ -126,7 +125,7 @@ pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
 
 /// Fill the measured prefix before Divan begins timing a read operation.
 pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let mut dict = symbols.layer(&FrozenDictionary::default());
     for text in words {
         let _id = symbols.intern(&mut dict, text.as_ref().into());
@@ -134,39 +133,35 @@ pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
     dict
 }
 
-use divan::Bencher;
-
-use std::hint::black_box;
-
 /// Measure intern at the supplied workload size.
 pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
         .bench_local_refs(|dict| {
             for text in &words {
-                let _id = black_box(symbols.intern(dict, text.as_ref().into()));
+                let _id = hint::black_box(symbols.intern(dict, text.as_ref().into()));
             }
         });
 }
 
 /// Measure reserve at the supplied workload size.
 pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
         .bench_local_refs(|dict| {
             for text in &words {
-                let _id = black_box(symbols.reserve(dict, text.as_ref().into()));
+                let _id = hint::black_box(symbols.reserve(dict, text.as_ref().into()));
             }
         });
 }
 
 /// Measure `intern_all` at the supplied workload size.
 pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| {
@@ -176,60 +171,56 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
             )
         })
         .bench_local_refs(|(dict, ids)| {
-            let Ok(()) = symbols.intern_all(
-                dict,
-                words.iter().map(Ok::<_, core::convert::Infallible>),
-                ids,
-            );
-            let _ids = black_box(ids);
+            let Ok(()) = symbols.intern_all(dict, words.iter().map(Ok::<_, Infallible>), ids);
+            let _ids = hint::black_box(ids);
         });
 }
 
 /// Measure base at the supplied workload size.
 pub(crate) fn base(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = populated(&growth_words(count));
     bench.bench_local(|| {
         for _ in 0..count {
-            let _base = black_box(symbols.base(black_box(&words)));
+            let _base = hint::black_box(symbols.base(hint::black_box(&words)));
         }
     });
 }
 
 /// Measure layer at the supplied workload size.
 pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let frozen = symbols.freeze(populated(&growth_words(count)));
     bench
         .with_inputs(|| Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX)))
         .bench_local_refs(|layers| {
             for _ in 0..count {
-                layers.push(black_box(symbols.layer(&frozen)));
+                layers.push(hint::black_box(symbols.layer(&frozen)));
             }
         });
 }
 
 /// Measure clear at the supplied workload size.
 pub(crate) fn clear(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
-        .bench_local_refs(|words| symbols.clear(black_box(words)));
+        .bench_local_refs(|words| symbols.clear(hint::black_box(words)));
 }
 
 /// Measure freeze at the supplied workload size.
 pub(crate) fn freeze(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
-        .bench_local_values(|dict| black_box(symbols.freeze(dict)));
+        .bench_local_values(|dict| hint::black_box(symbols.freeze(dict)));
 }
 
 /// Measure share at the supplied workload size.
 pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let spellings = growth_words(count);
     let (prefix, suffix) = spellings.split_at(spellings.len() / 2);
     let base = symbols.freeze(populated(prefix));
@@ -241,21 +232,19 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
             }
             worker
         })
-        .bench_local_refs(|worker| black_box(symbols.share(worker)));
+        .bench_local_refs(|worker| hint::black_box(symbols.share(worker)));
 }
 
 /// Measure seeded at the supplied workload size.
 pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let frozen = symbols.freeze(populated(&growth_words(count)));
-    bench.bench_local(|| black_box(symbols.seeded(&frozen)));
+    bench.bench_local(|| hint::black_box(symbols.seeded(&frozen)));
 }
 
 /// Replay the first ordinary insertion after the captured initial vocabulary.
 pub(crate) struct InsertReplay;
-impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
-    for InsertReplay
-{
+impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InsertReplay {
     const OPERATION: OperationId = OperationId::new("symbols.intern.insert");
     type Prepared = (Dictionary, Box<[u8]>, D);
     type Expected = Call;
@@ -264,13 +253,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Call>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, D>>::OPERATION)?
-            != 1
-        {
+        let symbols = ryo_symbols::factory::new(Off);
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one insertion"));
         }
-        let captured = restore(capture)?;
+        let captured = builder::restore(capture)?;
         let expected = captured
             .calls
             .into_iter()
@@ -298,11 +285,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         let id = symbols.intern(&mut state.0, state.1.as_ref().into());
         (&state.0, id)
     }
-    fn verify<'a>(expected: &Call, actual: Self::Output<'a>, checks: &mut ryo_replay::OracleChecks)
+    fn verify<'a>(expected: &Call, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
+        let symbols = ryo_symbols::factory::new(Off);
         checks.check(
             "inserted-id",
             (actual.1 == expected.expected)

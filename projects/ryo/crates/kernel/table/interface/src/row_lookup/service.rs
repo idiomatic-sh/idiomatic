@@ -5,22 +5,25 @@ use super::constants::{
     OFFSET_DENSE_MIN, REUSE_MIN_CAP, SCRATCH_CAPACITY, SOURCE_ORDINALS, ZERO_DENSE_FACTOR,
     ZERO_DENSE_MAX_SPAN, ZERO_DENSE_MIN,
 };
+use super::interface::RowLookupServicePort;
 use super::types::{
     ColumnIndex, IndexCounter, IndexKey, IndexSpare, NullBucket, PostingRange, PostingStorage,
     TablePoint,
 };
 use crate::table::types::{CellWord, Count, Half, MatchedRows, RowNumber};
-use instrumentation::{Instruments, MeasurementCount};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
+use std::iter::Zip;
 
-impl From<TablePoint> for instrumentation::PointName {
+impl From<TablePoint> for PointName {
     fn from(point: TablePoint) -> Self {
         Self::from(<&'static str>::from(point))
     }
 }
 
-impl From<IndexCounter> for instrumentation::CountName {
+impl From<IndexCounter> for CountName {
     fn from(counter: IndexCounter) -> Self {
         Self::from(<&'static str>::from(counter))
     }
@@ -62,7 +65,7 @@ impl<I: Instruments> RowLookupService<I> {
         index
     }
 }
-use super::interface::RowLookupServicePort;
+
 impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
         let input = prepare_keys(keys, &mut self.spare);
@@ -291,7 +294,7 @@ fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> Colu
 /// Pairs each finite input with its zero-based source row, up to the checked row count.
 fn numbered_rows<I>(
     rows: I,
-) -> std::iter::Zip<I, impl DoubleEndedIterator<Item = RowNumber> + ExactSizeIterator>
+) -> Zip<I, impl DoubleEndedIterator<Item = RowNumber> + ExactSizeIterator>
 where
     I: Iterator,
 {
@@ -552,8 +555,8 @@ fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>
     }
 }
 
-impl core::fmt::Debug for ColumnIndex {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl Debug for ColumnIndex {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let data = &self.0;
         f.debug_struct(stringify!(ColumnIndex))
             .field(stringify!(offsets), &data.offsets)
@@ -571,8 +574,8 @@ impl Clone for IndexSpare {
     }
 }
 
-impl core::fmt::Debug for IndexSpare {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl Debug for IndexSpare {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let cursors = core::fmt::from_fn(|output| {
             output
                 .debug_list()

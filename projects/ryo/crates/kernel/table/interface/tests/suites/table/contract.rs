@@ -1,15 +1,13 @@
 //! table contract checks.
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _, table::types::CellKind,
-    table::types::CellWord, table::types::RowNumber,
-    table_columns::interface::TableColumnsServicePort as _,
-    table_read::interface::TableReadServicePort as _,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 
 /// Require the reader and projection to be copyable.
@@ -23,7 +21,7 @@ fn a_reader_and_a_cursor_are_copy() {
     }
     fn check_port<S>(store: &S, table: &S::Table)
     where
-        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+        S: WorkerTablesServicePort,
     {
         let reader = store.read(table);
         let cursor = reader.column(0.into());

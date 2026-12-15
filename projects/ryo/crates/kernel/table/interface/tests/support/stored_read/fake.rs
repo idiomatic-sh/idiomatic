@@ -1,16 +1,12 @@
 //! Sendable blocks and located answer rows for the local table fixture.
 
-use crate::subject::{
-    row_lookup::types::ColumnIndex,
-    stored_read::interface::StoredReadServicePort,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, PackedColumn, RowCount,
-            RowNumber, WordRenumbering,
-        },
-    },
+use crate::subject::row_lookup::types::ColumnIndex;
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowCount,
+    RowNumber, WordRenumbering,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -170,7 +166,7 @@ impl CountingPacked {
     }
     /// Change transfer ids into the receiving worker's ids.
     pub(crate) fn remap(self, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self {
-        let get = |map: &[crate::subject::table::types::Half], index: u64| {
+        let get = |map: &[Half], index: u64| {
             u64::from(u32::from(
                 map[usize::try_from(index).expect("fixture index")],
             ))
