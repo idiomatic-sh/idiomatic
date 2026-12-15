@@ -233,7 +233,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "console-bypass"
@@ -253,7 +253,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "captured-bypass"
@@ -273,7 +273,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "captured-other"
@@ -293,7 +293,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "unmeasured"
@@ -313,7 +313,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "direct-run"
@@ -353,7 +353,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "other-recorder"
@@ -373,7 +373,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "unbound-recorder"
@@ -393,7 +393,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "wrong-field"
@@ -413,7 +413,7 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
 
 [[scenarios]]
 id = "split-dispatch"
@@ -434,4 +434,4 @@ impl CliRunnerService {
     }
 }
 '''
-then.findings = [{path = "src/resources/service.rs", line = 1}]
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
