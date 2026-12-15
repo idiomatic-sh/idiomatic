@@ -10,8 +10,9 @@ use kind_requests::KindReplay;
 use project_requests::{ReceiptReplay, StateReplay};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
-    FloatBits, FloatBuffer, KindBits, NameText, Offset, Position, ProjectInputsServicePort as _,
-    RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _, TargetsService, WrittenTarget,
+    FloatBits, FloatBuffer, KindBits, NameText, Offset, OrdinaryRegistration, Position,
+    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, SymbolTableService,
+    Symbols, Targets as _, TargetsService, WrittenTarget,
 };
 use ryo_replay::{ReplayError, Suite};
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
@@ -200,7 +201,10 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     suite.run_corpus_matrix_with::<ColumnReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.columns.submit"))
     })?;
-    suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, bindings)?;
+    suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, |kit| {
+        let (kit, words, trees) = bindings(kit);
+        (kit, words, OrdinaryRegistration(SymbolTableService, trees))
+    })?;
     suite.run_corpus_matrix_with::<VocabularyReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.vocabulary.freeze"))
     })?;

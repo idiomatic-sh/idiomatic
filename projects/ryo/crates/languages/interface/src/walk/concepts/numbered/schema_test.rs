@@ -1,10 +1,12 @@
 //! Registration rejects invalid names before selecting the symbol table.
 use super::schema::NumberedWalk;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
-use crate::SymbolTableService;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
+use crate::{Dictionaries as _, SymbolTableService};
 use instrumentation::Off;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -25,6 +27,13 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
     ))
     .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let layer = walk.dictionaries.layer(&walk.base);
+    for (slot, spelling) in (0_u32..).zip(["", "alpha"]) {
+        assert_eq!(
+            walk.dictionaries.text(&layer, TextId::from(slot)),
+            TextBytes::from(spelling.as_bytes())
+        );
+    }
     assert_eq!(
         walk.vocabulary.fixed.0,
         [ryo_table::table::types::NameText::from("alpha")]

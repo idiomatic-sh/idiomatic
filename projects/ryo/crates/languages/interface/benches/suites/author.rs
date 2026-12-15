@@ -1,7 +1,7 @@
 //! Replay and synthetic growth workloads for `author`.
 use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
-use crate::language_capture::{AuthorObserved, FixtureEvent, FixtureFile, LanguageFixture};
+use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, CellWord, Count, Decoded as _, DecodedText,
@@ -25,20 +25,6 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
-
-/// Prepared state for one `AuthorReplay` iteration.
-pub(crate) struct AuthorPrepared {
-    /// Decoded multi-file corpus fixture.
-    fixture: LanguageFixture,
-    /// Retained element table reused across files.
-    elements: Elements,
-    /// Retained symbol table reused across files.
-    symbols: Symbols,
-    /// Retained expression-shape index reused across files.
-    shapes: ShapeIndex,
-    /// Retained structural key index reused across files.
-    keys: RetainedKeyIndex<Position, u32>,
-}
 
 /// Runs `BuildersService` events for one file into `elements` and `symbols`.
 fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
@@ -509,13 +495,7 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
         )?;
         let expected = AuthorObserved::expected(&fixture);
         Ok(Preparation {
-            prepared: AuthorPrepared {
-                fixture,
-                elements: Elements::default(),
-                symbols: Symbols::default(),
-                shapes: ShapeIndex::default(),
-                keys: RetainedKeyIndex::default(),
-            },
+            prepared: AuthorPrepared::from(fixture),
             expected,
         })
     }

@@ -1,20 +1,19 @@
 //! Replay and synthetic growth workloads for `walk`.
 use crate::language_capture::LanguageFixture;
-use crate::numbered_fake::{BatchScratch, BatchWalkFactory, LayerObservation};
+use crate::numbered_fake::{BatchWalkFactory, LayerObservation};
 use crate::store_table::{PreparedShape, Store};
 use crate::walk_requests::{ParseMemoryReplay, ScratchReplay};
-use crate::{language_capture, store_table};
+use crate::{language_capture, numbered_fake, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    ByteSlice, ByteSpan, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand,
-    Dictionaries, Element, FactAnswer, FactSource, FieldRequest, FileCompleteness, FileId,
-    FileSummary, FileTrees, HeapBytes, LanguageNaming, LanguageRegistration, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, OrdinaryRegistration, ParseMemory as _,
-    ParseMemorySample, ParseMemoryService, Position, Relation, ScratchShrinkSample, SourcePath,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, SyntaxCompleteness,
-    TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WalkScratch as _,
-    WordRequest,
+    ByteSlice, ByteSpan, ColumnNumber, ColumnSet, Demand, Dictionaries, Element, FactAnswer,
+    FactSource, FieldRequest, FileCompleteness, FileId, FileSummary, FileTrees, HeapBytes,
+    LanguageNaming, LanguageRegistration, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
+    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
+    WalkRequest, WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -22,38 +21,9 @@ use ryo_replay::{
 };
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::ShapeColumn;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::HashMap;
 use std::hint;
-
-/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
-fn check_fixture_reset_guard() -> Result<(), ReplayError> {
-    let mut scratch = BatchScratch::default();
-    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
-        return Err(ReplayError::new("unguarded reuse of file scratch"));
-    }
-    scratch.reset_after_file();
-    scratch
-        .enter()
-        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
-}
-
-/// Builds the 5-column shape matching `TokenLinkRow`.
-fn token_link_shape() -> Shape {
-    let cols: Vec<ShapeColumn> = CatalogService
-        .columns(Relation::TokenLink)
-        .iter()
-        .map(|&column| ShapeColumn {
-            name: <&str>::from(CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: CatalogService.kind(column),
-        })
-        .collect();
-    Shape::from(cols)
-}
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
 struct StoreWalkConsumer<'s> {
@@ -129,37 +99,29 @@ where
     inputs: Vec<(String, Vec<u8>)>,
 }
 
-/// Use the same registrar as the production link path.
-fn registration<I, T>(
-    trees: T,
-) -> impl LanguageRegistration<I, Table = SymbolTableService, Trees = T>
-where
-    I: Instruments,
-    T: FileTrees,
-{
-    OrdinaryRegistration(SymbolTableService, trees)
-}
-
 /// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
-impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<I, (I, D, T)>
-    for WalkReplay
+impl<I, D, R> ReplayCase<I, (I, D, R)> for WalkReplay
+where
+    I: Instruments,
+    D: Dictionaries<Instruments = I>,
+    R: LanguageRegistration<I, Table = SymbolTableService>,
 {
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
-    type Prepared = WalkPrepared<I, D, T>;
+    type Prepared = WalkPrepared<I, D, R::Trees>;
     type Expected = WalkObserved;
     type Output<'a> = Result<WalkObserved, ReplayError>;
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, trees): (I, D, T),
+        (kit, dictionaries, policy): (I, D, R),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_fixture_reset_guard()?;
+        numbered_fake::check_fixture_reset_guard()?;
         let fixture: LanguageFixture = language_capture::decode_capture(capture)?;
         language_capture::check_operation_count(
             capture,
-            <Self as ReplayCase<I, (I, D, T)>>::OPERATION,
+            <Self as ReplayCase<I, (I, D, R)>>::OPERATION,
             fixture.files.len(),
         )?;
         let (files, elements, token_words, filled_rows) = fixture.expected.walk();
@@ -177,7 +139,6 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<
             inputs.push((file.path.clone(), file.source.clone()));
             let _prev = files_map.insert(ordinal, file);
         }
-        let policy = registration::<I, _>(trees);
         let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), files_map),
             dictionaries,
@@ -201,7 +162,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<
             scope
                 .spawn(move || {
                     let mut store = store_table::open_worker(Off);
-                    let shape = store.prepare(&token_link_shape());
+                    let shape = store.prepare(&numbered_fake::token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
                     let mut symbols = Symbols::default();
@@ -331,7 +292,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         return;
     };
     let mut store = store_table::open_worker(Off);
-    let shape = store.prepare(&token_link_shape());
+    let shape = store.prepare(&numbered_fake::token_link_shape());
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {

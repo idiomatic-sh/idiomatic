@@ -39,7 +39,7 @@ use ryo_table::table::types::{CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
 
 #[test]
-fn author_service_composes_all_author_concepts() {
+fn author_components_share_tree_symbols_and_names() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {

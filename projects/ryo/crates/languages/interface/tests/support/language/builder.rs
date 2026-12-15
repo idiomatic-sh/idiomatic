@@ -3,7 +3,7 @@ use instrumentation::Off;
 use ryo_language::{
     ElementReads as _, ElementReadsService, Elements, FieldCode, KeyStep, KeyWordPush, Keys,
     Position, PreparedShapes, ProjectInputsServicePort as _, RetainedKeyIndex, ShapeClass,
-    ShapeWord, Shapes as _, StructuralKeySlot,
+    ShapeIndex, ShapeWord, Shapes as _, StructuralKeySlot, Symbols,
 };
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_tree::tree_read::types::Flags;
@@ -619,6 +619,32 @@ pub(crate) fn verify_shapes(
         }
         PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
             Err(ReplayError::new("missing complete shape index"))
+        }
+    }
+}
+
+/// Prepared state for one `AuthorReplay` iteration.
+pub(crate) struct AuthorPrepared {
+    /// Decoded multi-file corpus fixture.
+    pub(crate) fixture: LanguageFixture,
+    /// Retained element table reused across files.
+    pub(crate) elements: Elements,
+    /// Retained symbol table reused across files.
+    pub(crate) symbols: Symbols,
+    /// Retained expression-shape index reused across files.
+    pub(crate) shapes: ShapeIndex,
+    /// Retained structural key index reused across files.
+    pub(crate) keys: RetainedKeyIndex<Position, u32>,
+}
+
+impl From<LanguageFixture> for AuthorPrepared {
+    fn from(fixture: LanguageFixture) -> Self {
+        Self {
+            fixture,
+            elements: Elements::default(),
+            symbols: Symbols::default(),
+            shapes: ShapeIndex::default(),
+            keys: RetainedKeyIndex::default(),
         }
     }
 }

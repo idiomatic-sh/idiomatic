@@ -6,18 +6,21 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, Dictionaries, Expansions, FactSource, FieldCode,
-    FileCompleteness, FileId, FileNotes, FileRelation, Fill, FillCompleteness, FillDispatch,
-    FillItem, Fillers, FixedNames, KindBits, NameText, NamedFills, NoSyntaxRenderer,
-    NumberedConsumer, NumberedFile, Offset, OptionalCapability, ParsedFile, ParsedVisitServicePort,
-    Position, ProjectUse, Recognition, Relation, Rows, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead,
-    UnknownName, WalkError, WalkFactoryServicePort, WalkRequest, WalkScratch, WalkVocabulary,
+    AbsenceCause, ByteSpan, Bytes, Catalog as _, CatalogService, Cells as _, CellsService,
+    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionaries,
+    Expansions, FactSource, FieldCode, FileCompleteness, FileId, FileNotes, FileRelation, Fill,
+    FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, KindBits, NameText, NamedFills,
+    NoSyntaxRenderer, NumberedConsumer, NumberedFile, Offset, OptionalCapability, ParsedFile,
+    ParsedVisitServicePort, Position, ProjectUse, Recognition, Relation, Rows, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage, TokenLink,
+    TokenLinkRow, TreeImpact, TreeRead, UnknownName, WalkError, WalkFactoryServicePort,
+    WalkRequest, WalkScratch, WalkVocabulary,
 };
+use ryo_replay::ReplayError;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::table::types::Count;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, ShapeColumn};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -404,4 +407,31 @@ impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> Wa
         });
         Ok(())
     }
+}
+
+/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
+pub(crate) fn check_fixture_reset_guard() -> Result<(), ReplayError> {
+    let mut scratch = BatchScratch::default();
+    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
+        return Err(ReplayError::new("unguarded reuse of file scratch"));
+    }
+    scratch.reset_after_file();
+    scratch
+        .enter()
+        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
+}
+
+/// Builds the 5-column shape matching `TokenLinkRow`.
+pub(crate) fn token_link_shape() -> Shape {
+    let cols: Vec<ShapeColumn> = CatalogService
+        .columns(Relation::TokenLink)
+        .iter()
+        .map(|&column| ShapeColumn {
+            name: <&str>::from(CatalogService.column_name(column))
+                .to_owned()
+                .into(),
+            kind: CatalogService.kind(column),
+        })
+        .collect();
+    Shape::from(cols)
 }
