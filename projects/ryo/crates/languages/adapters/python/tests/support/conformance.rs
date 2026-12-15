@@ -539,7 +539,7 @@ pub(super) fn read_indent_region_fixture(
         .ok_or_else(|| "missing indent-region declaration".to_owned())?;
     assert_eq!(
         indent_decl.name,
-        NameRef("indent-region"),
+        NameRef::literal("indent-region"),
         "python's named relation must be `indent-region`"
     );
     let col_kinds: Vec<CellKind> = indent_decl.columns.iter().map(|col| col.kind).collect();

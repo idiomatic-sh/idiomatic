@@ -26,8 +26,8 @@ impl IdentifierTest for AlphaIdentifier {
 fn source_words_formats_and_classifies() {
     static TESTER: AlphaIdentifier = AlphaIdentifier;
     static COLUMNS: &[DeclaredColumn] = &[DeclaredColumn {
-        relation: ryo_relations::catalog::types::NameRef("defines"),
-        column: ryo_relations::catalog::types::NameRef("name"),
+        relation: ryo_relations::catalog::types::NameRef::literal("defines"),
+        column: ryo_relations::catalog::types::NameRef::literal("name"),
         spelling: Spelling::Whole,
     }];
 

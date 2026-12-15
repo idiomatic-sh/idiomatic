@@ -33,40 +33,40 @@ pub(crate) const NAME: &str = "python";
 /// The reasons the language declares for a name it cannot resolve statically, each named once: what a row's unknown value says.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(16_u8),
-        text: ryo_language::ReasonName("wildcard-import"),
+        reason: ryo_language::UnknownReason::declared::<16_u8>(),
+        text: ryo_language::ReasonName::literal("wildcard-import"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(17_u8),
-        text: ryo_language::ReasonName("dynamic-decorator"),
+        reason: ryo_language::UnknownReason::declared::<17_u8>(),
+        text: ryo_language::ReasonName::literal("dynamic-decorator"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(18_u8),
-        text: ryo_language::ReasonName("dynamic-base"),
+        reason: ryo_language::UnknownReason::declared::<18_u8>(),
+        text: ryo_language::ReasonName::literal("dynamic-base"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(19_u8),
-        text: ryo_language::ReasonName("star-base"),
+        reason: ryo_language::UnknownReason::declared::<19_u8>(),
+        text: ryo_language::ReasonName::literal("star-base"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(20_u8),
-        text: ryo_language::ReasonName("dynamic-callee"),
+        reason: ryo_language::UnknownReason::declared::<20_u8>(),
+        text: ryo_language::ReasonName::literal("dynamic-callee"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(21_u8),
-        text: ryo_language::ReasonName("interpolated-string"),
+        reason: ryo_language::UnknownReason::declared::<21_u8>(),
+        text: ryo_language::ReasonName::literal("interpolated-string"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(22_u8),
-        text: ryo_language::ReasonName("unnamed-requirement"),
+        reason: ryo_language::UnknownReason::declared::<22_u8>(),
+        text: ryo_language::ReasonName::literal("unnamed-requirement"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(23_u8),
-        text: ryo_language::ReasonName("qualified-origin"),
+        reason: ryo_language::UnknownReason::declared::<23_u8>(),
+        text: ryo_language::ReasonName::literal("qualified-origin"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(24_u8),
-        text: ryo_language::ReasonName("semantic-rendering-unsupported"),
+        reason: ryo_language::UnknownReason::declared::<24_u8>(),
+        text: ryo_language::ReasonName::literal("semantic-rendering-unsupported"),
     },
 ];
 

@@ -194,8 +194,8 @@ impl<C: Cells> super::interface::EncodeRow for C {
 }
 
 impl NodeId {
-    /// First diagnostic ordinal.
-    pub const DIAGNOSTIC_BASE: ChildOrdinal = ChildOrdinal(0x8000_0000_u32);
+    /// First position reserved for diagnostic nodes within a file.
+    pub const DIAGNOSTIC_BASE: Position = Position(0x8000_0000_u32);
 }
 
 impl super::types::PlaceNumber {

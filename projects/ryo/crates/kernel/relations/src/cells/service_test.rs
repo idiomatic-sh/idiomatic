@@ -85,7 +85,10 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
     assert_eq!(CellsService.node_file(node), file);
     assert_eq!(CellsService.node_position(node), position);
     let diagnostic = CellsService.diagnostic_id(file, 3_u32.into());
-    assert_eq!(u32::from(NodeId::DIAGNOSTIC_BASE), 0x8000_0000);
+    assert_eq!(
+        NodeId::DIAGNOSTIC_BASE,
+        ryo_table::table::types::Position::from(0x8000_0000)
+    );
     assert_eq!(u32::from(PlaceNumber::CROSS_PLACE), 0x8000_0000);
     assert_eq!(
         u32::from(CellsService.node_position(diagnostic)),

@@ -1095,11 +1095,11 @@ fn build_single_root_tree() -> impl ryo_tree::tree_read::interface::TreeReadServ
 }
 
 static TWO_LOAD_NAMED_COLS: [ryo_language::FileColumn; 1] = [ryo_language::FileColumn {
-    name: ryo_relations::catalog::types::NameRef("val"),
+    name: ryo_relations::catalog::types::NameRef::literal("val"),
     kind: CellKind::Symbol,
 }];
 static TWO_LOAD_NAMED_SCHEMA: ryo_language::FileRelation = ryo_language::FileRelation {
-    name: ryo_relations::catalog::types::NameRef("custom.shared"),
+    name: ryo_relations::catalog::types::NameRef::literal("custom.shared"),
     columns: &TWO_LOAD_NAMED_COLS,
 };
 

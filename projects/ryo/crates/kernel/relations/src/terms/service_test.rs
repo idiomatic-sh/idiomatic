@@ -123,7 +123,7 @@ fn every_reason_has_a_name_of_its_own() {
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
     use super::types::{ReasonName, Symbol, UnknownReason};
     use crate::terms::types::{DeclaredTerm, UnknownName};
-    let symbol = Symbol(0xffff_0000_u32);
+    let symbol = Symbol::from(0xffff_0000_u32);
     assert_eq!(
         TermsService.declared_terms().next(),
         Some(DeclaredTerm {
@@ -132,14 +132,15 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
         })
     );
     let reason = UnknownName {
-        reason: UnknownReason(3),
-        text: ReasonName("wildcard-import"),
+        reason: UnknownReason::declared::<3>(),
+        text: ReasonName::literal("wildcard-import"),
     };
     assert_eq!(<&str>::from(reason.text), "wildcard-import");
     assert_eq!(
         u32::from(TermsService.unknown_symbol(reason.reason)),
         0xffff_0503
     );
+    assert_eq!(u32::from(Symbol::EMPTY_WORD), 0);
     assert_eq!(u32::from(Symbol::NO_SYMBOL), u32::MAX);
 }
 
@@ -312,7 +313,7 @@ fn check(service: &impl TermsServicePort) {
 fn individual_symbol_reads_do_not_collect_or_measure_whole_vocabularies() {
     let kit = instrumentation::recording::Recorder::default();
     let reader = super::factory::new(kit.clone());
-    let function = crate::terms::types::Symbol(0xffff_0000);
+    let function = crate::terms::types::Symbol::from(0xffff_0000);
     assert_eq!(reader.is_term(function), Wordness::Term);
     assert_eq!(
         reader.symbol_meaning(function),

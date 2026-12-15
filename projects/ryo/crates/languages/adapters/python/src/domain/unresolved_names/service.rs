@@ -6,7 +6,7 @@ use super::types::Unresolved;
 use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason};
 
 /// Numeric unknown-reason code for `reason` in the language's reserved 16..=31 range.
-const fn reason_code(reason: Unresolved) -> UnknownReason {
+fn reason_code(reason: Unresolved) -> UnknownReason {
     let raw: u8 = match reason {
         Unresolved::WildcardImport => 16_u8,
         Unresolved::DynamicDecorator => 17_u8,
@@ -17,7 +17,7 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
         Unresolved::UnnamedRequirement => 22_u8,
         Unresolved::QualifiedOrigin => 23_u8,
     };
-    UnknownReason(raw)
+    UnknownReason::from(raw)
 }
 
 /// The `unresolved_names` concept's implementation.

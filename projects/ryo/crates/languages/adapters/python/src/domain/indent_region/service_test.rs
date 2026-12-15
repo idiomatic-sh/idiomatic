@@ -58,7 +58,7 @@ fn subject(input: Input) -> Value {
     let Input::Walk(source) = input else {
         return reused();
     };
-    assert_eq!(INDENT_REGION.name, NameRef("indent-region"));
+    assert_eq!(INDENT_REGION.name, NameRef::literal("indent-region"));
     assert_eq!(INDENT_REGION.columns.len(), 7_usize);
 
     let connection = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {

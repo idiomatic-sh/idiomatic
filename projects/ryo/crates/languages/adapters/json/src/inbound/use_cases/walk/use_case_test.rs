@@ -192,7 +192,7 @@ where
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown: FileRelation {
-            name: ryo_language::NameRef("not-a-json-relation"),
+            name: ryo_language::NameRef::literal("not-a-json-relation"),
             columns: &[],
         },
         unsupported: Flag::Lowered,

@@ -12,23 +12,23 @@ use ryo_language::{DeclaredColumn, NameRef, Spelling};
 /// are intentionally excluded because `FileColumns` preserves raw source text on token spans.
 pub(super) const TYPESCRIPT_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
     DeclaredColumn {
-        relation: NameRef("parameter"),
-        column: NameRef("name"),
+        relation: NameRef::literal("parameter"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: NameRef("binding-read"),
-        column: NameRef("name"),
+        relation: NameRef::literal("binding-read"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: NameRef("resolves"),
-        column: NameRef("name"),
+        relation: NameRef::literal("resolves"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: NameRef("static-import"),
-        column: NameRef("binding"),
+        relation: NameRef::literal("static-import"),
+        column: NameRef::literal("binding"),
         spelling: Spelling::Whole,
     },
 ];

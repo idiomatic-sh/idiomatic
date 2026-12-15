@@ -409,7 +409,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::NameRef("not-an-html-relation"),
+                name: ryo_language::NameRef::literal("not-an-html-relation"),
                 columns: &[],
             },
         ),
