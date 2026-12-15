@@ -4,6 +4,7 @@ pub mod concepts;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
+pub(crate) mod factory;
 mod schema;
 #[cfg(test)]
 mod schema_test;

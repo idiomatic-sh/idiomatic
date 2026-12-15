@@ -1,8 +1,9 @@
 //! Decoder for captured language requests and their independent count receipts.
-use ryo_language::author::service::AuthorService;
+use instrumentation::Off;
 use ryo_language::{
-    ElementReads as _, Elements, FieldCode, KeyStep, KeyWordPush, Keys, Position, PreparedShapes,
-    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot,
+    ElementReads as _, ElementReadsService, Elements, FieldCode, KeyStep, KeyWordPush, Keys,
+    Position, PreparedShapes, ProjectInputsServicePort as _, RetainedKeyIndex, ShapeClass,
+    ShapeWord, Shapes as _, StructuralKeySlot,
 };
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_tree::tree_read::types::Flags;
@@ -550,7 +551,7 @@ pub(crate) fn describe_key(
     index: &mut RetainedKeyIndex<Position, ShapeWord>,
     assigned: &[StructuralKeySlot],
 ) -> KeyStep {
-    let reads = AuthorService::element_reads();
+    let reads = ElementReadsService;
     if u16::from(reads.flags_at(elements, at)) & u16::from(Flags::TOKEN) != 0 {
         return KeyStep::Skipped;
     }
@@ -602,13 +603,15 @@ pub(crate) fn verify_shapes(
 ) -> Result<(), ReplayError> {
     match classes {
         PreparedShapes::Ready(classes) => {
-            let reads = AuthorService::element_reads();
-            let actual = reads.positions(elements).map(|pos| {
-                match AuthorService::shapes().shape_class_at(&classes, pos) {
-                    ShapeClass::Class(rep) => Some(u32::from(rep)),
-                    ShapeClass::Unclassed => None,
-                }
-            });
+            let reads = ElementReadsService;
+            let shapes = ryo_language::factory::new(Off).shapes();
+            let actual =
+                reads
+                    .positions(elements)
+                    .map(|pos| match shapes.shape_class_at(&classes, pos) {
+                        ShapeClass::Class(rep) => Some(u32::from(rep)),
+                        ShapeClass::Unclassed => None,
+                    });
             actual
                 .eq(expected.iter().copied())
                 .then_some(())

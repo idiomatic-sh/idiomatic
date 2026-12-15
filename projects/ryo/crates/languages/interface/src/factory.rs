@@ -3,7 +3,9 @@ use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWor
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::{decoded, files, project_context, shapes};
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
-use crate::walk::interface::WalkProviderServicePort;
+use crate::walk::concepts::numbered::schema::FixedVocabulary;
+use crate::walk::interface::{AuthorServicePort as _, WalkProviderServicePort};
+use crate::{CheckedNames, Dictionaries};
 use crate::{
     Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort,
     WalkDependenciesServicePort, WalkFactoryServicePort, WalkSelection,
@@ -56,4 +58,14 @@ where
         = TokenWordsService<'a, S, I>
     where
         Self: 'a;
+}
+
+impl<I, D> From<(&D, &I, CheckedNames<'_>)> for FixedVocabulary
+where
+    I: Instruments,
+    D: Dictionaries<Instruments = I>,
+{
+    fn from((words, kit, names): (&D, &I, CheckedNames<'_>)) -> Self {
+        Self(crate::author::factory::new(words, kit).freeze(names))
+    }
 }

@@ -1,21 +1,11 @@
-//! Entry service for the language author library and const helpers for `kinds!`.
-use super::concepts::builders::service::BuildersService;
-use super::concepts::element_reads::service::ElementReadsService;
-use super::concepts::expansion_marks::service::ExpansionMarksService;
-use super::concepts::flow::service::FlowService;
-use super::concepts::keys::service::KeysService;
-use super::concepts::names::service::NamesService;
-use super::concepts::notes::service::NotesService;
-use super::concepts::shapes::service::ShapesService;
-use super::concepts::symbol_table::service::SymbolTableService;
+//! Freeze validated provider spellings into the shared registration dictionary.
 use super::concepts::symbol_table::types::SymbolText;
-use super::concepts::targets::service::TargetsService;
-use super::concepts::trees::service::LosslessTreesService;
 use super::types::{
     ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
     ObservedEntries, Why,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::walk::interface::AuthorServicePort;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
@@ -175,89 +165,6 @@ type KindVariantCount = usize;
 /// Narrowed 16-bit vocabulary offset produced by `count_to_u16`.
 type KindOffsetWord = u16;
 
-/// Entry hub exposing the stateless unit services of the language author library.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AuthorService;
-
-impl AuthorService {
-    /// Returns the stateless `BuildersService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Builders handle"]
-    pub const fn builders() -> BuildersService {
-        BuildersService
-    }
-
-    /// Returns the stateless `ElementReadsService`.
-    #[inline]
-    #[must_use = "discarding the service drops the ElementReads handle"]
-    pub const fn element_reads() -> ElementReadsService {
-        ElementReadsService
-    }
-
-    /// Returns the stateless `ExpansionMarksService`.
-    #[inline]
-    #[must_use = "discarding the service drops the ExpansionMarks handle"]
-    pub const fn expansion_marks() -> ExpansionMarksService {
-        ExpansionMarksService
-    }
-
-    /// Returns the stateless `FlowService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Flow handle"]
-    pub const fn flow() -> FlowService {
-        FlowService
-    }
-
-    /// Returns the stateless `KeysService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Keys handle"]
-    pub const fn keys() -> KeysService {
-        KeysService
-    }
-
-    /// Returns the stateless `NamesService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Names handle"]
-    pub const fn names() -> NamesService {
-        NamesService
-    }
-
-    /// Returns the stateless `NotesService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Notes handle"]
-    pub const fn notes() -> NotesService {
-        NotesService
-    }
-
-    /// Returns the stateless `ShapesService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Shapes handle"]
-    pub const fn shapes() -> ShapesService {
-        ShapesService
-    }
-
-    /// Returns the stateless `SymbolTableService`.
-    #[inline]
-    #[must_use = "discarding the service drops the SymbolTable handle"]
-    pub const fn symbol_table() -> SymbolTableService {
-        SymbolTableService
-    }
-
-    /// Returns the stateless `TargetsService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Targets handle"]
-    pub const fn targets() -> TargetsService {
-        TargetsService
-    }
-
-    /// Returns the stateless `LosslessTreesService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Trees handle"]
-    pub const fn trees() -> LosslessTreesService {
-        LosslessTreesService
-    }
-}
-
 /// Decodes two little-endian bytes into a `KindBits` inside `const` `kinds!` expansions.
 #[doc(hidden)]
 #[inline]
@@ -313,24 +220,27 @@ pub const fn assert_within_kind_limit(total: KindOffsetWord) {
 }
 
 /// Creates the immutable base shared by fact and named-relation dictionaries at link time.
-pub(crate) struct FixedVocabulary<'i, I: Instruments, D> {
+pub(super) struct AuthorService<'i, I: Instruments, D> {
     /// Opens the shared vocabulary layer.
     dictionaries: &'i D,
     /// Instrument selection of the linking worker.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> FixedVocabulary<'i, I, D> {
+impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> AuthorService<'i, I, D> {
     /// Borrows the instruments used by the linked language.
-    pub(crate) fn new(dictionaries: &'i D, instruments: &'i I) -> Self {
+    pub(super) fn new(dictionaries: &'i D, instruments: &'i I) -> Self {
         Self {
             dictionaries,
             instruments,
         }
     }
-
+}
+impl<I: Instruments, D: Dictionaries<Instruments = I>> AuthorServicePort
+    for AuthorService<'_, I, D>
+{
     /// Assigns the empty spelling to slot zero, then interns the validated names in order.
-    pub(crate) fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary {
+    fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));

@@ -9,11 +9,12 @@ use instrumentation::{Instruments, Off};
 use ryo_language::{
     ByteSlice, ByteSpan, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand,
     Dictionaries, Element, FactAnswer, FactSource, FieldRequest, FileCompleteness, FileId,
-    FileSummary, FileTrees, HeapBytes, LanguageNaming, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
-    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
-    WalkRequest, WalkScratch as _, WordRequest,
+    FileSummary, FileTrees, HeapBytes, LanguageNaming, LanguageRegistration, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, OrdinaryRegistration, ParseMemory as _,
+    ParseMemorySample, ParseMemoryService, Position, Relation, ScratchShrinkSample, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, SyntaxCompleteness,
+    TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WalkScratch as _,
+    WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -128,6 +129,17 @@ where
     inputs: Vec<(String, Vec<u8>)>,
 }
 
+/// Use the same registrar as the production link path.
+fn registration<I, T>(
+    trees: T,
+) -> impl LanguageRegistration<I, Table = SymbolTableService, Trees = T>
+where
+    I: Instruments,
+    T: FileTrees,
+{
+    OrdinaryRegistration(SymbolTableService, trees)
+}
+
 /// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
@@ -165,12 +177,13 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<
             inputs.push((file.path.clone(), file.source.clone()));
             let _prev = files_map.insert(ordinal, file);
         }
+        let policy = registration::<I, _>(trees);
         let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), files_map),
             dictionaries,
-            || SymbolTableService,
+            || policy.symbol_table(),
             kit.clone(),
-            trees,
+            policy.trees().clone(),
         ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {

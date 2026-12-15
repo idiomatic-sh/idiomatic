@@ -8,11 +8,10 @@ use file_roles::{BindingReplay, FileRoleReplay};
 use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
 use project_requests::{ReceiptReplay, StateReplay};
-use ryo_language::author::service::AuthorService;
 use ryo_language::{
-    Builders as _, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees, FloatBits,
-    FloatBuffer, KindBits, NameText, Offset, Position, ProjectInputsServicePort as _,
-    RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _, WrittenTarget,
+    Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
+    FloatBits, FloatBuffer, KindBits, NameText, Offset, Position, ProjectInputsServicePort as _,
+    RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _, TargetsService, WrittenTarget,
 };
 use ryo_replay::{ReplayError, Suite};
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
@@ -226,7 +225,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     Ok(())
 }
 
-/// Time `AuthorService` element building, symbol interning, shapes, keys, targets, and decoded floats.
+/// Time language author element building, symbol interning, shapes, keys, targets, and decoded floats.
 #[divan::bench(name = "author/build_and_index", args = [SIZE, 4 * SIZE])]
 fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     let (source_buf, spans) = language_capture::growth_source(count);
@@ -237,7 +236,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
 
     bencher.bench_local(|| {
-        let builders = AuthorService::builders();
+        let builders = BuildersService;
         let source = ByteSlice::from(source_buf.as_slice());
         {
             let mut table = builders.table_builder(&mut elements, &mut symbols, source);
@@ -255,7 +254,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
             builders.leave_node(&mut table, total_end);
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
-        let target_svc = AuthorService::targets();
+        let target_svc = TargetsService;
         let decoded_svc = ryo_language::factory::new(Off).decoded();
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;

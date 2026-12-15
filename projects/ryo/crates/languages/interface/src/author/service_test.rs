@@ -1,4 +1,4 @@
-//! Unit tests for `AuthorService` entry helpers and `kinds!` const conversions.
+//! Unit tests for language author entry helpers and `kinds!` const conversions.
 use super::concepts::builders::interface::Builders as _;
 use super::concepts::decoded::interface::DecodedServicePort as _;
 use super::concepts::decoded::types::{FloatBits, FloatBuffer};
@@ -19,15 +19,17 @@ use super::concepts::symbol_table::types::{SymbolText, Symbols};
 use super::concepts::targets::interface::Targets as _;
 use super::concepts::targets::types::{TargetReach, WrittenTarget};
 use super::concepts::trees::interface::Trees as _;
-use super::service::{AuthorService, FixedVocabulary, count_to_u16, kind_bits_from_le_bytes};
+use super::service::{count_to_u16, kind_bits_from_le_bytes};
 use super::types::{
     ByteSlice, CheckedNames, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
-#[cfg(feature = "testing")]
 use crate::FrozenDictionary;
+use crate::walk::interface::AuthorServicePort;
 use crate::{
-    Dictionaries as _, ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _,
+    BuildersService, Dictionaries as _, ElementReadsService, FlowService, KeysService,
+    LosslessTreesService, NamesService, NotesService, ProjectInputsServicePort as _, Shapes as _,
+    ShapesServicePort as _, SymbolTableService, TargetsService,
 };
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
@@ -41,44 +43,43 @@ fn author_service_composes_all_author_concepts() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder =
-            AuthorService::builders().table_builder(&mut elements, &mut symbols, source);
-        let mut tree = AuthorService::trees().lossless(&mut builder, Offset::from(0_u32));
+        let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, source);
+        let mut tree = LosslessTreesService.lossless(&mut builder, Offset::from(0_u32));
         let mut gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
-        AuthorService::trees().lossless_enter(
+        LosslessTreesService.lossless_enter(
             &mut tree,
             KindBits::from(1_u16),
             Offset::from(0_u32),
             &mut gap,
         );
-        AuthorService::trees().lossless_token(
+        LosslessTreesService.lossless_token(
             &mut tree,
             KindBits::from(2_u16),
             Offset::from(0_u32),
             Offset::from(2_u32),
             &mut gap,
         );
-        AuthorService::trees().lossless_leave(&mut tree, Offset::from(2_u32), &mut gap);
+        LosslessTreesService.lossless_leave(&mut tree, Offset::from(2_u32), &mut gap);
     }
     assert_eq!(
-        AuthorService::element_reads().positions(&elements).count(),
+        ElementReadsService.positions(&elements).count(),
         2_usize,
         "lossless tree wrote root and token"
     );
-    let token_sym = AuthorService::element_reads().text_at(&elements, Position::from(1_u32));
+    let token_sym = ElementReadsService.text_at(&elements, Position::from(1_u32));
     assert_eq!(
-        AuthorService::symbol_table().text_of(&symbols, source, token_sym),
+        SymbolTableService.text_of(&symbols, source, token_sym),
         SymbolText::Text(NameText::from("ab")),
         "token text round-trips through SymbolTable"
     );
 
-    let start = AuthorService::names().begin_name(&symbols);
-    AuthorService::names().push_text(&mut symbols, NameText::from("xy"));
-    let _named = AuthorService::names().end_name(&mut symbols, source, start);
+    let start = NamesService.begin_name(&symbols);
+    NamesService.push_text(&mut symbols, NameText::from("xy"));
+    let _named = NamesService.end_name(&mut symbols, source, start);
 
-    AuthorService::notes().note_word(&mut symbols, CellWord::from(1_u64));
+    NotesService.note_word(&mut symbols, CellWord::from(1_u64));
     assert_eq!(
-        AuthorService::notes().has_noted_words(&symbols),
+        NotesService.has_noted_words(&symbols),
         Noted::Words,
         "notes track noted words"
     );
@@ -102,18 +103,18 @@ fn author_service_composes_all_author_concepts() {
         "files classifies manifest"
     );
     assert_eq!(
-        <&str>::from(AuthorService::flow().flow_edge_word(FlowEdgeKind::Normal)),
+        <&str>::from(FlowService.flow_edge_word(FlowEdgeKind::Normal)),
         "normal",
         "flow maps edge kind"
     );
 
     let mut keys = RetainedKeyIndex::<Position, ShapeWord>::default();
     assert_eq!(
-        AuthorService::keys().push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
+        KeysService.push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
         KeyWordPush::Pushed,
         "keys accepts shape word"
     );
-    let _class = AuthorService::keys().intern_key(&mut keys, Position::from(0_u32));
+    let _class = KeysService.intern_key(&mut keys, Position::from(0_u32));
 
     let mut shapes = ShapeIndex::default();
     let prepared = crate::factory::new(Off).shapes().prepare_shapes(
@@ -127,7 +128,7 @@ fn author_service_composes_all_author_concepts() {
         "shapes prepares complete tree"
     );
     drop(prepared);
-    AuthorService::shapes().clear_shapes(&mut shapes);
+    crate::factory::new(Off).shapes().clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 
     let batch = ObservedEntries::new(Vec::new());
@@ -138,11 +139,10 @@ fn author_service_composes_all_author_concepts() {
         "empty batch reports Unknown"
     );
     assert_eq!(
-        AuthorService::targets().reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
+        TargetsService.reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
         TargetReach::Inside,
         "relative target reaches inside"
     );
-    let _marks = AuthorService::expansion_marks();
 }
 
 #[test]
@@ -161,10 +161,34 @@ fn const_kind_helpers_round_trip() {
 
 #[test]
 fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    check(&super::factory::new(&dictionaries, &Off));
+}
+
+/// Compare actual IDs and spellings independently of snapshot allocation identity.
+#[derive(Debug)]
+struct ExpectedWords<const N: usize>([&'static str; N]);
+
+impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
+    fn eq(&self, other: &ExpectedWords<N>) -> bool {
+        let reader = ryo_symbols::factory::new(Off);
+        let words = reader.layer(self);
+        u64::from(reader.count(&words)) == u64::try_from(N).expect("small fixture")
+            && (0_u32..).zip(other.0).all(|(slot, text)| {
+                reader.text(&words, TextId::from(slot)) == TextBytes::from(text.as_bytes())
+            })
+    }
+}
+
+fn check(service: &impl AuthorServicePort) {
+    let empty = ExpectedWords([""]);
+    assert_eq!(service.freeze(CheckedNames::default()), empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = CheckedNames::try_from(names.as_slice()).expect("distinct names");
     let dictionaries = ryo_symbols::factory::new(Off);
-    let base = FixedVocabulary::new(&dictionaries, &Off).freeze(checked);
+    let expected = ExpectedWords(["", "zeta", "alpha"]);
+    assert_eq!(service.freeze(checked), expected);
+    let base = service.freeze(checked);
     for layer in [dictionaries.layer(&base), dictionaries.layer(&base)] {
         assert_eq!(u64::from(dictionaries.count(&layer)), 3);
         for (slot, spelling) in (0_u32..).zip(["", "zeta", "alpha"]) {

@@ -1,6 +1,5 @@
 //! Captured linked adapter for language interface replays.
 use crate::language_capture::FixtureManifest;
-use ryo_language::author::service::AuthorService;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, AnalyzedSourceRow, ByteSlice, Bytes, DependencyKind,
@@ -10,7 +9,7 @@ use ryo_language::{
     PerFileProject, PerFileSupport, PrimaryFileRole, ProjectEntries, ProjectEntrySource,
     ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, ReportText,
     Resolved, RowWriter, Rows, SourceDependency, SourcePath, Support, Symbol, SymbolTable as _,
-    Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow,
+    SymbolTableService, Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow,
 };
 
 /// Manifest basenames recognized across the four corpora.
@@ -69,7 +68,7 @@ ryo_language::reads! {
     PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols|
     model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
         each (deps.iter()) as dep {
-            given dep_sym = AuthorService::symbol_table().intern_derived(
+            given dep_sym = SymbolTableService.intern_derived(
                 symbols,
                 ByteSlice::default(),
                 NameText::from(dep.package_name.as_str()),

@@ -3,19 +3,20 @@ use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, FixtureEvent, FixtureFile, LanguageFixture};
 use instrumentation::{Instruments, Off};
-use ryo_language::author::service::AuthorService;
 use ryo_language::{
-    Builders as _, ByteSlice, CellWord, Count, Decoded as _, DecodedText, DiagnosticRows as _,
-    DiagnosticRowsService, Dictionaries, ElementReads as _, Elements, ExpansionId,
-    ExpansionMarks as _, FieldCode, FileDiagnostics, FileId, FilePath, FileTrees,
-    FilesServicePort as _, Flag, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
-    InternedKey, KeyBatch, KeyBatchService, KeyBatches as _, Keys as _, KindBits, ManifestName,
-    NameNote, NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
-    PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
-    ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
-    ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath,
-    SourceTextService, StructuralKeySlot, Symbol, SymbolTable as _, SymbolText, Symbols,
-    TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
+    Builders as _, BuildersService, ByteSlice, CellWord, Count, Decoded as _, DecodedText,
+    DiagnosticRows as _, DiagnosticRowsService, Dictionaries, ElementReads as _,
+    ElementReadsService, Elements, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
+    FieldCode, FileDiagnostics, FileId, FilePath, FileTrees, FilesServicePort as _, Flag,
+    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowService, FlowStepKind, InternedKey,
+    KeyBatch, KeyBatchService, KeyBatches as _, Keys as _, KeysService, KindBits,
+    LosslessTreesService, ManifestName, NameNote, NameText, Names as _, NamesService, Noted,
+    Notes as _, NotesService, ObservedEntries, ObservedEntryState, Offset, PlaceLookup, Position,
+    PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _, ProjectInputsServicePort as _,
+    PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
+    ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath, SourceTextService,
+    StructuralKeySlot, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    TableBuilder, TargetReach, Targets as _, TargetsService, Trees as _, WrittenTarget,
 };
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_replay::{
@@ -41,7 +42,7 @@ pub(crate) struct AuthorPrepared {
 
 /// Runs `BuildersService` events for one file into `elements` and `symbols`.
 fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
-    let builders = AuthorService::builders();
+    let builders = BuildersService;
     builders.clear_elements(elements);
     let mut table =
         builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
@@ -104,9 +105,9 @@ pub(crate) fn index_shapes_and_keys(
     shapes: &mut ShapeIndex,
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
-    let reads = AuthorService::element_reads();
+    let reads = ElementReadsService;
     let shape_svc = ryo_language::factory::new(Off).shapes();
-    let key_svc = AuthorService::keys();
+    let key_svc = KeysService;
 
     shape_svc.clear_shapes(shapes);
     let mut classed = 0_u64;
@@ -159,10 +160,10 @@ pub(crate) fn index_shapes_and_keys(
 
 /// Verifies per-element structural reads, composite names, notes, and decoded lookups for one file.
 fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: ByteSlice<'_>) {
-    let reads = AuthorService::element_reads();
-    let sym_svc = AuthorService::symbol_table();
-    let name_svc = AuthorService::names();
-    let note_svc = AuthorService::notes();
+    let reads = ElementReadsService;
+    let sym_svc = SymbolTableService;
+    let name_svc = NamesService;
+    let note_svc = NotesService;
     let decoded_svc = ryo_language::factory::new(Off).decoded();
 
     assert_eq!(
@@ -248,11 +249,11 @@ fn exercise_file_services(
     file: &FixtureFile,
     fixed_names: &[String],
 ) -> (u64, u64, u64) {
-    let sym_svc = AuthorService::symbol_table();
-    let note_svc = AuthorService::notes();
-    let target_svc = AuthorService::targets();
+    let sym_svc = SymbolTableService;
+    let note_svc = NotesService;
+    let target_svc = TargetsService;
     let decoded_svc = ryo_language::factory::new(Off).decoded();
-    let flow_svc = AuthorService::flow();
+    let flow_svc = FlowService;
     let source = ByteSlice::from(file.source.as_slice());
 
     for (idx, fixed) in fixed_names.iter().enumerate() {
@@ -312,7 +313,7 @@ fn exercise_file_services(
 
 /// Emits a filler token across uncovered source gaps for lossless tree coverage.
 fn emit_gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
-    AuthorService::builders().token(builder, KindBits::from(3_u16), from, to);
+    BuildersService.token(builder, KindBits::from(3_u16), from, to);
 }
 
 /// Builds a scratch lossless tree, attaches a formatted scalar property, and exercises expansion marks.
@@ -322,9 +323,9 @@ fn build_lossless_scratch(
     source: ByteSlice<'_>,
     source_len: usize,
 ) -> Offset {
-    let builders = AuthorService::builders();
-    let marks = AuthorService::expansion_marks();
-    let trees_svc = AuthorService::trees();
+    let builders = BuildersService;
+    let marks = ExpansionMarksService;
+    let trees_svc = LosslessTreesService;
     let end_offset = Offset::from(u32::try_from(source_len).unwrap_or(u32::MAX));
     let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
     let mut tb = builders.table_builder(scratch_elements, scratch_symbols, source);
@@ -380,18 +381,18 @@ fn build_lossless_scratch(
     mid_offset
 }
 
-/// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
+/// Exercises remaining language author contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
 /// `FilesServicePort`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::{receipt,state}`,
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
     let decoded_svc = ryo_language::factory::new(Off).decoded();
-    let reads = AuthorService::element_reads();
+    let reads = ElementReadsService;
     let files_svc = ryo_language::factory::new(Off).files();
-    let name_svc = AuthorService::names();
+    let name_svc = NamesService;
     let project_ctx = ryo_language::factory::new(Off).context();
-    let sym_svc = AuthorService::symbol_table();
-    let trees_svc = AuthorService::trees();
+    let sym_svc = SymbolTableService;
+    let trees_svc = LosslessTreesService;
 
     let source = ByteSlice::from(file.source.as_slice());
     let readable = trees_svc.readable_text(source);
@@ -487,7 +488,7 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     );
 }
 
-/// Replay `AuthorService` across all files in each of the four standard corpora.
+/// Replay language author across all files in each of the four standard corpora.
 pub(crate) struct AuthorReplay;
 
 impl<I: Instruments> ReplayCase<I> for AuthorReplay {
@@ -520,8 +521,8 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let reads = AuthorService::element_reads();
-        let name_svc = AuthorService::names();
+        let reads = ElementReadsService;
+        let name_svc = NamesService;
         let mut observed = AuthorObserved::default();
         for file in &state.fixture.files {
             populate_file(&mut state.elements, &mut state.symbols, file);
@@ -663,7 +664,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
         })
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let reads = AuthorService::element_reads();
+        let reads = ElementReadsService;
         let shapes = ryo_language::factory::new(kit.clone()).shapes();
         let classes = shapes.prepare_shapes(index, elements, ShapeExtent::OwnTree, |at, key| {
             shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
@@ -761,7 +762,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
-        let count = Count::from(AuthorService::element_reads().positions(&elements).count());
+        let count = Count::from(ElementReadsService.positions(&elements).count());
         Ok(Preparation {
             prepared: (
                 elements,

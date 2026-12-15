@@ -1,7 +1,6 @@
 //! Admit one worker factory and its frozen vocabulary to registration.
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::errors::FixedNamesError;
-use crate::author::service::FixedVocabulary;
 use crate::author::types::CheckedNames;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -46,6 +45,9 @@ where
     pub(super) instruments: I,
 }
 
+/// Validated spellings published with the empty slot reserved.
+pub(crate) struct FixedVocabulary(pub(crate) FrozenDictionary);
+
 /// Grammar and dictionary frozen together before binding the symbol policy.
 pub(super) struct CheckedVocabulary {
     /// Grammar of the registration worker.
@@ -74,7 +76,7 @@ where
         instruments.leave(start, &[]);
 
         let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())?;
-        let base = FixedVocabulary::new(&dictionaries, &instruments).freeze(checked);
+        let FixedVocabulary(base) = FixedVocabulary::from((&dictionaries, &instruments, checked));
         Ok(Self::new(
             workers,
             walk,
