@@ -122,19 +122,19 @@ pub(crate) struct KernelsService<
     Fns = FunctionItems,
 > {
     /// Candidate access path selected by the caller.
-    pub(super) select: Select,
+    select: Select,
     /// Duplicate handling selected by the caller.
-    pub(super) uniqueness: Uniqueness,
+    uniqueness: Uniqueness,
     /// Scalar evaluation supplied by the composition root.
-    pub(super) compare: C,
+    compare: C,
     /// Resolve literals for this worker.
-    pub(super) dictionaries: Words,
+    dictionaries: Words,
     /// Operator recipes selected with the worker.
-    pub(super) operators: Ops,
+    operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
-    pub(super) instruments: I,
+    instruments: I,
     /// Scalar selection supplied by the caller for this worker.
-    pub(super) items: Fns,
+    items: Fns,
 }
 impl<C, I, Words, Select, Uniqueness, Ops, Fns>
     KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
