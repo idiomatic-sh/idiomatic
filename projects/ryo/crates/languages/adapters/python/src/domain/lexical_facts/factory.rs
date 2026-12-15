@@ -6,7 +6,7 @@ use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::qualification::interface::BuiltinWriterServicePort;
+use crate::domain::qualification::interface::QualificationServicePort;
 use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
 
 /// Construct the reader once for all files handled by the worker.
@@ -19,7 +19,7 @@ pub(crate) fn new(
     vocabulary: LexicalVocabulary<
         impl NameBatchServicePort + 'static,
         impl OriginSymbolsServicePort + Send + Sync + 'static,
-        impl BuiltinWriterServicePort + Send + Sync + 'static,
+        impl QualificationServicePort + Send + Sync + 'static,
     >,
     instruments: impl ryo_language::Instruments,
 ) -> impl LexicalFactsServicePort + Send + Sync + 'static {

@@ -185,7 +185,7 @@ pub(crate) struct FixedCatalog {
     /// Names written by the selected concept and relation readers.
     pub(crate) concepts: &'static [&'static [ryo_language::NameText<'static>]],
     /// Builtins by language version.
-    pub(crate) builtins: &'static [ryo_language::NameText<'static>],
+    pub(crate) builtins: &'static [crate::domain::qualification::types::Builtin],
     /// Attributes and module globals declared by Python.
     pub(crate) catalogs: &'static [&'static [crate::domain::lexical_facts::types::CatalogName]],
 }
@@ -206,7 +206,7 @@ impl From<FixedCatalog> for ryo_language::FixedNames {
                 .copied()
                 .flatten()
                 .copied()
-                .chain(sources.builtins.iter().copied())
+                .chain(sources.builtins.iter().map(|entry| entry.name))
                 .chain(names)
                 .filter(|name| {
                     let text = <&str>::from(*name);

@@ -21,9 +21,7 @@ use crate::domain::model_view::types::{ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::nodes::types::Node;
-use crate::domain::qualification::constants::{
-    AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
-};
+use crate::domain::qualification::constants::{AMBIGUOUS, BUILTIN, BUILTINS, LOCAL, UNRESOLVED};
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::RenderingServicePort;
@@ -629,7 +627,7 @@ pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
     ];
     crate::types::FixedCatalog {
         concepts,
-        builtins: BUILTIN_NAMES,
+        builtins: BUILTINS,
         catalogs: &[BUILTIN_ATTRIBUTES, MODULE_GLOBALS],
     }
 }

@@ -6,8 +6,7 @@ use super::types::{
     FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
     NameWords, TextPlace,
 };
-use crate::domain::qualification::interface::Qualification as _;
-use crate::domain::qualification::service::QualificationService;
+use crate::domain::qualification::constants::BUILTINS;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use std::hash::Hasher;
@@ -274,7 +273,12 @@ impl super::interface::InternNames for ModelNamesService {
             start,
             end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
             hash,
-            builtin: QualificationService.builtin_named(text),
+            builtin: BUILTINS
+                .get(
+                    BUILTINS.partition_point(|entry| <&str>::from(entry.name) < <&str>::from(text)),
+                )
+                .filter(|entry| entry.name == text)
+                .map(|entry| entry.since),
         });
         place(table, code, hash);
         code

@@ -287,7 +287,7 @@ where
                 instruments.clone(),
             ),
             builtins: crate::domain::qualification::factory::new(
-                crate::domain::qualification::service::QualificationService,
+                crate::domain::qualification::constants::BUILTINS,
                 instruments.clone(),
             ),
         },

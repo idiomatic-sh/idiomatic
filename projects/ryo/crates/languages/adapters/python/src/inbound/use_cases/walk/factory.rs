@@ -208,8 +208,7 @@ where
     BatchFactory: FnOnce(<PythonSemantics as SemanticProvider<I>>::Names, Words, I) -> Voc,
     OriginsFactory:
         FnOnce(crate::domain::unresolved_names::service::UnresolvedNamesService, I) -> Origins,
-    BuiltinsFactory:
-        FnOnce(crate::domain::qualification::service::QualificationService, I) -> Builtins,
+    BuiltinsFactory: FnOnce(&'static [crate::domain::qualification::types::Builtin], I) -> Builtins,
     LexicalFactory: FnOnce(
         Scope,
         <PythonSemantics as SemanticProvider<I>>::Names,
@@ -333,12 +332,11 @@ where
     let builder = builder(&model);
     let spelling = names_batch(model.names, dictionaries, kit());
     let origin = crate::domain::unresolved_names::service::UnresolvedNamesService;
-    let qualification = crate::domain::qualification::service::QualificationService;
 
     let vocabulary = crate::domain::lexical_facts::interface::LexicalVocabulary {
         batch: spelling.clone(),
         origins: origins(origin, kit()),
-        builtins: builtins(qualification, kit()),
+        builtins: builtins(crate::domain::qualification::constants::BUILTINS, kit()),
     };
     let scope = model.lexical;
     let names = model.names;

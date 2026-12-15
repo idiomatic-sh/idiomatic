@@ -15,7 +15,7 @@ use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::qualification::interface::BuiltinWriterServicePort;
+use crate::domain::qualification::interface::QualificationServicePort;
 use crate::domain::qualification::types::Builtin;
 use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
 
@@ -102,7 +102,7 @@ impl<
     R: ModelResolutionServicePort,
     W: NameBatchServicePort,
     U: OriginSymbolsServicePort,
-    Q: BuiltinWriterServicePort,
+    Q: QualificationServicePort,
 > LexicalFactsService<I, L, N, G, C, R, W, U, Q>
 {
     /// Bind the selected collaborators and recorder for this worker.
@@ -218,7 +218,7 @@ impl<
     R: ModelResolutionServicePort,
     W: NameBatchServicePort,
     U: OriginSymbolsServicePort,
-    Q: BuiltinWriterServicePort,
+    Q: QualificationServicePort,
 > LexicalFactsServicePort for LexicalFactsService<I, L, N, G, C, R, W, U, Q>
 {
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
@@ -643,19 +643,23 @@ impl<
     }
 }
 
-impl<R, N: NameBatchServicePort> crate::domain::qualification::interface::BuiltinRows
-    for ImplicitBuiltins<'_, R, N>
+impl<R, N: NameBatchServicePort> Extend<Builtin> for ImplicitBuiltins<'_, R, N>
 where
     R: Rows<ImplicitSymbolRow>,
 {
-    fn write(&mut self, builtin: Builtin) {
-        self.rows.write(ImplicitSymbolRow {
-            name: self.names.fixed_word(self.words, self.held, builtin.name),
-            kind: self.kind,
-            scope: self.scope,
-            since_major: builtin.since.major,
-            since_minor: builtin.since.minor,
-            file: self.file,
-        });
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = Builtin>,
+    {
+        for builtin in iter {
+            self.rows.write(ImplicitSymbolRow {
+                name: self.names.fixed_word(self.words, self.held, builtin.name),
+                kind: self.kind,
+                scope: self.scope,
+                since_major: builtin.since.major,
+                since_minor: builtin.since.minor,
+                file: self.file,
+            });
+        }
     }
 }

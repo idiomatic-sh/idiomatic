@@ -241,7 +241,7 @@ fn succeeds() {
             QuietKit,
         ),
         builtins: crate::domain::qualification::factory::new(
-            crate::domain::qualification::service::QualificationService,
+            crate::domain::qualification::constants::BUILTINS,
             QuietKit,
         ),
     };

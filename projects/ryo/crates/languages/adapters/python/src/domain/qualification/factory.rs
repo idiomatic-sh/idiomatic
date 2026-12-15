@@ -1,11 +1,11 @@
-//! Bind the vocabulary projection for the worker.
+//! Bind builtin inventory reporting to the selected recorder.
 
-use super::interface::{BuiltinWriterServicePort, Qualification};
+use super::interface::QualificationServicePort;
 
-/// Retain the worker's vocabulary and recorder across files.
+/// Retain the worker recorder across files.
 pub(crate) fn new(
-    vocabulary: impl Qualification + Send + Sync + 'static,
+    builtins: &'static [super::types::Builtin],
     instruments: impl ryo_language::Instruments,
-) -> impl BuiltinWriterServicePort + Send + Sync + 'static {
-    super::service::BuiltinWriterService::new(instruments, vocabulary)
+) -> impl QualificationServicePort + Send + Sync + 'static {
+    super::service::QualificationService::new(builtins, instruments)
 }
