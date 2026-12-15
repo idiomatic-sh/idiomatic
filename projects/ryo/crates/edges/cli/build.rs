@@ -371,9 +371,15 @@ fn generate() -> io::Result<()> {
             Ok(metadata) => metadata.is_file(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 // Only ignore directories without either a manifest or provider sources.
-                match entry.path().join("src").read_dir() {
+                let source = entry.path().join("src");
+                match source.symlink_metadata() {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        return Err(io::Error::new(
+                            error.kind(),
+                            format!("{}: {error}", source.display()),
+                        ));
+                    }
                     Ok(_) => false,
                 }
             }

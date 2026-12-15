@@ -609,6 +609,8 @@ fn discovery_names_the_provider_missing_its_manifest() {
         .expect("compile the registry generator");
     assert!(built.success());
     let output = std::process::Command::new(generator)
+        .current_dir(&cli)
+        .env("CARGO_MANIFEST_DIR", &cli)
         .output()
         .expect("discover providers");
     assert!(!output.status.success());
