@@ -1,16 +1,18 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
-use super::interface::{PatternCursorServicePort as _, PrefixPatternWalkServicePort as _};
+use super::interface::PrefixPatternWalkServicePort;
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::{Comparator, LiteralWord};
 use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, NodeCheck, PatternChildOrdinal, PatternGuard, PatternKindDispatch,
-    PrefixCondition, PrefixDispatchOffset, PrefixReg, SyntaxPrefixProgram,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal, PatternGuard,
+    PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcherId, PrefixReg,
+    SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -56,42 +58,45 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     };
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let traversal = super::factory::new(Off, pass);
-    let guard_ctx = traversal.walk(PatternEvalCtx {
+    let guard_ctx = PatternEvalCtx {
         predicates: &[],
         input: &input,
         is_own: Presence::Present,
         limit: Position::from(3_u32),
         has_embedded: Presence::Absent,
         file_epoch: PrefixEpoch(1),
-    });
+    };
     assert_eq!(
-        guard_ctx.eval_guards(&guards, &[], &regs),
-        crate::run::concepts::prefix_match::types::EvalOutcome::Match
+        traversal.eval_guards(&guard_ctx, &guards, &[], &regs),
+        EvalOutcome::Match
     );
-    let restricted = traversal.walk(PatternEvalCtx {
+    let restricted = PatternEvalCtx {
         limit: Position::from(2_u32),
         has_embedded: Presence::Present,
-        ..*guard_ctx.frame()
-    });
+        ..guard_ctx
+    };
     assert_eq!(
-        restricted.visible_positions(&regs[..2]),
+        traversal.visible_positions(&restricted, &regs[..2]),
         &[Position::from(1_u32)]
     );
-    assert_eq!(guard_ctx.visible_positions(&regs[..2]), &regs[..2]);
-    let ctx = traversal.walk(PatternEvalCtx {
+    assert_eq!(
+        traversal.visible_positions(&guard_ctx, &regs[..2]),
+        &regs[..2]
+    );
+    let ctx = PatternEvalCtx {
         predicates: &[],
         input: &input,
         is_own: Presence::Present,
         limit: Position::from(3_u32),
         has_embedded: Presence::Absent,
         file_epoch: PrefixEpoch(1),
-    });
+    };
     let mut scratch = PrefixScratch {
         file_epoch: PrefixEpoch(1),
         ..PrefixScratch::default()
     };
     assert_eq!(
-        ctx.validate_all_spans(&mut scratch.span_epochs),
+        traversal.validate_all_spans(&ctx, &mut scratch.span_epochs),
         WalkOutcome::Fallback
     );
     assert_eq!(scratch.span_epochs.all_spans_invalid_own, PrefixEpoch(1));
@@ -155,14 +160,14 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     };
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let traversal = super::factory::new(Off, pass);
-    let walker = traversal.walk(PatternEvalCtx {
+    let walker = PatternEvalCtx {
         predicates: &[],
         input: &input,
         is_own: Presence::Present,
         limit: Position::from(5_u32),
         has_embedded: Presence::Absent,
         file_epoch: PrefixEpoch(1),
-    });
+    };
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
@@ -177,8 +182,9 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
     let mut stack = vec![left];
     assert_eq!(
-        walker
+        traversal
             .axis(
+                &walker,
                 root,
                 AxisPatternDir::Descendant,
                 &domain,
@@ -190,8 +196,9 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     );
     assert_eq!(stack, [left]);
     assert_eq!(
-        walker
+        traversal
             .axis(
+                &walker,
                 root,
                 AxisPatternDir::Descendant,
                 &domain,
@@ -202,8 +209,9 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         [Continue(left)]
     );
     assert_eq!(
-        walker
+        traversal
             .axis(
+                &walker,
                 last,
                 AxisPatternDir::NearestAncestor,
                 &domain,
@@ -214,7 +222,8 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         [Continue(right)]
     );
     {
-        let mut partially_read = walker.axis(
+        let mut partially_read = traversal.axis(
+            &walker,
             root,
             AxisPatternDir::Descendant,
             &domain,
@@ -282,16 +291,17 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
     let children = |is_own, limit| {
         let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
         let traversal = super::factory::new(Off, pass);
-        let walker = traversal.walk(PatternEvalCtx {
+        let walker = PatternEvalCtx {
             predicates: &[],
             input: &input,
             is_own,
             limit,
             has_embedded: Presence::Present,
             file_epoch: PrefixEpoch(1),
-        });
-        walker
+        };
+        traversal
             .axis(
+                &walker,
                 0.into(),
                 AxisPatternDir::Child,
                 &domain,
@@ -308,4 +318,149 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
         children(Presence::Absent, 3.into()),
         [Continue(1.into()), Continue(embedded.0)]
     );
+}
+
+#[test]
+fn walk_uses_the_supplied_tree_lookup_for_the_current_extent() {
+    let tree = crate::builder::empty_tree();
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    check(&super::factory::new(Off, pass));
+}
+
+fn check(service: &impl PrefixPatternWalkServicePort) {
+    let mut tree = crate::builder::empty_tree();
+    write_siblings(&mut tree);
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from(b"ab".as_slice()),
+        kind_words: &[10.into(), 11.into(), 12.into()],
+        field_words: &[20.into()],
+        text_kinds: &[
+            TextCarriage::Omitted,
+            TextCarriage::Omitted,
+            TextCarriage::Carries,
+        ],
+    };
+    let frame = PatternEvalCtx {
+        predicates: &[],
+        input: &input,
+        is_own: Presence::Present,
+        limit: 4.into(),
+        has_embedded: Presence::Present,
+        file_epoch: PrefixEpoch(2),
+    };
+    let pattern = token_pattern();
+    let token = &pattern.nodes[0];
+    let program = token_dispatch();
+    let mut cache = PrefixKindDispatch::default();
+    let dispatch = service.resolve_pattern_dispatch(&program, input.kind_words, &mut cache);
+    assert!(std::ptr::eq(dispatch, &raw const program.pattern_dispatch));
+    let mid = PrefixMatcherId(0);
+    let codes = service.pattern_node_codes(dispatch, mid, PrefixReg(0));
+    assert_eq!(codes, &[2.into()]);
+    let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
+    assert_eq!(service.visible_positions(&frame, &[first, last]), &[first]);
+    assert_eq!(service.count_codes_postings(&frame, codes), 1.into());
+    assert_eq!(
+        service.children(&frame, root).collect::<Vec<_>>(),
+        [left, right]
+    );
+    assert_eq!(service.presence(&frame, 2.into()), Presence::Present);
+    assert_eq!(service.check(&frame, token, first), EvalOutcome::Match);
+    assert_eq!(
+        service.pattern_proved_empty(&frame, &pattern, mid, dispatch, &[]),
+        Presence::Absent
+    );
+    let hidden = PatternEvalCtx {
+        limit: first,
+        ..frame
+    };
+    assert_eq!(
+        service.pattern_proved_empty(&hidden, &pattern, mid, dispatch, &[]),
+        Presence::Present
+    );
+    let mut epochs = PrefixScratch::default().span_epochs;
+    assert_eq!(
+        service.validate_text_buckets(&frame, codes, &[], Presence::Absent, &mut epochs),
+        WalkOutcome::Done
+    );
+    assert_eq!(
+        service.validate_all_spans(&frame, &mut epochs),
+        WalkOutcome::Done
+    );
+    let regs = [first; crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS];
+    assert_eq!(
+        service.eval_guards(
+            &frame,
+            &[PatternGuard::RegNe(PrefixReg(0), PrefixReg(1))],
+            &[],
+            &regs
+        ),
+        EvalOutcome::NoMatch
+    );
+    let mut stack = vec![right];
+    let witness = ExistentialCheck {
+        host: PrefixReg(0),
+        polarity: CheckPolarity::Exists,
+        host_cond: token.clone(),
+        steps: Box::new([]),
+    };
+    assert_eq!(
+        service.eval_existential_check(&frame, &witness, first, &mut stack),
+        EvalOutcome::Match
+    );
+    assert_eq!(
+        service
+            .axis(
+                &frame,
+                left,
+                AxisPatternDir::Child,
+                token,
+                ExistsMark::Unmarked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [Continue(first)]
+    );
+    assert_eq!(stack, [right]);
+}
+
+fn token_pattern() -> TreePattern {
+    TreePattern {
+        nodes: Box::from([NodeCheck {
+            required_kinds: Box::from([LiteralWord(12)]),
+            condition: PrefixCondition::Always,
+            field: prefix_fields::field_always(),
+            must_have_parent: Presence::Present,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+            seed: None,
+        }]),
+        axes: Box::new([]),
+        guards: Box::new([]),
+        checks: Box::new([]),
+        child_counts: Box::new([]),
+        anchors: Box::new([]),
+        emit_regs: Box::from([PrefixReg(0)]),
+        upstream_text_kinds: Box::new([]),
+        upstream_text_fields: Box::new([]),
+        rhs_text_kinds: Box::new([]),
+        rhs_text_fields: Box::new([]),
+        upstream_all_spans: Presence::Absent,
+        rhs_all_spans: Presence::Absent,
+    }
+}
+
+fn token_dispatch() -> SyntaxPrefixProgram {
+    SyntaxPrefixProgram {
+        kind_words_snapshot: Box::from([LiteralWord(10), LiteralWord(11), LiteralWord(12)]),
+        pattern_dispatch: PatternKindDispatch {
+            matcher_node_base: Box::from([PrefixDispatchOffset(0)]),
+            node_offsets: Box::from([PrefixDispatchOffset(0), PrefixDispatchOffset(1)]),
+            node_codes: Box::from([2.into()]),
+            ..PatternKindDispatch::default()
+        },
+        ..SyntaxPrefixProgram::default()
+    }
 }

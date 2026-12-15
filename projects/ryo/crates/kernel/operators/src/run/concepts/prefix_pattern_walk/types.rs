@@ -1,7 +1,6 @@
 //! Per-pattern inputs and outcomes for syntax traversal.
-use crate::operands::types::ExistsMark;
 use crate::prefix::types::PrefixEpoch;
-use crate::prepare::concepts::prefix::types::{AxisPatternDir, BytePredicate, NodeCheck};
+use crate::prepare::concepts::prefix::types::BytePredicate;
 use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
@@ -41,16 +40,4 @@ pub struct PatternEvalCtx<'a> {
     pub has_embedded: Presence,
     /// Active file epoch for `spans_valid` / `spans_invalid` caching.
     pub file_epoch: PrefixEpoch,
-}
-
-/// A relation requested by an axis hop or existential probe.
-pub(super) struct AxisRequest<'a> {
-    /// Origin of the traversal.
-    pub start: Position,
-    /// Relation between origin and candidate.
-    pub direction: AxisPatternDir,
-    /// Domain filter for intermediate candidates.
-    pub domain: &'a NodeCheck,
-    /// Whether the first candidate is sufficient.
-    pub exists: ExistsMark,
 }
