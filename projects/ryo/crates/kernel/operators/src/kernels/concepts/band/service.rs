@@ -20,8 +20,12 @@ use crate::operator_catalog::concepts::select_execution::service::{
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, KeyReach, RowHit, RowNumber,
-    TableRead,
+    column_read::interface::ColumnReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, KeyReach, RowNumber},
+    },
+    table_read::interface::TableReadServicePort as TableRead,
 };
 use std::hash::Hasher as _;
 
@@ -261,15 +265,15 @@ const SMALL_FILTER_SCAN_LIMIT: usize = 16;
 const ASYMMETRIC_SCAN_MIN_PARTNER: usize = 4_096;
 
 /// Zero-allocation recursive check for any top-level inequality conjunct eligible for sorted-band.
-fn has_band_inequality(expr: &Scalar) -> ryo_tree::Presence {
+fn has_band_inequality(expr: &Scalar) -> ryo_tree::tree_read::types::Presence {
     match expr {
         Scalar::And(left, right) => {
-            if has_band_inequality(left) == ryo_tree::Presence::Present
-                || has_band_inequality(right) == ryo_tree::Presence::Present
+            if has_band_inequality(left) == ryo_tree::tree_read::types::Presence::Present
+                || has_band_inequality(right) == ryo_tree::tree_read::types::Presence::Present
             {
-                ryo_tree::Presence::Present
+                ryo_tree::tree_read::types::Presence::Present
             } else {
-                ryo_tree::Presence::Absent
+                ryo_tree::tree_read::types::Presence::Absent
             }
         }
         Scalar::Compare(
@@ -278,7 +282,7 @@ fn has_band_inequality(expr: &Scalar) -> ryo_tree::Presence {
             | Comparator::Greater
             | Comparator::GreaterOrEqual,
             ..,
-        ) => ryo_tree::Presence::Present,
+        ) => ryo_tree::tree_read::types::Presence::Present,
         Scalar::Column(..)
         | Scalar::Value(..)
         | Scalar::Compare(Comparator::Equal | Comparator::NotEqual, ..)
@@ -288,7 +292,7 @@ fn has_band_inequality(expr: &Scalar) -> ryo_tree::Presence {
         | Scalar::MemberSet(..)
         | Scalar::Test(..)
         | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => ryo_tree::Presence::Absent,
+        | Scalar::Call(..) => ryo_tree::tree_read::types::Presence::Absent,
     }
 }
 
@@ -620,7 +624,7 @@ where
                             .is_some_and(|cursor| {
                                 matches!(
                                     cursor.direct_slice(),
-                                    ryo_table::DirectSlice::Contiguous(_)
+                                    ryo_table::table::types::DirectSlice::Contiguous(_)
                                 )
                             })
                     }
@@ -634,10 +638,7 @@ where
                 }
                 Candidates::Member { column, keys } => {
                     for &key in keys.as_ref() {
-                        let _hit = source.find(column, key.0.into(), |row| {
-                            initial.push(row);
-                            RowHit::Miss
-                        });
+                        initial.extend(source.find(column, key.0.into()));
                     }
                     initial.sort_unstable();
                     initial.dedup();
@@ -687,7 +688,7 @@ fn select_band_plan<'a, S>(
 where
     S: TableRead,
 {
-    if has_band_inequality(&select.condition) == ryo_tree::Presence::Absent
+    if has_band_inequality(&select.condition) == ryo_tree::tree_read::types::Presence::Absent
         || has_fallible(&select.condition) == Fallibility::Fallible
     {
         return None;
@@ -935,7 +936,7 @@ fn candidate_holds<C>(
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 ) -> Result<ConjunctVerdict, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     if shape.eqs.len() > 1 {
         for eq in &shape.eqs {
@@ -969,7 +970,7 @@ fn pick_semi_match<C>(
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 ) -> Result<Option<RowNumber>, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     if probed_access == ProbedAccess::KeptOnly
         && shape.eqs.len() <= 1
@@ -1013,7 +1014,7 @@ fn probe_band_rows<C, E>(
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let shape = &plan.shape;
@@ -1281,7 +1282,7 @@ struct LocalHashIndex {
 #[inline]
 fn hash_columns<C>(cols: &[&C], row: RowNumber) -> Option<BandKey>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     match cols {
         [] => None,
@@ -1306,7 +1307,7 @@ where
 /// Build a [`LocalHashIndex`] over `partner_rows` keyed by `partner_cols`.
 fn build_local_index<C>(partner_cols: &[&C], partner_rows: &[RowNumber]) -> LocalHashIndex
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let mut entries = Vec::with_capacity(partner_rows.len());
     for &row in partner_rows {
@@ -1385,7 +1386,7 @@ enum PartnerProbe<'a, S, C> {
         /// Partner join column cursor.
         partner_key: C,
         /// Total row count in `partner` (when `filtered` is `None`).
-        partner_len: ryo_table::RowCount,
+        partner_len: ryo_table::table::types::RowCount,
         /// Optional pre-filtered partner row ordinals.
         filtered: Option<Vec<RowNumber>>,
     },
@@ -1543,7 +1544,7 @@ enum BucketSkew {
 fn partner_bucket_skew<S>(
     partner: &S,
     partner_col: ColumnNumber,
-    partner_total: ryo_table::RowCount,
+    partner_total: ryo_table::table::types::RowCount,
 ) -> BucketSkew
 where
     S: TableRead,
@@ -1565,16 +1566,11 @@ where
         if key == CellWord::from(u64::MAX) {
             continue;
         }
-        let mut visits = 0_usize;
-        let _hit = partner.find(partner_col, key, |_| {
-            visits += 1;
-            if visits > SKEW_BUCKET_THRESHOLD {
-                RowHit::Hit
-            } else {
-                RowHit::Miss
-            }
-        });
-        if visits > SKEW_BUCKET_THRESHOLD {
+        if partner
+            .find(partner_col, key)
+            .nth(SKEW_BUCKET_THRESHOLD)
+            .is_some()
+        {
             return BucketSkew::Skewed;
         }
     }
@@ -1605,7 +1601,7 @@ where
     (phase == PairPhase::CrossFile
         || matches!(
             partner_key.direct_slice(),
-            ryo_table::DirectSlice::Contiguous(_)
+            ryo_table::table::types::DirectSlice::Contiguous(_)
         ))
     .then_some(*partner_key)
 }
@@ -2108,14 +2104,14 @@ enum PartnerStep {
 /// Scan a tiny contiguous partner column linearly against `key`, invoking `try_partner` on hits.
 fn scan_linear_partner<C, E>(
     partner_key: C,
-    partner_len: ryo_table::RowCount,
+    partner_len: ryo_table::table::types::RowCount,
     filtered: Option<&[RowNumber]>,
     key: CellWord,
     eval: &mut E,
     mut try_partner: impl FnMut(RowNumber, &mut E) -> Result<PartnerStep, OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     if let Some(p_slice) = filtered {
         for &p_row in p_slice {
@@ -2123,7 +2119,9 @@ where
                 break;
             }
         }
-    } else if let ryo_table::DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
+    } else if let ryo_table::table::types::DirectSlice::Contiguous(slice) =
+        partner_key.direct_slice()
+    {
         let limit = usize::from(partner_len);
         for (idx, &word) in slice.iter().take(limit).enumerate() {
             if word == key {
@@ -2405,11 +2403,7 @@ where
     S: TableRead,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
-    let mut first_row = None;
-    let _hit = partner.find(partner_col, driver.key, |row| {
-        first_row = Some(row);
-        RowHit::Hit
-    });
+    let first_row = partner.find(partner_col, driver.key).next();
     if let Some(p_row) = first_row {
         set_side(&mut state.cur, plan.driver_side, driver.row);
         let _step = accept_partner_row(

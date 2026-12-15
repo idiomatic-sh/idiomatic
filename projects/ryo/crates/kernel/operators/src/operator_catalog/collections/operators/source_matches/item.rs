@@ -13,11 +13,11 @@ fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
 use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
 use crate::operator_catalog::concepts::columns::service::{field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::service::columns;
-use ryo_table::{CellKind, Shape};
+
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = columns(first(shapes)?).to_vec();
+    let mut output = first(shapes)?.as_ref().to_vec();
     append_outputs(arguments, |name, kind| output.push(field(name, kind)))?;
     Ok(output.into())
 }
@@ -25,7 +25,7 @@ fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape,
 /// Visit each appended field in its declared physical order.
 pub(super) fn append_outputs(
     arguments: &SourceMatchesArguments,
-    mut each: impl FnMut(&ryo_table::ColumnName, CellKind),
+    mut each: impl FnMut(&ryo_table::table::types::ColumnName, CellKind),
 ) -> Result<(), OperatorFault> {
     each(&arguments.output, CellKind::Span);
     let mut add = |name: &OptionalColumn, kind| {
@@ -57,7 +57,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         arguments: &SourceMatchesArguments,
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
@@ -68,7 +68,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 if usize::from(source.rows()) > 0 {
                     validate_outputs(arguments)?;
                 }
@@ -81,7 +81,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 let output_columns = all_columns(source)?;
                 let mut generated = Vec::new();
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
-                let mut row = vec![ryo_table::CellWord::default(); generated.len()];
+                let mut row = vec![ryo_table::table::types::CellWord::default(); generated.len()];
                 let mut text = Vec::new();
                 for at in row_numbers(source.rows())? {
                     if source.kind(span_column) != CellKind::Span {
@@ -90,8 +90,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let word = u64::from(span.at(at));
                     if word == u64::MAX
                         || word
-                            == ((u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
-                                | u64::from(u32::from(ryo_table::NO_SPAN.end)))
+                            == ((u64::from(u32::from(
+                                ryo_table::table::types::ByteSpan::NO_SPAN.start,
+                            )) << u32::BITS)
+                                | u64::from(u32::from(
+                                    ryo_table::table::types::ByteSpan::NO_SPAN.end,
+                                )))
                     {
                         continue;
                     }
@@ -109,7 +113,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let line = base_line
                         .as_ref()
                         .map_or(0, |cursor| u64::from(cursor.at(at)));
-                    row.fill(ryo_table::CellWord::default());
+                    row.fill(ryo_table::table::types::CellWord::default());
                     occurrences(
                         arguments,
                         pattern.as_ref().map_err(Clone::clone)?,
@@ -170,9 +174,9 @@ fn validate_outputs(arguments: &SourceMatchesArguments) -> Result<(), OperatorFa
 
 /// Pack a match only when both inclusive start and exclusive end fit the table's span words.
 pub(super) fn absolute_span(
-    start: ryo_table::Count,
+    start: ryo_table::table::types::Count,
     range: &MatchRange,
-) -> Result<ryo_table::CellWord, OperatorFault> {
+) -> Result<ryo_table::table::types::CellWord, OperatorFault> {
     let offset = |relative| {
         let Some(physical) = usize::from(start).checked_add(relative) else {
             return Err(OperatorFault::InvalidSourceMatchSpan);
@@ -191,7 +195,7 @@ pub(super) fn occurrences(
     search: Search<'_>,
     row: OccurrenceRow<'_>,
     resources: &mut impl Resources,
-    mut emit: impl FnMut(&[ryo_table::CellWord]) -> Result<(), OperatorFault>,
+    mut emit: impl FnMut(&[ryo_table::table::types::CellWord]) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault> {
     use crate::operands::types::OptionalColumn::{Unwritten, Written};
     let OccurrenceRow {
@@ -215,7 +219,7 @@ pub(super) fn occurrences(
     let text: &[u8] = search.text.into();
     let mut previous = 0;
     let mut line = u64::from(search.line);
-    let mut line_at = |distance: ryo_table::Count| {
+    let mut line_at = |distance: ryo_table::table::types::Count| {
         let to = usize::from(distance);
         let Some(slice) = text.get(previous..to) else {
             return Err(OperatorFault::InvalidSourceMatchSpan);
@@ -236,7 +240,7 @@ pub(super) fn occurrences(
             }
         }
         previous = to;
-        Ok::<_, OperatorFault>(ryo_table::CellWord::from(line))
+        Ok::<_, OperatorFault>(ryo_table::table::types::CellWord::from(line))
     };
     for matched in regex.captures_iter(text) {
         let Some(whole) = matched.get(0) else {

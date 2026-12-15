@@ -3,19 +3,22 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{FileBuffers, PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Deduplicate `shape` into `state.prepared_shapes`, calling `store.prepare` at most once per unique schema.
 fn ensure_shape<S>(
     store: &mut S,
     prepared_shapes: &mut Vec<S::Prepared>,
-    shape_index: &mut rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
-    shape: &ryo_table::Shape,
+    shape_index: &mut rustc_hash::FxHashMap<
+        Box<[ryo_table::table::types::ShapeColumn]>,
+        PreparedShapeId,
+    >,
+    shape: &ryo_table::table::schema::Shape,
 ) -> PreparedShapeId
 where
     S: Tables,
 {
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = shape.as_ref();
     if let Some(&slot) = shape_index.get(cols) {
         return slot;
     }
@@ -29,7 +32,7 @@ where
 pub(crate) fn writer<S>(
     buffers: &mut FileBuffers<S>,
     node: PlanNodeId,
-    room: ryo_table::RowCount,
+    room: ryo_table::table::types::RowCount,
 ) -> Result<S::Writer, OperatorFault>
 where
     S: Tables,
@@ -46,8 +49,8 @@ where
 pub(crate) fn temporary_writer<S>(
     buffers: &mut FileBuffers<S>,
     slot: WriterSlot,
-    shape: &ryo_table::Shape,
-    room: ryo_table::RowCount,
+    shape: &ryo_table::table::schema::Shape,
+    room: ryo_table::table::types::RowCount,
 ) -> Result<S::Writer, OperatorFault>
 where
     S: Tables,
@@ -72,12 +75,12 @@ where
 pub(crate) fn empty_source<S>(
     buffers: &mut FileBuffers<S>,
     node: PlanNodeId,
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
 ) -> Result<S::Table, OperatorFault>
 where
     S: Tables,
 {
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let table = temporary_writer(buffers, WriterSlot::Output(node), shape, 0.into())?.finish();
     buffers.as_mut().temporaries.push(table.clone());
     Ok(table)
@@ -87,7 +90,7 @@ where
 pub(crate) fn ensure_output_slot<S>(
     state: &mut WorkerStorage<S>,
     node: PlanNodeId,
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
 ) -> PreparedShapeId
 where
     S: Tables,
@@ -108,39 +111,41 @@ where
 /// Gather a filtered input using its original source order and worker-owned deduplicated shape.
 pub(crate) fn gather_keys<S>(
     buffers: &mut FileBuffers<S>,
-    shape: &ryo_table::Shape,
-    read: &impl ryo_table::TableRead,
-    column: ryo_table::ColumnNumber,
+    shape: &ryo_table::table::schema::Shape,
+    read: &impl ryo_table::table_read::interface::TableReadServicePort,
+    column: ryo_table::table::schema::ColumnNumber,
     keys: S::DistinctKeys,
 ) -> Result<S::Table, OperatorFault>
 where
     S: Tables,
 {
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let numbers = &mut buffers.as_mut().numbers;
     numbers.clear();
     for key in keys {
-        let _hit = read.find(column, key, |row| {
-            numbers.push(row);
-            ryo_table::RowHit::Miss
-        });
+        numbers.extend(read.find(column, key));
     }
     let columns = (0..usize::from(read.width()))
-        .map(|index| u32::try_from(index).map(ryo_table::ColumnNumber::from))
+        .map(|index| u32::try_from(index).map(ryo_table::table::schema::ColumnNumber::from))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let room = numbers.len().into();
     let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
-    writer.gather(read, &buffers.as_ref().numbers, &columns);
+    crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+        &mut writer,
+        read,
+        &buffers.as_ref().numbers,
+        &columns,
+    );
     Ok(writer.finish())
 }
 
 /// Gather a filtered input matching `keys` in original source row order, optionally skipping `NULL`.
 pub(crate) fn gather_keys_ordered<S>(
     buffers: &mut FileBuffers<S>,
-    shape: &ryo_table::Shape,
-    read: &impl ryo_table::TableRead,
-    column: ryo_table::ColumnNumber,
+    shape: &ryo_table::table::schema::Shape,
+    read: &impl ryo_table::table_read::interface::TableReadServicePort,
+    column: ryo_table::table::schema::ColumnNumber,
     keys: S::DistinctKeys,
     policy: crate::kernels::concepts::keyed::schema::NullKeyPolicy,
 ) -> Result<S::Table, OperatorFault>
@@ -148,28 +153,30 @@ where
     S: Tables,
 {
     use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let numbers = &mut buffers.as_mut().numbers;
     numbers.clear();
     for key in keys {
         if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
             continue;
         }
-        let _hit = read.find(column, key, |row| {
-            numbers.push(row);
-            ryo_table::RowHit::Miss
-        });
+        numbers.extend(read.find(column, key));
     }
     if numbers.len() > 1 {
         numbers.sort_unstable();
     }
     let columns = (0..usize::from(read.width()))
-        .map(|index| u32::try_from(index).map(ryo_table::ColumnNumber::from))
+        .map(|index| u32::try_from(index).map(ryo_table::table::schema::ColumnNumber::from))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let room = numbers.len().into();
     let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
-    writer.gather(read, &buffers.as_ref().numbers, &columns);
+    crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+        &mut writer,
+        read,
+        &buffers.as_ref().numbers,
+        &columns,
+    );
     Ok(writer.finish())
 }
 
@@ -177,7 +184,7 @@ where
 pub(crate) fn lazy_writer_from<'a, S>(
     store: &'a mut S,
     shape: &'a S::Prepared,
-    room: ryo_table::RowCount,
+    room: ryo_table::table::types::RowCount,
 ) -> LazyWriter<'a, S>
 where
     S: Tables,
@@ -194,7 +201,7 @@ where
 pub(crate) fn lazy_writer<S>(
     buffers: &mut FileBuffers<S>,
     node: PlanNodeId,
-    room: ryo_table::RowCount,
+    room: ryo_table::table::types::RowCount,
 ) -> Result<LazyWriter<'_, S>, OperatorFault>
 where
     S: Tables,
@@ -234,7 +241,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::finish_lazy)).into(),
             || {
-                use ryo_table::TableWrite as _;
+                use ryo_table::table_write::interface::TableWriteServicePort as _;
                 match (lazy.inner, outcome) {
                     (Some(writer), Ok(())) => Ok(Some(writer.finish())),
                     (Some(writer), Err(fault)) => {
@@ -258,7 +265,7 @@ pub(crate) fn finish_lazy_table<S>(
 where
     S: Tables,
 {
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let store = lazy.store;
     let shape = lazy.shape;
     match (lazy.inner, outcome) {
@@ -277,29 +284,37 @@ impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWrite
     for LazyWriter<'_, S>
 {
     #[inline]
-    fn row(&mut self, cells: &[ryo_table::CellWord]) {
-        ryo_table::TableWrite::row(open_lazy(self), cells);
+    fn row(&mut self, cells: &[ryo_table::table::types::CellWord]) {
+        ryo_table::table_write::interface::TableWriteServicePort::row(open_lazy(self), cells);
     }
 
     #[inline]
     fn gather(
         &mut self,
-        from: &impl ryo_table::TableColumns,
-        rows: &[ryo_table::RowNumber],
-        columns: &[ryo_table::ColumnNumber],
+        from: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        rows: &[ryo_table::table::types::RowNumber],
+        columns: &[ryo_table::table::schema::ColumnNumber],
     ) {
         if rows.is_empty() && self.inner.is_none() {
             return;
         }
-        ryo_table::TableWrite::gather(open_lazy(self), from, rows, columns);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+            open_lazy(self),
+            from,
+            rows,
+            columns,
+        );
     }
 
     #[inline]
-    fn append(&mut self, from: &impl ryo_table::TableColumns) {
+    fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort) {
         if usize::from(from.rows()) == 0 && self.inner.is_none() {
             return;
         }
-        ryo_table::TableWrite::append(open_lazy(self), from);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::append(
+            open_lazy(self),
+            from,
+        );
     }
 }
 
@@ -312,7 +327,7 @@ pub(crate) fn finish<S>(
 where
     S: Tables,
 {
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let table = writer.finish();
     match outcome {
         Ok(()) => Ok(table),

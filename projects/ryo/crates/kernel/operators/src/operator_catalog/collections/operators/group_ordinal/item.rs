@@ -12,7 +12,7 @@ fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -28,7 +28,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// For each first distinct row, append the number of distinct rows in its group at a lower order.
     fn group_ordinal(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupOrdinalArguments,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
@@ -39,7 +39,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, cursors, ordinal, ordinals, row_numbers,
                 };
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let whole = all_columns(source)?;
                 let key = cursors(source, &ordinals(shape, &arguments.keys)?);
                 let order = source.column(ordinal(shape, &arguments.order)?);

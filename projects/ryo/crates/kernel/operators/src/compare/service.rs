@@ -818,7 +818,13 @@ use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};
 use crate::steps::types::SourceOrdinal;
 
-use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, RowNumber},
+    },
+};
 use std::borrow::Cow;
 
 /// Read a single cell from the opened source column cursors.

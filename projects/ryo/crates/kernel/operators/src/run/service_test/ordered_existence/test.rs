@@ -8,7 +8,10 @@ use crate::{
     RowComparison,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs";
 /// Eight original semantic-child rows (parent, child, ordinal); all carry one field and file.
@@ -121,6 +124,7 @@ fn evaluate(
         &rows.iter().map(<[u64; 5]>::as_slice).collect::<Vec<_>>(),
     );
     let mut work = crate::test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &steps,
         &[shape],

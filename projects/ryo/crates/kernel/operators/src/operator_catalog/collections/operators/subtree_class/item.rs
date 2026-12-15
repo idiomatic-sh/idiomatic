@@ -15,7 +15,7 @@ fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -29,7 +29,12 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{CellWord, ColumnRead, RowNumber, TableRead, TableWrite};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellWord, RowNumber},
+    table_read::interface::TableReadServicePort as TableRead,
+    table_write::interface::TableWriteServicePort as TableWrite,
+};
 use std::hash::Hasher as _;
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
@@ -215,15 +220,10 @@ where
 /// Return the first row matching `(column, key)` via `find` so piece-routable tables stay zero-copy.
 fn first_matching_row(
     table: &impl TableRead,
-    column: ryo_table::ColumnNumber,
+    column: ryo_table::table::schema::ColumnNumber,
     key: CellWord,
 ) -> Option<RowNumber> {
-    let mut found = None;
-    let _hit = table.find(column, key, |row| {
-        found = Some(row);
-        ryo_table::RowHit::Hit
-    });
-    found
+    table.find(column, key).next()
 }
 
 /// Discover only the subtrees rooted at input rows, then project their classes in input order.

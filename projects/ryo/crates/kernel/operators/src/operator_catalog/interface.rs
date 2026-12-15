@@ -4,7 +4,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord};
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Resolve query syntax and derive the output of a typed call from its ordered input shapes.
 pub trait OperatorCatalog {
     /// Return names accepted in source order by the query vocabulary.

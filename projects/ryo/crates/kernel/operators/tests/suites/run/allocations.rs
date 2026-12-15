@@ -5,8 +5,10 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 use std::io::Write as _;
 
 /// The global DHAT allocator admits exactly one live sampling session per process.
@@ -121,6 +123,7 @@ fn groups_hold_no_cell() {
             },
         });
         let mut work = builder::restore(
+            builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &call,
             [ops::PlanInput::Relation(0.into())],
@@ -192,6 +195,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
         separator: ops::CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&op, &[ops::PlanInput::Relation(0.into())])],
         &[schema],
@@ -242,14 +246,18 @@ struct ScaleMetrics {
     total_blocks: u64,
 }
 
-/// Build an emitted `Work<Off,impl ryo_symbols::intern::interface::InternServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
+/// Build an emitted `Work<Off,impl ryo_tree::tree_read::interface::TreeReadServicePort,impl ryo_symbols::intern::interface::InternServicePort>` graph with explicit `preparing::emit` so `EmissionMode::Declared`
 /// enables `MultiplicityBlindness::Blind` and static `HeavyPartition` pushdown precomputation.
 fn build_declared_work<'plan>(
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> builder::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     use ops::{Prepare as _, prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
     for (index, table_shape) in shapes.iter().enumerate() {
@@ -303,7 +311,7 @@ fn build_declared_work<'plan>(
             closed: false,
             file: 0_u64.into(),
             fail_next_fill: false,
-            tree: FileTreeFactory::new(Off).empty(),
+            tree: builder::empty_tree(),
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -317,10 +325,14 @@ fn build_declared_work<'plan>(
 /// Measure one cold execution window (peak bytes, total bytes, total blocks) and verify warm zero-leak
 /// inside the same `dhat::Profiler` session so pooled buffer replacements track frees accurately.
 fn measure_declared_run(
-    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut builder::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     expected_rows: usize,
 ) -> ScaleMetrics {
-    use ryo_table::StoredRead as _;
+    use ryo_table::stored_read::interface::StoredReadServicePort as _;
     let _profiler = dhat::Profiler::builder().testing().build();
     let cold_before = dhat::HeapStats::get();
     let cold_rows = match builder::execute(work).expect("cold operator execution succeeds") {

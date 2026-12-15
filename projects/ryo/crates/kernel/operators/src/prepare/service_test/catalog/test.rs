@@ -5,7 +5,7 @@ use crate::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _, t
 use instrumentation::Off;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{Shape, ShapeColumn};
+use ryo_table::table::{schema::Shape, types::ShapeColumn};
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
     Shape::from(
@@ -79,6 +79,7 @@ fn admission_order_succeeds() {
 fn a_refused_population_on_a_valid_plan_reaches_the_worker() {
     let operation = call(Kind::Project, false);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &operation,
         [PlanInput::Relation(0.into())],

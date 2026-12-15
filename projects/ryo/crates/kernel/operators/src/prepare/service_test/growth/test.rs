@@ -7,7 +7,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 use std::io::Write as _;
 use std::time::Duration;
 

@@ -4,7 +4,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent};
-use ryo_table::{CellWord, Tables};
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Project native file input into worker-owned storage.
 pub(crate) trait NativeProjection {

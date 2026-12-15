@@ -7,7 +7,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 const ORIGIN: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/kinds/test.rs";
@@ -62,6 +65,7 @@ fn execute(call: &OperatorCall, input: &[[u64; 3]]) -> Result<Vec<Vec<u64>>, Ope
         vec![PlanInput::Relation(0.into()), PlanInput::Relation(0.into())]
     };
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         call,
         sources,
@@ -193,6 +197,7 @@ fn two_walks() -> Result<Vec<u64>, OperatorFault> {
     let roots = TestTable::from_rows(&shape, &[&[1, 1, 0, integer, 0], &[1, 1, 0, string, 0]]);
     let first = walk("field", "field", "field", "ordinal");
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -259,6 +264,7 @@ fn extrema() -> Result<Vec<Vec<u64>>, OperatorFault> {
             right: Box::new(test_streams::column("other")),
         }));
         let mut work = test_worker::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[
                 (&join, &[base, base]),

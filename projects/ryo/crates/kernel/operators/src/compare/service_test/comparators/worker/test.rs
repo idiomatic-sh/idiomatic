@@ -13,7 +13,10 @@ use crate::{
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
 
@@ -36,7 +39,11 @@ pub(in super::super) fn dictionary(names: &[&str]) -> (Dictionary, Vec<u64>) {
 pub(in super::super) fn worker(
     names: &[&str],
     pattern: &str,
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     prepared_select(names, pattern, Function::GlobAny, false)
 }
 
@@ -46,7 +53,11 @@ pub(in super::super) fn prepared_select(
     pattern: &str,
     function: Function,
     join: bool,
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     select_with(names, pattern, function, join, std::convert::identity)
 }
 
@@ -56,7 +67,11 @@ fn select_with<F>(
     function: Function,
     join: bool,
     condition: F,
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<F>>
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<F>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<F>,
+>
 where
     F: FnOnce(PlanExpression) -> PlanExpression,
 {
@@ -110,6 +125,7 @@ where
         count: CountMark::Unmarked,
     });
     test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &inputs)],
         &shapes,
@@ -122,7 +138,11 @@ where
 
 /// Count actual predicate computations inside this worker's bound literal.
 pub(in super::super) fn measured(
-    worker: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    worker: &Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> usize {
     let bound = worker.worker.as_ref().steps[0]
         .as_ref()
@@ -144,7 +164,11 @@ pub(in super::super) fn measured(
 }
 /// Return only the retained text IDs, in original row order.
 pub(in super::super) fn kept(
-    worker: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    worker: &mut Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Vec<Vec<u64>> {
     let NodeTable::Materialized(result) = test_worker::execute(worker).expect("valid select")
     else {
@@ -170,16 +194,16 @@ fn decides_once_for_each_distinct_name() {
 #[test]
 fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() {
     let symbols = ryo_symbols::factory::new(Off);
-    let word_id = |words: &mut _, name: &str| {
+    let mut base = symbols.layer(&FrozenDictionary::default());
+    let intern = |words: &mut _, name: &str| {
         u64::from(u32::from(symbols.intern(words, name.as_bytes().into())))
     };
-    let mut base = symbols.layer(&FrozenDictionary::default());
-    let base_skip = word_id(&mut base, "skip");
-    let base_main = word_id(&mut base, "main");
+    let base_skip = intern(&mut base, "skip");
+    let base_main = intern(&mut base, "main");
     let frozen_base = symbols.freeze(base);
 
     let mut file_one = symbols.layer(&frozen_base);
-    let local_one = word_id(&mut file_one, "other");
+    let local_one = intern(&mut file_one, "other");
     let text = String::from("text");
     let source = Shape::from(vec![ShapeColumn {
         name: text.clone().into(),
@@ -209,6 +233,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         std::slice::from_ref(&source),
@@ -253,7 +278,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
 
     // File 2 reuses the same base IDs (0 evaluations) and assigns a different spelling to the local ID.
     let mut file_two = symbols.layer(&frozen_base);
-    let local_two = word_id(&mut file_two, "stranger");
+    let local_two = intern(&mut file_two, "stranger");
     assert_eq!(local_two, local_one);
     *work.context.symbols() = file_two;
     work.input.tables = vec![TestTable::from_rows(&source, &[&[base_skip], &[base_main]])];

@@ -13,8 +13,8 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{CellKind, ColumnNumber};
-use ryo_tree::Presence;
+use ryo_table::table::{schema::ColumnNumber, types::CellKind};
+use ryo_tree::tree_read::types::Presence;
 
 /// Statically resolved native tree backing for one operator source.
 struct StaticTreeSource<'a> {

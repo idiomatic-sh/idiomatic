@@ -10,7 +10,7 @@ fn inputs(arguments: &SpanBetweenArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBetweenArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -27,10 +27,10 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn span_between(
         &self,
         arguments: &SpanBetweenArguments,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        source_len: ryo_table::Count,
-        writer: &mut impl ryo_table::TableWrite,
+        source_len: ryo_table::table::types::Count,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -51,17 +51,18 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
 /// Append the composed spans after validating the operand columns and file offsets.
 pub(super) fn write(
-    input: &impl ryo_table::TableColumns,
-    operands: [ryo_table::ColumnNumber; 2],
-    source_len: ryo_table::Count,
-    writer: &mut impl ryo_table::TableWrite,
+    input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+    operands: [ryo_table::table::schema::ColumnNumber; 2],
+    source_len: ryo_table::table::types::Count,
+    writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
-    use ryo_table::ColumnRead as _;
+    use ryo_table::column_read::interface::ColumnReadServicePort as _;
     require_spans(input, operands)?;
     let [start, end] = operands.map(|column| input.column(column));
-    let absent = (u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
-        | u64::from(u32::from(ryo_table::NO_SPAN.end));
+    let absent = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
+        << u32::BITS)
+        | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
     let low = u64::from(u32::MAX);
     let mut spans = Vec::with_capacity(usize::from(input.rows()));
     for row in row_numbers(input.rows())? {

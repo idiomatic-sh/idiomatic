@@ -1,10 +1,20 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
+use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::test_tables::{PORTS, Store, TestWriter};
 use crate::test_tables::{PortCall, TestTable};
+use crate::{OutputColumn, Side};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ShapeColumn},
+};
+use ryo_table::{
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 use std::hash::{BuildHasher as _, BuildHasherDefault};
 
 #[test]
@@ -30,7 +40,7 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
             .copied()
             .map(CellWord::from)
             .collect::<Vec<_>>();
-        let historical = ryo_table::row_key::service::from_cells(&stored);
+        let historical = ryo_table::row_key::types::InlineKey::from(stored.as_slice());
         assert_eq!(
             hasher.hash_one(&historical),
             hasher.hash_one(Key {
@@ -45,11 +55,11 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
 
 #[test]
 fn composite_matches_and_as_of_bind_each_key_once_per_input() {
-    use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
-    use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
-    use ryo_table::{TableWrite as _, Tables as _};
+    use ryo_table::{
+        table_write::interface::TableWriteServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
     let shape: Shape = [
         ("flag", CellKind::Flag),
         ("group", CellKind::Number),
@@ -62,7 +72,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
     .to_vec()
     .into();
     let keys = ["flag", "group"].map(|name| name.to_owned().into());
-    let order: ryo_table::ColumnName = "order".to_owned().into();
+    let order: ryo_table::table::types::ColumnName = "order".to_owned().into();
     let output = [
         (Side::Left, "left_flag", "flag"),
         (Side::Left, "left_group", "group"),
@@ -142,19 +152,14 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
 
 #[test]
 fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
-    use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
-    use crate::test_tables::{PORTS, Store, TestWriter};
-    use crate::{OutputColumn, Side};
-    use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::{TableWrite as _, Tables as _};
-
     let symbols = ryo_symbols::factory::new(instrumentation::Off);
-    let cell = |words: &mut _, name: &str| {
-        u64::from(u32::from(symbols.intern(words, name.as_bytes().into())))
-    };
     let mut dictionary = symbols.layer(&FrozenDictionary::default());
-    let alpha = cell(&mut dictionary, "alpha");
-    let beta = cell(&mut dictionary, "beta");
+    let alpha = u64::from(u32::from(
+        symbols.intern(&mut dictionary, "alpha".as_bytes().into()),
+    ));
+    let beta = u64::from(u32::from(
+        symbols.intern(&mut dictionary, "beta".as_bytes().into()),
+    ));
     let shape: Shape = [
         ("word", CellKind::Symbol),
         ("first", CellKind::Number),
@@ -169,7 +174,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
     .into();
     let left = TestTable::from_rows(&shape, &[&[alpha, 1, 10, 0], &[beta, 2, 20, 2]]);
     let right = TestTable::from_rows(&shape, &[&[alpha, 1, 10, 1], &[beta, 2, 20, 3]]);
-    let order: ryo_table::ColumnName = "order".to_owned().into();
+    let order: ryo_table::table::types::ColumnName = "order".to_owned().into();
     let store = Store::<true>::default();
     let cases: [(&[&str], &[u32]); 3] = [
         (&["word"], &[0, 3]),
@@ -180,7 +185,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         let keys = key_names
             .iter()
             .map(|name| (*name).to_owned().into())
-            .collect::<Vec<ryo_table::ColumnName>>();
+            .collect::<Vec<ryo_table::table::types::ColumnName>>();
         let mut output = keys
             .iter()
             .map(|key| OutputColumn {
@@ -268,11 +273,11 @@ fn assert_bindings(table: &TestTable, calls: &[PortCall], expected: &[u32]) {
 
 #[test]
 fn as_of_with_excluded_files_binds_each_column_once() {
-    use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
-    use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
-    use ryo_table::{TableWrite as _, Tables as _};
+    use ryo_table::{
+        table_write::interface::TableWriteServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let file_shape: Shape = [
         ("file", CellKind::File),
@@ -287,8 +292,8 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     .into();
     let left = TestTable::from_rows(&file_shape, &[&[1, 10, 99], &[2, 10, 99]]);
     let right = TestTable::from_rows(&file_shape, &[&[1, 20, 99], &[2, 25, 99]]);
-    let keys = [ryo_table::ColumnName::from("file".to_owned())];
-    let order = ryo_table::ColumnName::from("order".to_owned());
+    let keys = [ryo_table::table::types::ColumnName::from("file".to_owned())];
+    let order = ryo_table::table::types::ColumnName::from("order".to_owned());
     let output = [
         OutputColumn {
             name: "file".to_owned().into(),
@@ -341,11 +346,11 @@ fn as_of_with_excluded_files_binds_each_column_once() {
 
 #[test]
 fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
-    use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
-    use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
-    use ryo_table::{TableWrite as _, Tables as _};
+    use ryo_table::{
+        table_write::interface::TableWriteServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     // Build 139 (finish.rs:3228-3234) returns an empty table when an exclusion list is supplied
     // without any File or Node grouping column on the right input.
@@ -356,10 +361,10 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
         })
         .to_vec()
         .into();
-    let order = ryo_table::ColumnName::from("order".to_owned());
+    let order = ryo_table::table::types::ColumnName::from("order".to_owned());
     let n_left = TestTable::from_rows(&numeric_shape, &[&[2, 10]]);
     let n_right = TestTable::from_rows(&numeric_shape, &[&[2, 25]]);
-    let n_keys = [ryo_table::ColumnName::from("key".to_owned())];
+    let n_keys = [ryo_table::table::types::ColumnName::from("key".to_owned())];
     let n_output = [OutputColumn {
         name: "next".to_owned().into(),
         side: Side::Right,

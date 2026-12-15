@@ -6,7 +6,10 @@ use crate::{
     SelectedColumns, SourceAlias, StepScope,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 fn glob(column: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
         function: Function::GlobAny,

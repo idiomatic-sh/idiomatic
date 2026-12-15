@@ -35,7 +35,7 @@ impl From<StepCount> for u64 {
 }
 
 /// A node's rows in a file's buffers.
-pub enum NodeRows<'b, S: ryo_table::Tables + 'b> {
+pub enum NodeRows<'b, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'b> {
     /// The node was not run in this file, or its rows were released.
     Absent,
     /// The node was determined to have no rows.
@@ -59,22 +59,22 @@ pub enum NodeTable<T> {
 #[derive(Debug)]
 pub enum RunPhase<'a> {
     /// The worker is evaluating rows for this open file.
-    File(ryo_table::CellWord),
+    File(ryo_table::table::types::CellWord),
     /// All file handoffs are available.
     AfterLastFile(AdmittedSubjects<'a>),
 }
 
 /// Subjects admitted by the cross-file owner.
 #[derive(Debug)]
-pub struct AdmittedSubjects<'a>(pub &'a [ryo_table::CellWord]);
+pub struct AdmittedSubjects<'a>(pub &'a [ryo_table::table::types::CellWord]);
 
 /// Field words supplied for the current traversal.
 #[derive(Debug)]
 pub enum FieldWords<'a> {
     /// Words common to all files.
-    Fixed(&'a [ryo_table::CellWord]),
+    Fixed(&'a [ryo_table::table::types::CellWord]),
     /// Field words allocated in the current file dictionary.
-    File(&'a [ryo_table::CellWord]),
+    File(&'a [ryo_table::table::types::CellWord]),
 }
 
 /// Native coverage of a catalog relation.
@@ -105,9 +105,9 @@ pub struct PrefixPassInput<'a, T> {
     /// Raw UTF-8 source bytes of the open file.
     pub source: OpenFileBytes<'a>,
     /// Dictionary words indexed by grammar `KindBits`.
-    pub kind_words: &'a [ryo_table::CellWord],
+    pub kind_words: &'a [ryo_table::table::types::CellWord],
     /// Dictionary words indexed by grammar `FieldCode`.
-    pub field_words: &'a [ryo_table::CellWord],
+    pub field_words: &'a [ryo_table::table::types::CellWord],
     /// Per-kind text carriage flags indexed by `KindBits`.
     pub text_kinds: &'a [TextCarriage],
 }
@@ -146,7 +146,7 @@ pub struct SlotColoring {
     /// Dense mapping indexed by `PlanNodeId` ordinal (`u32::MAX` sentinel means uncolored).
     pub node_to_slot: Box<[FrameSlot]>,
     /// Number of physical frame slots required across all colored per-file nodes.
-    pub slot_count: ryo_table::Count,
+    pub slot_count: ryo_table::table::types::Count,
 }
 
 /// Whether a worker frame uses static slot coloring or identity `PlanNodeId` indexing.
@@ -180,7 +180,9 @@ pub(crate) struct FrameSlotEntry<T> {
 }
 
 /// One worker's tables, request memo and retained per-node shape preparation.
-pub struct FileBuffers<S: ryo_table::Tables>(WorkerStorage<S>);
+pub struct FileBuffers<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>(
+    WorkerStorage<S>,
+);
 
 /// Whether this worker has counted this node before, including earlier files.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,7 +236,7 @@ pub(crate) struct KnownStop {
 pub(crate) struct PreparedShapeId(pub usize);
 
 /// Table representation and scratch lent to the active worker operation.
-pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
+pub(crate) struct WorkerStorage<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Worker-owned representation and reusable table memory.
     pub store: S,
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
@@ -272,13 +274,13 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Lock-free 2-bit-per-`TextId` answer pages for worker-retained regex and glob matchers.
     pub answers: crate::compare::types::AnswerBank,
     /// Lazy byte offsets of physical line starts in this file.
-    pub lines: Vec<ryo_table::Count>,
+    pub lines: Vec<ryo_table::table::types::Count>,
     /// Reusable physical source bytes for native text extraction.
     pub spelling: SourceSpelling,
     /// Project compares its column keys against the original rows.
     pub projected: crate::run::concepts::row_groups::schema::DistinctRows,
     /// Scratch row ordinals for indexed gathers.
-    pub numbers: Vec<ryo_table::RowNumber>,
+    pub numbers: Vec<ryo_table::table::types::RowNumber>,
     /// Reusable finite-lattice evaluation scratch.
     pub worklist: crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
     /// Reusable depth-first traversal scratch.
@@ -288,7 +290,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
     pub prepared_shapes: Vec<S::Prepared>,
     /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
-    pub shape_index: rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
+    pub shape_index:
+        rustc_hash::FxHashMap<Box<[ryo_table::table::types::ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
     pub prepared: rustc_hash::FxHashMap<crate::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
@@ -298,19 +301,25 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,
 }
 
-impl<S: ryo_table::Tables> From<WorkerStorage<S>> for FileBuffers<S> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> From<WorkerStorage<S>>
+    for FileBuffers<S>
+{
     fn from(value: WorkerStorage<S>) -> Self {
         Self(value)
     }
 }
 
-impl<S: ryo_table::Tables> AsRef<WorkerStorage<S>> for FileBuffers<S> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> AsRef<WorkerStorage<S>>
+    for FileBuffers<S>
+{
     fn as_ref(&self) -> &WorkerStorage<S> {
         &self.0
     }
 }
 
-impl<S: ryo_table::Tables> AsMut<WorkerStorage<S>> for FileBuffers<S> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> AsMut<WorkerStorage<S>>
+    for FileBuffers<S>
+{
     fn as_mut(&mut self) -> &mut WorkerStorage<S> {
         &mut self.0
     }

@@ -507,7 +507,7 @@ pub(crate) struct BindingClassifier<C, I, D> {
 }
 impl<C: Catalog, I: instrumentation::Instruments, D: Intern> BindingClassifier<C, I, D> {
     /// Intern every crossing key of a split cut into the lent owner dictionary.
-    pub(crate) fn intern_crossings(
+    fn intern_crossings(
         &self,
         cut: &RuleCut,
         words: &mut ryo_symbols::intern::types::Dictionary,

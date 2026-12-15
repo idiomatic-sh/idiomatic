@@ -3,7 +3,13 @@ use super::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ColumnName, ShapeColumn},
+    },
+};
 
 pub(crate) fn name(text: &str) -> ColumnName {
     text.to_owned().into()
@@ -20,7 +26,11 @@ pub(crate) fn shape(names: &[&str]) -> Shape {
 }
 /// Count only allocations between entering and returning from the real public Run call.
 fn read(
-    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut builder::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> (u64, usize, Vec<Vec<u64>>) {
     let before = dhat::HeapStats::get().total_blocks;
     let result = builder::execute(work).expect("operator fixture must execute");
@@ -50,6 +60,7 @@ pub(crate) fn rounds(
     let inputs = (0..shapes.len())
         .map(|index| ops::PlanInput::Relation(u32::try_from(index).unwrap().into()));
     let mut work = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         op,
         inputs,
@@ -93,6 +104,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     });
     let input = [ops::PlanInput::Relation(0.into())];
     let mut work = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&select, &input), (&select, &input)],
         &[schema],
@@ -196,7 +208,11 @@ fn defines(
 
 /// Observe every emitted node, then return both the warm block and byte count.
 pub(crate) fn all_emitted(
-    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut builder::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {
@@ -263,6 +279,7 @@ pub(crate) fn sets(size: usize, answering: bool) -> u64 {
     let one = [ops::PlanInput::Relation(0.into())];
     let both = [one[0], one[0]];
     let mut work = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&union, &both), (&intersect, &both), (&project, &one)],
         &[schema],
@@ -321,6 +338,7 @@ pub(crate) fn intervals(size: usize, words: bool) -> u64 {
         vec![(&bounds, one.as_slice()), (&between, one.as_slice())]
     };
     let mut work = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &[schema],

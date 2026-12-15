@@ -11,7 +11,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/axis_layout/test.rs";
 type Step = (OperatorCall, Vec<PlanInput<'static>>);
@@ -51,7 +54,11 @@ fn axis(inputs: [u32; 3]) -> Step {
 }
 fn prepared(
     calls: &[Step],
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
         [
@@ -84,6 +91,7 @@ fn prepared(
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &graph,
         &[shape],
@@ -158,10 +166,15 @@ fn empty_graph() -> Vec<Step> {
     ]
 }
 fn shape(
-    work: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     n: u32,
 ) -> Vec<CellKind> {
-    ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, n.into()))
+    crate::prepare::service::shape(&work.plan, n.into())
+        .as_ref()
         .iter()
         .map(|column| column.kind)
         .collect()

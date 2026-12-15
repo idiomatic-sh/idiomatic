@@ -2,7 +2,7 @@
 use super::types::SyntaxPrefixProgram;
 use crate::prepare::types::BoundGraph;
 
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Compile prefix plans using the planner's observation policy.
 pub(crate) trait PrefixCompilation {

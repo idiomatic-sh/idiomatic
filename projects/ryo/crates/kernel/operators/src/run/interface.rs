@@ -17,9 +17,9 @@ use crate::steps::types::{PlanNodeId, RelationInput};
 ///
 /// ```compile_fail,E0046
 /// struct MissingRunner;
-/// impl<S: ryo_table::Tables> ryo_operators::Run<S> for MissingRunner {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::Run<S> for MissingRunner {}
 /// ```
-pub trait Run<S: ryo_table::Tables>: Sync {
+pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: Sync {
     /// Make the requested node with the worker’s current inputs, or return its fault.
     ///
     /// # Errors
@@ -42,7 +42,7 @@ pub trait Run<S: ryo_table::Tables>: Sync {
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded_files: &[ryo_table::CellWord],
+        excluded_files: &[ryo_table::table::types::CellWord],
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S, Instruments = Worker>,
         resources: &mut impl Resources<Instruments = Worker>,
@@ -51,11 +51,11 @@ pub trait Run<S: ryo_table::Tables>: Sync {
         Worker: instrumentation::Instruments;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
-pub trait PlanInputs<S: ryo_table::Tables> {
+pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Measurements selected for this worker’s symbol dictionary.
     type Instruments: instrumentation::Instruments;
     /// Semantic tree borrowed from the file owner.
-    type Tree: ryo_tree::TreeRead;
+    type Tree: ryo_tree::tree_read::interface::TreeReadServicePort;
     /// Borrow the relation rows or return their original failure.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
     /// Fill the given relation on its first demanded read.
@@ -82,7 +82,7 @@ pub trait PlanInputs<S: ryo_table::Tables> {
     /// Report the current file or cross-file phase.
     fn phase(&self) -> RunPhase<'_>;
     /// Borrow the dictionary words identifying kinds.
-    fn kind_words(&self) -> &[ryo_table::CellWord];
+    fn kind_words(&self) -> &[ryo_table::table::types::CellWord];
     /// Read the field names available in this file.
     fn field_words(&self) -> FieldWords<'_>;
     /// Identify the portion of the native tree available to this relation.

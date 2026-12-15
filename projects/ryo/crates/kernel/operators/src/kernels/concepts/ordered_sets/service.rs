@@ -21,7 +21,11 @@ use operators::interface::{
     AsOfKernel as _, DifferenceKernel as _, IntersectionKernel as _, OrderedMatchKernel as _,
     RowsKernel as _,
 };
-use ryo_table::{TableRead, TableWrite as _, Tables};
+use ryo_table::{
+    table_read::interface::TableReadServicePort as TableRead,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 impl<Owner: OperationInstruments> SetKernels for Owner {
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
@@ -180,7 +184,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         step: &StepRecipe,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
-        expected: ryo_table::RowHit,
+        expected: ryo_table::table::types::RowHit,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
@@ -191,8 +195,12 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         let result = {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
             let outcome = match expected {
-                ryo_table::RowHit::Miss => self.difference(left, right, order, &mut out),
-                ryo_table::RowHit::Hit => self.intersection(left, right, order, &mut out),
+                ryo_table::table::types::RowHit::Miss => {
+                    self.difference(left, right, order, &mut out)
+                }
+                ryo_table::table::types::RowHit::Hit => {
+                    self.intersection(left, right, order, &mut out)
+                }
             };
             self.finish_lazy(out, outcome)?
         };
@@ -214,7 +222,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        let width = ryo_table::Count::from(ryo_table::table::service::columns(&node.shape).len());
+        let width = ryo_table::table::types::Count::from(node.shape.as_ref().len());
         let borrowed: Vec<operators::union::types::UnionSource<&S::Reader<'_>>> = sources
             .iter()
             .map(|source| operators::union::types::UnionSource {
@@ -273,7 +281,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         if arguments.left_on.len() != arguments.right_on.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
-        let right_reaches: Vec<ryo_table::KeyReach> = if phase == PairPhase::CrossFile
+        let right_reaches: Vec<ryo_table::table::types::KeyReach> = if phase == PairPhase::CrossFile
             && let Some(tbl) = right_table
             && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
                 right_shape,

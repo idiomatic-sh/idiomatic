@@ -4,11 +4,17 @@ mod adjacency;
 use super::schema::{Endpoints, GraphScratch};
 use crate::kernels::concepts::traversal::service::cycles;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 #[test]
 fn repeated_worker_discards_prior_memberships() {
-    let [start, end]: [ryo_table::ColumnName; 2] =
+    let [start, end]: [ryo_table::table::types::ColumnName; 2] =
         ["source", "destination"].map(|name| name.to_owned().into());
     let shape: Shape = [start.clone(), end.clone()]
         .map(|name| ShapeColumn {
@@ -47,7 +53,10 @@ fn repeated_worker_discards_prior_memberships() {
 fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
     use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
     use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::{CellWord, ColumnName, Tables as _};
+    use ryo_table::{
+        table::types::{CellWord, ColumnName},
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let [start, end, file]: [ColumnName; 3] =
         ["source", "destination", "file"].map(|name| name.to_owned().into());
@@ -126,7 +135,8 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
 #[test]
 fn reindexing_the_same_origin_discards_prior_destination_positions() {
     use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
-    let names = ["source", "destination"].map(|text| ryo_table::ColumnName::from(text.to_owned()));
+    let names = ["source", "destination"]
+        .map(|text| ryo_table::table::types::ColumnName::from(text.to_owned()));
     let shape: Shape = names
         .clone()
         .map(|name| ShapeColumn {
@@ -166,7 +176,7 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
 
 #[test]
 fn zero_width_projected_results_retain_their_row_count() {
-    use ryo_table::{Shape, TableWrite as _};
+    use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};
     let shape = Shape::from(Vec::new());
     let mut writer = TestWriter::new(&shape);
     for _ in 0_i32..3_i32 {
@@ -186,7 +196,7 @@ fn zero_width_projected_results_retain_their_row_count() {
 #[test]
 fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
-    use ryo_table::ColumnName;
+    use ryo_table::table::types::ColumnName;
     use std::hash::Hasher as _;
 
     #[cfg(target_pointer_width = "64")]
@@ -250,7 +260,9 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
     use super::schema::Destinations;
     use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from, traverse};
     use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::{ColumnName, Tables as _};
+    use ryo_table::{
+        table::types::ColumnName, worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let [start, end]: [ColumnName; 2] =
         ["source", "destination"].map(|name| name.to_owned().into());

@@ -10,7 +10,7 @@ pub(crate) trait SelectBinding {
         &self,
         binder: &mut SelectBinder<'_>,
         compiled: Option<Result<BoundComparison, OperatorFault>>,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<SelectBindStep, OperatorFault>;
 }

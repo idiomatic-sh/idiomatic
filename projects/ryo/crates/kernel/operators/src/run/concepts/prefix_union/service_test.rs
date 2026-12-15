@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn prescreen_union_settles_empty_and_propagates_fallback() {
@@ -88,6 +88,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
     use crate::{NativeExtent, NodeTable, OperatorFault};
     let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),

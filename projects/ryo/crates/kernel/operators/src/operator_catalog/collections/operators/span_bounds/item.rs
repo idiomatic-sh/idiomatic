@@ -10,7 +10,7 @@ fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -30,9 +30,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn span_bounds(
         &self,
         arguments: &SpanBoundsArguments,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -51,12 +51,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
 /// Append the checked start and end offsets of each input span.
 pub(super) fn write(
-    input: &impl ryo_table::TableColumns,
-    column: ryo_table::ColumnNumber,
-    writer: &mut impl ryo_table::TableWrite,
+    input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+    column: ryo_table::table::schema::ColumnNumber,
+    writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
-    use ryo_table::ColumnRead as _;
+    use ryo_table::column_read::interface::ColumnReadServicePort as _;
     require_spans(input, [column])?;
     let span = input.column(column);
     let width = usize::from(input.rows());

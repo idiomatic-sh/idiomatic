@@ -13,7 +13,7 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
 use crate::operator_catalog::concepts::columns::service::{field, first, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
@@ -37,11 +37,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
     fn group_digest(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupDigestArguments,
         resources: &mut impl Resources,
-        file: ryo_table::CellWord,
+        file: ryo_table::table::types::CellWord,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -51,7 +51,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     cursors, ordinal, ordinals, row_numbers,
                 };
 
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 use std::hash::Hasher as _;
                 let columns = ordinals(shape, &arguments.keys)?;
                 let keys = cursors(source, &columns);
@@ -114,12 +114,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
 /// The aggregate emits the complete digest bit pattern before the signed count.
 pub(super) fn write_digest(
-    source: &impl ryo_table::StoredRead,
-    first: ryo_table::RowNumber,
-    columns: &[ryo_table::ColumnNumber],
-    keys: &[impl ryo_table::ColumnRead],
-    digest: ryo_table::CellWord,
-    count: ryo_table::RowCount,
+    source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
+    first: ryo_table::table::types::RowNumber,
+    columns: &[ryo_table::table::schema::ColumnNumber],
+    keys: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
+    digest: ryo_table::table::types::CellWord,
+    count: ryo_table::table::types::RowCount,
     writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) {
     groups::write_numbers(

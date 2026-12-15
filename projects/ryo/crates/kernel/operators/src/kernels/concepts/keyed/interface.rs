@@ -9,9 +9,9 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
 use crate::steps::types::PlanNodeId;
-use ryo_table::ColumnNumber;
-use ryo_table::TableRead;
-use ryo_table::Tables;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Evaluate restricted set operations during keyed probing.
 pub(crate) trait KeyedKernels {
     /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
@@ -22,7 +22,7 @@ pub(crate) trait KeyedKernels {
         phase: &RunPhase<'_>,
         target_id: PlanNodeId,
         target_col: ColumnNumber,
-        driver_rows: ryo_table::RowCount,
+        driver_rows: ryo_table::table::types::RowCount,
     ) -> Result<ProbeEligibility, OperatorFault>
     where
         S: Tables;

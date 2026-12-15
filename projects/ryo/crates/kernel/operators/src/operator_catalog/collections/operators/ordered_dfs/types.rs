@@ -1,5 +1,8 @@
 //! Partition-hash and edge-index records used by the reusable traversal.
-use ryo_table::{CellKind, CellWord, ColumnNumber, RowNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, CellWord, RowNumber},
+};
 use std::ops::Range;
 
 /// Hash of the complete partition and source; collisions still require row comparison.

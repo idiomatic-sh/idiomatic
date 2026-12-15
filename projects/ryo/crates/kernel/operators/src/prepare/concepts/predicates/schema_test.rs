@@ -8,7 +8,10 @@ use crate::prepare::concepts::demands::interface::DemandSummary as _;
 use crate::prepare::concepts::demands::service::{read_column, source};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {

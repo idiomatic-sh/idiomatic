@@ -8,7 +8,7 @@ use crate::test_dispatch::{hosted_rowset, numeric_shape};
 use crate::test_streams::{all_selected, column, number, project, select};
 use crate::test_tables::TestTable;
 use crate::{Comparator, PlanExpression, RowComparison};
-use ryo_table::{RowHit, TableColumns as _};
+use ryo_table::{table::types::RowHit, table_columns::interface::TableColumnsServicePort as _};
 use std::hash::Hasher as _;
 
 const SET: &str =
@@ -147,14 +147,15 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
     });
     let shape = numeric_shape(2);
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&project(&["1"]), &[source])],
         &[shape],
         vec![],
         Off,
     )?;
-    work.input.tree = crate::test_probes::hierarchy().0;
-    let mut inputs = builder::Inputs::<true>::from(work.input);
+    let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
+    let mut inputs = builder::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
@@ -211,16 +212,17 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
         columns: &projection,
     });
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[numeric_shape(2)],
         vec![],
         instrumentation::Off,
     )?;
-    work.input.tree = crate::test_probes::hierarchy().0;
+    let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([]);
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
@@ -267,6 +269,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
             let table = TestTable::from_rows(&shape, &rows);
             let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
             let mut work = test_worker::restore_graph(
+                crate::builder::empty_tree(),
                 ryo_symbols::factory::new(instrumentation::Off),
                 &[
                     (
@@ -279,7 +282,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                 vec![table],
                 instrumentation::Off,
             )?;
-            let mut inputs = test_worker::Inputs::<true>::from(work.input);
+            let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
             let mut worker = crate::FileBuffers::from(Store::<true>::default());
             let _previous = PORTS.replace(Some(Vec::new()));
             let result = if probe_before_frame {
@@ -355,6 +358,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[
             (&project(&["0", "1"]), &[source]),
@@ -364,9 +368,9 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
         vec![],
         instrumentation::Off,
     )?;
-    work.input.tree = crate::test_probes::hierarchy().0;
+    let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     let result = work.driver.run(
@@ -419,7 +423,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
     };
     use crate::test_tables::Store;
-    use ryo_table::{Count, RowNumber};
+    use ryo_table::table::types::{Count, RowNumber};
 
     let mut worker = crate::FileBuffers::from(Store::<false>::default());
     {

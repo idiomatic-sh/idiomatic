@@ -78,7 +78,10 @@ fn capture_resident_dictionary() {
     };
     use crate::{test_tables::TestTable, test_worker};
     use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let shape: Shape = vec![ShapeColumn {
@@ -112,6 +115,7 @@ fn capture_resident_dictionary() {
         separator: CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
@@ -154,7 +158,7 @@ fn operator_contract() {
         crate::cases::sample!(Capture, super::factory::new),
         crate::OperatorName::Capture,
         &[0],
-        crate::cases::appended(&[("part", ryo_table::CellKind::Symbol)]),
+        crate::cases::appended(&[("part", ryo_table::table::types::CellKind::Symbol)]),
         crate::cases::Recipe::Read,
     );
 }

@@ -3,7 +3,7 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::PrefixAtom;
 use crate::prepare::concepts::prefix_fields::service::field_always;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
@@ -27,7 +27,10 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     use super::interface::ProbedJoin as _;
     use crate::prepare::concepts::prefix::service::tree_source_chain;
     use crate::prepare::concepts::prefix::types::{FieldCondition, PrefixReg};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),

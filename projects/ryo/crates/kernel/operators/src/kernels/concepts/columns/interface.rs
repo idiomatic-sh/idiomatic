@@ -3,7 +3,7 @@ use super::schema::{OpenedColumns, ProjectedColumn};
 use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::TableColumns;
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Share the physical input cursors between projection and pairing.
 pub(crate) trait OrderedProjection {

@@ -7,8 +7,13 @@ use crate::operator_catalog::collections::operators::ordered_match::types::Input
 use crate::operator_catalog::concepts::columns::service::{open_column, ordinal};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, StoredRead,
-    TableColumns,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
 
 impl<K, V> StoredRead for Row<K, V>
@@ -37,8 +42,8 @@ where
     fn at(&self, _: RowNumber) -> CellWord {
         (self.read)(self.column)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

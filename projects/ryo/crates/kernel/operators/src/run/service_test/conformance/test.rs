@@ -6,7 +6,13 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 
 const BOUNDARY: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/conformance_boundary/test.rs";
 
@@ -83,7 +89,7 @@ fn independent_ordered_bags_and_deliberately_altered_rows() {
         extra: Vec::new(),
     });
     let combined = test_dispatch::hosted_rowset(&union, &[(1, input), (1, &[&[3], &[1]])]).unwrap();
-    let name = |text: &str| ryo_table::ColumnName::from(text.to_owned());
+    let name = |text: &str| ryo_table::table::types::ColumnName::from(text.to_owned());
     let walk = OperatorCall::Worklist(crate::WorklistArguments {
         from: 0.into(),
         edges: 1.into(),
@@ -139,6 +145,7 @@ fn physical(call: &OperatorCall, shapes: &[Shape]) -> Result<NodeTable<TestTable
         .map(|shape| TestTable::from_rows(shape, &[&[3]]))
         .collect();
     let mut worker = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         call,
         inputs,
@@ -151,7 +158,7 @@ fn physical(call: &OperatorCall, shapes: &[Shape]) -> Result<NodeTable<TestTable
 
 /// Four authentic unary shapes with the original out-of-range column requested by name.
 fn invalid_unary() -> [OperatorCall; 4] {
-    let col = |name: &str| ryo_table::ColumnName::from(name.to_owned());
+    let col = |name: &str| ryo_table::table::types::ColumnName::from(name.to_owned());
     let OperatorCall::Select(mut select) = test_streams::all_selected() else {
         panic!("select fixture")
     };
@@ -213,7 +220,7 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
         } else {
             // Append-only named schemas are available before a source span is read.
             let declared = declaration.expect("append-only schema");
-            assert!(ryo_table::table::service::columns(&declared).len() > 1);
+            assert!(declared.as_ref().len() > 1);
         }
         assert_eq!(
             physical(&call, std::slice::from_ref(shape)).expect_err("column 99"),

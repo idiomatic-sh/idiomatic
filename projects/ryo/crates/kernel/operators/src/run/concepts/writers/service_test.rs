@@ -2,7 +2,14 @@
 use super::service::{empty_source, temporary_writer};
 use crate::run::types::WriterSlot;
 use crate::test_tables::Store;
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _, TableWrite as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 #[test]
 fn allocates_temporary_and_empty_tables() {

@@ -10,7 +10,7 @@ fn inputs(arguments: &SetArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::by_step;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
@@ -28,24 +28,30 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Keep distinct left rows missing from the right input.
     fn difference(
         &self,
-        left: &impl ryo_table::TableColumns,
-        right: &impl ryo_table::TableColumns,
-        order: &[ryo_table::ColumnNumber],
+        left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        order: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.members(left, right, order, ryo_table::RowHit::Miss, writer)
+                self.members(
+                    left,
+                    right,
+                    order,
+                    ryo_table::table::types::RowHit::Miss,
+                    writer,
+                )
             })
     }
     /// Keep complete rows belonging to the indicated set, once each in left-input order.
     fn members(
         &self,
-        left: &impl ryo_table::TableColumns,
-        right: &impl ryo_table::TableColumns,
-        order: &[ryo_table::ColumnNumber],
-        expected: ryo_table::RowHit,
+        left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        order: &[ryo_table::table::schema::ColumnNumber],
+        expected: ryo_table::table::types::RowHit,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use crate::operator_catalog::concepts::columns::interface::FilteredRows as _;
@@ -65,9 +71,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             if membership(&members, &right_columns, &left_columns, row) == expected
                 && first(&mut emitted, &left_columns, row) == Occurrence::First
             {
-                ryo_table::RowHit::Hit
+                ryo_table::table::types::RowHit::Hit
             } else {
-                ryo_table::RowHit::Miss
+                ryo_table::table::types::RowHit::Miss
             }
         })
     }

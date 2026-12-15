@@ -2,7 +2,10 @@
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::{ColumnName, ColumnNumber, RowCount, RowNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{ColumnName, RowCount, RowNumber},
+};
 
 /// Source and destination spellings within the same input shape.
 #[derive(Clone, Copy)]
@@ -28,7 +31,7 @@ pub(crate) struct GraphScratch {
     /// Edge rows grouped by their source and ordered partition.
     pub edges: Adjacency,
     /// Physical partition kinds reused when writing a complete graph.
-    pub partition_kinds: Vec<ryo_table::CellKind>,
+    pub partition_kinds: Vec<ryo_table::table::types::CellKind>,
     /// Reusable membership and DFS stack for one origin.
     pub walk: Search,
     /// Reachable destination row positions for roots requested from the current index.

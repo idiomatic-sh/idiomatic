@@ -1,7 +1,7 @@
 //! Source chain resolution for native pattern joins.
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::steps::types::RelationInput;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Resolved input [`ChainState`] paired with whether it comes directly from a base tree relation.
 pub(crate) struct ResolvedInputChain {

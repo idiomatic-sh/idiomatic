@@ -3,8 +3,8 @@ use crate::compare::types::LiteralWord;
 use crate::run::types::NativeExtent;
 use crate::run::types::TextCarriage;
 use crate::steps::types::RelationInput;
-use ryo_table::{Count, Position};
-use ryo_tree::Presence;
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::types::Presence;
 
 /// Cached relation-extent pair avoiding repeated callback lookups inside `seed_active_states`.
 #[derive(Clone, Copy)]

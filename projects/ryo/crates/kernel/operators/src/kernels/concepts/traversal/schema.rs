@@ -1,5 +1,5 @@
 //! Traversal input schemas.
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Auxiliary readers passed into `subtree_class` when the primary input is non-empty.
 pub(crate) struct SubtreeTables<'a, 'r, S>

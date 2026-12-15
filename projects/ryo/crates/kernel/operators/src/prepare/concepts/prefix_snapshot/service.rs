@@ -24,7 +24,7 @@ use crate::prepare::concepts::snapshot::types::{PatternString, PreparedRestoreFa
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshots;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Deferred union matcher awaiting target matcher validation.
 struct DeferredUnion {

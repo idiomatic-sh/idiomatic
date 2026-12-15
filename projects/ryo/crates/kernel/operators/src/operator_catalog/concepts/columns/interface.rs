@@ -5,51 +5,68 @@ pub(crate) trait FilteredRows {
     /// Visit all addressable source rows in order, appending only hits.
     fn copy_matching(
         &self,
-        source: &impl ryo_table::StoredRead,
-        columns: &[impl ryo_table::ColumnRead],
+        source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
+        columns: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
         writer: &mut impl RowWrite,
-        keep: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+        keep: impl FnMut(ryo_table::table::types::RowNumber) -> ryo_table::table::types::RowHit,
     ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
 }
 
 /// Write rows or gathered/appended batches without taking ownership of column cell vectors.
 pub(crate) trait RowWrite {
     /// Append one row of cells.
-    fn row(&mut self, cells: &[ryo_table::CellWord]);
+    fn row(&mut self, cells: &[ryo_table::table::types::CellWord]);
 
     /// Gather selected rows and columns from `from`.
     fn gather(
         &mut self,
-        from: &impl ryo_table::TableColumns,
-        rows: &[ryo_table::RowNumber],
-        columns: &[ryo_table::ColumnNumber],
+        from: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        rows: &[ryo_table::table::types::RowNumber],
+        columns: &[ryo_table::table::schema::ColumnNumber],
     );
 
     /// Append every row from `from`.
-    fn append(&mut self, from: &impl ryo_table::TableColumns);
+    fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort);
 }
 
 impl<W> RowWrite for W
 where
-    W: ryo_table::TableWrite,
+    W: ryo_table::table_write::interface::TableWriteServicePort,
 {
     #[inline]
-    fn row(&mut self, cells: &[ryo_table::CellWord]) {
-        ryo_table::TableWrite::row(self, cells);
+    fn row(&mut self, cells: &[ryo_table::table::types::CellWord]) {
+        ryo_table::table_write::interface::TableWriteServicePort::row(self, cells);
     }
 
     #[inline]
     fn gather(
         &mut self,
-        from: &impl ryo_table::TableColumns,
-        rows: &[ryo_table::RowNumber],
-        columns: &[ryo_table::ColumnNumber],
+        from: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        rows: &[ryo_table::table::types::RowNumber],
+        columns: &[ryo_table::table::schema::ColumnNumber],
     ) {
-        ryo_table::TableWrite::gather(self, from, rows, columns);
+        use ryo_table::column_read::interface::ColumnReadServicePort as _;
+        let selected = columns.iter().map(|&column| {
+            let cursor = from.column(column);
+            rows.iter().copied().map(move |row| cursor.at(row))
+        });
+        ryo_table::table_write::interface::TableWriteServicePort::gather(
+            self,
+            selected,
+            rows.len().into(),
+        );
     }
 
     #[inline]
-    fn append(&mut self, from: &impl ryo_table::TableColumns) {
-        ryo_table::TableWrite::append(self, from);
+    fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort) {
+        use ryo_table::column_read::interface::ColumnReadServicePort as _;
+        let rows = from.rows();
+        let columns = (0..usize::from(from.width())).map(|index| {
+            let cursor = from.column(u32::try_from(index).unwrap_or(u32::MAX).into());
+            (0..=u32::MAX)
+                .take(usize::from(rows))
+                .map(move |row| cursor.at(row.into()))
+        });
+        ryo_table::table_write::interface::TableWriteServicePort::append(self, columns, rows);
     }
 }

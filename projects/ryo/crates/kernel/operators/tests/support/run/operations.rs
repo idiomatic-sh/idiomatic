@@ -1,7 +1,10 @@
 //! Typed query fixtures used by the public catalog probes.
 use crate::{builder, tables::TestTable};
 use ryo_operators::{self as ops, OperatorCatalog as _};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 /// A column in the registered worker input.
 fn name(text: &str) -> ColumnName {
     text.to_owned().into()
@@ -337,7 +340,11 @@ pub(crate) fn workload<I>(
     size: u32,
     kit: I,
 ) -> Result<
-    builder::Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    builder::Work<
+        I,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     ops::OperatorFault,
 >
 where
@@ -399,6 +406,7 @@ where
         .map(|index| ops::PlanInput::Relation(index.into()))
         .collect::<Vec<_>>();
     builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &sources)],
         &schemas,

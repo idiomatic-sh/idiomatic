@@ -26,8 +26,10 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 use std::cmp::Ordering;
 
 /// Deterministic xorshift64 seed for the differential oracle.
@@ -178,7 +180,7 @@ fn make_shape(fields: &[(&str, CellKind)]) -> Shape {
 
 /// Look up a column ordinal and kind by name in `shape`.
 fn find_col(shape: &Shape, name: &ColumnName) -> (usize, CellKind) {
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = shape.as_ref();
     let idx = cols
         .iter()
         .position(|col| &col.name == name)
@@ -232,7 +234,8 @@ fn eval_expr(
                     if let Some(expected) = wanted_alias {
                         *alias == Some(expected)
                     } else {
-                        ryo_table::table::service::columns(&tbl.shape)
+                        tbl.shape
+                            .as_ref()
                             .iter()
                             .any(|field| field.name == col_ref.column)
                     }
@@ -361,7 +364,7 @@ fn select_output_shape(args: &SelectArguments, inputs: &[&RefTable]) -> Shape {
         SelectedColumns::All => {
             let mut cols = Vec::new();
             for tbl in inputs {
-                cols.extend_from_slice(ryo_table::table::service::columns(&tbl.shape));
+                cols.extend_from_slice(tbl.shape.as_ref());
             }
             Shape::from(cols)
         }
@@ -384,7 +387,8 @@ fn select_output_shape(args: &SelectArguments, inputs: &[&RefTable]) -> Shape {
                                     if let Some(expected) = wanted {
                                         *alias == Some(expected)
                                     } else {
-                                        ryo_table::table::service::columns(&tbl.shape)
+                                        tbl.shape
+                                            .as_ref()
                                             .iter()
                                             .any(|field| field.name == col_ref.column)
                                     }
@@ -514,7 +518,7 @@ fn ref_select(
         [only] => {
             let dedup = match &args.columns {
                 SelectedColumns::Items(items) => {
-                    items.as_ref().0.len() < ryo_table::table::service::columns(&only.shape).len()
+                    items.as_ref().0.len() < only.shape.as_ref().len()
                         && items
                             .as_ref()
                             .0
@@ -610,7 +614,7 @@ fn ref_antijoin(args: &AntijoinArguments, inputs: &[&RefTable]) -> RefTable {
 /// Evaluate `OperatorCall::Union` with plain column remapping and linear deduplication.
 fn ref_union(inputs: &[&RefTable]) -> RefTable {
     let shape = inputs[0].shape.clone();
-    let target_cols = ryo_table::table::service::columns(&shape);
+    let target_cols = shape.as_ref();
     let mut rows = Vec::new();
     for tbl in inputs {
         let map: Vec<usize> = target_cols
@@ -808,7 +812,7 @@ fn ref_order(
     src: &RefTable,
     dict: &ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
-    let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
+    let mut out_cols = src.shape.as_ref().to_vec();
     out_cols.push(ShapeColumn {
         name: args.rank.clone(),
         kind: CellKind::Number,
@@ -899,7 +903,7 @@ fn ref_capture(
     dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> RefTable {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
+    let mut out_cols = src.shape.as_ref().to_vec();
     for cap in &args.captures {
         out_cols.push(ShapeColumn {
             name: cap.clone(),
@@ -1051,7 +1055,7 @@ fn canonicalize_rows(
     rows: &[Vec<u64>],
     dict: &ryo_symbols::intern::types::Dictionary,
 ) -> Vec<Vec<CanonicalCell>> {
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = shape.as_ref();
     let mut out: Vec<Vec<CanonicalCell>> = rows
         .iter()
         .map(|row| {
@@ -1278,7 +1282,10 @@ fn prepare_real_plan(
 }
 
 /// Convert `RefTable` fixtures into `builder::Inputs` for one file round.
-fn make_file_inputs(tables: &[RefTable], empty_vocab: &TestTable) -> builder::Inputs {
+fn make_file_inputs(
+    tables: &[RefTable],
+    empty_vocab: &TestTable,
+) -> builder::Inputs<impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>> {
     let test_tables = tables
         .iter()
         .map(|tbl| {
@@ -1292,7 +1299,7 @@ fn make_file_inputs(tables: &[RefTable], empty_vocab: &TestTable) -> builder::In
         closed: false,
         file: 0_u64.into(),
         fail_next_fill: false,
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: builder::empty_tree(),
         grammar_kinds: empty_vocab.clone(),
         grammar_fields: empty_vocab.clone(),
         text_policy: Vec::new(),
@@ -1497,7 +1504,7 @@ fn col_expr(alias: Option<&str>, name: &ColumnName) -> PlanExpression {
 
 /// Build a 1-source `Select` step over `src`.
 fn build_select_one(rng: &mut Rng, src_input: GenInput, src_table: &RefTable) -> GenStep {
-    let cols = ryo_table::table::service::columns(&src_table.shape);
+    let cols = src_table.shape.as_ref();
     let pred_col = &cols[rng.pick_index(cols.len())];
     let condition = if rng.chance(1, 5) {
         RowCondition::Every
@@ -1656,8 +1663,8 @@ fn build_select_two(
     rhs_input: GenInput,
     rhs_table: &RefTable,
 ) -> Option<GenStep> {
-    let l_cols = ryo_table::table::service::columns(&lhs_table.shape);
-    let r_cols = ryo_table::table::service::columns(&rhs_table.shape);
+    let l_cols = lhs_table.shape.as_ref();
+    let r_cols = rhs_table.shape.as_ref();
     let matching_pairs: Vec<(&ShapeColumn, &ShapeColumn)> = l_cols
         .iter()
         .flat_map(|lc| {
@@ -1740,8 +1747,8 @@ fn build_antijoin(
     rhs_input: GenInput,
     rhs_table: &RefTable,
 ) -> Option<GenStep> {
-    let l_cols = ryo_table::table::service::columns(&lhs_table.shape);
-    let r_cols = ryo_table::table::service::columns(&rhs_table.shape);
+    let l_cols = lhs_table.shape.as_ref();
+    let r_cols = rhs_table.shape.as_ref();
     let mut pairs: Vec<(ColumnName, ColumnName)> = Vec::new();
     for lc in l_cols {
         if let Some(rc) = r_cols.iter().find(|rc| rc.kind == lc.kind) {
@@ -1779,7 +1786,7 @@ fn build_antijoin(
 
 /// Build a `Project` step over `src`.
 fn build_project(rng: &mut Rng, src_input: GenInput, src_table: &RefTable) -> GenStep {
-    let cols = ryo_table::table::service::columns(&src_table.shape);
+    let cols = src_table.shape.as_ref();
     let keep = 1_usize + rng.pick_index(cols.len().min(3));
     let start = rng.pick_index(cols.len());
     let mut kept = Vec::with_capacity(keep);
@@ -1802,11 +1809,11 @@ fn build_project(rng: &mut Rng, src_input: GenInput, src_table: &RefTable) -> Ge
 fn build_union(rng: &mut Rng, pool: &[(GenInput, &RefTable)]) -> Option<GenStep> {
     let first_idx = rng.pick_index(pool.len());
     let (first_in, first_tbl) = pool[first_idx];
-    let first_cols = ryo_table::table::service::columns(&first_tbl.shape);
+    let first_cols = first_tbl.shape.as_ref();
     let compatible: Vec<GenInput> = pool
         .iter()
         .filter(|(_, tbl)| {
-            let cols = ryo_table::table::service::columns(&tbl.shape);
+            let cols = tbl.shape.as_ref();
             cols.len() == first_cols.len()
                 && first_cols.iter().all(|fc| {
                     cols.iter()
@@ -1842,7 +1849,7 @@ fn build_group(
     src_table: &RefTable,
     step_idx: usize,
 ) -> Option<GenStep> {
-    let cols = ryo_table::table::service::columns(&src_table.shape);
+    let cols = src_table.shape.as_ref();
     if cols.is_empty() {
         return None;
     }
@@ -1924,7 +1931,7 @@ fn build_order(
     src_table: &RefTable,
     step_idx: usize,
 ) -> Option<GenStep> {
-    let cols = ryo_table::table::service::columns(&src_table.shape);
+    let cols = src_table.shape.as_ref();
     if cols.len() < 2 {
         return None;
     }
@@ -1983,7 +1990,7 @@ fn build_order(
 
 /// Build a 1-to-many `Capture` step over a `Symbol` column of `src_table`.
 fn build_capture(rng: &mut Rng, src_input: GenInput, src_table: &RefTable) -> Option<GenStep> {
-    let cols = ryo_table::table::service::columns(&src_table.shape);
+    let cols = src_table.shape.as_ref();
     let sym_col = cols.iter().find(|col| col.kind == CellKind::Symbol)?;
     let (pattern, separator, cap_names): (&str, CaptureSeparator, &[&str]) = match rng.pick_index(4)
     {

@@ -7,8 +7,10 @@ use crate::test_operations::workload;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, ColumnNumber, Shape, ShapeColumn};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ShapeColumn},
+};
 
 fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
     Shape::from(
@@ -106,7 +108,11 @@ fn work_from_prepared(
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+) -> crate::test_worker::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
@@ -122,7 +128,7 @@ fn work_from_prepared(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: FileTreeFactory::new(Off).empty(),
+            tree: crate::builder::empty_tree(),
             grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
             grammar_fields: crate::test_tables::TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -411,7 +417,12 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), crate::O
         panic!("join must bind as Select");
     };
     assert_eq!(
-        super::service::source_is_distinct(&plan, bound_join, 0.into(), ryo_table::Count::from(0)),
+        super::service::source_is_distinct(
+            &plan,
+            bound_join,
+            0.into(),
+            ryo_table::table::types::Count::from(0)
+        ),
         super::service::KeyUniqueness::NonUnique,
         "GroupMin over non-distinct input must NOT be classified as distinct"
     );

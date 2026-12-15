@@ -13,7 +13,10 @@ use crate::run::types::{
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{RowCount, StoredRead as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Construct an empty [`FrameSlotEntry`] with sentinel owner.
 pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
@@ -132,8 +135,7 @@ where
     match PlanInputs::<S>::facts(inputs, source.relation) {
         FactRows::Lent(table) => {
             let reader = read_held(&buffers.as_ref().store, slot, table)?;
-            if usize::from(reader.width()) == ryo_table::table::service::columns(source.shape).len()
-            {
+            if usize::from(reader.width()) == source.shape.as_ref().len() {
                 Ok(reader)
             } else {
                 Err(OperatorFault::ShapeMismatch)

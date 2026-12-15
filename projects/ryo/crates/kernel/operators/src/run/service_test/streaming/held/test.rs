@@ -10,6 +10,7 @@ const SOURCE: &str =
 fn succeeds() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (capture(), vec![relation()]),
@@ -47,6 +48,7 @@ fn succeeds() {
         &spellings(&mut work, second).as_slice(),
     );
     let mut emitted = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (capture(), vec![relation()]),
@@ -114,7 +116,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
             .iter()
             .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
             .collect::<Vec<_>>();
-        let mut inputs = test_worker::Inputs::<true>::from(work.input);
+        let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
         let mut worker = crate::FileBuffers::from(Store::<true>::default());
         for warm in [false, true] {
             let _prior = PORTS.replace(Some(vec![]));
@@ -196,11 +198,11 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     use crate::test_tables::{PORTS, Store, TestTable};
     use crate::{OperatorCall, PlanInput, Run as _, test_worker};
     let shape = |fields: [&str; 2]| {
-        ryo_table::Shape::from(
+        ryo_table::table::schema::Shape::from(
             fields
-                .map(|name| ryo_table::ShapeColumn {
+                .map(|name| ryo_table::table::types::ShapeColumn {
                     name: name.to_owned().into(),
-                    kind: ryo_table::CellKind::Number,
+                    kind: ryo_table::table::types::CellKind::Number,
                 })
                 .to_vec(),
         )
@@ -230,6 +232,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
         .collect::<Vec<_>>();
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -249,7 +252,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         tables,
         Off,
     )?;
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _prior = PORTS.replace(Some(vec![]));
     let run = work.driver.run(

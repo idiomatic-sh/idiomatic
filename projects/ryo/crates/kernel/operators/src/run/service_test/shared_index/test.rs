@@ -5,7 +5,10 @@ use crate::run::service_test::all_selected;
 use crate::test_tables::{self as tables, TestTable};
 use crate::test_worker as builder;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// A projected text and a worker-local, prepared regex predicate.
 fn matching_select(pattern: &str) -> crate::SelectArguments {
@@ -36,6 +39,7 @@ fn matching_files(
     observer: instrumentation::recording::Recorder,
 ) -> builder::Work<
     instrumentation::recording::Recorder,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
 > {
     use ryo_symbols::intern::interface::InternServicePort as _;
@@ -56,6 +60,7 @@ fn matching_files(
     }]);
     let source = TestTable::from_rows(&shape, &[&[first], &[second]]);
     builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &OperatorCall::Select(select),
@@ -167,6 +172,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
         right_on: vec!["text".to_owned().into()],
     });
     let mut work = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[
             (&selected, &[PlanInput::Relation(1.into())]),

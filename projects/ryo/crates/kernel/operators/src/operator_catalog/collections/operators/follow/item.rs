@@ -4,7 +4,7 @@ use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &EdgeArguments) -> StepInputs {
@@ -38,7 +38,7 @@ impl<
         &self,
         arguments: &EdgeArguments,
         scratch: &mut crate::kernels::schema::GraphScratch,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {

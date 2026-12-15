@@ -9,7 +9,10 @@ use crate::{OperatorCall, ProjectArguments};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[test]
 fn binds_logical_projection_graph() {
@@ -48,10 +51,7 @@ fn binds_logical_projection_graph() {
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("logical graph binds");
-    assert_eq!(
-        ryo_table::table::service::columns(shape(&prepared, n)).len(),
-        1
-    );
+    assert_eq!(shape(&prepared, n).as_ref().len(), 1);
 }
 
 #[test]

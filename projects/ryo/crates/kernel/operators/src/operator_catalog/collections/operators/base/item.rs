@@ -7,7 +7,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::steps::types::RelationInput;
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// Operations on an authored base relation.
 #[derive(Clone, Debug)]
@@ -46,9 +46,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn finish_base<T>(
         &self,
         slot: std::cell::OnceCell<T>,
-        rows: ryo_table::RowCount,
-        mark: ryo_table::Count,
-        temporaries: ryo_table::Count,
+        rows: ryo_table::table::types::RowCount,
+        mark: ryo_table::table::types::Count,
+        temporaries: ryo_table::table::types::Count,
         publish: impl FnOnce(super::types::BaseTable<T>),
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;

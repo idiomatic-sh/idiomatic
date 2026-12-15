@@ -1,6 +1,11 @@
 //! Verify single-row table and cursor trait adapters.
 use super::schema::Row;
-use ryo_table::{CellKind, CellWord, ColumnRead as _, StoredRead as _, TableColumns as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{CellKind, CellWord},
+    table_columns::interface::TableColumnsServicePort as _,
+};
 
 #[test]
 fn exposes_single_row_cells_and_column_cursors() {
@@ -30,7 +35,10 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
     use crate::operator_catalog::concepts::columns::service::opened_columns;
     use crate::{OperatorFault, test_tables::TestTable};
-    use ryo_table::{ColumnName, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{ColumnName, ShapeColumn},
+    };
     let kit = instrumentation::recording::Recorder::default();
     let owner =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());

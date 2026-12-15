@@ -25,8 +25,10 @@ use crate::stops::types::StopAnswer;
 use crate::compare::interface::ScalarSelectionServicePort;
 use crate::compare::service::ScalarFunctions;
 use instrumentation::Instruments;
-use ryo_table::{CellWord, Tables};
-use ryo_tree::Presence;
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Parameters identifying one symbol column and literal word to probe for early emptiness.
 #[derive(Clone, Copy)]
@@ -38,7 +40,7 @@ struct FactProbe<'a> {
     /// Source ordinal on `bound`.
     source: SourceOrdinal,
     /// Column within the probed source.
-    column: ryo_table::ColumnNumber,
+    column: ryo_table::table::schema::ColumnNumber,
     /// Literal symbol word that must appear in the column.
     word: CellWord,
 }
@@ -90,9 +92,11 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         match crate::run::concepts::inputs::service::stored(buffers, node) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
-                return if usize::from(ryo_table::StoredRead::rows(
-                    &buffers.as_ref().store.read(table.as_ref()),
-                )) == 0
+                return if usize::from(
+                    ryo_table::stored_read::interface::StoredReadServicePort::rows(
+                        &buffers.as_ref().store.read(table.as_ref()),
+                    ),
+                ) == 0
                 {
                     StopAnswer::Empty
                 } else {
@@ -284,7 +288,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
     where
         S: Tables,
     {
-        use ryo_table::TableRead as _;
+        use ryo_table::table_read::interface::TableReadServicePort as _;
         if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
             probe.program,
             buffers,
@@ -321,10 +325,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             },
             &slot,
         ) {
-            Ok(Some(reader))
-                if reader.find(probe.column, probe.word, |_| ryo_table::RowHit::Hit)
-                    != ryo_table::RowHit::Hit =>
-            {
+            Ok(Some(reader)) if reader.find(probe.column, probe.word).next().is_none() => {
                 StopAnswer::Empty
             }
             Ok(Some(_) | None) | Err(_) => StopAnswer::Proceed,
@@ -342,7 +343,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
     where
         S: Tables,
     {
-        use ryo_table::TableRead as _;
+        use ryo_table::table_read::interface::TableReadServicePort as _;
         if set.words.is_empty() {
             return StopAnswer::Empty;
         }
@@ -386,9 +387,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             return StopAnswer::Proceed;
         };
         for &word in set.words.iter() {
-            if reader.find(probe.column, word.0.into(), |_| ryo_table::RowHit::Hit)
-                == ryo_table::RowHit::Hit
-            {
+            if reader.find(probe.column, word.0.into()).next().is_some() {
                 return StopAnswer::Proceed;
             }
         }
@@ -407,8 +406,8 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         S: Tables,
     {
         use crate::compare::types::Scalar;
-        use ryo_table::CellKind::Symbol;
-        use ryo_table::TableRead as _;
+        use ryo_table::table::types::CellKind::Symbol;
+        use ryo_table::table_read::interface::TableReadServicePort as _;
         if items.is_empty() {
             return StopAnswer::Empty;
         }
@@ -462,8 +461,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         };
         for item in items {
             if let Scalar::Value(Symbol, word) = item
-                && reader.find(probe.column, *word, |_| ryo_table::RowHit::Hit)
-                    == ryo_table::RowHit::Hit
+                && reader.find(probe.column, *word).next().is_some()
             {
                 return StopAnswer::Proceed;
             }
@@ -484,7 +482,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
         S: Tables,
     {
         use crate::compare::types::Scalar;
-        use ryo_table::CellKind::Symbol;
+        use ryo_table::table::types::CellKind::Symbol;
         match test {
             Scalar::And(left, right) => {
                 match Self::excludes_from_facts(left, program, bound, buffers, inputs, empty_word) {
@@ -597,7 +595,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
                         },
                         &slot,
                     ),
-                    Ok(Some(reader)) if usize::from(ryo_table::StoredRead::rows(&reader)) == 0
+                    Ok(Some(reader)) if usize::from(ryo_table::stored_read::interface::StoredReadServicePort::rows(&reader)) == 0
                 )
             }
             _ => match select {
@@ -647,9 +645,11 @@ impl<S: Tables, I: Instruments, Fns: ScalarSelectionServicePort + Send + Sync> S
                 match crate::run::concepts::inputs::service::stored(buffers, node) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
-                        if usize::from(ryo_table::StoredRead::rows(
-                            &buffers.as_ref().store.read(table.as_ref()),
-                        )) == 0
+                        if usize::from(
+                            ryo_table::stored_read::interface::StoredReadServicePort::rows(
+                                &buffers.as_ref().store.read(table.as_ref()),
+                            ),
+                        ) == 0
                         {
                             StopAnswer::Empty
                         } else {

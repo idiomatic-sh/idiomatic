@@ -5,7 +5,7 @@ use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Dispatch the traversal operators over the supplied physical inputs.
 pub(crate) trait TraversalKernels {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.

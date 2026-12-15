@@ -17,7 +17,7 @@ fn inputs(arguments: &UnionArguments) -> StepInputs {
 }
 
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     if shapes.len() < 2 {
@@ -32,16 +32,15 @@ fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> 
 /// Append one aligned or column-reordered reader into `writer`.
 fn append_aligned<S>(
     writer: &mut S::Writer,
-    source: &impl ryo_table::TableColumns,
-    columns: Option<&[ryo_table::ColumnNumber]>,
-    numbers: &mut Vec<ryo_table::RowNumber>,
+    source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+    columns: Option<&[ryo_table::table::schema::ColumnNumber]>,
+    numbers: &mut Vec<ryo_table::table::types::RowNumber>,
 ) -> Result<(), OperatorFault>
 where
-    S: ryo_table::Tables,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
 {
-    use ryo_table::TableWrite as _;
     let Some(order) = columns else {
-        writer.append(source);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::append(writer, source);
         return Ok(());
     };
     let aligned = order
@@ -51,12 +50,14 @@ where
         .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
         && usize::from(source.width()) == order.len();
     if aligned {
-        writer.append(source);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::append(writer, source);
     } else {
         let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
         numbers.clear();
         numbers.extend(rows);
-        writer.gather(source, numbers, order);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+            writer, source, numbers, order,
+        );
     }
     Ok(())
 }
@@ -74,7 +75,7 @@ fn bind_recipe(
     if rest.is_empty() {
         return Err(OperatorFault::MissingInput);
     }
-    let left_cols = ryo_table::table::service::columns(left);
+    let left_cols = left.as_ref();
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
@@ -92,18 +93,18 @@ impl<Owner: OperationInstruments> UnionKernel for Owner {
         &self,
         store: &mut S,
         prepared: &S::Prepared,
-        lhs: &impl ryo_table::TableColumns,
-        rhs: &impl ryo_table::TableColumns,
-        right_columns: &[ryo_table::ColumnNumber],
-        numbers: &mut Vec<ryo_table::RowNumber>,
+        lhs: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        rhs: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        right_columns: &[ryo_table::table::schema::ColumnNumber],
+        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
-        S: ryo_table::Tables,
+        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::union)).into(),
             || {
-                use ryo_table::TableWrite as _;
+                use ryo_table::table_write::interface::TableWriteServicePort as _;
                 let total = usize::from(lhs.rows())
                     .checked_add(usize::from(rhs.rows()))
                     .ok_or(OperatorFault::ShapeMismatch)?;
@@ -119,18 +120,21 @@ impl<Owner: OperationInstruments> UnionKernel for Owner {
         &self,
         store: &mut S,
         prepared: &S::Prepared,
-        width: ryo_table::Count,
+        width: ryo_table::table::types::Count,
         sources: &[UnionSource<&S::Reader<'_>>],
-        column_mappings: &[ryo_table::ColumnNumber],
-        numbers: &mut Vec<ryo_table::RowNumber>,
+        column_mappings: &[ryo_table::table::schema::ColumnNumber],
+        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
-        S: ryo_table::Tables,
+        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::union_many)).into(),
             || {
-                use ryo_table::{StoredRead as _, TableWrite as _};
+                use ryo_table::{
+                    stored_read::interface::StoredReadServicePort as _,
+                    table_write::interface::TableWriteServicePort as _,
+                };
                 let width_usize = usize::from(width);
                 let mut total = 0_usize;
                 for source in sources {

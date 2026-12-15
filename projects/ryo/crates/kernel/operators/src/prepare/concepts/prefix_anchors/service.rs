@@ -13,8 +13,8 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::interface::NodeBinding as _;
 use crate::prepare::types::{BoundGraph, BoundNode};
-use ryo_table::{CellWord, Count};
-use ryo_tree::{KindBits, Presence};
+use ryo_table::table::types::{CellWord, Count};
+use ryo_tree::tree_read::types::{KindBits, Presence};
 
 /// Emitted register list paired with output columns remapped into `0..emit_regs.len()`.
 struct EmitMapping {

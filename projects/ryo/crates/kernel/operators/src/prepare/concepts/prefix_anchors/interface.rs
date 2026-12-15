@@ -4,7 +4,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcherId, PrefixNodeBinding, SyntaxPrefixProgram,
 };
 use crate::prepare::types::BoundGraph;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Publish dispatch indexes and the fingerprint of a bound prefix plan.
 pub(crate) trait PrefixDispatch {

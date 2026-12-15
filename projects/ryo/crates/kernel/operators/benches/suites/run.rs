@@ -1,5 +1,10 @@
 //! Construct a worker driver with its installed kernel and stop services.
+use fixtures::err;
 use instrumentation::Off;
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
@@ -53,11 +58,14 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 
 /// Run one complete captured invocation and verify its independent row answer.
 pub(crate) struct UnionReplay;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
-    ReplayCase<I, (I, Words)> for UnionReplay
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    I: Instruments,
+> ReplayCase<I, (I, Words, Tree)> for UnionReplay
 {
     const OPERATION: OperationId = OperationId::new("union");
-    type Prepared = builder::Work<I, Words>;
+    type Prepared = builder::Work<I, Tree, Words>;
     type Expected = fixtures::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
@@ -65,15 +73,16 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words),
+        kit: (I, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
+        let (kit, dictionaries, file_tree) = kit;
         fixtures::prepare(
+            file_tree,
             dictionaries.clone(),
             capture,
             kit,
             false,
-            <Self as ReplayCase<I, (I, Words)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, Tree)>>::OPERATION,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -89,8 +98,11 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
 
 /// Restore the materialized inputs of one bound projection or union and isolate its item.
 pub(crate) struct BoundItemReplay<const PROJECT: bool>;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, const PROJECT: bool>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)>
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    const PROJECT: bool,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
     for BoundItemReplay<PROJECT>
 {
     const OPERATION: OperationId = OperationId::new(if PROJECT {
@@ -98,15 +110,25 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const PROJECT: bo
     } else {
         "item.union"
     });
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Words>;
+    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
     type Expected = fixtures::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
-        fixtures::prepare(dictionaries.clone(),capture, kit.component(), PROJECT, <Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)
+        let (kit, dictionaries, file_tree) = kit;
+        fixtures::prepare(
+            file_tree,
+            dictionaries.clone(),
+            capture,
+            kit.component(),
+            PROJECT,
+            <Self as ReplayCase<
+                ryo_replay::RecordingKit,
+                (ryo_replay::RecordingKit, Words, Tree),
+            >>::OPERATION,
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
@@ -187,10 +209,11 @@ physical_operation!(
 /// Run the measured production body below the regular kernel dispatch.
 pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
 impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
-    T: ReplayCase<ryo_replay::ComponentKit, (ryo_replay::ComponentKit, Words)>,
+    T: ReplayCase<ryo_replay::ComponentKit, (ryo_replay::ComponentKit, Words, Tree)>,
     Scope: PhysicalOperation<T>,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
     for IsolatedReplay<T, Scope>
 where
     T::Expected: ryo_replay::Counterexample<Self>,
@@ -204,14 +227,15 @@ where
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
+        let (kit, dictionaries, file_tree) = kit;
         T::prepare(
             capture,
             (
                 Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
                 dictionaries,
+                file_tree,
             ),
         )
     }
@@ -266,12 +290,15 @@ pub(crate) struct WorkerAnswer {
 
 /// Restore, run and observe one actual bound worker call using the component recorder.
 pub(crate) struct HistoricalWorkerReplay<T>(std::marker::PhantomData<T>);
-impl<Words: ryo_symbols::intern::interface::InternServicePort, T: WorkerCase>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)>
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    T: WorkerCase,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
     for HistoricalWorkerReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Words>;
+    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
     type Expected = WorkerAnswer;
     type Output<'a>
         = Result<
@@ -285,11 +312,10 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: WorkerCase>
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use fixtures::err;
         use op::OperatorCatalog as _;
-        let (kit, dictionaries) = kit;
+        let (kit, dictionaries, file_tree) = kit;
         if capture.operation_count(T::OPERATION)? != 1 {
             return Err(err("expected one historical worker invocation"));
         }
@@ -346,6 +372,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: WorkerCase>
             .map(|id| op::PlanInput::Relation(id.into()))
             .collect::<Vec<_>>();
         let mut prepared = builder::using_dictionary(
+            file_tree,
             dictionaries.clone(),
             &[(&call, &sources)],
             &shapes,
@@ -365,9 +392,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: WorkerCase>
     where
         Self::Prepared: 'a,
     {
-        use fixtures::err;
-
-        use ryo_table::StoredRead as _;
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
         checks.check(
             "ordered-table-and-dictionary",
             actual.map_err(err).and_then(|(table, dictionary)| {
@@ -424,7 +449,7 @@ macro_rules! worker_case {
         }
         $suite.run_with::<HistoricalWorkerReplay<$case>,_>(&Capture::manifest(
             &$directory.join($capture),
-        ),crate::fixtures::bind_words)?;
+        ),crate::fixtures::bind_worker)?;
     };
 }
 
@@ -572,27 +597,33 @@ struct FileInput {
 
 /// Measure native projection independently of graph preparation and base execution.
 pub(crate) struct PlacesReplay;
-impl<Words: ryo_symbols::intern::interface::InternServicePort>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)> for PlacesReplay
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)> for PlacesReplay
 {
     const OPERATION: OperationId = OperationId::new("run.native-places");
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Words>;
+    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
     type Expected = fixtures::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_table::{CellKind, Shape, ShapeColumn};
-        use ryo_tree::TreeWrite as _;
-        let (kit, dictionaries) = kit;
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
-            return Err(fixtures::err("expected one native projection"));
+        let (kit, dictionaries, file_tree) = kit;
+        if capture.operation_count(
+            <Self as ReplayCase<
+                ryo_replay::RecordingKit,
+                (ryo_replay::RecordingKit, Words, Tree),
+            >>::OPERATION,
+        )? != 1
+        {
+            return Err(err("expected one native projection"));
         }
         let file: FileInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
         let expected = fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
         )?;
         let shape = Shape::from(
             (0..file.supplied.len())
@@ -611,6 +642,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
             columns: &[],
         };
         let mut prepared = builder::restore_graph(
+            file_tree,
             dictionaries.clone(),
             &[(
                 &op::OperatorCall::Base(0.into()),
@@ -620,12 +652,11 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
             vec![fallback],
             kit.at_point("ryo_operators::run::concepts::native_tables::service::materialize"),
         )
-        .map_err(fixtures::err)?;
+        .map_err(err)?;
         prepared.context.bytes = file.source.into_bytes();
         prepared.input.extent = op::NativeExtent::Whole;
         {
-            let mut writer =
-                ryo_tree::tree_write::service::writer(&mut prepared.input.tree, 2.into());
+            let writer = prepared.input.tree.writer(2.into());
             writer.enter_node(0.into(), 0.into(), 0.into());
             writer.decoded_token(
                 1.into(),
@@ -635,7 +666,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
                 file.decoded.as_str().into(),
             );
             writer.leave_node(file.root_end.into());
-            let _root = ryo_tree::tree_write::service::finished(&mut writer);
+            let _root = writer.finished();
         }
         Ok(Preparation { prepared, expected })
     }
@@ -663,26 +694,33 @@ struct KindInput {
 
 /// Restore the indexed kind selection in the original physical worker.
 pub(crate) struct KindReplay<const STOP: bool>;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)> for KindReplay<STOP>
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    const STOP: bool,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
+    for KindReplay<STOP>
 {
     const OPERATION: OperationId = OperationId::new(if STOP {
         "stop.exclude-kinds"
     } else {
         "run.select-bucket"
     });
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Words>;
+    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
     type Expected = fixtures::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use fixtures::err;
-        use ryo_table::{CellKind, Shape, ShapeColumn};
-        use ryo_tree::TreeWrite as _;
-        let (kit, dictionaries) = kit;
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
+        let (kit, dictionaries, file_tree) = kit;
+        if capture.operation_count(
+            <Self as ReplayCase<
+                ryo_replay::RecordingKit,
+                (ryo_replay::RecordingKit, Words, Tree),
+            >>::OPERATION,
+        )? != 1
+        {
             return Err(err("expected one native kind scan"));
         }
         let input: KindInput =
@@ -738,6 +776,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
             columns: &columns,
         });
         let mut prepared = builder::using_dictionary(
+            file_tree,
             dictionaries.clone(),
             &[(&call, &[source])],
             &[shape],
@@ -754,8 +793,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
         prepared.input.extent = op::NativeExtent::Whole;
         {
             let [root, first, token, second, left, right] = input.elements;
-            let mut tree =
-                ryo_tree::tree_write::service::writer(&mut prepared.input.tree, 6.into());
+            let tree = prepared.input.tree.writer(6.into());
             tree.enter_node(root.0.into(), root.1.into(), root.2.into());
             tree.enter_node(first.0.into(), first.1.into(), first.2.into());
             tree.token(
@@ -771,7 +809,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
             }
             tree.leave_node(second.3.into());
             tree.leave_node(root.3.into());
-            let _root = ryo_tree::tree_write::service::finished(&mut tree);
+            let _root = tree.finished();
         }
         Ok(Preparation { prepared, expected })
     }
@@ -788,8 +826,11 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
 
 /// Observe whether the small driver can restrict its ordered partner.
 pub(crate) struct PartitionReplay<const RESTRICT: bool>;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, const RESTRICT: bool>
-    ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words)>
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    const RESTRICT: bool,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
     for PartitionReplay<RESTRICT>
 {
     const OPERATION: OperationId = OperationId::new(if RESTRICT {
@@ -797,16 +838,22 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const RESTRICT: b
     } else {
         "kernel.partition-probe"
     });
-    type Prepared = builder::Work<ryo_replay::ComponentKit, Words>;
+    type Prepared = builder::Work<ryo_replay::ComponentKit, Tree, Words>;
     type Expected = fixtures::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words),
+        kit: (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use fixtures::{err, partition_work, validate_oracle};
-        let (kit, dictionaries) = kit;
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
+        use fixtures::{partition_work, validate_oracle};
+        let (kit, dictionaries, file_tree) = kit;
+        if capture.operation_count(
+            <Self as ReplayCase<
+                ryo_replay::RecordingKit,
+                (ryo_replay::RecordingKit, Words, Tree),
+            >>::OPERATION,
+        )? != 1
+        {
             return Err(err("expected a single partition probe"));
         }
         let input = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
@@ -814,6 +861,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const RESTRICT: b
             serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
         )?;
         let prepared = partition_work(
+            file_tree,
             dictionaries.clone(),
             input,
             kit.at_point(if RESTRICT {

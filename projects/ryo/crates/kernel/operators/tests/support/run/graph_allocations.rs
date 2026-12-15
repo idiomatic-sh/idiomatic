@@ -6,7 +6,13 @@ use super::{
 };
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 pub(crate) fn graph() -> Vec<(&'static str, [u64; 2])> {
     let root_shape = shape(&["root", "state"]);
     let edge_shape = shape(&[
@@ -146,6 +152,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
     let (shapes, tables) = chain_tables(chains);
     let (closure, select) = seeded_join();
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&closure, &[ops::PlanInput::Relation(1.into())]),

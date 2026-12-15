@@ -10,8 +10,8 @@ use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
 use crate::prepare::types::BoundGraph;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::CellWord;
-use ryo_tree::Presence;
+use ryo_table::table::types::CellWord;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {

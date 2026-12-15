@@ -12,7 +12,7 @@ use crate::prepare::types::{
 use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::sync::Arc;
 
 /// Translate a borrowed plan source to the owned reference kept by a worker.
@@ -152,7 +152,7 @@ struct SubgraphProfile {
 /// Per-operator structural cost contribution for unique-DAG subgraph weight estimation.
 fn operator_self_weight(
     call: &OperatorCall,
-    input_count: ryo_table::Count,
+    input_count: ryo_table::table::types::Count,
 ) -> crate::prepare::types::SubgraphWeight {
     let weight = if matches!(
         call,
@@ -450,7 +450,7 @@ impl<
                             .collect(),
                         scope: *scope,
                         consumers: Consumers::Unused,
-                        consumer_count: ryo_table::Count::from(0),
+                        consumer_count: ryo_table::table::types::Count::from(0),
                         producers: node.inputs.0.iter().copied().map(producer).collect(),
                         lifetime: node.scope,
                         source_shapes: owned_source_shapes,
@@ -665,7 +665,8 @@ fn count_consumers(
             .nodes
             .get_mut(plan_index(*id).0)
             .ok_or(OperatorFault::MissingInput)?;
-        node.consumer_count = ryo_table::Count::from(usize::from(node.consumer_count) + 1);
+        node.consumer_count =
+            ryo_table::table::types::Count::from(usize::from(node.consumer_count) + 1);
         node.consumers = match node.consumers {
             Consumers::Unused => Consumers::Single,
             Consumers::Single | Consumers::Shared => Consumers::Shared,

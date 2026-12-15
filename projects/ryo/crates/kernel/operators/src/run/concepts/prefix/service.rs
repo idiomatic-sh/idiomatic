@@ -16,8 +16,8 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{Count, Tables};
-use ryo_tree::{Presence, TreeRead};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::{interface::TreeReadServicePort as TreeRead, types::Presence};
 
 impl<S: Tables> crate::run::types::WorkerStorage<S> {
     /// Returns a shared reference to the syntax prefix scratch if it has been initialized.

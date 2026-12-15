@@ -8,7 +8,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
-use ryo_table::{ColumnNumber, table::service::columns};
+use ryo_table::table::schema::ColumnNumber;
 /// Merge multiple physical projections of the same provider in first-demand order.
 fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
     if let (Demand::Columns(before), Demand::Columns(after)) = (&mut prior.demand, &another.demand)
@@ -84,7 +84,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                                         BoundSource::Tree { columns, .. } => columns.clone(),
                                         BoundSource::Node(_)
                                         | BoundSource::Catalog { .. }
-                                        | BoundSource::Other => (0..columns(shape).len())
+                                        | BoundSource::Other => (0..shape.as_ref().len())
                                             .map(|offset| {
                                                 u32::try_from(offset).map(ColumnNumber::from)
                                             })
@@ -135,14 +135,13 @@ pub(crate) fn plan_index(node: PlanNodeId) -> crate::steps::types::NodeAddress {
 
 /// Resolve a named input column when its schema is available.
 pub(crate) fn read_column(
-    shapes: &[&ryo_table::Shape],
+    shapes: &[&ryo_table::table::schema::Shape],
     input: crate::prepare::types::InputNumber,
-    name: &ryo_table::ColumnName,
+    name: &ryo_table::table::types::ColumnName,
 ) -> Option<ColumnNumber> {
-    let Ok(column) = ryo_table::table::service::column_number(
-        shapes.get(usize::from(input))?,
-        name.as_ref().into(),
-    ) else {
+    let Ok(column) =
+        ColumnNumber::try_from((*shapes.get(usize::from(input))?, name.as_ref().into()))
+    else {
         return None;
     };
     Some(column)
@@ -151,7 +150,7 @@ pub(crate) fn read_column(
 /// Trace one output column to the input that supplies its values.
 pub(crate) fn source(
     select: &crate::operator_catalog::types::SelectArguments,
-    shapes: &[&ryo_table::Shape],
+    shapes: &[&ryo_table::table::schema::Shape],
     column: &crate::compare::types::ExpressionColumn,
 ) -> Option<SourceColumn> {
     select
@@ -297,7 +296,7 @@ fn only(input: crate::prepare::types::InputNumber) -> crate::prepare::types::Inp
 }
 
 /// Return all input positions, in plan order.
-fn all(inputs: &[&ryo_table::Shape]) -> crate::prepare::types::InputSet {
+fn all(inputs: &[&ryo_table::table::schema::Shape]) -> crate::prepare::types::InputSet {
     crate::prepare::types::InputSet(
         (0..inputs.len())
             .map(crate::prepare::types::InputNumber::from)
@@ -308,7 +307,7 @@ fn all(inputs: &[&ryo_table::Shape]) -> crate::prepare::types::InputSet {
 /// Determine which empty inputs prove the output is empty.
 fn step_gate(
     call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
+    inputs: &[&ryo_table::table::schema::Shape],
 ) -> crate::prepare::types::Gate {
     use crate::operator_catalog::types::OperatorCall as Call;
     use crate::prepare::types::{Gate, InputNumber, InputSet};
@@ -367,7 +366,7 @@ fn step_gate(
 
 /// Resolve a named result column of a two-sided ordered operation.
 fn side_origin(
-    inputs: &[&ryo_table::Shape],
+    inputs: &[&ryo_table::table::schema::Shape],
     field: &crate::operands::types::OutputColumn,
 ) -> Option<SourceColumn> {
     use crate::operands::types::Side;
@@ -383,16 +382,16 @@ fn side_origin(
 /// origins cannot be narrowed to a single source by the screen.
 fn origin(
     call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
-    position: ryo_table::Count,
-    name: &ryo_table::ColumnName,
+    inputs: &[&ryo_table::table::schema::Shape],
+    position: ryo_table::table::types::Count,
+    name: &ryo_table::table::types::ColumnName,
 ) -> Option<SourceColumn> {
     use crate::compare::types::PlanExpression;
     use crate::operands::types::{EdgeKeys, SelectedColumns};
     use crate::operator_catalog::types::OperatorCall as Call;
     use crate::prepare::types::InputNumber;
     let pos = usize::from(position);
-    let named = |input: InputNumber, spelling: &ryo_table::ColumnName| {
+    let named = |input: InputNumber, spelling: &ryo_table::table::types::ColumnName| {
         read_column(inputs, input, spelling).map(|column| SourceColumn { input, column })
     };
     match call {
@@ -488,11 +487,11 @@ fn origin(
 
 /// Appended fields can reuse an existing spelling; only original positions retain their source.
 fn prefix(
-    shape: &ryo_table::Shape,
-    position: ryo_table::Count,
-    name: &ryo_table::ColumnName,
+    shape: &ryo_table::table::schema::Shape,
+    position: ryo_table::table::types::Count,
+    name: &ryo_table::table::types::ColumnName,
 ) -> Option<SourceColumn> {
-    if columns(shape).get(usize::from(position))?.name != *name {
+    if shape.as_ref().get(usize::from(position))?.name != *name {
         return None;
     }
     let Ok(ordinal) = u32::try_from(usize::from(position)) else {
@@ -535,19 +534,19 @@ fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBindi
 /// Classify which inputs or rows can expose a refusal.
 fn failure(
     call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
+    inputs: &[&ryo_table::table::schema::Shape],
     scope: crate::prepare::types::StepScope,
 ) -> crate::prepare::types::RowFailure {
     use crate::operands::types::{OptionalColumn, RowCondition, SelectedColumns};
     use crate::operator_catalog::types::OperatorCall as Call;
     use crate::prepare::types::{RowFailure, StepScope};
-    use ryo_table::{CellKind, ColumnName};
+    use ryo_table::table::types::{CellKind, ColumnName};
     let kind = |name: &ColumnName| {
         let ordinal = read_column(inputs, 0.into(), name)?;
         let Ok(index) = usize::try_from(u32::from(ordinal)) else {
             return None;
         };
-        let field = columns(inputs.first()?).get(index)?;
+        let field = inputs.first()?.as_ref().get(index)?;
         Some((ordinal, field.kind))
     };
     match call {
@@ -615,17 +614,17 @@ fn failure(
 /// Deduplicate an owned `Shape` against `interned` so identical shapes share one `Arc`.
 pub(in crate::prepare) fn intern_shape(
     interned: &mut crate::prepare::types::InternedShapes,
-    shape: ryo_table::Shape,
-) -> ryo_table::Shape {
+    shape: ryo_table::table::schema::Shape,
+) -> ryo_table::table::schema::Shape {
     use std::hash::{Hash as _, Hasher as _};
-    let cols = columns(&shape);
+    let cols = shape.as_ref();
     let mut hasher = rustc_hash::FxHasher::default();
     cols.hash(&mut hasher);
     let key = crate::prepare::types::InternedShapeHash(hasher.finish());
     if let Some(bucket) = interned.buckets.get(&key) {
         for idx in std::iter::once(bucket.first).chain(bucket.extra.iter().copied()) {
             if let Some(existing) = interned.shapes.get(idx.0)
-                && columns(existing) == cols
+                && existing.as_ref() == cols
             {
                 return existing.clone();
             }
@@ -652,7 +651,7 @@ impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> Demand
     fn tests(
         &self,
         select: &crate::operator_catalog::types::SelectArguments,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         expr: &crate::compare::types::PlanExpression,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
@@ -715,8 +714,8 @@ impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> Demand
     fn describe(
         &self,
         call: &crate::operator_catalog::types::OperatorCall,
-        inputs: &[&ryo_table::Shape],
-        output: &ryo_table::Shape,
+        inputs: &[&ryo_table::table::schema::Shape],
+        output: &ryo_table::table::schema::Shape,
         scope: crate::prepare::types::StepScope,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> crate::prepare::types::StepSummary {
@@ -737,7 +736,8 @@ impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> Demand
         StepSummary {
             gate: step_gate(call, inputs),
             fails: failure(call, inputs, scope),
-            columns: columns(output)
+            columns: output
+                .as_ref()
                 .iter()
                 .enumerate()
                 .map(|(position, field)| {

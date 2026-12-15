@@ -14,10 +14,8 @@ use crate::run::concepts::prefix::types::{
 };
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
-use instrumentation::Off;
-use ryo_table::{CellWord, Count, Offset, Position};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
-use ryo_tree::{Presence, TreeWrite as _};
+use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 fn build_parent_child_pattern() -> TreePattern {
     TreePattern {
@@ -81,14 +79,14 @@ fn build_parent_child_pattern() -> TreePattern {
 #[test]
 fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     let source = b"fn x".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    let mut tree = crate::builder::empty_tree();
+    let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(1_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(2_u16.into(), 1_u16.into(), Offset::from(3), Offset::from(4));
     sink.leave_node(Offset::from(4));
     sink.leave_node(Offset::from(4));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
 
     let pattern = build_parent_child_pattern();
     let program = SyntaxPrefixProgram {
@@ -186,3 +184,5 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
         3
     );
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

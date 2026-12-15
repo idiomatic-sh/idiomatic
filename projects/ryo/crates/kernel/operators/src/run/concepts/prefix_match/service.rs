@@ -13,8 +13,11 @@ use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, P
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{FieldCode, Presence, TokenText, TreeRead};
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_read::{
+    interface::TreeReadServicePort as TreeRead,
+    types::{FieldCode, Presence, TokenText},
+};
 
 /// Outcome of evaluating a [`PrefixCondition`] against one tree element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +35,7 @@ pub(crate) enum EvalOutcome {
 pub(crate) enum SpanBytes<'a> {
     /// Valid `&source[start..end]` slice.
     Slice(TextBytes<'a>),
-    /// `NO_SPAN` sentinel skipped without faulting by `SourceMatches`.
+    /// `ryo_table::table::types::ByteSpan::NO_SPAN` sentinel skipped without faulting by `SourceMatches`.
     NoSpan,
     /// Out-of-bounds span that faults with `InvalidSourceMatchSpan`.
     Invalid,
@@ -78,7 +81,7 @@ where
     T: TreeRead,
 {
     let range = tree.span_of(pos);
-    if range == ryo_table::NO_SPAN {
+    if range == ryo_table::table::types::ByteSpan::NO_SPAN {
         return SpanBytes::NoSpan;
     }
     let (Ok(start), Ok(end)) = (

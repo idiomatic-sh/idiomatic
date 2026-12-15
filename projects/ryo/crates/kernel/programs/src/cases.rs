@@ -36,8 +36,8 @@ use ryo_relations::{
 use ryo_ryoql::{
     CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{FrozenDictionary, Intern, TextBytes};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -119,24 +119,18 @@ pub(crate) fn expansion(
     let calls = OperatorsService::new(arguments.clone(), parsers, text, kit);
     ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, kit)
 }
-/// Bind the selected dictionary operations to the fixture.
-pub(crate) struct ServiceEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for ServiceEnv<D>
-{
-    type Dictionaries = D;
+impl LoadEnv for TestEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
-    type Prepare = Scripted<D>;
+    type Prepare = MockPrepare;
     type Terms = TermsService;
     type Instruments = Off;
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for ServiceEnv<D>
-{
-    type Dictionaries = D;
+impl BindEnv for TestEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = MockLower;
-    type Prepare = Scripted<D>;
+    type Prepare = MockPrepare;
     type Catalog = CatalogService;
     type Instruments = Off;
 }
@@ -383,44 +377,24 @@ pub(crate) struct MockPrepare {
     pub intern_word: Option<WrittenText>,
 }
 
-/// Scripted preparation with the dictionary selected by the fixture.
-pub(crate) struct Scripted<D> {
-    /// Explicit responses and invocation history.
-    script: MockPrepare,
-    /// Word operations selected with the test kit.
-    dictionaries: D,
-}
-impl MockPrepare {
-    /// Install the worker dictionary before the script runs.
-    pub(crate) fn bind<D>(self, dictionaries: D) -> Scripted<D> {
-        Scripted {
-            script: self,
-            dictionaries,
-        }
-    }
-}
-impl<D: ryo_symbols::intern::interface::InternServicePort> Prepare for Scripted<D> {
+impl Prepare for MockPrepare {
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut impl Intern,
     ) -> Result<PreparedProgram, OperatorFault> {
-        let _prev = self.script.calls.fetch_add(1, Ordering::Relaxed);
-        if let Some(word) = &self.script.intern_word {
-            let _id = self
-                .dictionaries
-                .intern(symbols, TextBytes::from(word.to_string().as_bytes()));
+        let _prev = self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(word) = &self.intern_word {
+            let _id = symbols.intern(TextBytes::from(word.to_string().as_bytes()));
         }
-        lock(&self.script.answers).pop_front().unwrap_or_else(|| {
+        lock(&self.answers).pop_front().unwrap_or_else(|| {
             PrepareService::new(
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     CompareService::new(ryo_operators::FunctionItems::all(), Off),
-                    self.dictionaries.clone(),
                     Off,
                 ),
-                self.dictionaries.clone(),
                 Off,
             )
             .prepare(program, kind_words, symbols)
@@ -447,16 +421,14 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
             Off,
         ),
-        ryo_symbols::factory::new(Off),
         Off,
     )
     .prepare(
         &graph,
         &[],
-        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
     ) else {
         panic!("prepared fault fixture");
     };
@@ -507,12 +479,12 @@ where
 
 /// Run a single-pack load with a fresh `LoadService` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
-    let svc = LoadService::<ServiceEnv<_>>::new(
+    let svc = LoadService::<TestEnv>::new(
         ParseService::new(SyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(plan),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        MockPrepare::default(),
         TermsService,
-        ryo_symbols::factory::new(Off),
+        DictionaryFactory::new(Off),
         Off,
     );
     load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
@@ -525,11 +497,11 @@ pub(crate) fn bind_with(
     bindings: &[WorkerRule],
     prepare: MockPrepare,
 ) -> BoundPrograms {
-    BindService::<ServiceEnv<_>>::new(
+    BindService::<TestEnv>::new(
         MockLower::empty(),
-        prepare.bind(ryo_symbols::factory::new(Off)),
+        prepare,
         CatalogService,
-        ryo_symbols::factory::new(Off),
+        DictionaryFactory::new(Off),
         Off,
     )
     .bind(
@@ -539,7 +511,7 @@ pub(crate) fn bind_with(
             bindings,
             kind_words: &[],
         },
-        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
     )
 }
 

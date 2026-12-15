@@ -17,7 +17,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[test]
 fn slot_availability_and_partition_entry_respect_memo_state() {
@@ -175,7 +178,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     use super::schema::PartitionEntry;
     use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
     use crate::test_tables::TestTable;
-    use ryo_table::Tables as _;
+    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut work = workload(OperatorName::Select, 128, Off).expect("select workload");

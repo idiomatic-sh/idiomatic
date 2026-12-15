@@ -3,7 +3,7 @@ use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::prepare::types::PreparedProgram;
 use crate::steps::types::PlanNodeId;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// Planning decision made once when binding a selection.
 pub(crate) trait MultiplicityPlanning {

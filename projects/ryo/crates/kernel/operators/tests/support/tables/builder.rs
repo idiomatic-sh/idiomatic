@@ -1,13 +1,27 @@
 //! Worker allocation reuse, packing, population and table management for the test port.
 use super::{DistinctKeys, Store, TestReader, TestTable, TestWriter, address, index, required};
-use ryo_table::table::service::columns;
+
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
-    Shape, StoredRead, TableColumns, TableError, TableFill, TableWrite, WordMap, WordRenumbering,
+    pack_tables::interface::PackTablesServicePort as PackTables, table::types::PackedColumn,
 };
-use ryo_table::{PackTables, PackedColumn};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, FileRenumbering, KeyReach, PopulationEquality, RowCount, WordMap,
+            WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_write::interface::TableWriteServicePort as TableWrite,
+};
 use std::sync::{Arc, OnceLock};
-impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
+impl<const COUNTED: bool> ryo_table::worker_tables::interface::WorkerTablesServicePort
+    for Store<COUNTED>
+{
     type Reader<'t> = TestReader<'t, COUNTED>;
     type Prepared = Shape;
     type Writer = TestWriter;
@@ -32,7 +46,7 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
         let mut writer = if let Some(index) = self
             .free
             .iter()
-            .position(|contents| columns(&contents.shape).len() == columns(shape).len())
+            .position(|contents| contents.shape.as_ref().len() == shape.as_ref().len())
         {
             let mut handle = self.free.swap_remove(index);
             let old = required(Arc::get_mut(&mut handle), "release stores unique handles");
@@ -55,10 +69,15 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
         }
         writer
     }
-    fn write_prefix(&mut self, shape: &Shape, source: &impl StoredRead) -> TestWriter {
+    fn write_prefix(
+        &mut self,
+        shape: &Shape,
+        width: ryo_table::table::types::Count,
+        rows: RowCount,
+    ) -> TestWriter {
         let mut out = self.write(shape, 0.into());
-        for column in out.columns.iter_mut().take(usize::from(source.width())) {
-            column.reserve(usize::from(source.rows()));
+        for column in out.columns.iter_mut().take(usize::from(width)) {
+            column.reserve(usize::from(rows));
         }
         out
     }
@@ -68,36 +87,31 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
     fn write_filled(&mut self, shape: &Shape) -> TestWriter {
         TestWriter::new(shape)
     }
-    fn filled(&mut self, fill: TestWriter) -> Result<Self::Validated, TableError> {
-        if fill.next != fill.columns.len() {
-            return Err(TableError::WrongColumnCount {
-                filled: fill.next.into(),
-                shape: fill.columns.len().into(),
-            });
-        }
-        if fill.columns.iter().any(|column| column.len() != fill.rows) {
-            return Err(TableError::UnequalColumnLengths);
-        }
-        Ok((TableWrite::finish(fill), std::rc::Rc::default()))
-    }
     fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t, COUNTED>
     where
         Self: 't,
     {
         slot.0.reader()
     }
-    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
+    fn words_bound(&self, slot: &Self::Validated) -> ryo_table::table::types::WordBinding {
+        use ryo_table::table::types::WordBinding;
+        if slot.1.get().is_some() {
+            WordBinding::Bound
+        } else {
+            WordBinding::Unbound
+        }
+    }
+    fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
         let _bound = slot.1.get_or_init(|| {
-            let map = make();
             let mut writer = TestWriter::new(&slot.0.0.shape);
-            for (col, values) in columns(&slot.0.0.shape).iter().zip(&slot.0.0.columns) {
+            for (col, values) in slot.0.0.shape.as_ref().iter().zip(&slot.0.0.columns) {
                 TableFill::column(
                     &mut writer,
                     values
                         .iter()
                         .map(|column| {
                             if col.kind == CellKind::Symbol {
-                                ryo_table::table::service::run_word(&map, *column)
+                                CellWord::from(u64::from(u32::from(map[*column])))
                             } else {
                                 *column
                             }
@@ -185,7 +199,7 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
         words: WordRenumbering<'_>,
     ) -> TestTable {
         let mut out = TestWriter::new(&packed.0.shape);
-        for (col, values) in columns(&packed.0.shape).iter().zip(&packed.0.columns) {
+        for (col, values) in packed.0.shape.as_ref().iter().zip(&packed.0.columns) {
             TableFill::column(
                 &mut out,
                 values
@@ -195,7 +209,7 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
                         if number == u64::MAX {
                             return *cell;
                         }
-                        let translated = |mapping: &[ryo_table::Half], index: u64| {
+                        let translated = |mapping: &[ryo_table::table::types::Half], index: u64| {
                             let ordinal = required(
                                 usize::try_from(index).ok(),
                                 "supported recorded identity",
@@ -240,7 +254,10 @@ impl<const COUNTED: bool> ryo_table::Tables for Store<COUNTED> {
             if table.0.shape != *shape {
                 return Err(TableError::ShapesDiffer);
             }
-            writer.append(&table.reader());
+            let reader = table.reader();
+            let rows = reader.rows();
+            let values = table.0.columns.iter().map(|column| column.iter().copied());
+            writer.append(values, rows);
         }
         Ok(TableWrite::finish(writer))
     }
@@ -283,6 +300,12 @@ impl<const COUNTED: bool> Store<COUNTED> {
 impl<const COUNTED: bool> PackTables for Store<COUNTED> {
     type Table = TestTable;
     type Packed = TestTable;
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
+    where
+        Self: 'a,
+    {
+        packed.reader()
+    }
     fn columns<'t>(&self, table: &'t TestTable) -> impl TableColumns + Copy + 't + use<'t, COUNTED>
     where
         Self: 't,
@@ -341,3 +364,19 @@ impl Iterator for DistinctKeys {
     }
 }
 impl ExactSizeIterator for DistinctKeys {}
+
+impl ryo_table::fill_writer::interface::FillWriterServicePort for TestWriter {
+    type Validated = (TestTable, std::rc::Rc<std::cell::OnceCell<TestTable>>);
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        if self.next != self.columns.len() {
+            return Err(TableError::WrongColumnCount {
+                filled: self.next.into(),
+                shape: self.columns.len().into(),
+            });
+        }
+        if self.columns.iter().any(|column| column.len() != self.rows) {
+            return Err(TableError::UnequalColumnLengths);
+        }
+        Ok((TableWrite::finish(self), std::rc::Rc::default()))
+    }
+}

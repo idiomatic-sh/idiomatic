@@ -9,7 +9,7 @@ fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
 
 use crate::OperatorFault;
 use crate::operator_catalog::concepts::columns::service::first;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
@@ -24,7 +24,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Retain every row tied for the maximum signed order in its group.
     fn group_max(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         file_domain: crate::operands::types::FileDomain,

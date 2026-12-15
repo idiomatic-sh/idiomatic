@@ -7,7 +7,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Dispatch bound operations over one open input.
 pub(crate) trait UnaryKernels {
     /// Write an eager columnar unary result into the open store writer.
@@ -16,9 +16,9 @@ pub(crate) trait UnaryKernels {
         ctx: &mut UnaryContext<'_, R>,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::TableRead,
-        shape: &ryo_table::Shape,
-        out: &mut impl ryo_table::TableWrite,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
+        shape: &ryo_table::table::schema::Shape,
+        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         R: Resources;
@@ -38,7 +38,7 @@ pub(crate) trait UnaryKernels {
     /// Use the worker’s project scratch for the bound source columns.
     fn project_bound(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         step: &StepRecipe,
         scratch: &mut UnaryScratch<'_>,
         writer: &mut impl RowWrite,
@@ -49,8 +49,8 @@ pub(crate) trait UnaryKernels {
         ctx: &mut UnaryContext<'_, R>,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::TableRead,
-        shape: &ryo_table::Shape,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
+        shape: &ryo_table::table::schema::Shape,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where

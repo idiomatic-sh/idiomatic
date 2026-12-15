@@ -11,8 +11,8 @@ use crate::prepare::concepts::prefix_predicates::service::{
     condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
 };
 
-use ryo_table::CellKind;
-use ryo_tree::Presence;
+use ryo_table::table::types::CellKind;
+use ryo_tree::tree_read::types::Presence;
 
 /// Unconstrained field predicate accepting every field including `NO_FIELD`.
 #[must_use = "Pass the unconstrained field predicate into a new register or node check."]

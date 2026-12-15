@@ -3,7 +3,9 @@ use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::run::interface::PlanInputs;
-use ryo_table::{Shape, Tables};
+use ryo_table::{
+    table::schema::Shape, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Walk edges without materializing an intermediate graph.
 pub(crate) trait MaterializedAxis {

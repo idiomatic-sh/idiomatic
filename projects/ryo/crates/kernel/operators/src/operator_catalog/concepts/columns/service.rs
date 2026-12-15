@@ -3,8 +3,11 @@ use crate::operands::types::{OutputColumn, Side, StepInputs};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
 use crate::steps::types::StepNumber;
-use ryo_table::table::service::columns;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 /// Read the primary input without manufacturing a schema for an unbound call.
 pub(crate) fn first<'a>(inputs: &[&'a Shape]) -> Result<&'a Shape, OperatorFault> {
@@ -26,7 +29,8 @@ pub(crate) fn named<'a>(
     source: &'a Shape,
     name: &ColumnName,
 ) -> Result<&'a ShapeColumn, OperatorFault> {
-    columns(source)
+    source
+        .as_ref()
         .iter()
         .find(|column| &column.name == name)
         .ok_or_else(|| {
@@ -57,7 +61,8 @@ pub(crate) fn field(name: &ColumnName, kind: CellKind) -> ShapeColumn {
 }
 /// Retain input columns in order before adding synthesized columns.
 pub(crate) fn append(source: &Shape, extra: impl IntoIterator<Item = ShapeColumn>) -> Shape {
-    columns(source)
+    source
+        .as_ref()
         .iter()
         .cloned()
         .chain(extra)
@@ -102,9 +107,15 @@ use crate::kernels::concepts::partitions::schema::{
     GraphColumns, PartitionGroup, PartitionHash, Partitions,
 };
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use ryo_table::table::service::column_number;
+
 use ryo_table::{
-    CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, StoredRead, TableColumns,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Count, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
 use std::hash::Hasher as _;
 
@@ -116,9 +127,9 @@ pub(crate) fn ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, 
 /// Look up a borrowed column spelling, owning it only when returning the missing-name diagnostic.
 pub(crate) fn borrowed_ordinal(
     shape: &Shape,
-    name: ryo_table::NameText<'_>,
+    name: ryo_table::table::types::NameText<'_>,
 ) -> Result<ColumnNumber, OperatorFault> {
-    column_number(shape, name).map_err(|_cause| {
+    ColumnNumber::try_from((shape, name)).map_err(|_cause| {
         OperatorFault::NoColumnNamed(Box::new(
             crate::operator_catalog::errors::NoColumnNamedFault {
                 name: <&str>::from(name).to_owned().into(),
@@ -466,14 +477,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl StoredRead,
         columns: &[impl ColumnRead],
         writer: &mut impl RowWrite,
-        mut keep: impl FnMut(RowNumber) -> ryo_table::RowHit,
+        mut keep: impl FnMut(RowNumber) -> ryo_table::table::types::RowHit,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in row_numbers(source.rows())? {
-                    if keep(row) == ryo_table::RowHit::Hit {
+                    if keep(row) == ryo_table::table::types::RowHit::Hit {
                         selected(writer, source, columns, row);
                     }
                 }
@@ -490,8 +501,8 @@ pub(crate) fn bind_set_columns(
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
     let right = by_step(&arguments.written_inputs, inputs, arguments.right)?;
-    let left_fields = columns(left);
-    let right_fields = columns(right);
+    let left_fields = left.as_ref();
+    let right_fields = right.as_ref();
     let order = left_fields
         .iter()
         .map(|field| ordinal(right, &field.name))

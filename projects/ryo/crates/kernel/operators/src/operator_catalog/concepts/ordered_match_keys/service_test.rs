@@ -4,7 +4,10 @@ use super::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellKind, CellWord, RowNumber},
+};
 
 #[derive(Clone, Copy)]
 struct SliceColumn<'a>(&'a [CellWord]);
@@ -13,8 +16,8 @@ impl ColumnRead for SliceColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).unwrap_or_default()]
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

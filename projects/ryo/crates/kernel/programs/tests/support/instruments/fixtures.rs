@@ -24,7 +24,8 @@ use ryo_ryoql::{
     CheckedQuery, ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog,
     QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::Intern;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::{BTreeMap, HashMap};
 
@@ -123,19 +124,17 @@ impl Prepare for ContractPrepare {
         &self,
         _program: &LogicalProgram<'_>,
         _kind_words: &[CellWord],
-        _symbols: &mut ryo_symbols::intern::types::Dictionary,
+        _symbols: &mut impl Intern,
     ) -> Result<PreparedProgram, OperatorFault> {
         Ok(PreparedProgram::default())
     }
 }
 
 /// Contract environment implementing both `LoadEnv` and `BindEnv`.
-struct ContractEnv<D>(std::marker::PhantomData<D>);
+struct ContractEnv;
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> LoadEnv
-    for ContractEnv<D>
-{
-    type Dictionaries = D;
+impl LoadEnv for ContractEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ContractParse;
     type Lower = ContractLower;
     type Prepare = ContractPrepare;
@@ -143,10 +142,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
     type Instruments = Recorder;
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> BindEnv
-    for ContractEnv<D>
-{
-    type Dictionaries = D;
+impl BindEnv for ContractEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = ContractLower;
     type Prepare = ContractPrepare;
     type Catalog = CatalogService;
@@ -187,19 +184,19 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
     let lower = ContractLower {
         plan: contract_plan(ord0, ord1),
     };
-    let service = LoadService::<ContractEnv<_>>::new(
+    let service = LoadService::<ContractEnv>::new(
         ContractParse,
         lower.clone(),
         ContractPrepare,
         TermsService,
-        ryo_symbols::factory::new(recorder.clone()),
+        DictionaryFactory::new(recorder.clone()),
         recorder.clone(),
     );
-    let binder = BindService::<ContractEnv<_>>::new(
+    let binder = BindService::<ContractEnv>::new(
         lower,
         ContractPrepare,
         CatalogService,
-        ryo_symbols::factory::new(recorder.clone()),
+        DictionaryFactory::new(recorder.clone()),
         recorder.clone(),
     );
 
@@ -265,8 +262,7 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
             slice: BindingSlice::Ordinary,
         },
     ];
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).seeded(symbols(&loaded.programs));
+    let mut dict = DictionaryFactory::new(instrumentation::Off).seeded(symbols(&loaded.programs));
     let _bound = binder.bind(
         &loaded.programs,
         BindRequest {

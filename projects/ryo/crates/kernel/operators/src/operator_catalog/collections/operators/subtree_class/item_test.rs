@@ -3,7 +3,10 @@ use crate::{
     NodeTable, OperatorCall, PlanInput, SubtreeClassArguments, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Named columns supplied by the four physical relations.
 fn shape(fields: &[&str]) -> Shape {
@@ -35,6 +38,7 @@ fn subtree_class_case_table() {
         output: "class".to_owned().into(),
     });
     let mut job = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         (0_usize..4).map(|i| PlanInput::Supplied(i.into())),
@@ -84,7 +88,7 @@ fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), crate:
     for family in [None, Some(1)] {
         assert_eq!(hash(family, [0, 0]), hash(family, [1, cancel]));
     }
-    let name = |n: usize| ryo_table::ColumnName::from(n.to_string());
+    let name = |n: usize| ryo_table::table::types::ColumnName::from(n.to_string());
     let project = OperatorCall::Project(crate::ProjectArguments {
         from: 0.into(),
         columns: vec![name(0), name(1)],

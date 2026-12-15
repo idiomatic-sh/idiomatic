@@ -19,8 +19,8 @@ use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{Presence, TreeRead};
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_read::{interface::TreeReadServicePort as TreeRead, types::Presence};
 
 /// Which matchers participate in a slice pass (`All` on own elements, `WholeOnly` on embedded tail).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -669,7 +669,7 @@ fn scan_kind_buckets<T>(
         let kind_offsets = dispatch.offsets;
         let kind_entries = dispatch.entries;
 
-        for kind in ryo_tree::tree_read::service::kinds(input.tree.kinds_present()) {
+        for kind in input.tree.kinds() {
             let code = usize::from(u16::from(kind));
             let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
                 continue;
@@ -750,7 +750,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 {
                     return;
                 }
-                if ryo_tree::tree_read::service::kinds(input.tree.kinds_present())
+                if input
+                    .tree
+                    .kinds()
                     .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
                 {
                     return;

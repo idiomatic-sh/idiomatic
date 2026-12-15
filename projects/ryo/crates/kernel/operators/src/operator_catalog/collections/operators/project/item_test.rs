@@ -5,7 +5,10 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/project/service_test.rs";
 fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
@@ -28,6 +31,7 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
             .collect(),
     });
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -194,7 +198,10 @@ fn rowsets_succeeds() {
 #[test]
 fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
     use crate::test_tables::TestWriter;
-    use ryo_table::{ColumnNumber, RowNumber, TableWrite as _};
+    use ryo_table::{
+        table::{schema::ColumnNumber, types::RowNumber},
+        table_write::interface::TableWriteServicePort as _,
+    };
     let table = TestTable::from_rows(&numeric_shape(2), &[&[1, 10], &[1, 20], &[2, 30]]);
     let rows = [0, 1, 2].map(RowNumber::from);
     for (label, columns, expected) in [
@@ -210,7 +217,12 @@ fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
         ),
     ] {
         let mut writer = TestWriter::new(&numeric_shape(columns.len()));
-        writer.gather(&table.reader(), &rows, &columns);
+        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+            &mut writer,
+            &table.reader(),
+            &rows,
+            &columns,
+        );
         crate::cases::check(ROWSETS, label, &expected, &writer.finish().rows_as_words());
     }
 }
@@ -268,6 +280,7 @@ fn rowsets_refuses() {
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &count(),
         [PlanInput::Relation(0.into())],

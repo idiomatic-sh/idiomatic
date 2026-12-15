@@ -46,7 +46,7 @@ fn operator_contract() {
         crate::cases::sample!(GroupOrdinal, super::factory::new),
         crate::OperatorName::GroupOrdinal,
         &[0],
-        crate::cases::appended(&[("output", ryo_table::CellKind::Number)]),
+        crate::cases::appended(&[("output", ryo_table::table::types::CellKind::Number)]),
         crate::cases::Recipe::Read,
     );
 }
