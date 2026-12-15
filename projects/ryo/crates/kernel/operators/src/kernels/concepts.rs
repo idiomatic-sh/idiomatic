@@ -36,6 +36,7 @@ pub(crate) mod order_kernel;
 pub(crate) mod ordered_dfs_kernel;
 pub(crate) mod ordered_match_kernel;
 pub(crate) mod ordered_sets;
+pub(crate) mod ordered_sets_binding;
 pub(crate) mod paired_binding;
 pub(crate) mod partitions;
 pub(in crate::kernels) mod partner_descent;

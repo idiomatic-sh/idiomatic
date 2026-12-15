@@ -7,6 +7,7 @@ use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
@@ -594,7 +595,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         S: 'r,
     {
         match &node.call {
-            Call::Rows(_) => self.rows(step),
+            Call::Rows(_) => self.ordered_sets().rows(step),
             Call::Intersection(_) | Call::Difference(_) => {
                 let hit = if matches!(node.call, Call::Intersection(_)) {
                     RowHit::Hit
@@ -604,7 +605,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                self.membership(step, left, right, hit)
+                self.ordered_sets().membership(step, left, right, hit)
             }
             Call::SubtreeClass(args) => {
                 let Some(input) = primary else {

@@ -3,6 +3,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::Evaluation;
@@ -295,9 +296,12 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 output: NodeTable::Absent,
             };
             let result = if let OperatorCall::AsOf(args) = &node.call {
-                kernels
-                    .execution(&mut run)
-                    .as_of(node, args, &left.reader(), &right.reader())
+                kernels.execution(&mut run).ordered_sets().as_of(
+                    node,
+                    args,
+                    &left.reader(),
+                    &right.reader(),
+                )
             } else {
                 let OperatorCall::OrderedDfs(args) = &node.call else {
                     panic!("unexpected paired operation")

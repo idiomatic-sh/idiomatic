@@ -7,7 +7,6 @@ use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use ryo_table::table::types::RowHit;
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
 pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
@@ -23,8 +22,8 @@ pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         &mut self,
         node: &BoundNode,
         arguments: &AntijoinArguments,
-        left: &impl TableRead,
-        right: &impl TableRead,
+        left: &S::Reader<'_>,
+        right: &S::Reader<'_>,
         right_table: Option<&S::Table>,
     ) -> Result<(), OperatorFault>;
     /// Test left rows for whole-row membership on the right.

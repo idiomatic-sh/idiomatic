@@ -17,7 +17,6 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinSh
 use crate::operator_catalog::collections::operators::union::types::UnionColumns;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -30,18 +29,35 @@ use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs as _;
 use crate::run::service as execution;
 use crate::run::types::RunPhase;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::KeyReach;
 use ryo_table::table::types::RowHit;
 use ryo_table::{
-    table_read::interface::TableReadServicePort as TableRead,
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
-    OrderedSetsServicePort<'scope, 'frame, S> for T
+/// Hold the active execution only until the current ordered operation finishes.
+pub(super) struct OrderedSetsService<'scope, 'active, I, T> {
+    /// Observer shared with the physical kernels.
+    kit: &'scope I,
+    /// Exclusive access to the current output and the worker that owns it.
+    execution: &'active mut T,
+}
+impl<'scope, 'active, I: Instruments, T> OrderedSetsService<'scope, 'active, I, T> {
+    /// Borrow the worker for one paired or set operation.
+    pub(super) const fn new(kit: &'scope I, execution: &'active mut T) -> Self {
+        Self { kit, execution }
+    }
+}
+
+impl<'scope, 'frame, I, S, T> OrderedSetsServicePort<'scope, 'frame, S>
+    for OrderedSetsService<'scope, '_, I, T>
+where
+    I: Instruments,
+    S: Tables + 'frame,
+    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
 {
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a>(
@@ -96,11 +112,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
-        worker.operation_observer().measure_result(
-            concat!(module_path!(), stringify!(::as_of)).into(),
-            || {
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
+        self.kit
+            .measure_result(concat!(module_path!(), stringify!(::as_of)).into(), || {
                 let [left_shape, right_shape] = node.source_shapes.as_slice() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
@@ -116,8 +131,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 };
                 execution::publish_optional(run, result);
                 Ok(())
-            },
-        )
+            })
     }
 
     /// Publish consumed pairs of ordered input rows.
@@ -128,8 +142,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::ShapeMismatch);
         };
@@ -146,8 +160,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
 
     /// Write the rows encoded in the shared literal recipe.
     fn rows(&mut self, step: &StepRecipe) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let result = {
             let BoundOperation::Rows(rows) = &step.data else {
                 return Err(OperatorFault::Unbound);
@@ -168,8 +182,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         right: &S::Reader<'_>,
         expected: RowHit,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let BoundOperation::Columns(order) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
@@ -192,8 +206,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         step: &StepRecipe,
         sources: &[UnionSource<S::Reader<'_>>],
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
@@ -218,12 +232,12 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         &mut self,
         node: &BoundNode,
         arguments: &AntijoinArguments,
-        left: &impl TableRead,
-        right: &impl TableRead,
+        left: &S::Reader<'_>,
+        right: &S::Reader<'_>,
         right_table: Option<&S::Table>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
@@ -275,10 +289,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         owned: S::Table,
     ) -> Result<(), OperatorFault> {
         let outcome = {
-            let right = self.frame().buffers.store.read(&owned);
+            let right = self.execution.frame().buffers.store.read(&owned);
             self.finish_antijoin(node, args, left, &right, Some(&owned))
         };
-        self.frame().buffers.store.release(owned);
+        self.execution.frame().buffers.store.release(owned);
         outcome
     }
 }

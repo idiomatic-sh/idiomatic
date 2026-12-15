@@ -1,11 +1,16 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
+use super::interface::OrderedSetsServicePort;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
+use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
+use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service as writers;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::test_worker::Inputs;
 use crate::{
@@ -13,6 +18,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::sync::Arc;
@@ -139,6 +145,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let _prior = PORTS.replace(Some(Vec::new()));
         let result = worker
             .execution(&mut frame)
+            .ordered_sets()
             .finish_anti_owned(node, args, &source, right);
         let trace = PORTS.take().unwrap();
         assert_eq!(trace.first(), Some(&PortCall::Read(address)));
@@ -190,6 +197,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     assert_eq!(
         worker
             .execution(&mut frame)
+            .ordered_sets()
             .union_many(node, step.as_ref(), &sources),
         Err(OperatorFault::NotRun)
     );
@@ -203,6 +211,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     assert_eq!(
         worker
             .execution(&mut frame)
+            .ordered_sets()
             .union_many(node, step.as_ref(), &sources),
         Ok(())
     );
@@ -210,4 +219,119 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         panic!("union missing")
     };
     assert_eq!(output.rows_as_words(), tables[0].rows_as_words());
+}
+
+/// Each operation must refuse an absent output slot and succeed on the same prepared frame.
+#[test]
+fn ordered_operations_require_their_output_slot() {
+    for name in [
+        OperatorName::Rows,
+        OperatorName::Union,
+        OperatorName::Intersection,
+        OperatorName::Antijoin,
+        OperatorName::AsOf,
+        OperatorName::OrderedMatch,
+    ] {
+        let mut work = test_operations::workload(name, 4, Off).expect("ordered operation");
+        let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let node = prepare::bound_node(&work.plan, work.node);
+        let tables = work.input.tables.clone();
+        let shapes = node.source_shapes.iter().collect::<Vec<_>>();
+        let step = worker
+            .prepare(
+                &work.plan,
+                work.node,
+                &shapes,
+                &[],
+                &mut work.context.dictionary,
+            )
+            .expect("bound step");
+        let mut frame = Evaluation {
+            driver: &work.driver,
+            program: &work.plan,
+            node: work.node,
+            buffers: &mut work.worker,
+            inputs: &mut work.input,
+            resources: &mut work.context,
+            excluded: None,
+            frame_slots: &[const { OnceCell::new() }; 2],
+            primary_reader: None,
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        check(
+            super::factory::new(&mut worker.execution(&mut frame)),
+            node,
+            step.as_ref(),
+            &tables,
+            &Err(OperatorFault::NotRun),
+        );
+        assert!(matches!(frame.output, NodeTable::Absent));
+        let _slot = writers::ensure_output_slot(
+            &mut frame.buffers.store,
+            &mut frame.buffers.scratch,
+            WriterSlot::Output(frame.node),
+            &node.shape,
+        );
+        check(
+            super::factory::new(&mut worker.execution(&mut frame)),
+            node,
+            step.as_ref(),
+            &tables,
+            &Ok(()),
+        );
+        assert!(!matches!(frame.output, NodeTable::Absent));
+    }
+}
+
+fn check<'scope, 'frame>(
+    mut service: impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    node: &BoundNode,
+    step: &StepRecipe,
+    tables: &[TestTable],
+    expected: &Result<(), OperatorFault>,
+) {
+    if let OperatorCall::Rows(_) = node.call {
+        assert_eq!(service.rows(step), *expected);
+        return;
+    }
+    let [left_table, right_table, ..] = tables else {
+        panic!("two source tables required")
+    };
+    let left = left_table.reader();
+    let right = right_table.reader();
+    if let OperatorCall::Union(_) = &node.call {
+        let sources = [
+            UnionSource {
+                input: 0.into(),
+                reader: left,
+            },
+            UnionSource {
+                input: 1.into(),
+                reader: right,
+            },
+        ];
+        assert_eq!(service.union_many(node, step, &sources), *expected);
+    } else if let OperatorCall::Intersection(_) = &node.call {
+        assert_eq!(
+            service.membership(step, &left, &right, RowHit::Hit),
+            *expected
+        );
+    } else if let OperatorCall::Antijoin(args) = &node.call {
+        assert_eq!(
+            service.finish_antijoin(node, args, &left, &right, Some(right_table)),
+            *expected
+        );
+        assert_eq!(
+            service.finish_anti_owned(node, args, &left, right_table.clone()),
+            *expected
+        );
+    } else if let OperatorCall::AsOf(args) = &node.call {
+        assert_eq!(service.as_of(node, args, &left, &right), *expected);
+        assert_eq!(service.run_paired(node, &left, &right), *expected);
+    } else if let OperatorCall::OrderedMatch(args) = &node.call {
+        assert_eq!(service.ordered_match(node, args, &left, &right), *expected);
+    } else {
+        panic!("unexpected set workload")
+    }
 }

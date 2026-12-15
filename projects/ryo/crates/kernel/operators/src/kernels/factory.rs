@@ -1,4 +1,6 @@
 //! Construct a kernel execution with the selected worker and its recorder.
+use super::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use super::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use super::service::KernelExecutionService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -35,4 +37,14 @@ where
     let native = crate::run::concepts::native_keyed::factory::new(kit);
     let order = super::concepts::select_order::factory::new(kit);
     KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
+}
+
+impl<'scope, 'frame, S, T> OrderedSetsBindingServicePort<'scope, 'frame, S> for T
+where
+    S: Tables + 'frame,
+    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
+{
+    fn ordered_sets(&mut self) -> impl OrderedSetsServicePort<'scope, 'frame, S> {
+        super::concepts::ordered_sets::factory::new(self)
+    }
 }

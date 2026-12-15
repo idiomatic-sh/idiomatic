@@ -35,6 +35,7 @@ use crate::kernels::concepts::keyed::schema::{
 };
 use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
@@ -1822,7 +1823,8 @@ where
                     if let Some(owned) = current {
                         self.leave_probe(state);
                         let left = execute::take_primary(self.run)?;
-                        self.finish_anti_owned(node, args, &left, owned)?;
+                        self.ordered_sets()
+                            .finish_anti_owned(node, args, &left, owned)?;
                         return Ok(KernelProgress::Done);
                     }
                     if let Some(id) = execute::missing_node(self.run, owner, 1.into())? {
@@ -1833,7 +1835,8 @@ where
                     let right = self.pull_ready(owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = execute::take_primary(self.run)?;
-                    self.finish_antijoin(node, args, &left, &right, slot.get())?;
+                    self.ordered_sets()
+                        .finish_antijoin(node, args, &left, &right, slot.get())?;
                     return Ok(KernelProgress::Done);
                 }
                 None => return Err(OperatorFault::NotRun),
@@ -1876,7 +1879,7 @@ where
                 self.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            self.union_many(node, step, &non_empty)?;
+            self.ordered_sets().union_many(node, step, &non_empty)?;
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
@@ -1919,7 +1922,7 @@ where
             self.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        self.union_many(node, step, &non_empty)?;
+        self.ordered_sets().union_many(node, step, &non_empty)?;
         Ok(KernelProgress::Done)
     }
 
@@ -1977,7 +1980,7 @@ where
                 let [left, right] =
                     self.order
                         .order_pair_readers(second, first_reader, second_reader);
-                self.run_paired(node, &left, &right)?;
+                self.ordered_sets().run_paired(node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Select(args) => self.step_select(node, step, args, state),
