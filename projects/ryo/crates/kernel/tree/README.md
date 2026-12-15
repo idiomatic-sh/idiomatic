@@ -6,7 +6,7 @@ This crate stores the syntax tree of a parsed file and indexes its source locati
 
 ```rust
 use ryo_table::{row_lookup::types::IndexSpare,table::interface::TableServicePort as _};
-use ryo_tree::{locate::{interface::LocateServicePort as _,types::Place},tree_write::interface::TreeWriteServicePort as _};
+use ryo_tree::{locate::{interface::LocateServicePort as _,types::Place},trees::interface::TreesServicePort as _};
 
 let lookup = ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
 let workers = ryo_tree::factory::new(instrumentation::Off, lookup);
