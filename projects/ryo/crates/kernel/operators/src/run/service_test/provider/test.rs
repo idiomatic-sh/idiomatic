@@ -11,6 +11,7 @@ use crate::{
     prepare::types::PlanInput, run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::cell::{Cell, RefCell};
@@ -216,5 +217,56 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     work.worker
         .run(&work.plan, work.node, &mut observed, &mut work.context)?;
     assert_eq!(observed.fills, [0, 0]);
+    Ok(())
+}
+
+#[test]
+fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Result<(), OperatorFault>
+{
+    let relation = 0.into();
+    let shape = declared(&[("length", CellKind::Number)]);
+    let stale = TestTable::from_rows(&shape, &[&[99]]);
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &test_streams::project(&["length"]),
+            &[PlanInput::Relation(relation)],
+        )],
+        std::slice::from_ref(&shape),
+        vec![stale],
+        Off,
+    )?;
+    let id = work
+        .context
+        .dictionaries
+        .intern(&mut work.context.dictionary, b"borrowed".as_slice().into());
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: RefCell::default(),
+        fills: Vec::new(),
+        supply: Supply::WriteLengths {
+            shape: shape.clone(),
+            words: vec![id],
+        },
+        external: Cell::default(),
+    };
+    work.worker
+        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
+        panic!("the worker must read the provider's newly written table");
+    };
+    assert_eq!(answer.rows_as_words(), [[8]]);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 0);
+    work.worker.ended();
+    observed.supply = Supply::WriteLengths {
+        shape,
+        words: Vec::new(),
+    };
+    work.worker
+        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    assert_eq!(observed.fills, [0, 0]);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 1);
+    assert!(observed.input.tables[0].rows_as_words().is_empty());
     Ok(())
 }

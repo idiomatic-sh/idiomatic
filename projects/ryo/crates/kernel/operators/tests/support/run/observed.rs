@@ -19,7 +19,11 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker::FixtureFill;
 use crate::test_worker::Inputs;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use std::cell::{Cell, RefCell};
@@ -27,6 +31,11 @@ use std::cell::{Cell, RefCell};
 pub(crate) enum Supply {
     All,
     Refuse(RelationInput),
+    /// Materialize one length per spelling through the actual worker's writer.
+    WriteLengths {
+        shape: Shape,
+        words: Vec<TextId>,
+    },
 }
 /// Observe actual reads of external populations without changing the worker or backing tables.
 pub(crate) struct Observed<'a, Tree> {
@@ -37,15 +46,43 @@ pub(crate) struct Observed<'a, Tree> {
     pub external: Cell<usize>,
 }
 
-impl<Tree: TreeReadServicePort> RelationFillServicePort for FixtureFill<'_, Observed<'_, Tree>> {
-    fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
-        self.0.fills.push(relation.into());
-        FixtureFill(self.0.input).fill(relation, demand)
+/// Retain the real write capability and dictionary for the duration of the request.
+pub(crate) struct ObservedFill<'a, T, W> {
+    input: &'a mut T,
+    writer: W,
+    symbols: &'a mut Dictionary,
+}
+impl<'a, T, W> From<(&'a mut T, W, &'a mut Dictionary)> for ObservedFill<'a, T, W> {
+    fn from((input, writer, symbols): (&'a mut T, W, &'a mut Dictionary)) -> Self {
+        Self {
+            input,
+            writer,
+            symbols,
+        }
+    }
+}
+
+impl<Tree: TreeReadServicePort, W: WorkerWriteServicePort<Store = Store>> RelationFillServicePort
+    for ObservedFill<'_, Observed<'_, Tree>, W>
+{
+    fn fill(mut self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
+        self.input.fills.push(relation.into());
+        if let Supply::WriteLengths { shape, words } = &self.input.supply {
+            let prepared = self.writer.prepare(shape);
+            let mut writer = self.writer.write(&prepared, words.len().into());
+            for id in words {
+                let text = <&[u8]>::from(TextBytes::from(&self.symbols[*id]));
+                writer.row(&[u64::try_from(text.len()).expect("small fixture").into()]);
+            }
+            let slot = usize::try_from(u32::from(relation)).expect("fixture relation");
+            self.input.input.tables[slot] = writer.finish();
+        }
+        FixtureFill(self.input.input).fill(relation, demand)
     }
 }
 impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tree> {
     type Fill<'fill, W>
-        = FixtureFill<'fill, Self>
+        = ObservedFill<'fill, Self, W>
     where
         Self: 'fill,
         W: WorkerWriteServicePort<Store = Store> + 'fill;
@@ -55,7 +92,9 @@ impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tr
         self.reads.borrow_mut().push(relation.into());
         match self.supply {
             Supply::Refuse(id) if id == relation => FactRows::Refused(OperatorFault::NotRun),
-            Supply::All | Supply::Refuse(_) => self.input.facts(relation),
+            Supply::All | Supply::Refuse(_) | Supply::WriteLengths { .. } => {
+                self.input.facts(relation)
+            }
         }
     }
     fn frontier(&self, place: FrontierPlace) -> HeldRows<TestTable> {
