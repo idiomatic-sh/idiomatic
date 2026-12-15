@@ -210,7 +210,7 @@ impl<T> Clone for SharedLanguage<T> {
 
 impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
     type Instruments = T::Instruments;
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         self.0.connections()
     }
 
@@ -282,26 +282,24 @@ impl<S: SchedulerOutboundPort> SchedulerOutboundPort for SharedScheduler<S> {
 }
 
 /// Retained per-worker language reader bridging [`NumberedReader`] onto [`TypedReader`].
-pub(crate) struct CliWorkerReader<'s, I> {
+pub(crate) struct CliWorkerReader<'s> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary opened from LanguageConnection::walk
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by LanguageConnection::walk
-    inner: Option<Box<dyn NumberedReader<Instruments = I> + 's>>,
+    inner: Option<Box<dyn NumberedReader + 's>>,
 }
 
-impl<I: Instruments> TypedReader for CliWorkerReader<'_, I> {
-    type Instruments = I;
+impl TypedReader for CliWorkerReader<'_> {
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut ryo_tree::FileTree<I>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Instruments = I>,
+        consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let Some(reader) = self.inner.as_mut() else {
             return Err(WalkError::Unsupported);
         };
-        reader.visit(visit, tree, symbols, &mut |file, syms| {
+        reader.visit(visit, symbols, &mut |file, syms| {
             consume.consume(file, syms);
         })
     }
@@ -317,7 +315,7 @@ pub(crate) struct CliOpeners<L> {
 impl<L: LanguagePort> WholeFileOpeners for CliOpeners<L> {
     type Instruments = L::Instruments;
     type Reader<'s>
-        = CliWorkerReader<'s, L::Instruments>
+        = CliWorkerReader<'s>
     where
         Self: 's;
     fn open(&self, number: LanguageNumber) -> Self::Reader<'_> {

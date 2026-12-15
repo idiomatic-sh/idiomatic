@@ -22,16 +22,16 @@ use ryo_table::table::types::{ColumnName, ShapeColumn};
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
 #[derive(Clone)]
-pub struct LanguageRegistrations<K: Instruments = InstrumentsOff, Words = ()> {
+pub struct LanguageRegistrations<K: Instruments = InstrumentsOff, Words = (), Trees = ()> {
     /// The caller's instruments shared by language providers and query execution.
     pub(crate) kit: K,
     /// Factories retaining this bundle's instruments.
-    pub(crate) workers: WorkerFactories<K, Words>,
+    pub(crate) workers: WorkerFactories<Trees, Words>,
     /// Registered language connections in registration order.
-    pub(crate) connections: Vec<LanguageConnection<K>>,
+    pub(crate) connections: Vec<LanguageConnection>,
 }
 
-impl<K: Instruments, Words> fmt::Debug for LanguageRegistrations<K, Words> {
+impl<K: Instruments, Words, Trees> fmt::Debug for LanguageRegistrations<K, Words, Trees> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LanguageRegistrations))
             .field(stringify!(connections), &self.connections.len())
@@ -58,24 +58,8 @@ pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, Regist
         .map_err(|_overflow| RegistrationError::CapacityExceeded)
 }
 
-impl<K: Instruments> LanguageRegistrations<K> {
-    /// Select the recorder for provider registration, validation, and all query workers.
-    #[must_use = "register providers and pass this bundle to an SDK entry"]
-    pub fn instrumented(
-        kit: K,
-    ) -> LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>> {
-        LanguageRegistrations {
-            workers: WorkerFactories {
-                dictionaries: ryo_symbols::factory::new(kit.clone()),
-                trees: ryo_tree::FileTreeFactory::new(kit.clone()),
-            },
-            kit,
-            connections: Vec::new(),
-        }
-    }
-}
-
-impl<K, Words> LanguageRegistrations<K, Words>
+impl<K, Words, Trees: ryo_tree::trees::interface::TreesServicePort>
+    LanguageRegistrations<K, Words, Trees>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -93,13 +77,13 @@ where
         F: FnOnce(
             K,
             Words,
-            &mut ProviderRegistrar<ryo_language::SymbolTableService>,
-        ) -> Result<LanguageConnection<K>, ryo_language::FixedNamesError>,
+            &mut ProviderRegistrar<ryo_language::SymbolTableService, Trees>,
+        ) -> Result<LanguageConnection, ryo_language::FixedNamesError>,
     {
         let connection = provider(
             self.kit.clone(),
             self.workers.dictionaries.clone(),
-            &mut ProviderRegistrar(ryo_language::SymbolTableService),
+            &mut ProviderRegistrar(ryo_language::SymbolTableService, self.workers.trees.clone()),
         )?;
         self.push_connection(connection)
     }
@@ -124,16 +108,18 @@ where
         P: ProjectEngine + 'static,
     {
         let workers = make_factory(self.kit.clone(), self.workers.dictionaries.clone());
-        let mut registrar = ProviderRegistrar(ryo_language::SymbolTableService);
+        let mut registrar =
+            ProviderRegistrar(ryo_language::SymbolTableService, self.workers.trees.clone());
         let numbered = NumberedWalk::try_from((
             workers,
             self.workers.dictionaries.clone(),
             || ryo_language::LanguageRegistration::<K>::symbol_table(&registrar),
             self.kit.clone(),
+            self.workers.trees.clone(),
         ))?;
         let project = make_project(self.kit.clone());
         let pending =
-            <ProviderRegistrar<_> as ryo_language::LanguageRegistration<K>>::Pending::from((
+            <ProviderRegistrar<_, _> as ryo_language::LanguageRegistration<K>>::Pending::from((
                 &mut registrar,
                 name,
                 build,
@@ -146,7 +132,7 @@ where
     /// Validates uniqueness and named-relation compatibility before appending a new connection.
     fn push_connection(
         &mut self,
-        connection: LanguageConnection<K>,
+        connection: LanguageConnection,
     ) -> Result<LanguageNumber, RegistrationError> {
         if self
             .connections

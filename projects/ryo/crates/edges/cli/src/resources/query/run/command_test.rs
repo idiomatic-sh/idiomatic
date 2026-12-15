@@ -372,6 +372,7 @@ fn edge_of<I>(
     I,
     impl crate::output::render::interface::Render,
     impl ryo_language::Dictionaries<Instruments = I>,
+    impl ryo_tree::trees::interface::TreesServicePort,
 >
 where
     I: instrumentation::Instruments,

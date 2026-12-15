@@ -2,7 +2,6 @@
 
 use super::constants::ROOT_SOURCE_ID;
 use core::fmt;
-use instrumentation::Instruments;
 use ryo_language::LanguageConnection;
 use ryo_plan::{lower::errors::PlanError, lower::interface::Lower};
 use ryo_query::outbound::memory::errors::MemoryError;
@@ -125,7 +124,7 @@ impl<V: ValidateUseCase> RefusalOutboundPort for SdkRefusal<V> {
 /// Pre-computes deduplicated named relation schemas across `connections`, refusing conflicting
 /// column definitions across languages.
 pub(crate) fn collect_named_declarations(
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> Result<Vec<NamedRelationSchema>, Message> {
     let mut declared: Vec<NamedRelationSchema> = Vec::new();
     for connection in connections {

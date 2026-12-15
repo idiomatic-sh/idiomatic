@@ -58,17 +58,29 @@ pub(crate) trait ReportWriter {
 /// Only the cell interpretation needed when printing a query result.
 pub(crate) trait CellDisplay {
     /// Return the file-local position used in a qualified node identity.
-    fn node_position(&self, node: ryo_relations::cells::types::NodeId) -> ryo_table::table::types::Position;
+    fn node_position(
+        &self,
+        node: ryo_relations::cells::types::NodeId,
+    ) -> ryo_table::table::types::Position;
     /// Distinguish a missing span from a range in the input file.
-    fn location(&self, span: ryo_table::table::types::ByteSpan) -> ryo_relations::cells::types::Locatedness;
+    fn location(
+        &self,
+        span: ryo_table::table::types::ByteSpan,
+    ) -> ryo_relations::cells::types::Locatedness;
 }
 
 impl<C: ryo_relations::cells::interface::Cells> CellDisplay for C {
-    fn node_position(&self, node: ryo_relations::cells::types::NodeId) -> ryo_table::table::types::Position {
+    fn node_position(
+        &self,
+        node: ryo_relations::cells::types::NodeId,
+    ) -> ryo_table::table::types::Position {
         ryo_relations::cells::interface::Cells::node_position(self, node)
     }
 
-    fn location(&self, span: ryo_table::table::types::ByteSpan) -> ryo_relations::cells::types::Locatedness {
+    fn location(
+        &self,
+        span: ryo_table::table::types::ByteSpan,
+    ) -> ryo_relations::cells::types::Locatedness {
         ryo_relations::cells::interface::Cells::location(self, span)
     }
 }

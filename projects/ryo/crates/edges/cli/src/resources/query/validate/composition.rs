@@ -129,8 +129,8 @@ where
 
 /// Builds a composed [`ValidateCommand`] over the edge's registered languages, render, and kit.
 #[must_use = "invoke run() or answer() on the returned ValidateCommand"]
-pub(crate) fn build<I, R, Words>(
-    edge: &crate::edge::Edge<I, R, Words>,
+pub(crate) fn build<I, R, Words, Trees>(
+    edge: &crate::edge::Edge<I, R, Words, Trees>,
 ) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>, I, R>
 where
     R: crate::output::render::interface::Render,
