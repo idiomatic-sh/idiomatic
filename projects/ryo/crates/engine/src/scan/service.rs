@@ -1,22 +1,23 @@
 //! Primary per-file scanning service (`ScanService`) and its `ScanEnv`.
 
 use super::concepts::crossing_origins::types::CutFrontier;
-use super::concepts::demand::service::FileDemandService;
+use super::concepts::demand::interface::DemandServicePort;
+use super::concepts::file_lend::interface::FileLendServicePort;
 use super::concepts::file_lend::interface::WholeFileOpeners;
-use super::concepts::file_lend::service::FileLendService;
 use super::concepts::file_lend::types::WorkerFile;
-use super::concepts::file_visit::service::FileVisitService;
+use super::concepts::file_visit::interface::FileVisitServicePort;
 use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service::inc_rule;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
-use super::concepts::rule_eval::service::RuleEvalService;
+
 use super::interface::{CrossFileSink, ScanServicePort, ScanWorkers, WorkerState};
 use super::types::{
-    FileLanguage, FileRead, JobRules, ProjectNotes, ScanFile, ScanInputs, ScanOutcome, ScanPoint,
+    FileLanguage, FileRead, JobRules, ProjectNotes, ScanCount, ScanFile, ScanInputs, ScanOutcome,
+    ScanPoint,
 };
-use instrumentation::Instruments;
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FileProject, LanguageNumber};
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
@@ -26,7 +27,6 @@ use ryo_table::{
 };
 use ryo_tree::tree_read::types::Presence;
 
-use super::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::screen::interface::ScreenServicePort as Screen;
 
 use ryo_language::SymbolTable;
@@ -73,60 +73,32 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Trees: ryo_tree::trees::interface::TreesServicePort;
 }
 
-/// Constructed [`FileVisitService`] specialized for [`ScanEnv`].
-type EnvFileVisitService<E> = FileVisitService<
-    <E as ScanEnv>::Stores,
-    <E as ScanEnv>::Bind,
-    <E as ScanEnv>::PrepareScreens,
-    <E as ScanEnv>::Locate,
-    <E as ScanEnv>::Catalog,
-    <E as ScanEnv>::Terms,
-    <E as ScanEnv>::Dictionaries,
-    <E as ScanEnv>::Table,
-    <E as ScanEnv>::Instruments,
->;
-
-/// Constructed [`FileLendService`] specialized for [`ScanEnv`].
-type EnvFileLendService<E, Pass> = FileLendService<
-    Pass,
-    RuleEvalService<
-        <E as ScanEnv>::Run,
-        <E as ScanEnv>::Operators,
-        <E as ScanEnv>::Instruments,
-        <E as ScanEnv>::Dictionaries,
-        <E as ScanEnv>::Table,
-        <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
-    >,
-    <E as ScanEnv>::Symbols,
-    <E as ScanEnv>::Locate,
-    <E as ScanEnv>::Instruments,
-    <E as ScanEnv>::Dictionaries,
-    <E as ScanEnv>::Table,
-    <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
->;
-
 /// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
-pub(super) struct ScanService<E, Pass>
+pub(super) struct ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
+    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
     /// Resolve per-file plans against the worker selection cache.
-    demand: FileDemandService<E::Instruments>,
+    demand: Demand,
     /// Owner-side preparation and worker-open sub-service.
-    visit: EnvFileVisitService<E>,
+    visit: Visit,
     /// Per-file reader delivery and evaluation sub-service.
-    lend: EnvFileLendService<E, Pass>,
+    lend: Lend,
     /// Typed per-language worker opener.
     openers: E::Openers,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
 
-impl<E, Pass> core::fmt::Debug for ScanService<E, Pass>
+impl<E, Demand, Visit, Lend> core::fmt::Debug for ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
+    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(ScanService))
@@ -134,16 +106,41 @@ where
     }
 }
 
-impl<E, Pass> ScanService<E, Pass>
+impl<E, Demand, Visit, Lend> ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
+    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
+    /// Finish the measurement on the same recorder that entered it.
+    fn leave_scan_window(
+        &self,
+        start: <E::Instruments as Instruments>::Start,
+        rules_in: Count,
+        rules_out: Count,
+    ) {
+        let in_count = u64::try_from(usize::from(rules_in)).unwrap_or(u64::MAX);
+        let out_count = u64::try_from(usize::from(rules_out)).unwrap_or(u64::MAX);
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: ScanCount::RowsIn.into(),
+                    value: CountAmount::from(in_count),
+                },
+                MeasurementCount {
+                    name: ScanCount::RowsOut.into(),
+                    value: CountAmount::from(out_count),
+                },
+            ],
+        );
+    }
     /// Keep a single worker graph for the request.
     pub(super) fn new<I>(
-        demand: FileDemandService<E::Instruments>,
-        visit: EnvFileVisitService<E>,
-        lend: EnvFileLendService<E, Pass>,
+        demand: Demand,
+        visit: Visit,
+        lend: Lend,
         openers: E::Openers,
         instruments: I,
     ) -> Self
@@ -186,10 +183,12 @@ where
     }
 }
 
-impl<E, Pass> ScanWorkers for ScanService<E, Pass>
+impl<E, Demand, Visit, Lend> ScanWorkers for ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
+    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
     type Instruments = E::Instruments;
     type Locate = E::Locate;
@@ -251,10 +250,12 @@ where
     }
 }
 
-impl<E, Pass> ScanServicePort for ScanService<E, Pass>
+impl<E, Demand, Visit, Lend> ScanServicePort for ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
+    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
     fn scan<'s, X, O>(
         &'s self,
@@ -281,7 +282,8 @@ where
         };
         let demand = self.demand.resolve_file_demand(
             split.common_demands,
-            core_ref,
+            core_ref.shared,
+            &core_ref.host_refusals,
             file.language,
             file.rules,
         );
@@ -308,7 +310,7 @@ where
                 });
             }
             let added = Count::from(findings.rules.len().saturating_sub(before_findings));
-            self.lend.leave_scan_window(scan_start, rules_in, added);
+            self.leave_scan_window(scan_start, rules_in, added);
             return ScanResult {
                 counters,
                 status: Ok(()),
@@ -362,7 +364,7 @@ where
 
         drop(loan);
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
-        self.lend.leave_scan_window(scan_start, rules_in, added);
+        self.leave_scan_window(scan_start, rules_in, added);
         result
     }
 }

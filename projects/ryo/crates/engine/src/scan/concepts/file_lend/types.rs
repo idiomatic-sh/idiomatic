@@ -45,7 +45,7 @@ where
     /// Recorder bound to the lent fact source.
     pub(super) instruments: &'a I,
     /// Borrowed per-file evaluation service.
-    pub(super) eval: &'a EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>,
+    pub(super) eval: &'a EvaluationService<Pass, Nodes, I, D, Tab, Lookup>,
     /// File request being scanned.
     pub(super) file: &'a ScanFile<'a, P, O>,
     /// Resolved file demand.

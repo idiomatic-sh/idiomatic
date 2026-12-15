@@ -20,7 +20,8 @@ use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::service::FileVisitService;
+use crate::scan::concepts::file_visit::interface::FileVisitServicePort as _;
+
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup, ScanScratch};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::concepts::word_projection::service::lend_completeness;
@@ -457,7 +458,7 @@ fn check(service: &impl ScreeningPassServicePort<Off>) {
         paths: &[],
         hosted: &hosts,
     };
-    let visit = FileVisitService::new(
+    let visit = crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: StubBind,

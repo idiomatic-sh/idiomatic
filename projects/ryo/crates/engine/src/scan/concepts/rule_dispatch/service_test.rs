@@ -11,7 +11,8 @@ use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::scan::concepts::file_visit::service::FileVisitService;
+use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
+
 use crate::scan::concepts::file_visit::types::FrozenScan;
 use crate::scan::concepts::file_visit::types::{GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::file_visit::types::{
@@ -240,14 +241,9 @@ fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
     assert_eq!(counters.nodes_made, StepCount::from(3_u64));
 }
 
-type DispatchVisit<D, L, A> =
-    FileVisitService<Store, EmptyBind, EmptyScreen, L, CatalogService, TermsService, D, A, Off>;
-fn dispatch_visit() -> DispatchVisit<
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    impl ryo_tree::locate::interface::LocateServicePort,
-    impl ryo_table::table::interface::TableServicePort,
-> {
-    FileVisitService::new(
+fn dispatch_visit()
+-> impl FileVisitServicePort<Store, Locate = impl ryo_tree::locate::interface::LocateServicePort> {
+    crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,

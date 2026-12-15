@@ -1,6 +1,7 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
 
+use super::interface::FileLendServicePort;
 use super::types::{VisitConsumer, WorkerFile};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::evaluation::service::EvaluationService;
@@ -14,10 +15,8 @@ use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSink;
-use crate::scan::types::{
-    BindingLayout, FileRead, ProjectNotes, ScanBinding, ScanCount, ScanFile, ScanPoint,
-};
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use crate::scan::types::{BindingLayout, FileRead, ProjectNotes, ScanBinding, ScanFile, ScanPoint};
+use instrumentation::Instruments;
 use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
@@ -105,9 +104,9 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup> {
+pub(super) struct FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>,
+    eval: EvaluationService<Pass, Nodes, I, D, Tab, Lookup>,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
@@ -118,12 +117,11 @@ impl<
     Pass,
     Nodes,
     Sym,
-    L,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
+> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
@@ -135,64 +133,84 @@ impl<
     Pass,
     Nodes,
     Sym,
-    L,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
+> FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
 where
     Sym: SymbolTable,
-    L: Locate,
     I: Instruments,
 {
     /// Constructs a [`FileLendService`] owning `pass`, `nodes`, `symbols`, and `instruments`.
     #[must_use = "Store FileLendService inside ScanService."]
-    pub(crate) fn new(
-        pass: Pass,
-        nodes: Nodes,
+    pub(super) fn new(
+        eval: EvaluationService<Pass, Nodes, I, D, Tab, Lookup>,
         symbols: Sym,
-        dictionaries: D,
-        table: Tab,
-        lookup: Lookup,
         instruments: I,
     ) -> Self {
-        let eval = EvaluationService::new(
-            pass,
-            nodes,
-            dictionaries,
-            table,
-            lookup,
-            instruments.clone(),
-        );
         Self {
             eval,
             symbols,
             instruments,
         }
     }
+}
 
-    /// Leaves `ScanPoint::Scan` with `ScanCount::RowsIn` and `ScanCount::RowsOut` counts.
-    pub(crate) fn leave_scan_window(&self, start: I::Start, rules_in: Count, rules_out: Count) {
-        let in_count = u64::try_from(usize::from(rules_in)).unwrap_or(u64::MAX);
-        let out_count = u64::try_from(usize::from(rules_out)).unwrap_or(u64::MAX);
-        self.instruments.leave(
-            start,
-            &[
-                MeasurementCount {
-                    name: ScanCount::RowsIn.into(),
-                    value: CountAmount::from(in_count),
-                },
-                MeasurementCount {
-                    name: ScanCount::RowsOut.into(),
-                    value: CountAmount::from(out_count),
-                },
-            ],
-        );
+/// Request grammar fields only for files with an active field projection.
+fn field_request(needs_fields: Presence) -> FieldRequest {
+    match needs_fields {
+        Presence::Present => FieldRequest::Wanted,
+        Presence::Absent => FieldRequest::Unwanted,
     }
+}
 
-    /// Evaluates one file on the no-lend path (unclaimed, unavailable, or inactive language).
-    pub(crate) fn evaluate_no_lend<S, H, P, O>(
+/// Returns the reader's reusable buffers on every exit, including unwinding.
+struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
+    /// Per-visit symbol storage lent to the reader.
+    symbols: Symbols,
+    /// The worker's symbol table operations.
+    table: &'a Sym,
+    /// Release oversized arenas even if the reader aborts the visit.
+    source_len: Count,
+    /// The scratch state used by the file consumer.
+    scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
+}
+impl<S: Tables, L, H, I, Sym: SymbolTable> Drop for VisitBuffers<'_, '_, S, L, H, I, Sym> {
+    fn drop(&mut self) {
+        if let Some(core) = self.scratch.core_mut() {
+            let mut symbols = std::mem::take(&mut self.symbols);
+            self.table.clear_symbols(&mut symbols);
+            if usize::from(self.source_len)
+                <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
+            {
+                core.visit_symbols = symbols;
+            }
+        }
+    }
+}
+
+/// Request projected token words only when a selected binding needs them.
+fn word_request(needs_words: Presence) -> WordRequest {
+    match needs_words {
+        Presence::Present => WordRequest::Wanted,
+        Presence::Absent => WordRequest::Unwanted,
+    }
+}
+
+impl<S, Pass, Nodes, Sym, I, D, Tab, Lookup> FileLendServicePort<S, I>
+    for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
+where
+    Pass: ScreeningPassServicePort<I>,
+    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    Sym: SymbolTable + Send + Sync,
+    S: Tables,
+    I: Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+{
+    fn evaluate_no_lend<L, H, P, O>(
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
@@ -201,30 +219,24 @@ where
         sink: &mut impl CrossFileSink<S, I>,
     ) -> ScanResult
     where
-        S: Tables,
+        L: Locate,
         P: ProjectTables<I>,
         O: FileProject,
-        Pass: ScreeningPassServicePort<I>,
-        Nodes: NodeFactoryServicePort<S, I>,
     {
-        self.eval.evaluate_file_body::<S, H, P, O, NoFactSource>(
+        self.eval.evaluate_file_body::<S, L, H, P, O, NoFactSource>(
             file, demand, None, scratch, findings, sink,
         )
     }
-
-    /// Drives one claimed [`WorkerFile`] through the worker's retained [`TypedReader`].
-    pub(crate) fn visit_with_reader<S, H, P, O, R>(
+    fn visit_with_reader<L, H, P, O, R>(
         &self,
         worker_file: WorkerFile<'_, '_, S, L, H, P, O, I, impl CrossFileSink<S, I>>,
         reader: &mut R,
     ) -> ScanResult
     where
-        S: Tables,
+        L: Locate,
         H: HostTables,
         P: ProjectTables<I>,
         O: FileProject,
-        Pass: ScreeningPassServicePort<I>,
-        Nodes: NodeFactoryServicePort<S, I>,
         R: TypedReader,
     {
         let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());
@@ -306,46 +318,5 @@ where
             counters: eval_result.map_or_else(ScanCounters::default, |result| result.counters),
             status: Err(error),
         }
-    }
-}
-
-/// Request grammar fields only for files with an active field projection.
-fn field_request(needs_fields: Presence) -> FieldRequest {
-    match needs_fields {
-        Presence::Present => FieldRequest::Wanted,
-        Presence::Absent => FieldRequest::Unwanted,
-    }
-}
-
-/// Returns the reader's reusable buffers on every exit, including unwinding.
-struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
-    /// Per-visit symbol storage lent to the reader.
-    symbols: Symbols,
-    /// The worker's symbol table operations.
-    table: &'a Sym,
-    /// Release oversized arenas even if the reader aborts the visit.
-    source_len: Count,
-    /// The scratch state used by the file consumer.
-    scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
-}
-impl<S: Tables, L, H, I, Sym: SymbolTable> Drop for VisitBuffers<'_, '_, S, L, H, I, Sym> {
-    fn drop(&mut self) {
-        if let Some(core) = self.scratch.core_mut() {
-            let mut symbols = std::mem::take(&mut self.symbols);
-            self.table.clear_symbols(&mut symbols);
-            if usize::from(self.source_len)
-                <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
-            {
-                core.visit_symbols = symbols;
-            }
-        }
-    }
-}
-
-/// Request projected token words only when a selected binding needs them.
-fn word_request(needs_words: Presence) -> WordRequest {
-    match needs_words {
-        Presence::Present => WordRequest::Wanted,
-        Presence::Absent => WordRequest::Unwanted,
     }
 }

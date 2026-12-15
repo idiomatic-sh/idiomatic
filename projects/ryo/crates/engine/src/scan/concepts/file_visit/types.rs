@@ -417,3 +417,13 @@ pub(crate) struct FilePreparation<St, B, Sc> {
     /// Screen builder for the bound rules.
     pub(crate) prepare_screens: Sc,
 }
+
+/// Per-group indexing and catalog preparation bound at the worker root.
+pub(super) struct GroupPreparation<Cat, I> {
+    /// Shared relation names and schemas.
+    pub(super) catalog: crate::scan::concepts::file_relations::service::ScanCatalog<Cat, I>,
+    /// Project the upfront fill indices.
+    pub(super) upfront: crate::scan::concepts::upfront_fill::service::UpfrontIndexer<I>,
+    /// Record cross-file bindings.
+    pub(super) registrar: crate::scan::concepts::crossing_origins::service::CrossingRegistrar<I>,
+}

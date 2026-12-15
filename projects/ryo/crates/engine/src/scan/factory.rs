@@ -1,10 +1,7 @@
 //! Construct the component behind its contract.
+use super::concepts::{demand, file_lend, file_visit, rule_eval::service::RuleEvalService};
 use super::interface::ScanServicePort;
 use super::service::{ScanEnv, ScanService};
-use crate::scan::concepts::{
-    demand::service::FileDemandService, file_lend::service::FileLendService,
-    file_visit::service::FileVisitService, rule_eval::service::RuleEvalService,
-};
 use crate::selection::types::ScanParts;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 /// Bind the caller-selected worker graph to the scan.
@@ -38,8 +35,8 @@ where
         table,
         trees,
     } = parts;
-    let visit = FileVisitService::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+    let visit = file_visit::factory::new(
+        file_visit::types::FilePreparation {
             stores,
             bind,
             prepare_screens,
@@ -60,7 +57,7 @@ where
         reader.clone(),
         instruments.clone(),
     );
-    let lend = FileLendService::new(
+    let lend = file_lend::factory::new(
         pass,
         nodes,
         symbols,
@@ -69,8 +66,8 @@ where
         reader.clone(),
         instruments.clone(),
     );
-    ScanService::<E, Pass>::new(
-        FileDemandService::new(instruments.clone()),
+    ScanService::<E, _, _, _>::new(
+        demand::factory::new(instruments.clone()),
         visit,
         lend,
         openers,

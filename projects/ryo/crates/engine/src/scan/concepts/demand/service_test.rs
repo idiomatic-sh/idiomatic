@@ -1,10 +1,21 @@
 //! Unit tests for whole-relation demand unioning, coverage, and choke-point widening.
 
+use super::interface::DemandServicePort;
 use super::service::{
     demand_covers, full_columns, group_whole_demand, resolve_whole_demand, safe_whole_demand,
 };
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::{
+    concepts::{
+        answers::types::RowKeeping,
+        file_visit::types::FrozenScan,
+        outcomes::types::{BindingPlace, OpenCounters},
+    },
+    errors::FileRefusal,
+    types::{EnabledRule, EnabledRules, FileLanguage, RequestPlace, SelectionNumber, SyntaxGate},
+};
 use instrumentation::Off;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
     ColumnSet, Demand, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _,
     PreparedProgram, RelationInput, RuleOrdinal, StepScope, TreeForm, TreeInput,
@@ -12,6 +23,7 @@ use ryo_operators::{
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::Count;
 use ryo_table::table::{
     schema::{ColumnNumber, Shape},
     types::{CellWord, ColumnName, ShapeColumn},
@@ -247,4 +259,83 @@ fn safe_whole_demand_widens_key_at_choke_point() {
         demand_columns(&expected),
         "choke-point guard must widen any Demand::Key before calling FactAccess::fill"
     );
+}
+#[test]
+fn compute_file_demand_records_out_of_range_binding_as_unbound() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl DemandServicePort) {
+    let frozen = FrozenScan::<()> {
+        bindings: &[],
+        languages: &[],
+        paths: &[],
+        hosted: &[],
+        catalog: CatalogSnapshot::capture(&CatalogService),
+        groups: BTreeMap::new(),
+        target_languages: FxHashSet::default(),
+        cut_bindings: FxHashSet::default(),
+        open_counters: OpenCounters::default(),
+    };
+    let enabled = [EnabledRule {
+        binding: BindingPlace(Count::from(4_usize)),
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::OnePerKey,
+        request: RequestPlace::from(0_u32),
+    }];
+    let mut cached = FxHashMap::default();
+    let refusals = BTreeMap::new();
+    let rules = EnabledRules {
+        selection: SelectionNumber::from(0_u32),
+        rules: &enabled,
+    };
+    let empty = EnabledRules {
+        selection: SelectionNumber::from(1_u32),
+        rules: &[],
+    };
+    assert_eq!(
+        service
+            .resolve_file_demand(
+                &mut cached,
+                &frozen,
+                &refusals,
+                FileLanguage::Unclaimed,
+                empty
+            )
+            .initial_refusals,
+        Vec::new()
+    );
+    let expected = vec![crate::scan::concepts::file_visit::types::InitialRefusal {
+        rule_index: Count::from(0_usize),
+        binding: BindingPlace(Count::from(4_usize)),
+        is_cut: Presence::Absent,
+        refusal: FileRefusal::Unbound(crate::scan::errors::BindingRefusal::from(
+            "binding place out of range".to_owned(),
+        )),
+    }];
+    assert_eq!(
+        service
+            .resolve_file_demand(
+                &mut cached,
+                &frozen,
+                &refusals,
+                FileLanguage::Unclaimed,
+                rules
+            )
+            .initial_refusals,
+        expected
+    );
+    assert_eq!(
+        service
+            .resolve_file_demand(
+                &mut cached,
+                &frozen,
+                &refusals,
+                FileLanguage::Unclaimed,
+                rules
+            )
+            .has_plan,
+        Presence::Absent
+    );
+    assert_eq!(cached.len(), 2);
 }

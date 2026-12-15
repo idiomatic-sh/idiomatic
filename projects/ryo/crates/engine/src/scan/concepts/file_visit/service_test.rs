@@ -1,11 +1,11 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
 
-use super::service::FileVisitService;
-use super::types::{FrozenScan, GroupKey, ScanScratch};
+use super::types::{GroupKey, ScanScratch};
 use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
-use crate::scan::concepts::demand::service::{FileDemandService, compute_file_demand};
+use crate::scan::concepts::demand::interface::DemandServicePort as _;
+
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
@@ -148,42 +148,6 @@ impl Instruments for RecordingInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-#[test]
-fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    let frozen = FrozenScan::<()> {
-        bindings: &[],
-        languages: &[],
-        paths: &[],
-        hosted: &[],
-        catalog: CatalogSnapshot::capture(&CatalogService),
-        groups: BTreeMap::new(),
-        target_languages: FxHashSet::default(),
-        cut_bindings: FxHashSet::default(),
-        open_counters: OpenCounters::default(),
-    };
-    let enabled = [EnabledRule {
-        binding: BindingPlace(Count::from(4_usize)),
-        syntax: SyntaxGate::AnySyntax,
-        rows: RowKeeping::OnePerKey,
-        request: RequestPlace::from(0_u32),
-    }];
-    let demand = compute_file_demand::<()>(
-        &frozen,
-        &BTreeMap::new(),
-        FileLanguage::Unclaimed,
-        EnabledRules {
-            selection: SelectionNumber::from(0_u32),
-            rules: &enabled,
-        },
-    );
-    assert_eq!(demand.has_plan, Presence::Absent);
-    assert_eq!(demand.initial_refusals.len(), 1_usize);
-    assert!(matches!(
-        demand.initial_refusals[0].refusal,
-        FileRefusal::Unbound(_)
-    ));
-}
-
 fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     core: &super::types::ScanScratchCore<'_, S, L, H>,
     enabled: &[EnabledRule],
@@ -196,17 +160,19 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     };
     let mut common_demands = FxHashMap::default();
     let kit = instrumentation::recording::Recorder::default();
-    let resolver = FileDemandService::new(kit.clone());
+    let resolver = crate::scan::concepts::demand::factory::new(kit.clone());
     let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
         &mut common_demands,
-        core,
+        core.shared,
+        &core.host_refusals,
         FileLanguage::Unclaimed,
         common_rules,
     ));
     assert_eq!(common_demands.len(), 1_usize);
     let second = resolver.resolve_file_demand(
         &mut common_demands,
-        core,
+        core.shared,
+        &core.host_refusals,
         FileLanguage::Unclaimed,
         common_rules,
     );
@@ -215,7 +181,8 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     assert_eq!(core::ptr::from_ref(second), first_ptr);
     let third = resolver.resolve_file_demand(
         &mut common_demands,
-        core,
+        core.shared,
+        &core.host_refusals,
         FileLanguage::Unclaimed,
         EnabledRules {
             selection: SelectionNumber::from(8_u32),
@@ -276,7 +243,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
     };
 
     let recorder = RecordingInstruments::default();
-    let visit = FileVisitService::new(
+    let visit = super::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
@@ -403,7 +370,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         hosted: &hosts,
     };
 
-    let visit = FileVisitService::new(
+    let visit = super::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
@@ -508,15 +475,9 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-type TestVisitService<D, L, A> =
-    FileVisitService<Store, RefusingBind, EmptyScreen, L, CatalogService, TermsService, D, A, Off>;
-
-fn counting_host_visit_service() -> TestVisitService<
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    impl ryo_tree::locate::interface::LocateServicePort,
-    impl ryo_table::table::interface::TableServicePort,
-> {
-    FileVisitService::new(
+fn counting_host_visit_service()
+-> impl FileVisitServicePort<Store, Locate = impl ryo_tree::locate::interface::LocateServicePort> {
+    super::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
@@ -664,7 +625,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         }])],
         fills: AtomicUsize::new(0_usize),
     }];
-    let visit = FileVisitService::new(
+    let visit = super::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
@@ -795,9 +756,10 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     );
     assert!(core.groups.is_empty());
     let mut demands = FxHashMap::default();
-    let _demand = FileDemandService::new(Off).resolve_file_demand(
+    let _demand = crate::scan::concepts::demand::factory::new(Off).resolve_file_demand(
         &mut demands,
-        &core,
+        core.shared,
+        &core.host_refusals,
         lang1,
         EnabledRules {
             selection: SelectionNumber::from(0_u32),
@@ -813,4 +775,105 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     assert!(core_ref.groups.contains_key(&k1));
     assert!(!core_ref.groups.contains_key(&k0));
     scratch.close();
+}
+
+#[test]
+fn worker_preparation_defers_until_the_requested_language() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let service = super::factory::new(
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
+        crate::scan::service_test::fake_store::trees(Off).locate(),
+        CatalogService,
+        TermsService,
+        ryo_symbols::factory::new(recorder.clone()),
+        crate::scan::service_test::fake_store::table(recorder.clone()),
+        recorder.clone(),
+    );
+
+    check(&service);
+    let snapshot = recorder.snapshot().expect("balanced preparation and open");
+    let points = &snapshot
+        .threads
+        .values()
+        .next()
+        .expect("this thread")
+        .points;
+    assert_eq!(points["execute.share"].calls, 5);
+    assert_eq!(points["execute.open.seeded"].calls, 3);
+}
+
+fn check(service: &impl FileVisitServicePort<Store>) {
+    let programs = empty_test_programs();
+    let requirements = ScreenRequirements::for_programs(&programs);
+    let loads = [ScanLoad {
+        programs: &programs,
+        requirements: &requirements,
+    }];
+    let bindings = [ScanBinding {
+        load: Count::from(0_usize),
+        rule: RuleOrdinal::from(0_u32),
+        slice: BindingSlice::Ordinary,
+        hosted: Box::new([]),
+        layout: BindingLayout::NoneNeeded,
+        given: Box::new([]),
+    }];
+    let places = [BindingPlace(Count::from(0_usize))];
+    let targets = [ScanTarget {
+        language: FileLanguage::Unclaimed,
+        bindings: &places,
+    }];
+    let inputs = |active| ScanInputs::<NoopHost> {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: active,
+        paths: &[],
+        hosted: &[],
+    };
+    let expected = FxHashSet::from_iter([FileLanguage::Unclaimed]);
+    assert_eq!(service.share(inputs(&targets)).target_languages, expected);
+    assert_eq!(
+        service
+            .share_with_hosts(inputs(&targets))
+            .frozen
+            .target_languages,
+        expected
+    );
+    assert_eq!(
+        service
+            .share_with_hosts(inputs(&[]))
+            .frozen
+            .target_languages,
+        FxHashSet::default()
+    );
+    let share = WorkerShare(Count::from(1_usize));
+    let frozen = service.share(inputs(&targets));
+    assert_eq!(
+        service
+            .open_core(&frozen, share, JobRules(&places))
+            .open_counters,
+        OpenCounters::default()
+    );
+    let shared = service.share_with_hosts(inputs(&targets));
+    assert_eq!(
+        service
+            .open_core_with_hosts(&shared, share, JobRules(&places))
+            .open_counters,
+        OpenCounters::default()
+    );
+    let mut core = service.open_core_with_hosts(&shared, share, JobRules(&places));
+    assert_eq!(core.groups.len(), 0);
+    service.ensure_language_groups_opened(
+        &mut core,
+        FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+    );
+    assert_eq!(core.groups.len(), 0);
+    service.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
+    assert_eq!(core.groups.len(), 1);
+    service.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
+    assert_eq!(core.groups.len(), 1);
 }
