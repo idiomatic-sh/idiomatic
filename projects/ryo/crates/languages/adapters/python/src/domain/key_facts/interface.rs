@@ -13,6 +13,6 @@ pub(crate) trait KeyFactsServicePort {
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        build: &mut KeyBuild<'_>,
     ) -> KeyTableState;
 }

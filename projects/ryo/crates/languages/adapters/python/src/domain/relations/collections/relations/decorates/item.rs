@@ -15,7 +15,9 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::TreeRead as _;
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
-pub(super) struct DecoratesItem<I, G, W> {
+pub(super) struct DecoratesItem<I, G, W, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -24,10 +26,13 @@ pub(super) struct DecoratesItem<I, G, W> {
     writer: W,
 }
 
-impl<I, G, W> DecoratesItem<I, G, W> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
+    DecoratesItem<I, G, W, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
             writer,
@@ -36,10 +41,11 @@ impl<I, G, W> DecoratesItem<I, G, W> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::name_facts::interface::WriteNameFacts,
-> ryo_language::FillItem for DecoratesItem<I, G, W>
+> ryo_language::FillItem for DecoratesItem<I, G, W, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -48,7 +54,7 @@ impl<
         method DecoratesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
         ) {
             /// One row of the relation.
@@ -63,8 +69,8 @@ impl<
                         ordinal,
                         target: found
                             .target
-                            .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| self.nodes.word(words, name)),
-                        arguments: self.nodes.word(words, found.arguments),
+                            .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| self.spelling.word(words, name)),
+                        arguments: self.spelling.word(words, found.arguments),
                         file: file.syntax.file,
                         span: self.nodes.span_at(&file.syntax, id),
                     });

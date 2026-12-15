@@ -2,6 +2,7 @@
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, G, A>(
+    spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
     instruments: I,
     nodes: G,
     layout: A,
@@ -17,5 +18,5 @@ where
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort + Send + Sync + 'static,
 {
-    super::item::CommentItem::new(instruments, nodes, layout)
+    super::item::CommentItem::new(spelling, instruments, nodes, layout)
 }

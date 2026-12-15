@@ -13,7 +13,7 @@ pub(crate) fn new<I, G>(
 + 'static
 where
     I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort + Send + Sync + 'static,
+    G: crate::domain::node::interface::WriteNode + Send + Sync + 'static,
 {
     super::item::IdentifierItem::new(instruments, nodes)
 }

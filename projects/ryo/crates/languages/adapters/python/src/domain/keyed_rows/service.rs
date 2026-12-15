@@ -21,20 +21,17 @@ use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 
 use ryo_language::{
-    BindingReadRow, BindingShadowRow, CellWord, Dictionary, Lookup as _, LookupScopeRow, NameText,
-    Position, ReferenceRow, ResolvesRow, Rows, ScopeRow, TextId,
+    BindingReadRow, BindingShadowRow, CellWord, Dictionary, LookupScopeRow, NameText, Position,
+    ReferenceRow, ResolvesRow, Rows, ScopeRow, TextId,
 };
 
 /// Borrows the UTF-8 text stored at `key` in `words`, when it names a readable word.
-fn key_text(
-    words: &Dictionary<impl ryo_language::Instruments>,
-    key: CellWord,
-) -> Option<NameText<'_>> {
+fn key_text(words: &Dictionary, key: CellWord) -> Option<NameText<'_>> {
     let Ok(id) = u32::try_from(u64::from(key)) else {
         return None;
     };
-    let bytes = words.text(TextId::from(id));
-    match std::str::from_utf8(<&[u8]>::from(bytes)) {
+    let bytes = &words[TextId::from(id)];
+    match std::str::from_utf8(bytes) {
         Ok(spelling) => Some(NameText::from(spelling)),
         Err(_invalid_utf8) => None,
     }
@@ -136,7 +133,7 @@ impl<
     fn reference_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         key: CellWord,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
@@ -164,7 +161,7 @@ impl<
     fn resolves_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         key: CellWord,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
@@ -196,7 +193,7 @@ impl<
     fn binding_read_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         key: CellWord,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
@@ -231,7 +228,7 @@ impl<
     fn binding_shadow_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         key: CellWord,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
@@ -262,7 +259,7 @@ impl<
     fn lookup_scope_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         key: CellWord,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where

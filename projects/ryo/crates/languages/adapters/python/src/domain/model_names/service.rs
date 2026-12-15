@@ -15,9 +15,7 @@ use std::hash::Hasher;
 use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::qualification::types::Version;
-use ryo_language::{
-    Dictionary, FixedWord, Intern as _, Lookup as _, NameText, Offset, Symbol, TextBytes, TextId,
-};
+use ryo_language::{Dictionary, FixedWord, NameText, Offset, Symbol, TextBytes, TextId};
 
 /// The hash of `text`, eight bytes at a time: the slot a name is looked for in. Codes are given in the order names are first
 /// interned, so the hash places names and never numbers them.
@@ -117,75 +115,6 @@ impl ModelNames for ModelNamesService {
         entry.builtin
     }
 
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
-        Symbol::from(u32::from(id))
-    }
-
-    fn name_word(
-        &self,
-        names: &NameTable,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        known: &mut NameWords,
-        code: NameCode,
-    ) -> Symbol {
-        let Some(text) = ModelNamesService.text_of(names, code) else {
-            return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
-        };
-        if let Some(Some(found)) = known.0.get(usize::from(code))
-            && <&[u8]>::from(words.text(TextId::from(u32::from(*found))))
-                == <&str>::from(text).as_bytes()
-        {
-            return *found;
-        }
-        let found = ModelNamesService.word(words, text);
-        if known.0.len() < names.entries.len() {
-            known.0.resize(names.entries.len(), None);
-        }
-        if let Some(slot) = known.0.get_mut(usize::from(code)) {
-            *slot = Some(found);
-        }
-        found
-    }
-
-    fn fixed_word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        known: &mut FixedWords,
-        text: NameText<'static>,
-    ) -> Symbol {
-        let raw = <&str>::from(text);
-        if raw.is_empty() {
-            return EMPTY_WORD;
-        }
-        let place = TextPlace(text);
-        let held = if let Some(found) = known.held.get(&place) {
-            *found
-        } else {
-            let handle = known
-                .declared
-                .iter()
-                .position(|each| *each == text)
-                .map(|at| FixedWord::from(u32::try_from(at).unwrap_or(u32::MAX)));
-            let _new = known.held.insert(place, handle);
-            handle
-        };
-        match held {
-            Some(handle) => {
-                let candidate = TextId::from(u32::from(handle).saturating_add(1_u32));
-                if <&[u8]>::from(words.text(candidate)) == raw.as_bytes() {
-                    return Symbol::from(u32::from(candidate));
-                }
-                ModelNamesService.word(words, text)
-            }
-            None => ModelNamesService.word(words, text),
-        }
-    }
-
     fn clear_words(&self, known: &mut FactWords) {
         known.names.0.clear();
     }
@@ -216,29 +145,105 @@ impl Hasher for KeyHasher {
 }
 
 /// The worker's measured projection of the model names vocabulary.
-pub(super) struct NameBatchService<I, P> {
+#[derive(Clone)]
+pub(super) struct NameBatchService<I, P, D> {
+    /// Worker dictionary operations.
+    dictionaries: D,
     /// Recorder selected at worker construction.
     instruments: I,
     /// Vocabulary used for each entry.
     vocabulary: P,
 }
 
-impl<I: ryo_language::Instruments, P> NameBatchService<I, P> {
+impl<I: ryo_language::Instruments, P, D> NameBatchService<I, P, D> {
     /// Bind the selected collaborators and recorder for this worker.
-    pub(super) const fn new(instruments: I, vocabulary: P) -> Self {
+    pub(super) const fn new(instruments: I, vocabulary: P, dictionaries: D) -> Self {
         Self {
             instruments,
             vocabulary,
+            dictionaries,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, P: ModelNames> super::interface::NameBatchServicePort
-    for NameBatchService<I, P>
+impl<
+    I: ryo_language::Instruments,
+    P: ModelNames + Clone + Send + Sync + 'static,
+    D: ryo_language::Dictionaries,
+> super::interface::NameBatchServicePort for NameBatchService<I, P, D>
 {
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        let id = self
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
+        Symbol::from(u32::from(id))
+    }
+
+    fn name_word(
+        &self,
+        names: &NameTable,
+        words: &mut Dictionary,
+        known: &mut NameWords,
+        code: NameCode,
+    ) -> Symbol {
+        let Some(text) = self.vocabulary.text_of(names, code) else {
+            return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
+        };
+        if let Some(Some(found)) = known.0.get(usize::from(code))
+            && <&[u8]>::from(
+                self.dictionaries
+                    .text(&*words, TextId::from(u32::from(*found))),
+            ) == <&str>::from(text).as_bytes()
+        {
+            return *found;
+        }
+        let found = self.word(words, text);
+        if known.0.len() < names.entries.len() {
+            known.0.resize(names.entries.len(), None);
+        }
+        if let Some(slot) = known.0.get_mut(usize::from(code)) {
+            *slot = Some(found);
+        }
+        found
+    }
+
+    fn fixed_word(
+        &self,
+        words: &mut Dictionary,
+        known: &mut FixedWords,
+        text: NameText<'static>,
+    ) -> Symbol {
+        let raw = <&str>::from(text);
+        if raw.is_empty() {
+            return EMPTY_WORD;
+        }
+        let place = TextPlace(text);
+        let held = if let Some(found) = known.held.get(&place) {
+            *found
+        } else {
+            let handle = known
+                .declared
+                .iter()
+                .position(|each| *each == text)
+                .map(|at| FixedWord::from(u32::try_from(at).unwrap_or(u32::MAX)));
+            let _new = known.held.insert(place, handle);
+            handle
+        };
+        match held {
+            Some(handle) => {
+                let candidate = TextId::from(u32::from(handle).saturating_add(1_u32));
+                if <&[u8]>::from(self.dictionaries.text(&*words, candidate)) == raw.as_bytes() {
+                    return Symbol::from(u32::from(candidate));
+                }
+                self.word(words, text)
+            }
+            None => self.word(words, text),
+        }
+    }
+
     fn fixed_words<const N: usize>(
         &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N] {
@@ -249,7 +254,7 @@ impl<I: ryo_language::Instruments, P: ModelNames> super::interface::NameBatchSer
                 stringify!(::),
                 stringify!(NameBatch.fixed_words)
             )));
-        let symbols = names.map(|name| self.vocabulary.fixed_word(words, known, name));
+        let symbols = names.map(|name| self.fixed_word(words, known, name));
         self.instruments.leave(mark, &[]);
         symbols
     }

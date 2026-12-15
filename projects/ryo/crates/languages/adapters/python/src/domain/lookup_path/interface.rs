@@ -13,7 +13,7 @@ pub(crate) trait LookupPathServicePort {
     fn path_rows(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
         rows: &mut impl Rows<LookupScopeRow>,
@@ -31,7 +31,7 @@ pub(crate) trait LookupPathServicePort {
     fn paths(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<LookupScopeRow>,
     );
 }
