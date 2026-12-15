@@ -223,7 +223,15 @@ let bound-names = replace(from=resolved-bounds, text="target", pattern="^.*::", 
 let potential = select ty from bound-names where not glob_any(leaf, "{From,FromStr,Serialize,Deserialize,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Sized,Unpin,UnwindSafe,RefUnwindSafe}");
 let external = antijoin(left=potential, right=expandable, left-on=["ty"], right-on=["ty"]);
 let known-behavior = select l.ty as ty from selected as l join with-methods as r on l.owner = r.owner;
-let behavioral = union(left=external, right=known-behavior);
+let trait-paths = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
+let hash-impls = select l.impl as impl from trait-paths as l join access as r on l.ty = r.ty where glob_any(r.target, "{core,std}::hash::Hash");
+let hash-items = select l.id as id from methods as l join hash-impls as r on l.impl = r.impl;
+let hash-methods = select l.id as id from hash-items as l join "defines" as r on l.id = r.id where glob_any(r.name, "{hash,hash_slice}");
+let hash-params = select l.subject as subject from subjects as l join hash-methods as r on l.owner = r.id;
+let hash-bounds = select l.dst as ty from restrictions as l join hash-params as r on l.src = r.subject;
+let accumulators = select l.ty as ty from hash-bounds as l join access as r on l.ty = r.ty where glob_any(r.target, "{core,std}::hash::Hasher");
+let configured-external = antijoin(left=external, right=accumulators, left-on=["ty"], right-on=["ty"]);
+let behavioral = union(left=configured-external, right=known-behavior);
 let behavior-bounds = select l.src as subject from restrictions as l join behavioral as r on l.dst = r.ty;
 let inherited-behavior = select l.src as ty from self-constraints as l join behavior-bounds as r on l.dst = r.subject;
 let contracts = select l.subject as ty from behavior-bounds as l join nodes as r on l.subject = r.id where glob_any(r.kind,"{trait,dyn-trait-type}");
@@ -1395,3 +1403,66 @@ then.findings = [
   { path = "src/alternate.rs", line = 2 },
   { path = "src/effect.rs", line = 2 },
 ]
+
+[[scenarios]]
+id = "hash-state"
+scenario = "The standard hash protocol supplies a fresh accumulator for the value or slice being hashed."
+given.files."src/key.rs" = '''
+impl std::hash::Hash for Token {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {}
+    fn hash_slice<H>(data: &[Self], state: &mut H) where H: std::hash::Hasher {}
+}
+'''
+given.files."src/id.rs" = '''
+use core::hash::{Hash, Hasher};
+impl Hash for Label {
+    fn hash<H>(&self, state: &mut H) where H: Hasher {}
+}
+'''
+
+[[scenarios]]
+id = "hash-lookalikes"
+scenario = "Application methods, local traits and extra collaborators still require constructor injection."
+given.files."src/worker.rs" = '''
+impl Worker {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {}
+}
+impl custom::Hash for Worker {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {}
+}
+impl std::hash::Hash for Worker {
+    fn hash<H: Backend>(&self, state: &mut H) {}
+    fn run<H: core::hash::Hasher>(&self, state: &mut H) {}
+}
+'''
+then.findings = [
+  { path = "src/worker.rs", line = 2 },
+  { path = "src/worker.rs", line = 5 },
+  { path = "src/worker.rs", line = 8 },
+  { path = "src/worker.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "imported-hash-protocol"
+scenario = "Renaming standard imports preserves their identity."
+given.files."src/value.rs" = '''
+use std::hash::{Hash as Digest, Hasher as Sink};
+impl Digest for Value {
+    fn hash<H: Sink>(&self, out: &mut H) {}
+}
+'''
+given.files."src/absolute.rs" = '''
+impl ::core::hash::Hash for Value {
+    fn hash<H: ::core::hash::Hasher>(&self, out: &mut H) {}
+}
+'''
+
+[[scenarios]]
+id = "hash-bound-on-owner"
+scenario = "A hashable type argument cannot turn a custom implementation into a standard one."
+given.files."src/value.rs" = '''
+impl<T: std::hash::Hash> local::Hash for Value<T> {
+    fn hash<H: std::hash::Hasher>(&self, out: &mut H) {}
+}
+'''
+then.findings = [{ path = "src/value.rs", line = 2 }]

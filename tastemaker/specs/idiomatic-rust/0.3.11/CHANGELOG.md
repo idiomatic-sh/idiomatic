@@ -1,3 +1,7 @@
+# idiomatic-rust 0.3.11
+
+Recognize standard hash accumulators in the operation dependency check.
+
 # idiomatic-rust 0.3.10
 
 Distinguish adapters implementing their own outbound port from duplicate records. A name alone does not establish behavior.

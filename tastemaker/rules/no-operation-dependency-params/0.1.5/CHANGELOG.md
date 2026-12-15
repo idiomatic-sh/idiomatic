@@ -1,3 +1,7 @@
+## 0.1.5
+
+Treat a standard Hash implementation’s Hasher parameter as a per-call accumulator. Keep other generic collaborators on their constructed owner.
+
 ## 0.1.4
 
 Recognize a direct conversion from a shared worker and exclusive scratch to a

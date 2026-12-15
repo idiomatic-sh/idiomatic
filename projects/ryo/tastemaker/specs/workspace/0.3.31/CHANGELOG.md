@@ -1,3 +1,7 @@
+## 0.3.31
+
+Adopt the shared Rust check for standard hash accumulators.
+
 ## 0.3.30
 
 Use the two vocabulary service placements when distinguishing internal factories from crate construction.
