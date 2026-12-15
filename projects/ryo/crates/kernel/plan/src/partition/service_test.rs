@@ -377,10 +377,10 @@ fn check(service: &impl PartitionServicePort) {
     });
     assert_eq!(
         service.cut(&expanded.steps, RuleOrdinal::from(0_u32)),
-        super::service::partitioned_rule(
+        partition::partitioned_rule(
             RuleCut::FileLocal,
             RuleSlice::Unsliced,
-            vec![StepScope::PerFile; crate::expansion::service::calls(&expanded.steps).len()]
+            vec![StepScope::PerFile; expansion::calls(&expanded.steps).len()]
         )
     );
 }
