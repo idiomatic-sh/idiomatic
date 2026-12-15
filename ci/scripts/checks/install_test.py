@@ -94,7 +94,7 @@ def test_asymptote_is_the_version_the_root_asymptote_toml_pins(tmp_path) -> None
 def test_the_own_tools_are_their_published_releases_pinned_apart_from_their_workspaces() -> None:
     crates = {crate.name: crate for crate in [*install.ROOT_CRATES, *install.declared_crates()]}
     assert (crates["idiomatic-sh-tastemaker"].version, crates["idiomatic-sh-tastemaker"].bins) == (install.pinned("tastemaker"), ("tm",))
-    assert (crates["idiomatic-sh-ryo"].version, crates["idiomatic-sh-ryo"].bins) == ("0.1.1", ("ryo",))
+    assert (crates["idiomatic-sh-ryo"].version, crates["idiomatic-sh-ryo"].bins) == ("0.2.3", ("ryo",))
     assert install.ARCHIVES["taplo"]["version"] == "0.10.0"
 
 
