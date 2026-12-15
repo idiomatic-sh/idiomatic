@@ -3,7 +3,7 @@ use super::interface::PrefixSemijoinsServicePort;
 use super::schema::ProbedJoinSpec;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{

@@ -18,11 +18,11 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
+use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    CandidateCursor as _, CandidateInputs as _, PredicateTerms as _,
-};
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::{ColumnWordsMatch, Fallibility};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};

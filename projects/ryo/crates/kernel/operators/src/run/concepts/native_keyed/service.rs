@@ -5,7 +5,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;

@@ -7,9 +7,8 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    CandidateCursor as _, CandidateInputs as _,
-};
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
+use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
@@ -507,12 +506,14 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 
     // Select equijoin LinearPair: u64::MAX == u64::MAX is FALSE (must NOT match!).
     let inputs = [left, right];
-    let mut scan = inputs.open_candidates(
+    let mut scan = inputs.open_candidates_with_reach(
         &Candidates::Pair {
             left: 0.into(),
             right: 0.into(),
         },
         &ProbeMark::Unmarked,
+        [KeyReach::EveryPiece; 2],
+        PairPhase::SingleFile,
     )?;
     let mut pairs = Vec::new();
     while let Some(pair) = scan.next_candidate(RowHit::Miss)? {

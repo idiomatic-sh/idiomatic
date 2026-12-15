@@ -14,7 +14,7 @@ use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
-use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;

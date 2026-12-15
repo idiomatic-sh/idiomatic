@@ -1,10 +1,14 @@
+pub(crate) mod candidate_cursor;
+pub(crate) mod candidate_inputs;
 pub(crate) mod column_access;
 pub(crate) mod columns;
 /// Recorder ownership for measured operations.
 pub mod observation;
 pub(crate) mod ordered_match_groups;
 pub(crate) mod ordered_match_keys;
+pub(crate) mod predicate_terms;
 pub(crate) mod row_output;
 pub(crate) mod select_execution;
+pub(crate) mod selection_recipe;
 pub(crate) mod worklist_lattice;
 pub(crate) mod worklist_traversal;

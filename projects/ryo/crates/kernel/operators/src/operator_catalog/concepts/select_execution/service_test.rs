@@ -1,18 +1,21 @@
 //! Verify select shape derivation, candidate scanning, and seed projection matching.
-use super::interface::{
-    CandidateCursor as _, CandidateInputs as _, ProjectionShape as _, SelectExecutionServicePort,
-    SelectionRecipe as _,
-};
-use super::schema::PairDirection;
+use super::interface::SelectExecutionServicePort;
+use super::schema::{ColumnWordsMatch, Fallibility, PairDirection, SourceMask};
 use super::service;
 use crate::compare::types::{
-    Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
-    SourceAlias, SymbolSet,
+    AnswerBank, Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression,
+    RowComparison, Scalar, SourceAlias, SymbolSet,
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort;
+use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::steps::types::PlanNodeId;
@@ -23,7 +26,9 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::KeyReach;
 use ryo_table::table::types::{CellKind, RowHit, ShapeColumn};
+use ryo_table::table_read::interface::TableReadServicePort;
 
 #[test]
 fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
@@ -70,14 +75,14 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let shape = args
-        .projected(&[&left_shape, &right_shape])
+    let call = OperatorCall::Select(args.clone());
+    let shape = test_worker::operator_catalog(Off)
+        .shape(&call, &[&left_shape, &right_shape])
         .expect("projected shape");
     assert_eq!(shape.as_ref().len(), 3);
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
     let work = test_worker::restore(
@@ -102,18 +107,49 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         panic!("expected select binding");
     };
-    assert!(selection.seed_projection(&args).is_some());
+    check_recipe(selection, &args);
 
     let inputs = [left.reader(), right.reader()];
+    check_inputs(inputs.as_slice());
+}
+
+fn check_recipe(selection: &impl SelectionRecipeServicePort, args: &SelectArguments) {
+    let projection = selection.seed_projection(args).expect("seed equality");
+    assert_eq!(projection.key, 0.into());
+    assert_eq!(projection.residual, None);
+    assert_eq!(projection.terms.len(), 3);
+    assert!(matches!(
+        selection.condition(),
+        Scalar::Compare(Comparator::Equal, ..)
+    ));
+    assert!(selection.matcher().is_none());
+    let mut copy = selection.fork();
+    let mut bank = AnswerBank::default();
+    copy.retain_answers(&mut bank);
+    assert_eq!(bank.matchers.len(), 0);
+    let last = copy.mapped(2.into()).expect("destination column");
+    assert_eq!((last.source, last.column), (1.into(), 1.into()));
+}
+
+fn check_inputs<S>(inputs: &(impl CandidateInputsServicePort<S> + ?Sized))
+where
+    S: TableReadServicePort,
+{
     let mut scan = inputs
-        .open_candidates(
+        .open_candidates_with_reach(
             &Candidates::Pair {
                 left: 0.into(),
                 right: 0.into(),
             },
             &ProbeMark::Unmarked,
+            [KeyReach::EveryPiece; 2],
+            PairPhase::SingleFile,
         )
         .expect("open scan");
+    check_cursor(&mut scan);
+}
+
+fn check_cursor(scan: &mut impl CandidateCursorServicePort) {
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
     while let Some(rows) = scan.next_candidate(hit).expect("candidate scan") {
@@ -221,17 +257,65 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         right: 0.into(),
     };
     let unmarked = inputs
-        .open_candidates(&pair, &ProbeMark::Unmarked)
+        .open_candidates_with_reach(
+            &pair,
+            &ProbeMark::Unmarked,
+            [KeyReach::EveryPiece; 2],
+            PairPhase::SingleFile,
+        )
         .expect("unmarked scan");
     assert_eq!(
         service::pair_direction(&unmarked),
         Some(PairDirection::Reversed)
     );
     let probed = inputs
-        .open_candidates(&pair, &ProbeMark::Probed(1.into()))
+        .open_candidates_with_reach(
+            &pair,
+            &ProbeMark::Probed(1.into()),
+            [KeyReach::EveryPiece; 2],
+            PairPhase::SingleFile,
+        )
         .expect("probed scan");
     assert_eq!(
         service::pair_direction(&probed),
         Some(PairDirection::Forward)
     );
+}
+
+fn check_terms(predicate: &impl PredicateTermsServicePort) {
+    let mut terms = Vec::new();
+    predicate.flatten_conjuncts(&mut terms);
+    assert_eq!(terms.len(), 2);
+    assert_eq!(predicate.source_mask(), Some(SourceMask(1)));
+    assert_eq!(predicate.has_fallible(), Fallibility::Pure);
+    assert!(predicate.projected_column().is_none());
+    assert!(matches!(
+        terms[0].column_symbol_constraint(0.into(), 1.into()),
+        ColumnWordsMatch::Matched
+    ));
+    assert!(matches!(
+        terms[1]
+            .single_source_candidate(0.into())
+            .map(|scored| scored.candidate),
+        Some(Candidates::Member { .. })
+    ));
+    assert_eq!(
+        predicate.required_column_words(0.into(), 1.into()),
+        Some(vec![LiteralWord(5)])
+    );
+    assert_eq!(predicate.required_column_words(0.into(), 0.into()), None);
+}
+
+#[test]
+fn membership_intersection_only_restricts_the_named_column() {
+    let member = |values: [u64; 2]| {
+        Scalar::MemberSet(
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+            CellKind::Symbol,
+            values.into_iter().map(LiteralWord).collect(),
+            Membership::Inside,
+        )
+    };
+    let predicate = Scalar::And(Box::new(member([5, 9])), Box::new(member([3, 5])));
+    check_terms(&predicate);
 }

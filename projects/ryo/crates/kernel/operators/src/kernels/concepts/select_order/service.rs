@@ -4,7 +4,7 @@ use super::interface::SelectOrderServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::types::BoundCondition;
 use crate::operands::types::{FileDomain, ProbeMark};
-use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,

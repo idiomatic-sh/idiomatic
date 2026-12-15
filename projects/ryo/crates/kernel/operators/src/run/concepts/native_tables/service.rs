@@ -4,9 +4,7 @@ use super::schema::Projection;
 use crate::compare::types::{LiteralWord, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    ConjunctConstraints as _, PredicateTerms as _,
-};
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -256,9 +254,7 @@ where
     let Some(logical_column) = logical_column else {
         return Ok(BucketMaterialize::Declined);
     };
-    let mut conjuncts = Vec::new();
-    condition.flatten_conjuncts(&mut conjuncts);
-    let Some(required) = conjuncts.required_column_words(source_ordinal, logical_column) else {
+    let Some(required) = condition.required_column_words(source_ordinal, logical_column) else {
         return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {

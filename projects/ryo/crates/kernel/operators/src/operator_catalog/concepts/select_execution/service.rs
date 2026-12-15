@@ -1,32 +1,31 @@
 // ignore: idiomatic.arch/file-length - select_execution::service holds candidate planning, postings/pair/cartesian scanners, and projection shape binding as one cohesive select-planning module
-//! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
-use super::interface::{
-    CandidateCursor, CandidateInputs, ConjunctConstraints, PredicateTerms, ProjectionShape,
-    SeedColumns, SelectExecutionServicePort, SelectionRecipe,
-};
+//! Plan and scan candidate rows and recognize closure-seeded selects.
+use super::interface::SelectExecutionServicePort;
 use super::schema::{
     CandidateScan, ColumnWordsMatch, Fallibility, KeyPriority, PairDirection, ProbeMode, ScanPhase,
     ScoredCandidate, SeedProjection, SourceMask,
 };
 use crate::compare::types::{
-    AnswerBank, BoundComparison, Comparator, ExpressionColumn, Function, LiteralWord, Membership,
-    PlanConstant, PlanExpression, PlanNumber, Scalar, SourceAlias,
+    AnswerBank, BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::operands::types::{CountMark, ProbeMark, SelectedColumns};
+use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
-    CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowHit, RowNumber, ShapeColumn,
+    CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowHit, RowNumber,
 };
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_tree::tree_read::types::Presence;
@@ -862,7 +861,7 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
     }
 }
 
-impl<S: TableRead> CandidateInputs<S> for [S] {
+impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
     fn open_candidates_with_reach(
         &self,
         candidates: &Candidates,
@@ -957,7 +956,7 @@ impl<S: TableRead> CandidateInputs<S> for [S] {
     }
 }
 
-impl<S: TableRead> CandidateCursor for CandidateScan<'_, S> {
+impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
     #[inline]
     fn next_candidate(
         &mut self,
@@ -1017,19 +1016,7 @@ impl<S: TableRead> CandidateCursor for CandidateScan<'_, S> {
     }
 }
 
-impl<'selection> SeedColumns<'selection> for SeedProjection<'selection> {
-    fn seed_key(&self) -> ColumnNumber {
-        self.key
-    }
-    fn seed_residual(&self) -> Option<ColumnNumber> {
-        self.residual
-    }
-    fn seed_terms(&self) -> &'selection [Scalar] {
-        self.terms
-    }
-}
-
-impl SelectionRecipe for Selection {
+impl SelectionRecipeServicePort for Selection {
     fn seed_projection(&self, arguments: &SelectArguments) -> Option<SeedProjection<'_>> {
         if !matches!(arguments.probe, ProbeMark::Unmarked)
             || !matches!(arguments.count, CountMark::Unmarked)
@@ -1105,100 +1092,7 @@ impl SelectionRecipe for Selection {
     }
 }
 
-impl ProjectionShape for SelectArguments {
-    fn projected(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        if inputs.len() != self.sources.len() {
-            return Err(OperatorFault::MissingInput);
-        }
-        let sources = self.sources.iter().zip(inputs);
-        let bind_column = |reference: &ExpressionColumn| {
-            let mut matched_source = None;
-            for (source, shape) in sources.clone() {
-                if !matches!(reference.alias, SourceAlias::Unwritten)
-                    && reference.alias != source.alias
-                    && !(inputs.len() == 1 && matches!(source.alias, SourceAlias::Unwritten))
-                {
-                    continue;
-                }
-                matched_source = Some(*shape);
-                if let Some(column) = shape
-                    .as_ref()
-                    .iter()
-                    .find(|column| column.name == reference.column)
-                {
-                    return Ok(column.kind);
-                }
-            }
-            if matches!(reference.alias, SourceAlias::Unwritten) {
-                return Ok(CellKind::Symbol);
-            }
-            Err(match matched_source {
-                Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
-                    name: reference.column.clone(),
-                    shape: shape.clone(),
-                })),
-                None => OperatorFault::MissingInput,
-            })
-        };
-        let projection = match &self.columns {
-            SelectedColumns::All => {
-                let mut output = Vec::new();
-                for column in inputs.iter().flat_map(AsRef::as_ref) {
-                    if !output
-                        .iter()
-                        .any(|prior: &ShapeColumn| prior.name == column.name)
-                    {
-                        output.push(column.clone());
-                    }
-                }
-                output
-            }
-            SelectedColumns::Items(selected) => selected
-                .as_ref()
-                .iter()
-                .map(|item| {
-                    let kind = match &item.value {
-                        PlanExpression::Column(reference) => bind_column(reference)?,
-                        PlanExpression::Number(PlanNumber::Whole(_)) => CellKind::Number,
-                        PlanExpression::Literal(PlanConstant::Text(_)) => CellKind::Symbol,
-                        PlanExpression::Literal(_) | PlanExpression::Number(_) => {
-                            return Err(OperatorFault::WrongBinding);
-                        }
-                        PlanExpression::Call(call) => {
-                            match (call.function, call.arguments.as_slice()) {
-                                (Function::IntegerSuccessor, _)
-                                | (
-                                    Function::Matches,
-                                    [_, PlanExpression::Literal(PlanConstant::Text(_))],
-                                )
-                                | (
-                                    Function::GlobAny,
-                                    [
-                                        _,
-                                        PlanExpression::Literal(PlanConstant::Text(_))
-                                        | PlanExpression::List(_),
-                                    ],
-                                ) => CellKind::Flag,
-                                _ => CellKind::Symbol,
-                            }
-                        }
-                        PlanExpression::And(_)
-                        | PlanExpression::Compare(_)
-                        | PlanExpression::In(_)
-                        | PlanExpression::List(_)
-                        | PlanExpression::Not(_)
-                        | PlanExpression::NotIn(_)
-                        | PlanExpression::Or(_) => CellKind::Flag,
-                    };
-                    Ok(columns::field(&item.name, kind))
-                })
-                .collect::<Result<_, OperatorFault>>()?,
-        };
-        Ok(Shape::from(projection))
-    }
-}
-
-impl PredicateTerms for Scalar {
+impl PredicateTermsServicePort for Scalar {
     fn flatten_conjuncts<'a>(&'a self, out: &mut Vec<&'a Scalar>) {
         match self {
             Scalar::And(left, right) => {
@@ -1390,9 +1284,6 @@ impl PredicateTerms for Scalar {
             None
         }
     }
-}
-
-impl ConjunctConstraints for [&Scalar] {
     fn required_column_words(
         &self,
         source_ordinal: SourceOrdinal,
@@ -1400,7 +1291,9 @@ impl ConjunctConstraints for [&Scalar] {
     ) -> Option<Vec<LiteralWord>> {
         let mut allowed: Option<Vec<LiteralWord>> = None;
         let mut scratch = Vec::new();
-        for conjunct in self {
+        let mut conjuncts = Vec::new();
+        self.flatten_conjuncts(&mut conjuncts);
+        for conjunct in conjuncts {
             scratch.clear();
             if column_member_words(conjunct, source_ordinal, column, &mut scratch)
                 != ColumnWordsMatch::Matched

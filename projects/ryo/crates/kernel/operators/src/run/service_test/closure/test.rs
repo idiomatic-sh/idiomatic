@@ -5,7 +5,7 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::service as select;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{

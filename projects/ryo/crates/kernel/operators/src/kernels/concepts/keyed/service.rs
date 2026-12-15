@@ -14,7 +14,7 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinSh
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::PreparedNode;

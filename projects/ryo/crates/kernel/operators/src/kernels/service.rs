@@ -36,7 +36,7 @@ use crate::kernels::concepts::select_uniqueness::{
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
-use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;

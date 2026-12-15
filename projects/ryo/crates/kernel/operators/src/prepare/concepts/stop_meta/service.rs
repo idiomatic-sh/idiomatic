@@ -4,7 +4,7 @@ use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, CountedRows, FileDomain};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{

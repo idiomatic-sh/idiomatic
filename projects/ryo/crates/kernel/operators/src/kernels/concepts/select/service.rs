@@ -7,9 +7,8 @@ use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::select_execution::interface::{
-    PredicateTerms, SeedColumns as _, SelectionRecipe as _,
-};
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -122,15 +121,13 @@ where
     S: Tables,
 {
     let mut fields = projection
-        .seed_terms()
+        .terms
         .iter()
-        .filter_map(PredicateTerms::projected_column)
+        .filter_map(PredicateTermsServicePort::projected_column)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
-    let keys = driver.column(projection.seed_key());
-    let residuals = projection
-        .seed_residual()
-        .map(|column| driver.column(column));
+    let keys = driver.column(projection.key);
+    let residuals = projection.residual.map(|column| driver.column(column));
     let walked = (|| {
         for number in
             crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?

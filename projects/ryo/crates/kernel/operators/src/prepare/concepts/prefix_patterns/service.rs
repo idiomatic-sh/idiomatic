@@ -4,7 +4,7 @@ use super::schema::{Conjunct, PatternSelection};
 use super::schema::{MergedRel, ResolvedInputChain};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;

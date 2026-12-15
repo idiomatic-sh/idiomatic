@@ -5,7 +5,7 @@ use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::ProbeMark;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::demands::service as demands;

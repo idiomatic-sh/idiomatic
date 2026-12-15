@@ -5,9 +5,8 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    PredicateTerms as _, SelectionRecipe as _,
-};
+use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
+use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{

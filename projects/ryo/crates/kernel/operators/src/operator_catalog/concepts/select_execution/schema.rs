@@ -154,11 +154,11 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
 /// A direct column list joined to a closure origin with an optional destination equality.
 pub(crate) struct SeedProjection<'selection> {
     /// Caller-side column supplying the closure root.
-    pub(super) key: ColumnNumber,
+    pub(crate) key: ColumnNumber,
     /// Optional driving column compared with the reached destination.
-    pub(super) residual: Option<ColumnNumber>,
+    pub(crate) residual: Option<ColumnNumber>,
     /// Every term was verified to be a direct column when this projection was constructed.
-    pub(super) terms: &'selection [Scalar],
+    pub(crate) terms: &'selection [Scalar],
 }
 
 /// Bitmask of source ordinals referenced by a scalar expression.
