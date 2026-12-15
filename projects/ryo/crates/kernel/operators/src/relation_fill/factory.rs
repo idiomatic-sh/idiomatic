@@ -18,7 +18,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 ///
 /// The factory cannot lend the whole frame in place of the writer.
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0277,E0271
 /// use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 /// use ryo_operators::run::types::FileBuffers;
 /// use ryo_symbols::intern::types::Dictionary;

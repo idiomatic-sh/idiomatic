@@ -36,8 +36,12 @@ use ryo_tree::tree_read::types::Presence;
 /// ```
 ///
 /// ```compile_fail,E0046
+/// use ryo_operators::run::interface::RunServicePort;
+/// use ryo_operators::worker_frame::interface::WorkerFrameServicePort;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// struct MissingRunner;
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::run::interface::RunServicePort<S> for MissingRunner {}
+/// impl<S: WorkerTablesServicePort> RunServicePort<S> for MissingRunner
+/// where MissingRunner: WorkerFrameServicePort<S> + AsRef<S> {}
 /// ```
 pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> + AsRef<S> {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
