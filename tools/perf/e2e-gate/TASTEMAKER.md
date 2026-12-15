@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 95 | 11 |
+| [Asset bugs](#asset-bugs) | 96 | 10 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,8 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
-- [ ] **A second edge builder can bypass the shared constructor.** · The command composition rules allow build_* to select production dependencies outside build. Require one build, shared compose and factory::new. Check both CLI and SDK.
 - [x] **Program selectors and opaque restore results need independent proof.** · Shared service proof 0.1.16 now observes the selected binder, loader and snapshot behavior plus the restored program payload. The matched programs scans went from 54 to 50 with zero suppressions. The 491 native scenarios include independent checker, projection and custom result impostor controls.
+- [x] **A second edge builder can bypass the shared constructor.** · The [single build rule](../../../tastemaker/rules/edge-composition/0.1.1/rule.toml) rejects additional functions and non-forwarding builds. The [substitution rule](../../../tastemaker/rules/composition-cases/0.1.1/rule.toml) follows case inputs into that same build and checks observation of its result. Rust compiler checks resolve the adjacent factory and argument bindings. Product migration is open.
 - [x] **A domain crate can scaffold a root case test that its file roles reject.** · The domain and domain-adapter roles now accept the generated cases_test.rs. A flat test must first compare its own helper with an independent literal. Layered tests retain their case table. Native scenarios reject a sibling helper, a discarded read, a circular answer, premature exits and disabled files. The plan and programs crates exercise the generated path.
 - [x] **Allocation harness files were absent from the closed runner spec.** · The repository root rejected the new files on #1075. Replay-runner 0.2.4 requires the runner and subprocess test. TM validation rejects placeholders in both roles and the root check passed locally.
 - [x] **Allocation targets with custom harnesses** · A workload inside a Cargo test binary with the default harness disabled could disappear from discovery. The Ryo suite rule now checks selected cases and measured workloads in domains and workflows, including direct support imports. 48 native scenarios passed. Arbitrary chains of Rust module imports are outside this check.
