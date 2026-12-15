@@ -1,11 +1,12 @@
 //! Compose an independently observed caller and a priced scalar in one projection.
-pub(crate) mod function_file;
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, PullPoint};
 use ryo_replay::{ComponentKit, RecordingKit, ReplayError};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
     thread::{self, ThreadId},
 };
+
+pub(crate) mod function_file;
 
 /// The single enclosing physical operation of the captured spelling workloads.
 pub(crate) const SELECT: &str =
@@ -73,6 +74,9 @@ impl Instruments for ProjectionKit {
     type Start = <ComponentKit as Instruments>::Start;
     fn enter(&self, point: PointName) -> Self::Start {
         self.writer.enter(point)
+    }
+    fn enter_pull(&self, point: PullPoint) -> Self::Start {
+        self.writer.enter_pull(point)
     }
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         self.writer.leave(start, counts);

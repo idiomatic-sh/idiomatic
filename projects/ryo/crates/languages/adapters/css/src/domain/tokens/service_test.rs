@@ -12,7 +12,7 @@ type Value = Option<Token>;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("classify_nested_component"),
+    name: CaseName("mirror_left_square_to_right_square"),
     word: Word::Succeeds,
     input: || Token::LeftSquare,
     expect: Expect::Value(Some(Token::RightSquare)),

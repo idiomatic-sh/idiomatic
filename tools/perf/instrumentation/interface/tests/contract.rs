@@ -149,13 +149,16 @@ fn pulls_are_lazy_balanced_and_bound_to_the_producer() {
     let point = point_literal(b"scan");
     let line = line!() + 1;
     let mut items = observer.measure_pulls(point, 3..5);
+    assert_eq!(items.size_hint(), (2, Some(2)));
     assert!(observer.entries.lock().unwrap().is_empty());
     assert_eq!(items.next(), Some(3));
+    assert_eq!(items.size_hint(), (1, Some(1)));
     assert_eq!(observer.exits.lock().unwrap().len(), 1);
     assert_eq!(items.next(), Some(4));
     assert_eq!(observer.exits.lock().unwrap().len(), 2);
     assert_eq!(items.next(), None);
     assert_eq!(items.next(), None);
+    assert_eq!(items.size_hint(), (0, Some(0)));
     assert_eq!(*observer.entries.lock().unwrap(), [(point, line); 3]);
     assert_eq!(observer.exits.lock().unwrap().len(), 3);
 }

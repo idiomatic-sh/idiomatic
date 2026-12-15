@@ -59,6 +59,11 @@ impl<I: Instruments, S: Iterator> Iterator for Pulls<'_, I, S> {
     type Item = S::Item;
 
     #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.source.size_hint()
+    }
+
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let _span = Span {
             instruments: self.instruments,

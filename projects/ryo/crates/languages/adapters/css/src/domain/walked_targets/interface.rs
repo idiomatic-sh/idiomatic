@@ -21,19 +21,19 @@ pub(crate) trait WalkedTargetsServicePort<I: Instruments>: Send + Sync + 'static
         parts: &mut Vec<TextRange>,
     );
 
-    /// Write reference rows from the walked stylesheet.
+    /// Stream reference rows from the walked stylesheet.
     fn reference_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
         words: &'a mut Dictionary,
     ) -> impl Iterator<Item = ReferenceRow> + 'a;
-    /// Write static import rows from the walked stylesheet.
+    /// Stream static import rows from the walked stylesheet.
     fn static_import_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
         words: &'a mut Dictionary,
     ) -> impl Iterator<Item = StaticImportRow> + 'a;
-    /// Write string literal rows from the walked stylesheet.
+    /// Stream string literal rows from the walked stylesheet.
     fn string_literal_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
