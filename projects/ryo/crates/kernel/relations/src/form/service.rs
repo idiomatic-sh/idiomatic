@@ -48,10 +48,7 @@ macro_rules! relation_row {
                 Some(column) => core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)),
                 None => None,
             };
-        }
-        impl $crate::catalog::interface::ColumnOrdinal for $crate::catalog::types::$column {
-            fn ordinal(self) -> ryo_table::table::schema::ColumnNumber {
-                let column = self;
+            fn ordinal(&self, column: Self::Column) -> ryo_table::table::schema::ColumnNumber {
                 ryo_table::table::schema::ColumnNumber::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
             }
         }

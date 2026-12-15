@@ -2,7 +2,6 @@
 
 use crate::catalog::collections::relations::interface::ErasedColumns as _;
 use crate::catalog::interface::Catalog;
-use crate::catalog::interface::ColumnOrdinal as _;
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{
     Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
@@ -97,7 +96,7 @@ macro_rules! catalog_methods {
             let index = usize::from(crate::catalog::interface::Catalog::number_of(self, relation));
             let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
             let ordinal = match column {
-                $($( Column::$item(typed) => typed.ordinal(), )*)*
+                $($( Column::$item(typed) => crate::catalog::types::$item.ordinal(typed), )*)*
             };
             let unique = key.get() == u32::from(ordinal) + 1;
             if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
