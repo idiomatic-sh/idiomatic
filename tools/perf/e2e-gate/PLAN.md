@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Borrowing a private reader.** [#1052](https://github.com/idiomatic-sh/idiomatic/pull/1052) published the query fixture moves. In a focused check across nine provider syntax directories, 34 construction findings fell to two. TypeScript still selects a reader separately and Rust still selects an owner in its factory. CSS is missing a reader declaration. Those remain migration work.
+
+**Proof.** All 395 definitions passed. The 107 reader-rule scenarios cover private fields, lifetimes, visibility, specializations and conversions. A fresh scaffold rejected a removed conversion. Opus flagged imported names. We reproduced false approvals for a glob import and a foreign type renamed to Option. Both now fail. Ambiguous module globs intentionally require an explicit import. Verify against the integrated workspace before updating the total.
+
 **Query fixtures.** [#1051](https://github.com/idiomatic-sh/idiomatic/pull/1051) is the published table rule. The scoped query scan removed five closed-tree findings with no additions. Common support lives with each fixture group. The query load adapter owns the persisted-program replay.
 
 **Local verification.** Formatting, strict Clippy, 160 query tests and 14 behavior scenarios passed. All 3,411 audit lines matched the earlier output byte for byte. A sample passed 3,246 checks. Opus flagged possible stale imports. A repository search found no remaining old Rust paths. The replay still includes construction in its outer timer. The production load point starts inside the operation. Keep these measurements separate. The next full scan must include the fixture changes.
