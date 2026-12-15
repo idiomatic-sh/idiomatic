@@ -310,25 +310,12 @@ where
     Sp: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = Words;
     type Trees = Trees;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Stores = Stores;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
     type Projector = CliProjector<Self::Instruments>;
@@ -487,6 +474,21 @@ where
     ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, kit)
 }
 
+/// Capture one budget for both admission and the cross-file resident guard.
+fn capture_budget<M>(memory_port: M) -> Result<FixedBudgetMemory<SharedMemory<M>>, RowsError>
+where
+    M: MemoryOutboundPort,
+{
+    let budget = memory_port.budget().map_err(|err| RowsError::Io {
+        what: Port::Memory,
+        reason: ReadFailure::from(err.to_string()),
+    })?;
+    Ok(FixedBudgetMemory {
+        inner: SharedMemory(Arc::new(memory_port)),
+        captured: budget,
+    })
+}
+
 /// Wire a query using the supplied project, memory limit and shared scheduler.
 pub(crate) fn query_ports<I, Words, Trees, S>(
     edge: &QueryProject<I, Words, Trees>,
@@ -509,17 +511,13 @@ where
     let named = collect_named_declarations(&registered.languages.0)
         .map_err(|reason| RowsError::Query { reason })?;
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit.clone());
-    let budget = memory_port.budget().map_err(|err| RowsError::Io {
-        what: Port::Memory,
-        reason: ReadFailure::from(err.to_string()),
-    })?;
-    let live_memory = SharedMemory(Arc::new(memory_port));
-    let resident_budget =
-        ryo_query::factory::new((live_memory.clone(), budget, kit.clone())).budget();
-    let fixed_memory = FixedBudgetMemory {
-        inner: live_memory,
-        captured: budget,
-    };
+    let fixed_memory = capture_budget(memory_port)?;
+    let guard = (
+        fixed_memory.inner.clone(),
+        fixed_memory.captured,
+        kit.clone(),
+    );
+    let resident_budget = ryo_query::factory::new(guard).budget();
 
     let languages = registered.languages.clone();
     let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
@@ -560,16 +558,27 @@ where
         registered,
     );
     let shared_scheduler = SharedScheduler(scheduler);
-    let cross_file = ryo_engine::factory::new(CrossFileParts::<
-        CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>,
-    > {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        language: language.clone(),
-        stores,
-        catalog: CatalogService,
+    let sources = ryo_engine::ProjectSourceParts {
+        language: Arc::new(language.clone()),
+        stores: Arc::new(stores),
+        catalog: Arc::new(CatalogService),
+        symbols: Arc::new(SymbolTableService),
+        dictionaries: registered.dictionaries.clone(),
+        instruments: kit.clone(),
+    };
+    let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+        sources: sources.clone(),
         description: DescriptionService,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+    })
+    .population();
+    let coordinator = CrossFileParts::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>, _> {
+        population,
         operators: compiler.operators,
-        symbols: SymbolTableService,
         run: compiler.run,
         locate,
         spread: ryo_query::factory::new((shared_scheduler.clone(), kit.clone())).spread(),
@@ -579,16 +588,10 @@ where
             kit: kit.clone(),
             open_corpus,
         },
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
-        dictionaries: registered.dictionaries.clone(),
         trees: registered.trees.clone(),
-        instruments: kit.clone(),
-    })
-    .cross_file();
+        sources,
+    };
+    let cross_file = ryo_engine::factory::new(coordinator).cross_file();
 
     Ok(
         RowsPorts::<CliRowsEnv<I, Words, _, _, _, _, S, _, _, _, _, _, _, _>> {

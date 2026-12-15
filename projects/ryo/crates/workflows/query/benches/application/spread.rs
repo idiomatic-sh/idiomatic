@@ -274,20 +274,7 @@ where
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
@@ -352,6 +339,25 @@ fn replay_request_files(paths: &[FilePath]) -> Vec<RequestFile<'_>> {
             bytes: FileBytes::from(&b"hello"[..]),
         })
         .collect()
+}
+
+/// Check the shard evidence before reporting ordered rule results.
+fn spread_summary(
+    answers: &ryo_engine::CrossFileAnswers<ReplayStore>,
+    file_count: usize,
+) -> Result<Vec<String>, ReplayError> {
+    verify_spread(answers)?;
+    let order: Vec<String> = answers
+        .rules
+        .iter()
+        .map(|entry| format!("{}:{}", u32::from(entry.request), u32::from(entry.rule)))
+        .collect();
+    Ok(vec![format!(
+        "query.spread\tfiles={}\tanswers={}\torder={}",
+        file_count,
+        answers.rules.len(),
+        order.join(",")
+    )])
 }
 
 /// Verify evidence and the answer of every scheduled shard, including empty results.
@@ -425,19 +431,31 @@ where
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
         let prefix = ryo_operators::factory::new(InnerOff, trees.lookup().clone()).prefix();
-        let service = ryo_engine::factory::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
-            language: ryo_language::LanguagePortService::new(
+        let sources = ryo_engine::ProjectSourceParts {
+            language: std::sync::Arc::new(ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
-            ),
+            )),
+            stores: std::sync::Arc::new(ReplayStore),
+            catalog: std::sync::Arc::new(CatalogService),
+            symbols: std::sync::Arc::new(SymbolTableService),
             dictionaries: ryo_symbols::factory::new(InnerOff),
-            trees: trees.clone(),
-            stores: ReplayStore,
-            catalog: CatalogService,
+            instruments: InnerOff,
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
             description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(InnerOff),
+                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                InnerOff,
+            ),
+        })
+        .population();
+        let coordinator = CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>, _> {
+            population,
+            trees: trees.clone(),
             operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            symbols: SymbolTableService,
             run: RunService::new(
                 build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
                 StopsService::new(ryo_operators::FunctionItems::all(), prefix, InnerOff),
@@ -447,14 +465,9 @@ where
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: ryo_engine::factory::new(InnerOff).budget(),
             missing: ReplayMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
-                InnerOff,
-            ),
-            instruments: InnerOff,
-        })
-        .cross_file();
+            sources,
+        };
+        let service = ryo_engine::factory::new(coordinator).cross_file();
         let root = RootPath::from("/repo".to_owned());
         let scope = ProjectSearchScope::Undeclared;
         let given = GivenProjectInventory::default();
@@ -510,18 +523,7 @@ where
                 &mut retained,
             )
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        verify_spread(&answers)?;
-        let order: Vec<String> = answers
-            .rules
-            .iter()
-            .map(|entry| format!("{}:{}", u32::from(entry.request), u32::from(entry.rule)))
-            .collect();
-        Ok(vec![format!(
-            "query.spread\tfiles={}\tanswers={}\torder={}",
-            state.file_paths.as_ref().len(),
-            answers.rules.len(),
-            order.join(",")
-        )])
+        spread_summary(&answers, state.file_paths.as_ref().len())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

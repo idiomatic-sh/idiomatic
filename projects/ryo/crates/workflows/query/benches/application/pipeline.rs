@@ -375,20 +375,7 @@ impl<
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<I>;
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Symbols = SymbolTableService;
     type Projector = ReplayProjector<I>;
     type Run = RunService<KernelsService<CompareService<I>, I, D>, StopsService<I, Prefix>, I>;
@@ -436,27 +423,36 @@ where
         kit.clone(),
     );
     ReplayCrossFile(
-        ryo_engine::factory::new(CrossFileParts::<CfEnv<_, B, Trees, I, D>> {
-            language: LanguagePortService::new(Languages::default(), kit.clone()),
-            stores: ReplayStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators,
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            symbols: SymbolTableService,
-            run: RunService::new(kernels, stops, kit.clone()),
-            locate: trees.locate(),
-            spread: SerialSpread::new(kit.clone()),
-            budget,
-            missing: ReplayMissing,
-            projector: FormService::new(
-                RowEncoder::new(kit.clone()),
-                RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
-            trees,
-            dictionaries,
-            instruments: kit,
+        ryo_engine::factory::new({
+            let sources = ryo_engine::ProjectSourceParts {
+                language: Arc::new(LanguagePortService::new(Languages::default(), kit.clone())),
+                stores: Arc::new(ReplayStore),
+                catalog: Arc::new(CatalogService),
+                symbols: Arc::new(SymbolTableService),
+                dictionaries,
+                instruments: kit,
+            };
+            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+                sources: sources.clone(),
+                description: DescriptionService,
+                projector: FormService::new(
+                    RowEncoder::new(sources.instruments.clone()),
+                    RowWriterService::new(sources.instruments.clone()),
+                    sources.instruments.clone(),
+                ),
+            })
+            .population();
+            CrossFileParts::<CfEnv<_, B, Trees, I, D>, _> {
+                population,
+                operators,
+                run: RunService::new(kernels, stops, sources.instruments.clone()),
+                locate: trees.locate(),
+                spread: SerialSpread::new(sources.instruments.clone()),
+                budget,
+                missing: ReplayMissing,
+                trees,
+                sources,
+            }
         })
         .cross_file(),
     )

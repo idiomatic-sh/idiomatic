@@ -232,25 +232,12 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
 > ryo_engine::CrossFileEnv for FakeCrossFileEnv<Prefix, B, Trees, D>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Trees = Trees;
     type Dictionaries = D;
     type Language = FakeLanguage;
     type Stores = FakeStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
     type Projector = FixtureProjector<Recorder>;
@@ -288,42 +275,64 @@ where
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
 {
-    let backend = ryo_engine::factory::new(ryo_engine::CrossFileParts::<
-        FakeCrossFileEnv<_, _, _, _>,
-    > {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        language: FakeLanguage,
-        stores: FakeStore,
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
-                dictionaries.clone(),
-                rec.clone(),
+    let backend = ryo_engine::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: Arc::new(FakeLanguage),
+            stores: Arc::new(FakeStore),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
+            dictionaries,
+            instruments: rec,
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(sources.instruments.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(
+                    sources.instruments.clone(),
+                ),
+                sources.instruments.clone(),
             ),
-            StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(rec.clone(), trees.lookup().clone()).prefix(),
-                rec.clone(),
+        })
+        .population();
+        ryo_engine::CrossFileParts::<FakeCrossFileEnv<_, _, _, _>, _> {
+            population,
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                sources.instruments.clone(),
             ),
-            rec.clone(),
-        ),
-        locate: trees.locate(),
-        spread: ryo_engine::SerialSpread::new(rec.clone()),
-        budget,
-        missing: DummyMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-            rec.clone(),
-        ),
-        dictionaries,
-        trees,
-        instruments: rec,
+            run: RunService::new(
+                KernelsService::new(
+                    &OperatorCatalogService::new(
+                        ryo_operators::OperatorItems::all(),
+                        sources.instruments.clone(),
+                    ),
+                    CompareService::new(
+                        ryo_operators::FunctionItems::all(),
+                        sources.instruments.clone(),
+                    ),
+                    sources.dictionaries.clone(),
+                    sources.instruments.clone(),
+                ),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(
+                        sources.instruments.clone(),
+                        trees.lookup().clone(),
+                    )
+                    .prefix(),
+                    sources.instruments.clone(),
+                ),
+                sources.instruments.clone(),
+            ),
+            locate: trees.locate(),
+            spread: ryo_engine::SerialSpread::new(sources.instruments.clone()),
+            budget,
+            missing: DummyMissing,
+            trees,
+            sources,
+        }
     })
     .cross_file();
     FakeCrossFile {

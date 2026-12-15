@@ -872,33 +872,36 @@ where
     let budget = ryo_engine::factory::new(kit.clone()).budget();
     let spread = ryo_query::factory::new((closed_scheduler, kit.clone())).spread();
 
-    let cross_file = SharedCrossFile(Arc::new(
-        ryo_engine::factory::new(
-            CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>> {
-                populations: ryo_engine::ProjectPopulationFactory::default(),
-                language: language.clone(),
-                stores,
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators,
-                symbols: SymbolTableService,
-                run,
-                locate,
-                spread,
-                budget,
-                missing,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-                    kit.clone(),
-                ),
-                dictionaries: workers.dictionaries.clone(),
-                trees: workers.trees.clone(),
-                instruments: kit.clone(),
-            },
-        )
-        .cross_file(),
-    ));
+    let sources = ryo_engine::ProjectSourceParts {
+        language: Arc::new(language.clone()),
+        stores: Arc::new(stores),
+        catalog: Arc::new(CatalogService),
+        symbols: Arc::new(SymbolTableService),
+        dictionaries: workers.dictionaries.clone(),
+        instruments: kit.clone(),
+    };
+    let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+        sources: sources.clone(),
+        description: DescriptionService,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+    })
+    .population();
+    let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _> {
+        population,
+        operators,
+        run,
+        locate,
+        spread,
+        budget,
+        missing,
+        trees: workers.trees.clone(),
+        sources,
+    };
+    let cross_file = SharedCrossFile(Arc::new(ryo_engine::factory::new(coordinator).cross_file()));
 
     let parts = PipelineParts::<SdkQueryEnv<K, Words, _, _, _, _, _, _, _, _, _, _>> {
         scan,
@@ -995,34 +998,37 @@ where
 
             let corpus = RoundDiskCorpus::new(root_key, disk_factory.clone());
 
-            let cross_file = SharedCrossFile(Arc::new(
-                ryo_engine::factory::new(CrossFileParts::<
-                    SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>,
-                > {
-                    populations: ryo_engine::ProjectPopulationFactory::default(),
-                    language: language.clone(),
-                    stores: stores.clone(),
-                    catalog: CatalogService,
-                    description: DescriptionService,
-                    operators: operators.clone(),
-                    symbols: SymbolTableService,
-                    run: run.clone(),
-                    locate: locate.clone(),
-                    spread: ryo_query::factory::new((closed_scheduler.clone(), kit.clone()))
-                        .spread(),
-                    budget: resident_budget,
-                    missing: missing.clone(),
-                    projector: ryo_relations::form::service::FormService::new(
-                        ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                        ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-                        kit.clone(),
-                    ),
-                    dictionaries: workers.dictionaries.clone(),
-                    trees: workers.trees.clone(),
-                    instruments: kit.clone(),
-                })
-                .cross_file(),
-            ));
+            let sources = ryo_engine::ProjectSourceParts {
+                language: Arc::new(language.clone()),
+                stores: Arc::new(stores.clone()),
+                catalog: Arc::new(CatalogService),
+                symbols: Arc::new(SymbolTableService),
+                dictionaries: workers.dictionaries.clone(),
+                instruments: kit.clone(),
+            };
+            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+                sources: sources.clone(),
+                description: DescriptionService,
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+                    ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+                    kit.clone(),
+                ),
+            })
+            .population();
+            let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _> {
+                population,
+                operators: operators.clone(),
+                run: run.clone(),
+                locate: locate.clone(),
+                spread: ryo_query::factory::new((closed_scheduler.clone(), kit.clone())).spread(),
+                budget: resident_budget,
+                missing: missing.clone(),
+                trees: workers.trees.clone(),
+                sources,
+            };
+            let cross_file =
+                SharedCrossFile(Arc::new(ryo_engine::factory::new(coordinator).cross_file()));
 
             ryo_query::factory::new((
                 RowsPorts::<SdkRowsEnv<SdkQueryEnv<K, Words, _, _, _, _, _, _, _, _, _, _>, _, _>> {

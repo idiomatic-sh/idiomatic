@@ -175,23 +175,10 @@ where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudgetServicePort + 'static,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Language = EmptyLanguage;
     type Stores = MinimalStore;
     type Host = crate::domain::route::types::RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
@@ -238,27 +225,36 @@ where
         ),
         Off,
     );
-    ryo_engine::factory::new(CrossFileParts::<SpreadTestEnv<_, S, B, _, _>> {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::factory::new(Off),
-        trees: trees.clone(),
-        language: EmptyLanguage,
-        stores: MinimalStore,
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        symbols: SymbolTableService,
-        run,
-        locate: trees.locate(),
-        spread,
-        budget,
-        missing: EmptyMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
+    ryo_engine::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: std::sync::Arc::new(EmptyLanguage),
+            stores: std::sync::Arc::new(MinimalStore),
+            catalog: std::sync::Arc::new(CatalogService),
+            symbols: std::sync::Arc::new(SymbolTableService),
+            dictionaries: ryo_symbols::factory::new(Off),
+            instruments: Off,
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
+                Off,
+            ),
+        })
+        .population();
+        CrossFileParts::<SpreadTestEnv<_, S, B, _, _>, _> {
+            population,
+            trees: trees.clone(),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            run,
+            locate: trees.locate(),
+            spread,
+            budget,
+            missing: EmptyMissing,
+            sources,
+        }
     })
     .cross_file()
 }

@@ -838,23 +838,10 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > CrossFileEnv for FullCfEnv<Prefix, B, D, Trees>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Language = ExtLanguagePort;
     type Stores = FakeStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Projector = FullProjector;
@@ -1015,40 +1002,49 @@ where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
     let trees = ryo_language::testing::trees::factory::new(Off);
-    ryo_engine::factory::new(CrossFileParts::<FullCfEnv<_, _, D, _>> {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: dictionaries.clone(),
-        trees: trees.clone(),
-        language: ExtLanguagePort::new(),
-        stores: FakeStore,
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
-                dictionaries,
+    ryo_engine::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: Arc::new(ExtLanguagePort::new()),
+            stores: Arc::new(FakeStore),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
+            dictionaries: dictionaries.clone(),
+            instruments: Off,
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
                 Off,
             ),
-            StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+        })
+        .population();
+        CrossFileParts::<FullCfEnv<_, _, D, _>, _> {
+            population,
+            trees: trees.clone(),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            run: RunService::new(
+                KernelsService::new(
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    dictionaries,
+                    Off,
+                ),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    Off,
+                ),
                 Off,
             ),
-            Off,
-        ),
-        locate: trees.locate(),
-        spread: SerialSpread::new(Off),
-        budget: ryo_engine::factory::new(Off).budget(),
-        missing: NoopMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
+            locate: trees.locate(),
+            spread: SerialSpread::new(Off),
+            budget: ryo_engine::factory::new(Off).budget(),
+            missing: NoopMissing,
+            sources,
+        }
     })
     .cross_file()
 }

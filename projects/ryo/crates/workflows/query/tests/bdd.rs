@@ -308,25 +308,12 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
 > CrossFileEnv for BddCrossFileEnv<Prefix, B, Trees, D>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = D;
     type Trees = Trees;
     type Language = BddLanguage;
     type Stores = BddStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
     type Projector = FixtureProjector<Recorder>;
@@ -378,30 +365,39 @@ where
         rec.clone(),
     );
     BddCrossFile(
-        ryo_engine::factory::new(CrossFileParts::<BddCrossFileEnv<_, _, _, _>> {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: BddLanguage,
-            stores: BddStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                rec.clone(),
-            ),
-            symbols: SymbolTableService,
-            run,
-            locate: trees.locate(),
-            spread: SerialSpread::new(rec.clone()),
-            budget,
-            missing: BddMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(rec.clone()),
-                ryo_relations::RowWriterService::new(rec.clone()),
-                rec.clone(),
-            ),
-            dictionaries,
-            trees,
-            instruments: rec,
+        ryo_engine::factory::new({
+            let sources = ryo_engine::ProjectSourceParts {
+                language: Arc::new(BddLanguage),
+                stores: Arc::new(BddStore),
+                catalog: Arc::new(CatalogService),
+                symbols: Arc::new(SymbolTableService),
+                dictionaries,
+                instruments: rec,
+            };
+            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+                sources: sources.clone(),
+                description: DescriptionService,
+                projector: ryo_relations::FormService::new(
+                    ryo_relations::RowEncoder::new(sources.instruments.clone()),
+                    ryo_relations::RowWriterService::new(sources.instruments.clone()),
+                    sources.instruments.clone(),
+                ),
+            })
+            .population();
+            CrossFileParts::<BddCrossFileEnv<_, _, _, _>, _> {
+                population,
+                operators: OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    sources.instruments.clone(),
+                ),
+                run,
+                locate: trees.locate(),
+                spread: SerialSpread::new(sources.instruments.clone()),
+                budget,
+                missing: BddMissing,
+                trees,
+                sources,
+            }
         })
         .cross_file(),
     )

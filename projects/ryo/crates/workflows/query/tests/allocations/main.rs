@@ -250,25 +250,12 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
 > CrossFileEnv for CfEnv<Prefix, B, Trees, D>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = D;
     type Trees = Trees;
     type Language = AllocLanguage;
     type Stores = AllocStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<AllocOff>;
     type Symbols = SymbolTableService;
     type Projector = FixtureProjector<AllocOff>;
@@ -305,40 +292,52 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
 {
     AllocCrossFile(
-        ryo_engine::factory::new(CrossFileParts::<CfEnv<_, _, _, _>> {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: AllocLanguage,
-            stores: AllocStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-                    CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
-                    dictionaries.clone(),
+        ryo_engine::factory::new({
+            let sources = ryo_engine::ProjectSourceParts {
+                language: std::sync::Arc::new(AllocLanguage),
+                stores: std::sync::Arc::new(AllocStore),
+                catalog: std::sync::Arc::new(CatalogService),
+                symbols: std::sync::Arc::new(SymbolTableService),
+                dictionaries,
+                instruments: AllocOff,
+            };
+            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+                sources: sources.clone(),
+                description: DescriptionService,
+                projector: ryo_relations::FormService::new(
+                    ryo_relations::RowEncoder::new(AllocOff),
+                    ryo_relations::RowWriterService::new(AllocOff),
                     AllocOff,
                 ),
-                StopsService::new(
-                    ryo_operators::FunctionItems::all(),
-                    ryo_operators::factory::new(AllocOff, trees.lookup().clone()).prefix(),
+            })
+            .population();
+            CrossFileParts::<CfEnv<_, _, _, _>, _> {
+                population,
+                operators: OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
                     AllocOff,
                 ),
-                AllocOff,
-            ),
-            locate: trees.locate(),
-            spread: SerialSpread::new(AllocOff),
-            budget,
-            missing: AllocMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(AllocOff),
-                ryo_relations::RowWriterService::new(AllocOff),
-                AllocOff,
-            ),
-            dictionaries,
-            trees,
-            instruments: AllocOff,
+                run: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+                        CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                        sources.dictionaries.clone(),
+                        AllocOff,
+                    ),
+                    StopsService::new(
+                        ryo_operators::FunctionItems::all(),
+                        ryo_operators::factory::new(AllocOff, trees.lookup().clone()).prefix(),
+                        AllocOff,
+                    ),
+                    AllocOff,
+                ),
+                locate: trees.locate(),
+                spread: SerialSpread::new(AllocOff),
+                budget,
+                missing: AllocMissing,
+                trees,
+                sources,
+            }
         })
         .cross_file(),
     )

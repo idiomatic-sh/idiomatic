@@ -27,7 +27,7 @@ use ryo_query::{
     PathGlobsOutboundPort, RefusalOutboundPort, RequestHosts, SchedulerOutboundPort,
     SessionReportOutboundPort, WorkerCount,
 };
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_relations::{CatalogService, TermsService};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -193,25 +193,12 @@ where
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = Words;
     type Trees = Trees;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Stores = Stores;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<K>;
     type Symbols = SymbolTableService;
     type Projector = SdkProjector<Self::Instruments>;

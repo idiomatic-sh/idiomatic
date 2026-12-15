@@ -501,25 +501,12 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
 > CrossFileEnv for CfEnv<Prefix, B, Trees, D>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = D;
     type Trees = Trees;
     type Language = PointsLanguage;
     type Stores = PointsStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<TestInstruments>;
     type Symbols = SymbolTableService;
     type Projector = FixtureProjector<TestInstruments>;
@@ -557,43 +544,62 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
 {
     PointsCrossFile(
-        ryo_engine::factory::new(CrossFileParts::<CfEnv<_, _, _, _>> {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: PointsLanguage,
-            stores: PointsStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                rec.clone(),
-            ),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-                    CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
-                    dictionaries.clone(),
-                    rec.clone(),
+        ryo_engine::factory::new({
+            let sources = ryo_engine::ProjectSourceParts {
+                language: Arc::new(PointsLanguage),
+                stores: Arc::new(PointsStore),
+                catalog: Arc::new(CatalogService),
+                symbols: Arc::new(SymbolTableService),
+                dictionaries,
+                instruments: rec,
+            };
+            let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+                sources: sources.clone(),
+                description: DescriptionService,
+                projector: ryo_relations::FormService::new(
+                    ryo_relations::RowEncoder::new(sources.instruments.clone()),
+                    ryo_relations::RowWriterService::new(sources.instruments.clone()),
+                    sources.instruments.clone(),
                 ),
-                StopsService::new(
-                    ryo_operators::FunctionItems::all(),
-                    ryo_operators::factory::new(rec.clone(), trees.lookup().clone()).prefix(),
-                    rec.clone(),
+            })
+            .population();
+            CrossFileParts::<CfEnv<_, _, _, _>, _> {
+                population,
+                operators: OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    sources.instruments.clone(),
                 ),
-                rec.clone(),
-            ),
-            locate: trees.locate(),
-            spread: SerialSpread::new(rec.clone()),
-            budget,
-            missing: PointsMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(rec.clone()),
-                ryo_relations::RowWriterService::new(rec.clone()),
-                rec.clone(),
-            ),
-            dictionaries,
-            trees,
-            instruments: rec,
+                run: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(
+                            ryo_operators::OperatorItems::all(),
+                            sources.instruments.clone(),
+                        ),
+                        CompareService::new(
+                            ryo_operators::FunctionItems::all(),
+                            sources.instruments.clone(),
+                        ),
+                        sources.dictionaries.clone(),
+                        sources.instruments.clone(),
+                    ),
+                    StopsService::new(
+                        ryo_operators::FunctionItems::all(),
+                        ryo_operators::factory::new(
+                            sources.instruments.clone(),
+                            trees.lookup().clone(),
+                        )
+                        .prefix(),
+                        sources.instruments.clone(),
+                    ),
+                    sources.instruments.clone(),
+                ),
+                locate: trees.locate(),
+                spread: SerialSpread::new(sources.instruments.clone()),
+                budget,
+                missing: PointsMissing,
+                trees,
+                sources,
+            }
         })
         .cross_file(),
     )
@@ -1141,25 +1147,12 @@ impl<
     S: ryo_engine::CrossFileSpread<PointsStore> + 'static,
 > CrossFileEnv for SpreadEnv<Prefix, B, Trees, S, D>
 {
-    type Populations = ryo_engine::ProjectPopulationFactory<
-        ryo_engine::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
-        >,
-    >;
     type Dictionaries = D;
     type Trees = Trees;
     type Language = PointsLanguage;
     type Stores = PointsStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
     type Operators = OperatorCatalogService<TestInstruments>;
     type Symbols = SymbolTableService;
     type Projector = FixtureProjector<TestInstruments>;
@@ -1179,40 +1172,52 @@ impl<
 fn exercise_spread_point(kit: &TestInstruments) {
     let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
-    let service = ryo_engine::factory::new(CrossFileParts::<SpreadEnv<_, _, _, _, _>> {
-        populations: ryo_engine::ProjectPopulationFactory::default(),
-        language: PointsLanguage,
-        stores: PointsStore,
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
-                CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
-                ryo_symbols::factory::new(kit.clone()),
+    let service = ryo_engine::factory::new({
+        let sources = ryo_engine::ProjectSourceParts {
+            language: Arc::new(PointsLanguage),
+            stores: Arc::new(PointsStore),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
+            dictionaries: ryo_symbols::factory::new(kit.clone()),
+            instruments: kit.clone(),
+        };
+        let population = ryo_engine::factory::new(ryo_engine::PopulationParts {
+            sources: sources.clone(),
+            description: DescriptionService,
+            projector: ryo_relations::FormService::new(
+                ryo_relations::RowEncoder::new(kit.clone()),
+                ryo_relations::RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
-            StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
+        })
+        .population();
+        CrossFileParts::<SpreadEnv<_, _, _, _, _>, _> {
+            population,
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
                 kit.clone(),
             ),
-            kit.clone(),
-        ),
-        locate: trees.locate(),
-        spread: ryo_query::factory::new((sched, kit.clone())).spread(),
-        budget: ryo_engine::factory::new(kit.clone()).budget(),
-        missing: PointsMissing,
-        projector: ryo_relations::FormService::new(
-            ryo_relations::RowEncoder::new(kit.clone()),
-            ryo_relations::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
-        trees,
-        instruments: kit.clone(),
+            run: RunService::new(
+                KernelsService::new(
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+                    CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+                    ryo_symbols::factory::new(kit.clone()),
+                    kit.clone(),
+                ),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
+                    kit.clone(),
+                ),
+                kit.clone(),
+            ),
+            locate: trees.locate(),
+            spread: ryo_query::factory::new((sched, kit.clone())).spread(),
+            budget: ryo_engine::factory::new(kit.clone()).budget(),
+            missing: PointsMissing,
+            trees,
+            sources,
+        }
     })
     .cross_file();
     let mut retained = ClosedPopulations::new();
