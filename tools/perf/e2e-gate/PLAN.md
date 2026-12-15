@@ -1,6 +1,6 @@
 # Ryo enforcement and performance plan
 
-The stack stays open. Open one ready PR per issue and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Use a new PR for a separate issue. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
+The stack stays open. Open one ready PR per crate and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Keep all fixes to that crate on its PR. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
 
 Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
 
@@ -13,15 +13,22 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Dependency order across all 25 crates
 
-Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` to check the production dependency graph before splitting work. Complete each stage before starting the next. Run independent work in parallel inside the current stage. When a contract changes, include all required caller migrations in that PR and verify the workspace still builds. Each changed path has one owner.
+Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` to confirm the dependency order. Within a crate settle the public contracts first, then wire injected services, then finish behavioral tests and replays. Only edit consumers when their own PR comes up. Keep the existing caller migrations through [8d9f27499](https://github.com/idiomatic-sh/idiomatic/commit/8d9f27499). Record downstream compiler and CI failures against the consuming crate while the stack is open. Keep all gates enabled.
 
-| Stage | Crates | Order within stage | Findings at [#1118](https://github.com/idiomatic-sh/idiomatic/pull/1118) |
-|---|---:|---|---:|
-| Kernel | 10 | Symbols and table interface, then tree and both table adapters, then relations → operators → RyoQL → plan → programs | 2,303 |
-| Languages | 10 | Shared language interface, then the nine providers in parallel | 2,545 |
-| Engine | 1 | Scan and cross-file execution against the kernel and language contracts | 1,032 |
-| Workflows | 2 | Query and validate | 587 |
-| Edges | 2 | CLI and SDK | 512 |
+| Wave | Crates | Findings at [#1120](https://github.com/idiomatic-sh/idiomatic/pull/1120) | Suppressed |
+|---|---|---:|---:|
+| Previously clean | Table, symbols, tree, store, column pool, CSS, HTML, JSON, Markdown, TOML, validate | 0 | 0 |
+| 1 | Relations | 116 | 0 |
+| 2 | Operators | 1,609 | 4 |
+| 3a | RyoQL → plan → programs | 274 + 234 + 47 | 0 |
+| 3b | Language interface | 737 | 10 |
+| 4 | Python, Rust, TypeScript and Go in parallel after 3b | 826 + 523 + 295 + 164 | 0 |
+| 5 | Engine after the compiler and language contracts | 1,031 | 9 |
+| 6 | Query | 587 | 1 |
+| 7 | SDK and CLI | 309 + 203 | 4 |
+| Total | 25 crates | 6,955 | 28 |
+
+Waves 3a and 3b can run concurrently. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
 
 Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and Opus review while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
 
@@ -47,6 +54,13 @@ The baseline is the full TM scan of [2eb1cd1f6](https://github.com/idiomatic-sh/
 The 28 suppressed diagnostics are counted separately. Fourteen cover file length, twelve cover trait objects and two cover static interfaces. Fourteen attempted suppressions also trigger a forbidden-suppression finding. Verify the proof behind each reported test gap before attributing it to missing behavior.
 
 ## Enforcement checkpoint
+
+**[Relations #1121](https://github.com/idiomatic-sh/idiomatic/pull/1121)** · 2026-12-15
+
+- At `0a3579e40` the focused scan reported zero findings and zero suppressions for relations. The parent workspace baseline contained 116 in this crate. A full scan is pending, so the focused count does not establish the new workspace total.
+- All 82 declarations now exercise the injected production encoder against explicit expected cells. The UI suite still rejects an unregistered row through the catalog membership bound. Opus found that the projection clock included downstream work between iterator pulls. The new test reads the recorder while the iterator is still alive. Only consumed entries are charged. Two entries now require two sequential spans via the existing batch clock. The revised capture passed 264 audit checks and 228 one-sample checks. The crate passed 163 unit tests, 6 allocation cases, the UI suite, 9 contracts, 2 fit tests and 30 documentation examples.
+- Asymptote formatting and boundary tests passed locally. The workspace build and Asymptote PR Clippy reached removed catalog imports in operators. The operators branch updates those imports and injects catalog scope lookup into graph binding. Its library and test targets compile at `6f5ef34c4`. The relations PR retains earlier caller edits but adds none after `8d9f27499`.
+- Remote CI is pending. Remaining review work covers preventing an unmeasured row conversion and checking ordinal stability. Recheck relation proofs after those fixes.
 
 **Kernel foundations above [#1119](https://github.com/idiomatic-sh/idiomatic/pull/1119).** The next integrated work follows the production dependency graph. The [engine checkpoint](https://github.com/idiomatic-sh/idiomatic/tree/6323500eb) is parked off the stack until the language contracts are ready. It is excluded from the kernel numbers.
 
