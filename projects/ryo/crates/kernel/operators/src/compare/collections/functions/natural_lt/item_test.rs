@@ -1,5 +1,5 @@
 //! Historical natural-order boundaries and corpus laws at the shipped expression boundary.
-use crate::cases::ScalarCase;
+use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::Function;
 use crate::compare::types::FunctionItems;
 use crate::compare::types::NaturalKey;

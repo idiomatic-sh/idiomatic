@@ -1,6 +1,6 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use crate::cases::ScalarCase;
 use crate::compare::service as compare;
+use crate::compare::service_test::registration::test::ScalarCase;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::FunctionItems, compare::types::PredicateOutcome,

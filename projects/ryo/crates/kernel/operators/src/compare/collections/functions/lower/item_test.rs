@@ -1,6 +1,6 @@
 //! Original query spelling examples through the destination implementation.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _};
-use crate::cases::ScalarCase;
+use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::Function;
 use crate::compare::types::FunctionItems;
 use crate::compare::types::MadeText;

@@ -1,9 +1,9 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _, PredicateInput};
-use crate::cases::ScalarCase;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
 use crate::compare::service as compare;
+use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::LiteralText;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,

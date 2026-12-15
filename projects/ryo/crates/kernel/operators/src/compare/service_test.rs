@@ -1,14 +1,11 @@
 //! Literal binding across original scalar domains.
 use self::comparators::fixtures::PureComparison;
-use super::collections::functions::interface::{
-    FunctionInput, FunctionKind, PredicateInput, PredicateMode,
-};
+use super::collections::functions::interface::{FunctionInput, PredicateInput};
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::schema::ScalarCell;
 use super::service;
 use super::service::{DYNAMIC_PATTERN_CACHE_CAP, MembershipHit, symbol_set_contains, verdict};
 use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
-use crate::cases::ScalarCase;
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
@@ -569,25 +566,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
 pub(crate) mod comparators;
 mod matching;
 mod numbers;
-
-#[test]
-fn binding_reports_the_compiler_call_to_the_root_recorder() {
-    let kit = Recorder::default();
-    let service = crate::compare::factory::new(FunctionItems, kit.clone());
-    let compiled = service
-        .bind(Function::Matches, b"^go$".as_slice().into())
-        .expect("valid regex");
-    assert_eq!(service::holds(&compiled, b"go".as_slice().into()), Holds);
-    assert_eq!(service::holds(&compiled, b"gone".as_slice().into()), Fails);
-    let snapshot = kit.snapshot().expect("all binding scopes close");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(
-        points
-            .get("ryo_operators::compare::collections::functions::matches::item::bind")
-            .map(|point| point.calls),
-        Some(1)
-    );
-}
+pub(crate) mod registration;
 
 /// Keep the same pattern spelling but give it two different matching semantics.
 #[derive(Clone)]
@@ -725,77 +704,5 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         assert_eq!(verdict(found), Holds);
         assert_eq!(bank.dynamic_local.len(), 1);
         assert_eq!(bank.dynamic_compilations.0, DYNAMIC_PATTERN_CACHE_CAP + 1);
-    }
-}
-
-/// Check the public binder against the independent scalar vocabulary, including
-/// text makers whose attempted use as predicates must still be observed.
-pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str) {
-    let (member, mode) = match name {
-        Function::Camel => ("camel", PredicateMode::Direct),
-        Function::Concat => ("concat", PredicateMode::Direct),
-        Function::EndsWith => ("ends_with", PredicateMode::Direct),
-        Function::FloatTextGreaterOrEqual => ("float_text_gte", PredicateMode::TextOnly),
-        Function::GlobAny => ("glob_any", PredicateMode::Patterns),
-        Function::IntegerSuccessor => ("integer_successor", PredicateMode::Direct),
-        Function::Kebab => ("kebab", PredicateMode::Direct),
-        Function::Lower => ("lower", PredicateMode::Direct),
-        Function::Matches => ("matches", PredicateMode::Pattern),
-        Function::NaturalLess => ("natural_lt", PredicateMode::Direct),
-        Function::NumericGreaterOrEqual => ("numeric_gte", PredicateMode::Direct),
-        Function::Pascal => ("pascal", PredicateMode::Direct),
-        Function::Snake => ("snake", PredicateMode::Direct),
-        Function::StartsWith => ("starts_with", PredicateMode::Direct),
-    };
-    assert_eq!(
-        module,
-        format!("ryo_operators::compare::collections::functions::{member}::item")
-    );
-    assert_eq!(PredicateMode::from(name), mode);
-    let kit = Recorder::default();
-    let binder = crate::compare::factory::new(FunctionItems, kit.clone());
-    match case {
-        ScalarCase::Predicate {
-            right,
-            accepted,
-            rejected,
-        } => {
-            assert_eq!(FunctionKind::from(name), FunctionKind::Predicate);
-            let bound = binder.bind(name, (*right).into()).expect("predicate binds");
-            for &subject in *accepted {
-                assert_eq!(service::holds(&bound, subject.into()), Holds);
-            }
-            for &subject in *rejected {
-                assert_eq!(service::holds(&bound, subject.into()), Fails);
-            }
-        }
-        ScalarCase::Text { .. } => {
-            assert_eq!(FunctionKind::from(name), FunctionKind::MakeText);
-            assert!(matches!(
-                binder.bind(name, b"x".as_slice().into()),
-                Err(OperatorFault::WrongTest)
-            ));
-        }
-    }
-    let snapshot = kit.snapshot().expect("balanced binding observation");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    let point = format!("operators.compare.bind.{member}");
-    assert_eq!(points[point.as_str()].calls, 1);
-    if matches!(case, ScalarCase::Predicate { .. }) {
-        let member_bind = format!("{module}::bind");
-        assert_eq!(points[member_bind.as_str()].calls, 1);
-        if name == Function::GlobAny {
-            let alternatives = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
-            let list = binder
-                .bind_globs(&alternatives)
-                .expect("two glob alternatives");
-            for (text, expected) in [("main.rs", Holds), ("main.py", Holds), ("main.c", Fails)] {
-                assert_eq!(service::holds(&list, text.as_bytes().into()), expected);
-            }
-            let observed = kit.snapshot().expect("balanced list binding");
-            let calls = &observed.threads[&std::thread::current().id()].points;
-            assert_eq!(calls[point.as_str()].calls, 2);
-            assert_eq!(calls[member_bind.as_str()].calls, 2);
-        }
     }
 }

@@ -4,7 +4,7 @@ use crate::compare::collections::functions::interface::{
 };
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::service;
-use crate::compare::service_test;
+use crate::compare::service_test::registration::test::{self, ScalarCase};
 use crate::compare::types::MadeText;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::collections::operators::interface::{
@@ -309,26 +309,6 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
     );
 }
 
-/// Independent arguments and expected answers supplied by the member test.
-pub(crate) enum ScalarCase<'a> {
-    /// The predicate must accept and reject distinct subjects for one bound value.
-    Predicate {
-        /// Right-hand operand to bind once.
-        right: &'a [u8],
-        /// Matching subjects.
-        accepted: &'a [&'a [u8]],
-        /// Nonmatching subjects.
-        rejected: &'a [&'a [u8]],
-    },
-    /// Exact bytes expected after writing over a reused buffer.
-    Text {
-        /// Actual operands in authored order.
-        operands: &'a [&'a [u8]],
-        /// Required output bytes.
-        expected: &'a [u8],
-    },
-}
-
 /// Use a recorder directly as the observer for the independent member invocation.
 impl ObservationServicePort for Recorder {
     type Kit = Self;
@@ -357,7 +337,7 @@ pub(crate) fn check_function<T, C>(
         .rsplit_once("::")
         .expect("scalar owner");
     assert_eq!(T::NAME, name);
-    service_test::check_scalar_registration(name, case, module);
+    test::check_scalar_registration(name, case, module);
     for direct in [true, false] {
         let apply = |input: FunctionInput<'_>| {
             if direct {
