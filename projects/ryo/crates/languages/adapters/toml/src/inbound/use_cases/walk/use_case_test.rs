@@ -256,6 +256,28 @@ fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     }
 }
 
+fn probe_declines_other_path() -> Result<&'static str, WalkError> {
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut symbols = ryo_language::Symbols::default();
+    reader.visit(
+        ryo_language::VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("src/lib.rs"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"fn f() {}".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: ryo_language::WordRequest::Unwanted,
+        },
+        &mut symbols,
+        &mut |_, _| {},
+    )?;
+    Ok("unexpected")
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -288,7 +310,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
-        Given::DemandColumns => {
+        Given::DemandColumns | Given::DemandExists => {
             let summary = FillProbe::new(
                 &instance,
                 crate::fixtures::contract::QuietKit,
@@ -300,23 +322,11 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 SourcePath::from("sample.toml"),
                 ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?;
-            Ok(classify_fill(&summary))
-        }
-        Given::DemandExists => {
-            let summary = FillProbe::new(
-                &instance,
-                crate::fixtures::contract::QuietKit,
-                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                )),
-            )
-            .fill(
-                SourcePath::from("sample.toml"),
-                ByteSlice::from(b"alpha = 1\n".as_slice()),
-                Relation::Entry,
-                Demand::Exists,
+                if matches!(given, Given::DemandExists) {
+                    Demand::Exists
+                } else {
+                    all_columns(Count::from(14_usize))
+                },
             )?;
             Ok(classify_fill(&summary))
         }
@@ -327,32 +337,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 columns: &[],
             },
         ),
-        Given::WalkDeclinesOther => {
-            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
-            let mut reader = linked.walk().open();
-            let (_tree, mut symbols) = (
-                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                )),
-                ryo_language::Symbols::default(),
-            );
-            reader.visit(
-                ryo_language::VisitRequest {
-                    request: WalkRequest {
-                        path: SourcePath::from("src/lib.rs"),
-                        file: FileId::from(0_u32),
-                        source: ByteSlice::from(b"fn f() {}".as_slice()),
-                        fields: FieldRequest::Wanted,
-                    },
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
-                    words: ryo_language::WordRequest::Unwanted,
-                },
-                &mut symbols,
-                &mut |_, _| {},
-            )?;
-            Ok("unexpected")
-        }
+        Given::WalkDeclinesOther => probe_declines_other_path(),
         Given::LibraryError => {
             let bad = failing_walk();
             drop(

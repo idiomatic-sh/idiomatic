@@ -314,7 +314,7 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         };
         let summary = FillProbe::new(
             &walk_with(kit.clone()),
-            (kit.clone()).clone(),
+            kit.clone(),
             ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
                 kit.clone(),
             )),
@@ -349,7 +349,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
         };
         let summary = FillProbe::new(
             &walk_with(kit.clone()),
-            (kit.clone()).clone(),
+            kit.clone(),
             ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
                 kit.clone(),
             )),
@@ -382,7 +382,7 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
     ] {
         let answer = FillProbe::new(
             &instance_with_probe,
-            (kit.clone()).clone(),
+            kit.clone(),
             ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
                 kit.clone(),
             )),
@@ -419,6 +419,19 @@ struct ObservedView<V> {
     derived: Arc<AtomicUsize>,
     /// Conversions of source text into row cells.
     cells: Arc<AtomicUsize>,
+}
+
+impl<V> From<V> for ObservedView<V> {
+    fn from(view: V) -> Self {
+        Self {
+            view,
+            own: Arc::default(),
+            expanded: Arc::default(),
+            cells: Arc::default(),
+            derived: Arc::default(),
+            self_reads: Arc::default(),
+        }
+    }
 }
 
 impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
@@ -514,22 +527,19 @@ impl crate::domain::scopes::interface::Scopes for WithoutFunctionNames {
 /// Exercise nested writers through the same worker.
 fn probe_selected_view() -> Result<&'static str, WalkError> {
     use crate::fixtures::contract::QuietKit;
-    use ryo_language::RelationsItem as _;
+    use ryo_language::{FileTrees as _, RelationsItem as _};
+    let trees = ryo_language::testing::trees::factory::new(QuietKit);
 
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let selected = ObservedView {
-        view: crate::factory::file_view(QuietKit, dictionaries, ryo_language::ElementReadsService),
-        own: Arc::default(),
-        expanded: Arc::default(),
-        cells: Arc::default(),
-        derived: Arc::default(),
-        self_reads: Arc::default(),
-    };
+    let selected = ObservedView::from(crate::factory::file_view(
+        QuietKit,
+        dictionaries,
+        ryo_language::ElementReadsService,
+    ));
     let worker = crate::factory::build_worker(
         QuietKit,
         (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-                .clone(),
+            trees.lookup().clone(),
             crate::domain::language::factory::new(QuietKit),
         ),
         selected.clone(),
@@ -567,18 +577,18 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     ] {
         let path = SourcePath::from("sample.rs");
         let source = ByteSlice::from(b"// heading\nfn sample() { let n = 123; }".as_slice());
-        let expected = FillProbe::new(
-            &ordinary,
-            QuietKit,
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-        )
-        .fill(path, source, relation, all_columns(Count::from(columns)))?;
-        let actual = FillProbe::new(
-            &worker,
-            QuietKit,
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-        )
-        .fill(path, source, relation, all_columns(Count::from(columns)))?;
+        let expected = FillProbe::new(&ordinary, QuietKit, trees.empty()).fill(
+            path,
+            source,
+            relation,
+            all_columns(Count::from(columns)),
+        )?;
+        let actual = FillProbe::new(&worker, QuietKit, trees.empty()).fill(
+            path,
+            source,
+            relation,
+            all_columns(Count::from(columns)),
+        )?;
         for answer in [expected, actual] {
             assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
             assert_eq!(usize::from(answer.rows), 1);
@@ -594,12 +604,8 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     let shown = "syntax_error/input.rs";
     let diagnostics = crate::fixtures::relation_fixture("syntax_error").rows;
     assert_eq!(
-        FillProbe::new(
-            &worker,
-            QuietKit,
-            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit))
-        )
-        .read::<ryo_language::SyntaxError>(shown, invalid),
+        FillProbe::new(&worker, QuietKit, trees.empty())
+            .read::<ryo_language::SyntaxError>(shown, invalid),
         diagnostics
     );
     assert_eq!(selected.own.load(Ordering::Relaxed), 1);
@@ -607,22 +613,42 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
     let source = ByteSlice::from(b"fn sample() {}".as_slice());
     let columns = Count::from(ryo_language::Scope::columns().len());
-    let expected = FillProbe::new(
-        &ordinary,
-        QuietKit,
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-    )
-    .fill(path, source, Relation::Scope, all_columns(columns))?;
-    let actual = FillProbe::new(
-        &worker,
-        QuietKit,
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-    )
-    .fill(path, source, Relation::Scope, all_columns(columns))?;
+    let expected = FillProbe::new(&ordinary, QuietKit, trees.empty()).fill(
+        path,
+        source,
+        Relation::Scope,
+        all_columns(columns),
+    )?;
+    let actual = FillProbe::new(&worker, QuietKit, trees.empty()).fill(
+        path,
+        source,
+        Relation::Scope,
+        all_columns(columns),
+    )?;
     assert_eq!(actual.answer, FactAnswer::Answered(FillExtent::Asked));
     assert_eq!(usize::from(expected.rows), 2);
     assert_eq!(usize::from(actual.rows), 1);
     Ok("observed")
+}
+
+fn probe_library_error() -> Result<&'static str, WalkError> {
+    let bad = failing_walk();
+    drop(
+        FillProbe::new(
+            &bad,
+            crate::fixtures::contract::QuietKit,
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                crate::fixtures::contract::QuietKit,
+            )),
+        )
+        .fill(
+            SourcePath::from("sample.rs"),
+            ByteSlice::from(b"fn f() {}".as_slice()),
+            Relation::Function,
+            all_columns(Count::from(4_usize)),
+        )?,
+    );
+    Ok("unexpected")
 }
 
 /// Executes one `walk` behavioral scenario.
@@ -709,25 +735,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             },
         ),
         Given::WalkAcceptsNamed => probe_accepts_named(),
-        Given::LibraryError => {
-            let bad = failing_walk();
-            drop(
-                FillProbe::new(
-                    &bad,
-                    crate::fixtures::contract::QuietKit,
-                    ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                        crate::fixtures::contract::QuietKit,
-                    )),
-                )
-                .fill(
-                    SourcePath::from("sample.rs"),
-                    ByteSlice::from(b"fn f() {}".as_slice()),
-                    Relation::Function,
-                    all_columns(Count::from(4_usize)),
-                )?,
-            );
-            Ok("unexpected")
-        }
+        Given::LibraryError => probe_library_error(),
         Given::ErrorClosesSpan => Ok(probe_error_closes_span()),
         Given::SourceWordsDeclaredColumns => {
             check_source_words_declared_columns();
@@ -907,18 +915,11 @@ fn check_path_readers() {
         point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
         ..CountingKit::default()
     };
-    let selected = ObservedView {
-        view: crate::factory::file_view(
-            kit.clone(),
-            ryo_language::testing::dictionaries::factory::new(kit.clone()),
-            ryo_language::ElementReadsService,
-        ),
-        own: Arc::default(),
-        expanded: Arc::default(),
-        cells: Arc::default(),
-        derived: Arc::default(),
-        self_reads: Arc::default(),
-    };
+    let selected = ObservedView::from(crate::factory::file_view(
+        kit.clone(),
+        ryo_language::testing::dictionaries::factory::new(kit.clone()),
+        ryo_language::ElementReadsService,
+    ));
     let worker = crate::factory::build_worker(
         kit.clone(),
         (
