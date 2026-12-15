@@ -127,7 +127,33 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
     assert_eq!(points["relations.row_writer.partial"].calls, 2);
     assert_eq!(points.len(), 3);
     assert_eq!(points["relations.cells.encode-row"].calls, 2);
+    assert_eq!(points["relations.form.project"].calls, 4);
+}
+
+#[test]
+fn projection_charges_only_pulled_entries_and_closes_before_the_consumer_runs() {
+    let kit = Recorder::default();
+    let worker = crate::factory::new(kit.clone()).form();
+    let mut output = worker.project_rows(batch());
+    let initial = kit
+        .snapshot()
+        .expect("constructing an iterator starts no work");
+    assert!(
+        initial
+            .threads
+            .values()
+            .all(|thread| thread.points.is_empty())
+    );
+    assert_eq!(output.next(), Some(expected()[0]));
+    let first = kit.snapshot().expect("the consumer runs outside the span");
+    let points = &first.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.form.project"].calls, 1);
+    assert_eq!(output.next(), Some(expected()[1]));
+    let second = kit.snapshot().expect("the next span is also closed");
+    assert_eq!(
+        second.threads[&std::thread::current().id()].points["relations.form.project"].calls,
+        2
+    );
 }
 
 #[test]
@@ -152,7 +178,7 @@ fn stopping_a_drain_preserves_unread_input_and_closes_the_span() {
     let completed = kit.snapshot().expect("all drains finished");
     let totals = &completed.threads[&std::thread::current().id()].points;
     assert_eq!(totals["relations.row_writer.partial"].calls, 2);
-    assert_eq!(totals["relations.form.project"].calls, 3);
+    assert_eq!(totals["relations.form.project"].calls, 4);
     assert_eq!(totals["relations.cells.encode-row"].calls, 2);
 }
 

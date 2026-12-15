@@ -134,7 +134,7 @@ fn replay() -> Result<(), ReplayError> {
         ryo_relations::factory::new(kit.at_point(EncodeReplay::POINT)).cells()
     })?;
     suite.run_with::<ProjectReplay, _>(&project, |kit| {
-        ryo_relations::factory::new(kit.at_point(ProjectReplay::POINT)).form()
+        ryo_relations::factory::new(kit.at_batch_point(ProjectReplay::POINT)).form()
     })?;
     suite.run_with::<PartialReplay, _>(&project, |kit| {
         ryo_relations::factory::new(kit.at_point(PartialReplay::POINT)).row_writer()

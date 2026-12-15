@@ -22,7 +22,10 @@ sha256 = "5ddac93d9bf267484eb34d17b8281b89c4f7d50bc325ac1e8b73552c552f99c6"
 [operations]
 "relations.row_writer.partial" = 1
 "relations.cells.encode-row" = 1
-"relations.form.project" = 1
+"relations.form.project" = 2
+
+[batch_clocks]
+"relations.form.project" = "relations.form.project"
 
 [[points]]
 operation = "relations.cells.encode-row"
@@ -33,7 +36,7 @@ counts = {}
 [[points]]
 operation = "relations.form.project"
 point = "relations.form.project"
-calls = 1
+calls = 2
 counts = {}
 
 [[points]]

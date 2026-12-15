@@ -197,10 +197,9 @@ impl<E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormServicePo
         &self,
         batch: impl IntoIterator<Item = TypedEntry<'a>>,
     ) -> impl Iterator<Item = EncodedEntry<'a>> {
-        let span = self.instruments.span(ProjectionPoint::Batch.into());
         batch.into_iter().map(move |entry| {
-            let _batch = &span;
-            self.encode(entry)
+            self.instruments
+                .measure(ProjectionPoint::Entry.into(), || self.encode(entry))
         })
     }
 }

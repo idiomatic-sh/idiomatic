@@ -285,8 +285,9 @@ fn verify_events(expected: &[String], actual: &Events<'_>, checks: &mut OracleCh
 fn project_input(
     capture: &Capture,
     operation: OperationId,
+    calls: usize,
 ) -> Result<(Batch, Vec<String>), ReplayError> {
-    catalog::check_length(capture, operation, 1)?;
+    catalog::check_length(capture, operation, calls)?;
     let (file, report) = catalog::lines(capture, "input.capture")?
         .nth(1)
         .and_then(|row| row.split_once(' '))
@@ -334,7 +335,7 @@ impl<W: FormServicePort + 'static> ReplayCase<RecordingKit, W> for ProjectReplay
         kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (batch, expected) =
-            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
+            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 2)?;
         Ok(Preparation {
             prepared: (kit, batch),
             expected,
@@ -376,7 +377,7 @@ impl<W: RowWriterServicePort + 'static> ReplayCase<RecordingKit, W> for PartialR
         kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (batch, expected) =
-            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
+            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
         Ok(Preparation {
             prepared: (kit, batch),
             expected,

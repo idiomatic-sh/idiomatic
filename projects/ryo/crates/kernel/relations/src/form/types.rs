@@ -1,8 +1,8 @@
 //! Recording points of the typed projector.
-/// A complete drain of buffered rows and partial reports.
+/// Measure projection independently of input and consumer work.
 #[derive(strum::IntoStaticStr)]
 pub(super) enum ProjectionPoint {
-    /// Project a typed batch to ordered words and partials.
+    /// Project one row or partial report when the caller requests it.
     #[strum(serialize = "relations.form.project")]
-    Batch,
+    Entry,
 }
