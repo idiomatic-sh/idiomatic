@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · injected execution and prefix compilation** · 2026-12-15
+
+- [Prior remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49671310892) failed on ceb664dad. Language still expects the removed Relations row type in `connection/concepts/manifest/service.rs:36` (E0220). That consumer belongs to the Language PR. No consumer was changed.
+- Full scan at c202f9674 moved from 7,342 to 7,293 workspace findings with 28 suppressed. Operators moved from 1,661 to 1,612 with four suppressed. Relations stayed at zero. These figures predate this batch.
+- [Local verification at b46f80706](https://github.com/idiomatic-sh/idiomatic/commit/b46f807068796b2bc88d101834f8daab12472e35) passed strict all-target Clippy, strict rustdoc, Asymptote formatting, 752 unit, 19 allocation, 29 contract, four scenario runs, six doc examples and 36 compile-fail examples with the intended diagnostics. The replay audit passed 2,505 checks. Remote checks for this batch are pending.
+- The same select graph produces rows with the standard native policy and an empty result with one injected probe call. A worker test checks shared dictionary and recorder use in glob and prefix compilation. After Opus review, the new structural prefix replay checks the real marker, both pair projections, witness polarities and rows. Its stage counters and isolated verification add work to this new case only.
+- Focused scans moved from 1,550 to 1,544 with four suppressed. The 1,843 intermediate result included 292 uses of scalar data, selections and cursors that newly implemented service roles. The first two now use data projections and the cursor is encapsulated. Eight crate factory bindings still choose collaborators, down from eleven. Keep working in this PR on the remaining contracts, frame ownership, wiring, shared tests and replay gaps.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · worker contracts, replay and ownership** · 2026-12-15
 
 - Published previously at [b72e31862](https://github.com/idiomatic-sh/idiomatic/commit/b72e318621b82a865fe9e6f15257ab2cfdde0f4a). Its [remote Asymptote check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49667290864) was still running when the local verification began. This checkpoint keeps all production and test edits in Operators. No downstream CI pass is claimed.
