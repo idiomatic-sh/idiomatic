@@ -9,7 +9,7 @@ pub struct Settings {
     // Add the named values that vary for this provider.
 }
 
-compile_error!("TM: supply typed Settings fields, declare pub mod settings and pass settings: crate::settings::Settings to factory::new");
+compile_error!("TM: supply typed Settings fields, declare pub mod settings and select crate::settings::Settings as the final TextRoles type in D::Worker for new and build_walk");
 '''
 
 [given]

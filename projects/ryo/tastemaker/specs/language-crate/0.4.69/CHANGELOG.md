@@ -1,3 +1,7 @@
+## 0.4.69
+
+Require the language 0.5.65 settings contract in provider registrations.
+
 ## 0.4.68
 
 Use the language 0.5.64 constructor checks in every provider scaffold.
