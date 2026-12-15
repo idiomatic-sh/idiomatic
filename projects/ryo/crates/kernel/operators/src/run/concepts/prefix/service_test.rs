@@ -103,6 +103,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
             needs_span: Presence::Absent,
         },
     }]);
+    // This binding and epoch are live. Suspension alone must prevent dispatch
+    // and leave the same matcher usable once the enclosing scan resumes.
+    work.worker.scratch.prefix_mut().suspended_depth = super::types::PrefixSuspendDepth(1);
+    assert!(matches!(attempt(&mut work), Ok(None)));
+    work.worker.scratch.prefix_mut().suspended_depth = super::types::PrefixSuspendDepth(0);
     assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
     work.worker.scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
