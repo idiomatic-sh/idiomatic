@@ -43,9 +43,9 @@ impl<'b, 'w> Lossless<'b, 'w> {
 
 /// Stateless unit service for `Trees` operations.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct TreesService;
+pub struct LosslessTreesService;
 
-impl Trees for TreesService {
+impl Trees for LosslessTreesService {
     fn fill_to(
         &self,
         tree: &mut Lossless<'_, '_>,
@@ -169,7 +169,7 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ReadPrefix));
-        let prefix = TreesService.readable_text(bytes);
+        let prefix = LosslessTreesService.readable_text(bytes);
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -187,7 +187,7 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         to: Offset,
         gap: &mut impl FnMut(&mut TableBuilder<'_>, Offset, Offset),
     ) {
-        TreesService.fill_to(tree, to, gap);
+        LosslessTreesService.fill_to(tree, to, gap);
     }
     fn lossless_decoded_token(
         &self,
@@ -198,7 +198,7 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         decoded: NameText<'_>,
         gap: &mut impl FnMut(&mut TableBuilder<'_>, Offset, Offset),
     ) {
-        TreesService.lossless_decoded_token(tree, kind, start, end, decoded, gap);
+        LosslessTreesService.lossless_decoded_token(tree, kind, start, end, decoded, gap);
     }
     fn lossless_enter(
         &self,
@@ -207,7 +207,7 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         start: Offset,
         gap: &mut impl FnMut(&mut TableBuilder<'_>, Offset, Offset),
     ) {
-        TreesService.lossless_enter(tree, kind, start, gap);
+        LosslessTreesService.lossless_enter(tree, kind, start, gap);
     }
     fn lossless_leave(
         &self,
@@ -215,7 +215,7 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         end: Offset,
         gap: &mut impl FnMut(&mut TableBuilder<'_>, Offset, Offset),
     ) {
-        TreesService.lossless_leave(tree, end, gap);
+        LosslessTreesService.lossless_leave(tree, end, gap);
     }
     fn lossless_token(
         &self,
@@ -225,13 +225,13 @@ impl<I: Instruments> Trees for SourceTextService<'_, I> {
         end: Offset,
         gap: &mut impl FnMut(&mut TableBuilder<'_>, Offset, Offset),
     ) {
-        TreesService.lossless_token(tree, kind, start, end, gap);
+        LosslessTreesService.lossless_token(tree, kind, start, end, gap);
     }
     fn lossless<'b, 'w>(
         &self,
         builder: &'b mut TableBuilder<'w>,
         start: Offset,
     ) -> Lossless<'b, 'w> {
-        TreesService.lossless(builder, start)
+        LosslessTreesService.lossless(builder, start)
     }
 }

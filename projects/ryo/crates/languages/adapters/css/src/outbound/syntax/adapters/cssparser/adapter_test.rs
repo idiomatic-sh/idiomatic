@@ -430,7 +430,7 @@ fn check_source_reader() {
     let targets = crate::factory::build_targets(parser.clone(), view.clone());
     let plain = super::factory::new(
         parser.clone(),
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
         view.clone(),
         targets.clone(),
     );

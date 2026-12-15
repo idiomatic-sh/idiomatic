@@ -292,9 +292,9 @@ impl ryo_language::Instruments for PrefixLog {
 
 /// The parser must use its supplied reader and leave the parser kit free of prefix reads.
 fn check_source_reader() {
-    use ryo_language::{SourceTextService, TreeRead as _, TreesService};
+    use ryo_language::{LosslessTreesService, SourceTextService, TreeRead as _};
 
-    let plain = parse_with(TreesService);
+    let plain = parse_with(LosslessTreesService);
     let log = PrefixLog::default();
     let measured = parse_with(SourceTextService::owned(log.clone()));
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
@@ -355,7 +355,7 @@ fn succeeds() {
             crate::fixtures::contract::QuietKit,
             ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         ),
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
     ));
     check(&crate::factory::build_syntax(
         crate::fixtures::contract::QuietKit,

@@ -12,8 +12,8 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, FileColumns, Fill, FillDispatch as _,
-    Instruments, NameText, PointName, Position, Relation, RelationsItem, Rows, Trees as _,
-    TreesService,
+    Instruments, LosslessTreesService, NameText, PointName, Position, Relation, RelationsItem,
+    Rows, Trees as _,
 };
 
 /// One provider's relation readers and worker recorder.
@@ -113,7 +113,7 @@ fn has_regexp_constructor(
             })
             .and_then(|tok| decoded_token_text(tree, decoded, tok))
             .or_else(|| {
-                let source = <&str>::from(TreesService.readable_text(script).0);
+                let source = <&str>::from(LosslessTreesService.readable_text(script).0);
                 let span = ryo_language::Element::from((tree, callee)).span;
                 let Ok(from) = usize::try_from(u32::from(span.start)) else {
                     return None;

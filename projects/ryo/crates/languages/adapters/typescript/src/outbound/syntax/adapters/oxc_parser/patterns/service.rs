@@ -25,8 +25,8 @@ use oxc_regular_expression::{
 };
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, Integer, NameText, Offset, Position,
-    ToolMessage, Trees as _, TreesService,
+    ByteSlice, ByteSpan, ChildOrdinal, FileColumns, Integer, LosslessTreesService, NameText,
+    Offset, Position, ToolMessage, Trees as _,
 };
 
 /// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
@@ -439,7 +439,7 @@ fn collect_patterns(
 ) {
     out.carriers.clear();
     out.elements.clear();
-    let source = TreesService.readable_text(bytes).0;
+    let source = LosslessTreesService.readable_text(bytes).0;
     let mut carriers = Vec::new();
     collect_literal_carriers(tree, source, &mut carriers);
     collect_constructor_carriers(tree, source, decoded, semantics, &mut carriers);

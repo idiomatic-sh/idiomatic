@@ -445,20 +445,20 @@ impl ryo_language::Instruments for PrefixLog {
 
 /// The parser must use its supplied reader and leave the parser kit free of prefix reads.
 fn check_source_reader() {
-    use ryo_language::{SourceTextService, TreesService};
+    use ryo_language::{LosslessTreesService, SourceTextService};
 
     let recording = crate::domain::file_view::factory::new(
         PrefixLog::default(),
         ryo_language::testing::dictionaries::factory::new(PrefixLog::default()),
         ryo_language::CellsService,
     );
-    let plain = parse_with(TreesService, recording.clone());
+    let plain = parse_with(LosslessTreesService, recording.clone());
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = CountedTokens {
         inner: recording,
         calls: Arc::clone(&calls),
     };
-    let observed = parse_with(TreesService, counted);
+    let observed = parse_with(LosslessTreesService, counted);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(
         ryo_language::FileSummary::from(observed.as_ref()).elements,

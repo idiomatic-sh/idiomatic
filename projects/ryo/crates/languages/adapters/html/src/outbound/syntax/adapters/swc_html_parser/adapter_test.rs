@@ -272,7 +272,7 @@ fn parser_uses_the_selected_source_reader() {
     let plain = super::factory::new(
         kit.clone(),
         BasesService.reader(kit.clone()),
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
     );
     let input = "<p>café</p>";
     let expected = [

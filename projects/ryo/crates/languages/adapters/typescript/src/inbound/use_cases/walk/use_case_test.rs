@@ -524,7 +524,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             WalkQuietInstruments,
             crate::factory::numbered_fields(WalkQuietInstruments),
             ryo_language::SourceTextService::owned(WalkQuietInstruments),
-            ryo_language::TreesService,
+            ryo_language::LosslessTreesService,
         ),
         vue::factory::new(WalkQuietInstruments),
         svelte::factory::new(WalkQuietInstruments),
@@ -919,7 +919,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             QuietKit,
             crate::factory::numbered_fields(QuietKit),
             ryo_language::SourceTextService::owned(QuietKit),
-            ryo_language::TreesService,
+            ryo_language::LosslessTreesService,
         ),
         counts: Arc::clone(&counts),
     };

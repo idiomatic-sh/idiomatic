@@ -207,7 +207,7 @@ where
             numbered_fields(instruments.clone()),
             ryo_language::SourceTextService::owned(instruments.clone()),
             // Flow reparses the same input without counting it as a new source read.
-            ryo_language::TreesService,
+            ryo_language::LosslessTreesService,
         ),
         vue: vue::factory::new(instruments.clone()),
         svelte: svelte::factory::new(instruments.clone()),
