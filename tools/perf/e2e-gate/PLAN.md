@@ -11,14 +11,14 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 3. Prove the actual production path uses edge-selected dependencies and instruments. Verify each component replay against an independent expected result and prove incorrect answers fail. Exercise whole-program time, CPU and memory attribution. Record what each gate protects and what remains unverified.
 4. Verify the seven workloads, including the full 418-rule Ruff cases, fast and one-file checks. Resolve reference disagreements before claiming parity. Establish quiet one- and ten-worker baselines, then evaluate #194, #195 and #196 separately on the updated stack.
 
-## Parallel migration across all 24 crates
+## Parallel migration across all 25 crates
 
 Once the specs and baseline are verified, assign independent crate changes to agents in separate worktrees. Start with the shared contracts and the first independent consumers. Keep the available agents busy by splitting large families by crate and taking the next unblocked crate as each finishes. Publish each shared signature once before changing its callers.
 
 | Scope | Crates | Ownership |
 |---|---:|---|
 | Kernel | 8 | Tree, symbols, relations, table interface, RyoQL, plan, programs and operators |
-| Adapters | 3 | Store, engine and shared language interface |
+| Adapters | 4 | Store, column pool, engine and shared language interface |
 | Providers | 9 | CSS, Go, HTML, JSON, Markdown, Python, Rust, TOML and TypeScript |
 | Workflows | 2 | Query and validate |
 | Edges | 2 | CLI and SDK |
@@ -27,7 +27,13 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
-**Injected symbol operations.** Published base [#1028](https://github.com/idiomatic-sh/idiomatic/pull/1028). The current table records the local full scan at `f9dee11e3`. Active findings fell from 9,973 to **9,880**, with 30 suppressions unchanged. Exactly 255 prior findings cleared and 162 appeared at changed call sites. Symbols passed with zero findings and zero suppressions. The remaining 23 crates include test support placement, worker wiring and other existing obligations. Keep the migration open.
+**Worker-owned table and syntax services.** The [integrated checkpoint](https://github.com/idiomatic-sh/idiomatic/tree/012255476) builds on [#1029](https://github.com/idiomatic-sh/idiomatic/pull/1029). Store, table and syntax operations use the worker's selected resources. CLI and SDK choose the column pool and instrumentation. The pool is a separate adapter, discovered by the existing crate pattern. The table below tracks 25 crates at `012255476`.
+
+**Local comparison.** Against 9,880 findings on the preceding batch, the first integrated TM scan at `dc48418ae` removed 682 and added 856 for 10,054 active and 30 suppressed. The table interface and column pool have zero findings. Tree has six. After the provider and worker ownership fixes, the scan at `012255476` removed 683 and added 851 against the preceding batch, for 10,048 active and 30 suppressed. Operators added 297 dependency-parameter findings alone. The worker's file buffers implement a store contract, so operations taking those buffers now expose their dependency on the store. Separate the selected store from passive scratch. Check visibility before treating unrelated data with the same name as a service.
+
+**Defects and review.** Opus review and focused tests caught incorrect spare accounting after an index clone, premature capacity release before a worker dropped its buffers, invalid classification transitions and a successful visit without the worker core. Regression checks cover retained capacity, drop order, the classification state machine, isolation of the concrete storage and the refused visit. Engine audit passed 4,172 checks and the single-sample run passed 3,992. Table and store passed 3,997 replay checks and 24 measurements. All nine providers passed allocation and conformance tests. Local verification passed 3,212 tests and doctests in 110 harness summaries, strict all-target workspace Clippy, formatting and the Asymptote formatting and Clippy tools. TM validated 395 definitions. The repository check caught missing release group and changelog entries for the pool. It passed after both were added. The full architecture check is red. Remote CI and full workload comparisons remain unverified.
+
+**Injected symbol operations.** Published base [#1028](https://github.com/idiomatic-sh/idiomatic/pull/1028). The previous baseline was the local full scan at `f9dee11e3`. Active findings fell from 9,973 to **9,880**, with 30 suppressions unchanged. Exactly 255 prior findings cleared and 162 appeared at changed call sites. Symbols passed with zero findings and zero suppressions. The remaining 23 crates include test support placement, worker wiring and other existing obligations. Keep the migration open.
 
 **Verified locally.** All 395 TM definitions and the locked all-target workspace build passed. The combined CLI, SDK, engine, query and symbols run passed 636 tests and doctests. The engine passed 11,502 checks, query 9,412 and symbols 686, including growth collection. Asymptote formatting and Clippy passed. After moving the two TypeScript recorder assertions into the provider case table, all 95 provider tests and strict Clippy passed. The final full scan removed exactly the two test-shape findings without additions.
 
@@ -109,31 +115,32 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
-| Adapters | `engine` | 1,243 | 9 |
-| Adapters | `languages/interface` | 787 | 10 |
-| Adapters | `kernel/table/adapters/store` | 373 | 0 |
-| Edges | `edges/sdk` | 600 | 3 |
-| Edges | `edges/cli` | 352 | 2 |
-| Kernel | `kernel/operators` | 1,953 | 5 |
+| Adapters | `engine` | 1,389 | 9 |
+| Adapters | `languages/interface` | 810 | 10 |
+| Adapters | `kernel/table/adapters/store` | 45 | 0 |
+| Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
+| Edges | `edges/sdk` | 579 | 3 |
+| Edges | `edges/cli` | 346 | 2 |
+| Kernel | `kernel/operators` | 2,492 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 313 | 0 |
 | Kernel | `kernel/programs` | 169 | 0 |
-| Kernel | `kernel/relations` | 164 | 0 |
-| Kernel | `kernel/table/interface` | 124 | 0 |
-| Kernel | `kernel/tree` | 110 | 0 |
+| Kernel | `kernel/relations` | 163 | 0 |
+| Kernel | `kernel/table/interface` | 0 | 0 |
+| Kernel | `kernel/tree` | 6 | 0 |
 | Kernel | `kernel/symbols` | 0 | 0 |
-| Providers | `languages/adapters/python` | 1,010 | 0 |
+| Providers | `languages/adapters/python` | 1,017 | 0 |
 | Providers | `languages/adapters/rust` | 591 | 0 |
-| Providers | `languages/adapters/typescript` | 328 | 0 |
+| Providers | `languages/adapters/typescript` | 331 | 0 |
 | Providers | `languages/adapters/go` | 265 | 0 |
 | Providers | `languages/adapters/toml` | 93 | 0 |
 | Providers | `languages/adapters/html` | 90 | 0 |
 | Providers | `languages/adapters/css` | 81 | 0 |
 | Providers | `languages/adapters/markdown` | 65 | 0 |
 | Providers | `languages/adapters/json` | 19 | 0 |
-| Workflows | `workflows/query` | 524 | 1 |
+| Workflows | `workflows/query` | 558 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **23 crates with remaining work** | **9,880** | **30** |
+| **Total** | **22 crates with remaining work** | **10,048** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
