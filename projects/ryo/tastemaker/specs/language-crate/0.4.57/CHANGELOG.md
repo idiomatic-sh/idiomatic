@@ -1,3 +1,7 @@
+## 0.4.57
+
+Select the provider fixture and benchmark contracts for injected dictionary services.
+
 ## 0.4.56
 
 Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.

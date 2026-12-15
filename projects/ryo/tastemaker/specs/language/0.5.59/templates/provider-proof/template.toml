@@ -21,7 +21,7 @@ fn subject(request: Input) -> Result<Value, Failure> {
     let kit = compile_error!("TM: create a recording kit with shared observations");
     let dependencies = compile_error!("TM: configure worker dependencies for the recording kit");
     let mut registrar = compile_error!("TM: supply the test registrar");
-    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let linked = crate::factory::new(kit.clone(), dependencies, dictionaries, &mut registrar)?;
     compile_error!("TM: exercise linked with request and return its result and the kit's observations")
 }

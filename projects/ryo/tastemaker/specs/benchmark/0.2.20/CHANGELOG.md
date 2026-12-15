@@ -1,3 +1,7 @@
+## 0.2.20
+
+Compose the benchmark dictionary through the test support factory.
+
 ## 0.2.19
 
 Accept borrowed fact sources directly in numbered file consumers.

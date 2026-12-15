@@ -55,7 +55,7 @@ where
     pub(crate) fn reading(&self, source: &'static str) -> Reading {
         let path = ryo_language::SourcePath::from(SHOWN);
         let trees = ryo_language::FileTreeFactory::new(self.storage.clone());
-        let dictionaries = ryo_language::DictionaryFactory::new(self.storage.clone());
+        let dictionaries = ryo_language::testing::dictionaries::factory::new(self.storage.clone());
         let mut parsed = compile_error!("TM: parse source through the production worker at path with trees and dictionaries");
         let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
         let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
