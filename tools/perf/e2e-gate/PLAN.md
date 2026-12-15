@@ -11,21 +11,48 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 3. Prove the actual production path uses edge-selected dependencies and instruments. Verify each component replay against an independent expected result and prove incorrect answers fail. Exercise whole-program time, CPU and memory attribution. Record what each gate protects and what remains unverified.
 4. Verify the seven workloads, including the full 418-rule Ruff cases, fast and one-file checks. Resolve reference disagreements before claiming parity. Establish quiet one- and ten-worker baselines, then evaluate #194, #195 and #196 separately on the updated stack.
 
-## Parallel migration across all 25 crates
+## Dependency order across all 25 crates
 
-Once the specs and baseline are verified, assign independent crate changes to agents in separate worktrees. Start with the shared contracts and the first independent consumers. Keep the available agents busy by splitting large families by crate and taking the next unblocked crate as each finishes. Publish each shared signature once before changing its callers.
+Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` to check the production dependency graph before splitting work. Complete each stage before starting the next. Run independent work in parallel inside the current stage. When a contract changes, include all required caller migrations in that PR and verify the workspace still builds. Each changed path has one owner.
 
-| Scope | Crates | Ownership |
-|---|---:|---|
-| Kernel | 8 | Tree, symbols, relations, table interface, RyoQL, plan, programs and operators |
-| Adapters | 4 | Store, column pool, engine and shared language interface |
-| Providers | 9 | CSS, Go, HTML, JSON, Markdown, Python, Rust, TOML and TypeScript |
-| Workflows | 2 | Query and validate |
-| Edges | 2 | CLI and SDK |
+| Stage | Crates | Order within stage | Findings at [#1118](https://github.com/idiomatic-sh/idiomatic/pull/1118) |
+|---|---:|---|---:|
+| Kernel | 10 | Symbols and table interface, then tree and both table adapters, then relations → operators → RyoQL → plan → programs | 2,303 |
+| Languages | 10 | Shared language interface, then the nine providers in parallel | 2,545 |
+| Engine | 1 | Scan and cross-file execution against the kernel and language contracts | 1,032 |
+| Workflows | 2 | Query and validate | 587 |
+| Edges | 2 | CLI and SDK | 512 |
 
-The integration owner coordinates shared contracts, workspace files, edge wiring and the PR stack. One agent owns each changed path at a time. Agents use the same scaffolds and run scoped TM, Asymptote, behavioral tests and replays for their changes. Integrate by dependency order and run the full workspace checks on the combined revision. Record findings, suppressions, replay evidence, Opus review and CI separately for each batch. Keep PRs scoped to issues and avoid duplicate full builds on this machine.
+Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and Opus review while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
+
+### What the 6,979 findings represent
+
+The baseline is the full TM scan of [2eb1cd1f6](https://github.com/idiomatic-sh/idiomatic/commit/2eb1cd1f6). This counts each diagnostic once. Related checks can flag one implementation. For example, 57 pairs of construction findings identify the same type at the same source position.
+
+| Rule family | Findings |
+|---|---:|
+| Service operations, implementations, required modules and constructors | 2,090 |
+| Dependencies carried by operations or data | 1,709 |
+| Concrete component and role selection | 801 |
+| Contract tests, fixtures, replays, benchmark and measurement proofs | 557 |
+| Public surface and ownership of exported types | 431 |
+| Role names and suffixes | 423 |
+| Placement, module boundaries and dependency directions | 385 |
+| Port declarations, signatures and ignored inputs | 274 |
+| Instrumentation injection | 106 |
+| Factory shape and calls | 96 |
+| Rust types and code quality | 79 |
+| File length and forbidden suppressions | 28 |
+
+The 28 suppressed diagnostics are counted separately. Fourteen cover file length, twelve cover trait objects and two cover static interfaces. Fourteen attempted suppressions also trigger a forbidden-suppression finding. Verify the proof behind each reported test gap before attributing it to missing behavior.
 
 ## Enforcement checkpoint
+
+**Kernel foundations above [#1119](https://github.com/idiomatic-sh/idiomatic/pull/1119).** The next integrated work follows the production dependency graph. The [engine checkpoint](https://github.com/idiomatic-sh/idiomatic/tree/6323500eb) is parked off the stack until the language contracts are ready. It is excluded from the kernel numbers.
+
+- **Change.** [Store ownership](https://github.com/idiomatic-sh/idiomatic/commit/f8bb1ef6d) separates packed-table population from the engine’s cross-file population service. The private port, factory wiring and four replay manifests follow the concept. The public store contract and profiling point names stay stable. The [owner test](https://github.com/idiomatic-sh/idiomatic/commit/f689387c1) failed on the original path literal and now requires the exact sibling production service.
+- **Local.** The focused TM 0.1.8 scan after the rename reported zero findings and zero suppressions within symbols, table interface, tree, column pool and store. The scan included the engine type that triggered the collision. The test path assertion changed afterward. All 340 Nextest tests across the five crates passed. Store passed strict Clippy, its doctests, 1,152 replay audit checks and 1,072 sample checks. Opus reviewed the change and the follow-up assertion. The full scan runs separately on the integrated code.
+- **Remote.** The parent Ryo PR checks were in progress at the last observation. The kernel branch needs its own remote checks. Relations and operators are in progress, with RyoQL, plan and programs to follow.
 
 **Planner pack state above [#1118](https://github.com/idiomatic-sh/idiomatic/pull/1118).** [The implementation](https://github.com/idiomatic-sh/idiomatic/commit/6043cd537) moves pack admission, rollback, relation production and scope lookup onto their service contracts. The full workspace result at #1116 was 7,156 findings, zero imports and 28 suppressions, down 52 with zero additions. That scan predates #1117 onward.
 
