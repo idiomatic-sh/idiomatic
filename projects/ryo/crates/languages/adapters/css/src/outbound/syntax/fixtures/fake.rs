@@ -4,13 +4,22 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
 use crate::domain::syntax::types::{Field, Kind, kind_bits};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{NameText, Offset, SyntaxAcceptance};
 
 /// A fixture parser for comment-only files and invalid bytes.
-pub(crate) struct SyntaxFake<V>(pub(crate) V);
+pub(crate) struct SyntaxFake<V> {
+    /// Records the spelling decoded by the fixture parser.
+    view: V,
+}
+
+impl<V> SyntaxFake<V> {
+    /// Bind the same file view used to read the finished tree.
+    pub(crate) const fn new(view: V) -> Self {
+        Self { view }
+    }
+}
 
 impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>> SyntaxOutboundPort<I>
     for SyntaxFake<V>
@@ -57,7 +66,7 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
         let bytes: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = field_bits(Field::None);
+        let none = ryo_language::FieldCode::from(Field::None);
         builder.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, start);
         let acceptance = if let Ok(text) = std::str::from_utf8(bytes) {
             if let Some(comment) = text
@@ -65,9 +74,12 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
                 .and_then(|body| body.strip_suffix("*/"))
             {
                 builder.token(kind_bits(Kind::Extra(Extra::Comment)), none, start, end);
-                self.parser
-                    .0
-                    .record(&mut scratch.decodings, start, end, NameText::from(comment));
+                self.parser.view.record(
+                    &mut scratch.decodings,
+                    start,
+                    end,
+                    NameText::from(comment),
+                );
             }
             SyntaxAcceptance::Accepted
         } else {

@@ -1,171 +1,320 @@
-//! The writer of the adapter, its tree-sink trait, and pure parser helpers.
+//! Write numbered syntax events, buffering each declaration until the roles of its parts are known.
 
-pub(super) mod service;
+use super::constants::EMPTY;
+use super::types::HoldState;
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{
+    DeclPart, Decodings, HeldOp, OpIndex, TextBuffer, TextIndex, TextRange,
+};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{BANG, IMPORTANT};
+use crate::domain::syntax::types::{
+    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal, kind_bits,
+};
+use crate::domain::tokens::types::Token as Lexeme;
+use ryo_language::{ByteSlice, Count, NameText, Offset};
 
-use super::constants::{IMPORT, RULE_BODIES, URL};
-use super::types::{Body, ByteIndex, Contents, CssText, Recovered, RecoveryList};
-use crate::domain::file_view::types::TextBuffer;
-use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::service::mirror;
-use cssparser::{Delimiter, ParseError, Parser, Token};
-use ryo_language::{NameText, Offset};
-
-/// A tree the writer writes the library's callbacks and tokens into.
-pub(super) trait Out {
-    /// Measuring kit used by the underlying file tree.
-    type Kit: ryo_language::Instruments;
-    /// Opens a node of `kind` at `at`.
-    fn enter(&mut self, kind: Kind, at: Offset);
-    /// Closes the innermost node at `at`.
-    fn leave(&mut self, at: Offset);
-    /// Writes a token of `kind` over `from..to`, with the text the library decoded from it when it is given.
-    fn token(&mut self, kind: Kind, from: Offset, to: Offset, decoded: Option<NameText<'_>>);
-    /// Records what is said of the file at `from..to`.
-    fn diagnose(&mut self, message: NameText<'_>, from: Offset, to: Offset);
-}
-
-/// Where the parser is, in bytes from the start of its text.
-pub(super) fn place(input: &Parser<'_>) -> ByteIndex {
-    ByteIndex(input.position().byte_index())
-}
-
-/// Whether the value `input` holds has a `{}` block at its top beside other content.
-pub(super) fn contents(input: &mut Parser<'_>) -> Contents {
-    let mut block = false;
-    let mut content = 0_usize;
-    while let Ok(token) = input.next() {
-        block |= matches!(token, Token::CurlyBracketBlock);
-        content += 1;
-    }
-    if block && content > 1 {
-        Contents::HoldsBlock
-    } else {
-        Contents::Plain
-    }
-}
-
-/// What the body of the at-rule `name` holds: rules for an at-rule CSS defines so, with or without a vendor prefix (`-webkit-`).
-pub(super) fn body_of(name: NameText<'_>) -> Body {
-    let raw: &str = name.into();
-    let unprefixed = raw
-        .strip_prefix('-')
-        .and_then(|rest| rest.split_once('-'))
-        .map_or(raw, |(_, rest)| rest);
-    if RULE_BODIES
-        .iter()
-        .any(|each| each.eq_ignore_ascii_case(unprefixed))
+/// Reports whether `(bang, word)` forms CSS `!important`.
+#[must_use = "discarding the returned value drops computed data"]
+fn is_important_pair(bang: Word<'_>, word: Word<'_>) -> Importance {
+    let bang_text: &str = bang.spelled.into();
+    let word_text: &str = word.decoded.unwrap_or(word.spelled).into();
+    if bang.kind == Kind::Token(Lexeme::Delim)
+        && bang_text == BANG
+        && word.kind == Kind::Token(Lexeme::Ident)
+        && word_text.eq_ignore_ascii_case(IMPORTANT)
     {
-        Body::Rules
+        Importance::Important
     } else {
-        Body::Components
+        Importance::Regular
     }
 }
 
-/// Read a written URL or import without consuming the following parser input.
-pub(super) fn target<'a>(
-    parser: &mut Parser<'_>,
-    token: &'a Token<'_>,
-    text: &'a mut TextBuffer,
-) -> Option<NameText<'a>> {
-    if let Token::UnquotedUrl(url) = token {
-        return Some(NameText::from(url.as_ref()));
+/// Returns the field role of the `place`-th non-trivia word of a declaration.
+#[must_use = "discarding the returned value drops computed data"]
+const fn declaration_word_field(
+    place: WordPosition,
+    word_count: WordTotal,
+    name: NamePresence,
+    colon: ColonPresence,
+    importance: Importance,
+) -> Field {
+    let value_end = match importance {
+        Importance::Important => word_count.0.saturating_sub(2),
+        Importance::Regular => word_count.0,
+    };
+    if place.0 == 0 && matches!(name, NamePresence::Present) {
+        Field::Name
+    } else if matches!(importance, Importance::Important) && place.0 + 1 == word_count.0 {
+        Field::Important
+    } else if place.0 >= 2 && place.0 < value_end && matches!(colon, ColonPresence::Present) {
+        Field::Value
+    } else {
+        Field::None
     }
-    if let Token::Function(name) = token
-        && name.eq_ignore_ascii_case(URL)
-    {
-        let state = parser.state();
-        let found = parser.parse_nested_block(|inner| {
-            let url = inner.expect_string()?;
-            text.0.clear();
-            text.0.push_str(url.as_ref());
-            Ok::<_, ParseError<()>>(())
-        });
-        parser.reset(&state);
-        // A malformed URL has no resolved import target.
-        if found.is_err() {
-            return None;
+}
+
+/// Reusable declaration-buffering slices borrowed from `ParserScratch`.
+pub(super) struct HeldBuffers<'a> {
+    /// Buffered operations inside the currently open declaration.
+    pub(super) ops: &'a mut Vec<HeldOp>,
+    /// Concatenated decoded token text for buffered declarations.
+    pub(super) text: &'a mut TextBuffer,
+    /// Top-level non-trivia parts of the declaration being flushed.
+    pub(super) parts: &'a mut Vec<DeclPart>,
+    /// Per-op field roles indexed by `place` in `ops`.
+    pub(super) roles: &'a mut Vec<Field>,
+}
+
+/// The tree written into the builder of a file's tree.
+pub(super) struct Numbered<'b, 't, 'd, Tree, V> {
+    /// Worker-bound decoder for direct and buffered tokens.
+    view: &'d V,
+    /// What the tree is written through.
+    pub(super) builder: &'b mut Tree,
+    /// The bytes of the file, which a token's text is read from.
+    text: ByteSlice<'t>,
+    /// How many diagnostics have been recorded for the file.
+    pub(super) said: Count,
+    /// Whether a declaration is currently open and buffering operations.
+    holding: HoldState,
+    /// Number of nested nodes open inside the buffered declaration.
+    held_depth: Count,
+    /// Reusable declaration buffering storage.
+    held: HeldBuffers<'d>,
+    /// What the library decoded of the tokens, kept beside the tree.
+    decodings: &'d mut Decodings,
+}
+
+/// Returns the UTF-8 text of `from..to` in `text`, or empty when out of range / non-UTF-8.
+fn spelled_slice(text: ByteSlice<'_>, from: Offset, to: Offset) -> NameText<'_> {
+    text.row_text(from, to)
+}
+
+/// Builds a `Word` view for `part` using `source` and `held_text`.
+fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart) -> Word<'a> {
+    let spelled = if part.from == Offset::from(0_u32) && part.to == Offset::from(0_u32) {
+        NameText::from(EMPTY)
+    } else {
+        spelled_slice(source, part.from, part.to)
+    };
+    let decoded = part
+        .decoded
+        .and_then(|range| held_text.0.get(range.start.0..range.end.0))
+        .map(NameText::from);
+    Word {
+        kind: part.kind,
+        spelled,
+        decoded,
+    }
+}
+
+impl<'b, 't, 'd, Tree: ryo_language::TreeRead, V: FileViewServicePort>
+    Numbered<'b, 't, 'd, Tree, V>
+{
+    /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
+    pub(super) fn new(
+        builder: &'b mut Tree,
+        text: ByteSlice<'t>,
+        decodings: &'d mut Decodings,
+        held: HeldBuffers<'d>,
+        view: &'d V,
+    ) -> Self {
+        held.ops.clear();
+        held.text.0.clear();
+        held.parts.clear();
+        held.roles.clear();
+        Self {
+            builder,
+            view,
+            text,
+            said: Count::from(0_usize),
+            holding: HoldState::Direct,
+            held_depth: Count::from(0_usize),
+            held,
+            decodings,
         }
-    } else if let Token::AtKeyword(name) = token
-        && name.eq_ignore_ascii_case(IMPORT)
-    {
-        let state = parser.state();
-        let found = parser.expect_url_or_string();
-        parser.reset(&state);
-        text.0.clear();
-        let Ok(target) = found else {
-            return None;
+    }
+
+    /// Collects the top-level non-trivia parts of the buffered declaration and assigns their field roles.
+    fn assign_roles(&mut self) {
+        let mut depth = 0_usize;
+        self.held.parts.clear();
+        for (place, op) in self.held.ops.iter().enumerate() {
+            match *op {
+                HeldOp::Enter(kind, _) => {
+                    if depth == 0 {
+                        self.held.parts.push(DeclPart {
+                            place: OpIndex(place),
+                            kind,
+                            from: Offset::from(0_u32),
+                            to: Offset::from(0_u32),
+                            decoded: None,
+                        });
+                    }
+                    depth += 1;
+                }
+                HeldOp::Leave(_) => depth = depth.saturating_sub(1),
+                HeldOp::Token(kind, from, to, decoded) => {
+                    if depth == 0
+                        && !matches!(
+                            kind,
+                            Kind::Token(Lexeme::Whitespace) | Kind::Extra(Extra::Comment)
+                        )
+                    {
+                        self.held.parts.push(DeclPart {
+                            place: OpIndex(place),
+                            kind,
+                            from,
+                            to,
+                            decoded,
+                        });
+                    }
+                }
+            }
+        }
+        let word_count = WordTotal(self.held.parts.len());
+        let name = if self
+            .held
+            .parts
+            .first()
+            .is_some_and(|part| part.kind == Kind::Token(Lexeme::Ident))
+        {
+            NamePresence::Present
+        } else {
+            NamePresence::Absent
         };
-        text.0.push_str(target.as_ref());
-    } else {
-        return None;
+        let colon = if self
+            .held
+            .parts
+            .get(1)
+            .is_some_and(|part| part.kind == Kind::Token(Lexeme::Colon))
+        {
+            ColonPresence::Present
+        } else {
+            ColonPresence::Absent
+        };
+        let importance = if let [.., bang, word] = self.held.parts.as_slice() {
+            is_important_pair(
+                word_of(self.text, self.held.text, *bang),
+                word_of(self.text, self.held.text, *word),
+            )
+        } else {
+            Importance::Regular
+        };
+        self.held.roles.clear();
+        self.held.roles.resize(self.held.ops.len(), Field::None);
+        for (word_idx, part) in self.held.parts.iter().enumerate() {
+            if let Some(slot) = self.held.roles.get_mut(part.place.0) {
+                *slot = declaration_word_field(
+                    WordPosition(word_idx),
+                    word_count,
+                    name,
+                    colon,
+                    importance,
+                );
+            }
+        }
     }
-    Some(NameText::from(text.0.as_str()))
+
+    /// Writes what a closed declaration held, each of its parts in its role, and closes it at `at`.
+    fn flush(&mut self, at: Offset) {
+        self.assign_roles();
+        for (place, op) in self.held.ops.iter().enumerate() {
+            let field = ryo_language::FieldCode::from(
+                self.held.roles.get(place).copied().unwrap_or(Field::None),
+            );
+            match *op {
+                HeldOp::Enter(kind, start) => {
+                    self.builder.enter_node(kind_bits(kind), field, start);
+                }
+                HeldOp::Leave(end) => self.builder.leave_node(end),
+                HeldOp::Token(kind, from, to, None) => {
+                    self.builder.token(kind_bits(kind), field, from, to);
+                }
+                HeldOp::Token(kind, from, to, Some(range)) => {
+                    self.builder.token(kind_bits(kind), field, from, to);
+                    if let Some(decoded) = self.held.text.0.get(range.start.0..range.end.0) {
+                        self.view
+                            .record(self.decodings, from, to, NameText::from(decoded));
+                    }
+                }
+            }
+        }
+        self.held.ops.clear();
+        self.held.text.0.clear();
+        self.builder.leave_node(at);
+    }
 }
 
-/// The kind of the token that closes the block `token` opens: its mirror; nothing for a token that opens none.
-pub(super) const fn closer(token: Kind) -> Option<Kind> {
-    match token {
-        Kind::Token(lexeme) => match mirror(lexeme) {
-            Some(closed) => Some(Kind::Token(closed)),
-            None => None,
-        },
-        Kind::Node(_) | Kind::Extra(_) => None,
-    }
-}
-
-/// Advances `scan` past leading whitespace, comments, CDO (`<!--`), and CDC (`-->`).
-fn skip_sheet_trivia(scan: &mut Parser<'_>) {
-    loop {
-        let state = scan.state();
-        if !matches!(
-            scan.next_including_whitespace_and_comments(),
-            Ok(Token::WhiteSpace(..) | Token::Comment(..) | Token::CDO | Token::CDC)
-        ) {
-            scan.reset(&state);
+impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> Numbered<'_, '_, '_, Tree, V> {
+    /// Open a node, holding its children until declaration roles are available.
+    pub(super) fn enter(&mut self, kind: Kind, at: Offset) {
+        if self.holding == HoldState::Buffering {
+            self.held.ops.push(HeldOp::Enter(kind, at));
+            self.held_depth = Count::from(usize::from(self.held_depth).saturating_add(1));
             return;
         }
-    }
-}
-
-/// Locates the exact start offset of a recovered `slice` within `text[before..after]` without pointer arithmetic.
-pub(super) fn recovered_start(
-    text: CssText<'_>,
-    before: ByteIndex,
-    after: ByteIndex,
-    slice: Recovered<'_>,
-    list: RecoveryList,
-) -> ByteIndex {
-    let window = text.0.get(before.0..after.0).unwrap_or_default();
-    let mut scan = Parser::new(window);
-    match list {
-        RecoveryList::RuleBody => loop {
-            scan.skip_whitespace();
-            let pos = place(&scan);
-            match scan.next_including_whitespace_and_comments() {
-                Ok(
-                    Token::CloseCurlyBracket
-                    | Token::WhiteSpace(..)
-                    | Token::Semicolon
-                    | Token::Comment(..),
-                ) => {}
-                Ok(_) | Err(_) => return ByteIndex(before.0 + pos.0),
-            }
-        },
-        RecoveryList::Stylesheet => {
-            skip_sheet_trivia(&mut scan);
-            let pos = place(&scan);
-            if window
-                .get(pos.0..)
-                .is_some_and(|rest| rest.starts_with(slice.0))
-            {
-                return ByteIndex(before.0 + pos.0);
-            }
-            let delimiters = Delimiter::Semicolon | Delimiter::CurlyBracketBlock;
-            match scan.parse_until_after(delimiters, |_| Ok::<(), ParseError<()>>(())) {
-                Ok(()) | Err(_) => {}
-            }
-            skip_sheet_trivia(&mut scan);
-            ByteIndex(before.0 + place(&scan).0)
+        self.builder.enter_node(
+            kind_bits(kind),
+            ryo_language::FieldCode::from(Field::None),
+            at,
+        );
+        if kind == Kind::Node(Node::Declaration) {
+            self.holding = HoldState::Buffering;
+            self.held_depth = Count::from(0_usize);
+            self.held.ops.clear();
+            self.held.text.0.clear();
         }
+    }
+
+    /// Close a node and flush a complete declaration.
+    pub(super) fn leave(&mut self, at: Offset) {
+        if self.holding == HoldState::Buffering {
+            let depth = usize::from(self.held_depth);
+            if depth > 0 {
+                self.held.ops.push(HeldOp::Leave(at));
+                self.held_depth = Count::from(depth.saturating_sub(1));
+            } else {
+                self.holding = HoldState::Direct;
+                self.flush(at);
+            }
+            return;
+        }
+        self.builder.leave_node(at);
+    }
+
+    /// Record a token and its decoded spelling when available.
+    pub(super) fn token(
+        &mut self,
+        kind: Kind,
+        from: Offset,
+        to: Offset,
+        decoded: Option<NameText<'_>>,
+    ) {
+        if self.holding == HoldState::Buffering {
+            let range = decoded.map(|text| {
+                let start_idx = TextIndex(self.held.text.0.len());
+                self.held.text.0.push_str(<&str>::from(text));
+                TextRange {
+                    start: start_idx,
+                    end: TextIndex(self.held.text.0.len()),
+                }
+            });
+            self.held.ops.push(HeldOp::Token(kind, from, to, range));
+            return;
+        }
+        let field = ryo_language::FieldCode::from(Field::None);
+        self.builder.token(kind_bits(kind), field, from, to);
+        if let Some(text) = decoded {
+            self.view.record(self.decodings, from, to, text);
+        }
+    }
+
+    /// Record one diagnostic against the original byte range.
+    pub(super) fn diagnose(&mut self, message: NameText<'_>, from: Offset, to: Offset) {
+        self.builder.diagnose(from, to, message);
+        self.said = Count::from(usize::from(self.said).saturating_add(1));
     }
 }

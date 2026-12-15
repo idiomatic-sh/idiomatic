@@ -4,19 +4,20 @@ use crate::domain::file_view::types::{CssScratch, ParserScratch};
 use crate::domain::file_view::{self, interface::FileViewServicePort};
 use crate::domain::walked_targets::{self, interface::WalkedTargetsServicePort};
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{Cells as _, Instruments, Terms as _};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort};
+use ryo_language::{Instruments, Terms as _};
 
 /// Select the worker's file view.
 pub(crate) fn build_view<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    grammar: impl SyntaxServicePort + Clone + Send + Sync + 'static,
 ) -> impl FileViewServicePort<Instruments = I> + Clone
 where
     I: Instruments,
 {
-    file_view::factory::new(instruments, dictionaries, |file, at| {
-        ryo_language::CellsService.node_id(file, at)
+    file_view::factory::new(instruments, dictionaries, move |file, at| {
+        grammar.node(file, at)
     })
 }
 
@@ -54,6 +55,7 @@ where
 fn build_walk<I, L>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -67,6 +69,11 @@ where
             instruments.clone(),
             dictionaries.clone(),
             language(instruments.clone()),
+            crate::domain::syntax::factory::new(
+                instruments.clone(),
+                ryo_language::CellsService,
+                lookup.clone(),
+            ),
         )
     }
 }
@@ -100,11 +107,12 @@ pub(crate) fn build_worker<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    grammar: impl SyntaxServicePort + Clone + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = CssScratch>
 where
     I: Instruments,
 {
-    let views = build_view(instruments.clone(), dictionaries.clone());
+    let views = build_view(instruments.clone(), dictionaries.clone(), grammar.clone());
     let targets = build_targets(instruments.clone(), views.clone());
     let readers = build_readers(
         instruments.clone(),
@@ -114,7 +122,7 @@ where
     );
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone(), targets);
-    walk::factory::new(instruments, syntax, language, views, fills)
+    walk::factory::new(instruments, syntax, language, grammar, views, fills)
 }
 
 /// Bind the project use case for both linking and registration.
@@ -153,6 +161,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         dictionaries.clone(),
+        ryo_language::FileTrees::lookup(registrar.trees()).clone(),
         crate::domain::language::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);

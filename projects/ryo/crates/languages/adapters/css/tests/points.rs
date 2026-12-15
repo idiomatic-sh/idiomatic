@@ -26,7 +26,13 @@ fn check_item_contracts(
     check_item_contracts(
         cases,
         env!("CARGO_MANIFEST_DIR"),
-        |case| (case.expected.relation, case.relation, case.expected.rows),
+        |case| {
+            (
+                case.expected.relation,
+                case.relation,
+                case.expected.reading.rows,
+            )
+        },
         support::replay::Provider::open,
         support::replay::Provider::read,
         support::replay::Provider::expected,
@@ -62,7 +68,13 @@ fn same_member_in_another_provider_fails() {
     let failure = check_item_contracts(
         vec![comment],
         concat!(env!("CARGO_MANIFEST_DIR"), "/../html"),
-        |case| (case.expected.relation, case.relation, case.expected.rows),
+        |case| {
+            (
+                case.expected.relation,
+                case.relation,
+                case.expected.reading.rows,
+            )
+        },
         support::replay::Provider::open,
         |port, selection, _, _| {
             support::replay::Provider::read(

@@ -4,8 +4,7 @@
 use super::fixtures::{FillProbe, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{CssScratch, ParserScratch};
-use crate::domain::syntax::service::{field_bits, field_name, fields};
-use crate::domain::syntax::types::{kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::types::{Field, kind_bits, kind_name, kind_of, kinds};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use ryo_language::walk::interface::{
@@ -19,6 +18,7 @@ use ryo_language::{
 use ryo_replay::{PointProbe, RecordingKit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use strum::IntoEnumIterator as _;
 
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
@@ -116,12 +116,12 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
                         == Some(&kind_name(kind))
             });
-            let fields_ok = fields().all(|field| {
+            let fields_ok = Field::iter().all(|field| {
                 names
                     .fields
                     .0
-                    .get(usize::from(u16::from(field_bits(field))))
-                    == Some(&field_name(field))
+                    .get(usize::from(u16::from(ryo_language::FieldCode::from(field))))
+                    == Some(&ryo_language::NameText::from(field))
             });
             Ok(kinds_ok && fields_ok)
         }
@@ -232,7 +232,7 @@ impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoV
 /// The production walk must balance its syntax measurement before forwarding the error.
 fn failed_parse() -> Result<bool, WalkError> {
     let point = PointProbe::new("css.walk.syntax");
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::view(
         point.worker(),
         ryo_language::testing::dictionaries::factory::new(point.worker()),
     );
@@ -248,6 +248,7 @@ fn failed_parse() -> Result<bool, WalkError> {
         point.worker(),
         FailingSyntax(Arc::clone(&calls)),
         crate::domain::language::factory::new(point.worker()),
+        crate::fixtures::contracts::grammar(point.worker()),
         view,
         super::readers::fills::factory::new(point.worker(), readers),
     );

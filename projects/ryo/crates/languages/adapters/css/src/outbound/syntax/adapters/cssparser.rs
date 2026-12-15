@@ -7,7 +7,6 @@ pub(crate) mod factory;
 pub(crate) mod fixtures;
 mod schemas;
 mod types;
-mod walk;
 mod writer;
 
 #[cfg(test)]

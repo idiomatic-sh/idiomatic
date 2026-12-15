@@ -5,9 +5,9 @@ use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::view(
         crate::fixtures::contract::QuietKit,
         ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
     );
-    check(&SyntaxFake(view));
+    check(&SyntaxFake::new(view));
 }

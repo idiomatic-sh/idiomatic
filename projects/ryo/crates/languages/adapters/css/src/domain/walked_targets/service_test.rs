@@ -145,7 +145,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     assert_eq!(out.0, "src/logo.png?v=1");
 
     let storage = Probe::default();
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::view(
         storage.clone(),
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
     );
@@ -262,7 +262,7 @@ fn succeeds() {
         &super::factory::new(Probe::clone(&probe), view, probe.clone(), binding),
         &probe,
     );
-    let plain_view = crate::factory::build_view(
+    let plain_view = crate::fixtures::contracts::view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );

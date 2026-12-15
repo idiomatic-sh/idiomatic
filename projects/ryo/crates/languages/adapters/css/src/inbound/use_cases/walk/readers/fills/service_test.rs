@@ -57,7 +57,7 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
