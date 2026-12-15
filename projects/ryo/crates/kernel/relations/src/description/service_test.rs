@@ -91,7 +91,7 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
 #[test]
 fn bound_description_preserves_order_types_and_both_dependency_blocks() {
     let kit = Recorder::default();
-    let catalog = crate::factory::new(kit.clone());
+    let catalog = crate::factory::new(kit.clone()).catalog();
     let reader = catalog.description();
     let columns = reader.describe(
         catalog

@@ -25,9 +25,15 @@ pub trait EncodedRows {
 }
 
 /// Project a typed sequence into stored words and partial reports.
-pub trait ProjectRows {
+pub trait FormServicePort {
     /// Drain the batch without buffering an intermediate copy.
     fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows)
     where
         Self: Sized;
+}
+
+/// Borrow a worker's encoder and partial report delivery for a batch.
+pub trait FormSessionsServicePort {
+    /// Bind the row operations to this worker's recorder.
+    fn form(&self) -> impl FormServicePort;
 }

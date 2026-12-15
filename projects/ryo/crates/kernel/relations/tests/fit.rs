@@ -37,7 +37,7 @@ fn submit(writer: &mut impl RowWriter, row: SyntaxChildRow, file: FileId, missin
 #[test]
 fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
     const ORDINAL: Integer =
-        ryo_relations::cells::service::integer_from_le_bytes(7_i64.to_le_bytes());
+        ryo_relations::cells::types::integer_from_le_bytes(7_i64.to_le_bytes());
     let file = FileId::from(19);
     let row = SyntaxChildRow {
         parent: 3_u64.into(),

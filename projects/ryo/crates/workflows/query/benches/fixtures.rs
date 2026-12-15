@@ -130,7 +130,7 @@ pub(crate) fn real_loader() -> impl LoadServicePort {
                 InnerOff,
             ),
             typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(InnerOff),
+                ryo_relations::factory::new(InnerOff).catalog(),
                 ryo_plan::factory::new(InnerOff).sessions(),
             ))
             .typing(),

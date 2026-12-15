@@ -41,7 +41,8 @@ use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup, RelationNotes, RowScope};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::Description;
-use ryo_relations::form::interface::ProjectRows;
+use ryo_relations::form::interface::FormServicePort as _;
+use ryo_relations::form::interface::FormSessionsServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -177,7 +178,7 @@ where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync,
+    P: FormSessionsServicePort + Send + Sync,
 {
     /// Read shared blocks without allocating a new worker.
     pub(crate) stores: Arc<F>,
@@ -205,7 +206,7 @@ where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync,
+    P: FormSessionsServicePort + Send + Sync,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProjectPopulation))
@@ -221,7 +222,7 @@ where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync,
+    P: FormSessionsServicePort + Send + Sync,
 {
     /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file
     /// run (`WholeProject`).
@@ -302,7 +303,9 @@ where
                     )));
                 }
                 let mut collector = ProjectRowCollector::default();
-                self.projector.project_rows(&mut staged, &mut collector);
+                self.projector
+                    .form()
+                    .project_rows(&mut staged, &mut collector);
                 let target = VisitDrainTarget {
                     catalog: &self.catalog,
                     symbols: &symbols,
@@ -413,7 +416,7 @@ where
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync + Clone,
+    P: FormSessionsServicePort + Send + Sync + Clone,
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
@@ -822,7 +825,7 @@ where
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync + Clone,
+    P: FormSessionsServicePort + Send + Sync + Clone,
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
@@ -974,7 +977,7 @@ where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ProjectRows + Send + Sync,
+    P: FormSessionsServicePort + Send + Sync,
 {
     fn reads_in_visit(&self) -> NoteRequest {
         if self.visit.is_some() {

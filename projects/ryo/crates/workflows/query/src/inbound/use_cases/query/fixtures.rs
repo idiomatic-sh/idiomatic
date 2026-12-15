@@ -68,10 +68,7 @@ use ryo_programs::{
     LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::row_writer::types::Missing;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
@@ -125,7 +122,7 @@ impl<D: Dictionaries<Instruments = Recorder>> FakeScan<D> {
 }
 
 /// Relation projector shared by scan and cross-file workers.
-pub(crate) type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+pub(crate) type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for FakeScan<D> {
     type Instruments = Recorder;
@@ -320,11 +317,7 @@ where
             trees,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(sources.instruments.clone()),
-                    RowWriterService::new(sources.instruments.clone()),
-                    sources.instruments.clone(),
-                ),
+                projector: ryo_relations::factory::new(sources.instruments.clone()),
                 sources,
             })
             .population(),
@@ -689,7 +682,7 @@ impl LoadOutboundPort for CountingKernelLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(rec.clone()),
+                ryo_relations::factory::new(rec.clone()).catalog(),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

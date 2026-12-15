@@ -116,7 +116,7 @@ where
             kit.clone(),
         ),
         typing: crate::factory::new((
-            ryo_relations::factory::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()).catalog(),
             crate::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
@@ -195,7 +195,7 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
 
 /// Build a pre-resolved [`TypingState`] backed by the built-in catalog, descriptions, and terms.
 pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = ryo_relations::factory::new(Off).catalog();
     let description = catalog.description();
     let terms = catalog.terms();
     let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());

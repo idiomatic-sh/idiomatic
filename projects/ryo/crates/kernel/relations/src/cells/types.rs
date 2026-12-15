@@ -4,8 +4,6 @@ use ryo_table::table::types::{ByteSpan, Offset};
 
 /// Unsigned half of the 64-bit node and span representation.
 type WordHalf = u32;
-/// The signed representation of an integer cell.
-type SignedWord = i64;
 /// The four bytes of the external file identifier.
 pub(super) type FileBytes = [u8; 4];
 /// The eight bytes of the external signed integer.
@@ -80,10 +78,6 @@ impl From<Integer> for i64 {
     fn from(value: Integer) -> Self {
         value.0
     }
-}
-/// Attach the checked integer representation.
-pub(super) const fn wrap_integer(value: SignedWord) -> Integer {
-    Integer(value)
 }
 
 /// A node of a file: the file in the high half, where the node starts in the low half.
@@ -195,4 +189,15 @@ pub(super) enum EncodingPoint {
     /// Encode a complete relation row.
     #[strum(serialize = "relations.cells.encode-row")]
     Row,
+}
+
+/// Decodes the file id from its little-endian representation.
+#[must_use = "use the decoded file id"]
+pub const fn file_id_from_le_bytes(bytes: FileBytes) -> FileId {
+    FileId(u32::from_le_bytes(bytes))
+}
+/// Decodes the integer from its little-endian representation.
+#[must_use = "use the decoded integer"]
+pub const fn integer_from_le_bytes(bytes: IntegerBytes) -> Integer {
+    Integer(i64::from_le_bytes(bytes))
 }

@@ -95,6 +95,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         &'static str: From<T>,
     {
         let mut spellings = ryo_relations::factory::new(Off)
+            .catalog()
             .terms()
             .words_of(T::BLOCK)
             .into_iter();

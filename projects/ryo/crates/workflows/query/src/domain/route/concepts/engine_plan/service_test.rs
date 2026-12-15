@@ -58,12 +58,9 @@ use ryo_programs::{
 };
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::{Provenance, Relation, RowScope};
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::Description as _;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -743,7 +740,7 @@ pub(crate) type FullProjectPopulation<D> = ProjectPopulation<
     FakeStore,
     Off,
     SymbolTableService,
-    FormService<RowEncoder<Off>, RowWriterService<Off>, Off>,
+    ryo_relations::factory::Relations<Off>,
     D,
 >;
 type FullRun<Prefix, D> =
@@ -809,7 +806,7 @@ impl<
     type Instruments = Off;
 }
 
-pub(crate) type FullProjector = FormService<RowEncoder<Off>, RowWriterService<Off>, Off>;
+pub(crate) type FullProjector = ryo_relations::factory::Relations<Off>;
 struct FullCfEnv<Prefix, B, D, Trees>(PhantomData<(Prefix, B, D, Trees)>);
 
 impl<
@@ -895,7 +892,7 @@ fn build_lower_service() -> impl LowerServicePort {
             Off,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off),
+            ryo_relations::factory::new(Off).catalog(),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),
@@ -1025,7 +1022,7 @@ where
             missing: NoopMissing,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+                projector: ryo_relations::factory::new(Off),
                 sources,
             })
             .population(),

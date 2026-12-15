@@ -60,7 +60,7 @@ pub(crate) fn observed_checker(
         runs: Arc::clone(&runs),
     };
     let checker = ryo_plan::factory::new((
-        ryo_relations::factory::new(owner.instruments().clone()),
+        ryo_relations::factory::new(owner.instruments().clone()).catalog(),
         owner,
     ))
     .typing();

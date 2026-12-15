@@ -567,7 +567,7 @@ impl<L: TypingServicePort + 'static> ReplayCase<RecordingKit, L> for ReplaceType
 /// Construct a checker at the selected replay point.
 pub(crate) fn typing_service(kit: impl Instruments) -> impl TypingServicePort {
     ryo_plan::factory::new((
-        ryo_relations::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()).catalog(),
         ryo_plan::factory::new(kit).sessions(),
     ))
     .typing()

@@ -253,7 +253,7 @@ where
 /// Attach the selected session owner to the standard query catalog.
 pub(crate) fn typing_checker(sessions: impl TypingSessionsServicePort) -> impl TypingServicePort {
     ryo_plan::factory::new((
-        ryo_relations::factory::new(sessions.instruments().clone()),
+        ryo_relations::factory::new(sessions.instruments().clone()).catalog(),
         sessions,
     ))
     .typing()

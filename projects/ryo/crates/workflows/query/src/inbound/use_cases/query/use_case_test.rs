@@ -68,7 +68,6 @@ use ryo_plan::lower::types::WrittenText;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
 use ryo_relations::row_writer::types::Missing;
-use ryo_relations::{FormService, RowEncoder, RowWriterService};
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
     RyoQlQuery,
@@ -144,7 +143,7 @@ impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
         FakeStore,
         Recorder,
         SymbolTableService,
-        FormService<RowEncoder<Recorder>, RowWriterService<Recorder>, Recorder>,
+        ryo_relations::factory::Relations<Recorder>,
         D,
     >;
     type Shared<'p>

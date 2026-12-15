@@ -1,6 +1,5 @@
 //! Delivery uses the selected recorder and retains file and row specificity.
-use super::interface::ReportDelivery as _;
-use super::service::RowWriterService;
+use super::interface::RowWriterServicePort;
 use super::types::{Missing, ReportScope, ReportText};
 use crate::catalog::types::SyntaxTreeRow;
 use crate::cells::types::FileId;
@@ -33,7 +32,12 @@ impl Rows<SyntaxTreeRow> for Reports {
 #[test]
 fn delivery_preserves_the_affected_rows_and_location() {
     let kit = Recorder::default();
-    let writer = RowWriterService::new(kit.clone());
+    check(&super::factory::new(&kit));
+    let snapshot = kit.snapshot().expect("partials delivered");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["relations.row_writer.partial"].calls, 2);
+}
+fn check(writer: &impl RowWriterServicePort) {
     let mut sink = Reports::default();
     let scope = ReportScope::File(FileId::from(13));
     writer.deliver(
@@ -59,9 +63,6 @@ fn delivery_preserves_the_affected_rows_and_location() {
             (ReportScope::Project, String::from("partial"), Missing::Any)
         ]
     );
-    let snapshot = kit.snapshot().expect("partials delivered");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["relations.row_writer.partial"].calls, 2);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Encode and decode the typed table cells.
-use super::interface::EncodeRow;
-use super::types::{EncodingPoint, FileBytes, IntegerBytes, PlaceNumber, WorkerNumber};
+use super::interface::CellsServicePort;
+use super::types::{EncodingPoint, PlaceNumber, WorkerNumber};
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::CatalogMembership;
 use crate::cells::interface::Cells;
@@ -12,13 +12,10 @@ use ryo_tree::tree_read::types::ChildOrdinal;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
-/// The stateless codec for stored values and source locations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CellsService;
-impl Cells for CellsService {
+impl Cells for crate::CellsService {
     #[inline]
     fn to_bits(&self, value: Value) -> CellWord {
-        encode(value)
+        value.into()
     }
     #[inline]
     fn decode(&self, kind: CellKind, word: CellWord) -> Value {
@@ -68,19 +65,20 @@ impl Cells for CellsService {
     }
 }
 /// Encode the fixed table representation shared by public cells and typed rows.
-#[inline]
-pub(crate) fn encode(value: Value) -> CellWord {
-    CellWord::from(match value {
-        Value::Node(id) => u64::from(id),
-        Value::Symbol(id) => u64::from(u32::from(id)),
-        Value::Name(name) => u64::from(name.hash),
-        Value::File(id) => u64::from(u32::from(id)),
-        Value::Span(span) => {
-            return joined(u32::from(span.start).into(), u32::from(span.end).into());
-        }
-        Value::Number(integer) => i64::from(integer).cast_unsigned(),
-        Value::Flag(flag) => u64::from(flag == Flag::Raised),
-    })
+impl From<Value> for CellWord {
+    fn from(value: Value) -> Self {
+        CellWord::from(match value {
+            Value::Node(id) => u64::from(id),
+            Value::Symbol(id) => u64::from(u32::from(id)),
+            Value::Name(name) => u64::from(name.hash),
+            Value::File(id) => u64::from(u32::from(id)),
+            Value::Span(span) => {
+                return joined(u32::from(span.start).into(), u32::from(span.end).into());
+            }
+            Value::Number(integer) => i64::from(integer).cast_unsigned(),
+            Value::Flag(flag) => u64::from(flag == Flag::Raised),
+        })
+    }
 }
 
 /// Pack the high and low words in their stored order.
@@ -99,17 +97,6 @@ fn low(word: CellWord) -> Half {
         .unwrap_or(u32::MAX)
         .into()
 }
-/// Decodes the file id from its little-endian representation.
-#[must_use = "use the decoded file id"]
-pub const fn file_id_from_le_bytes(bytes: FileBytes) -> FileId {
-    super::types::wrap_file_id(u32::from_le_bytes(bytes))
-}
-/// Decodes the integer from its little-endian representation.
-#[must_use = "use the decoded integer"]
-pub const fn integer_from_le_bytes(bytes: IntegerBytes) -> Integer {
-    super::types::wrap_integer(i64::from_le_bytes(bytes))
-}
-
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
         let (left, right) = (self.hash, other.hash);
@@ -162,19 +149,19 @@ impl From<EncodingPoint> for PointName {
 
 /// Encode all cells of each typed relation row on the selected worker.
 #[derive(Debug, Clone, Copy)]
-pub struct RowEncoder<I> {
+pub(super) struct CellsService<'a, I> {
     /// Worker measurement capability.
-    instruments: I,
+    instruments: &'a I,
 }
 
-impl<I: Instruments> RowEncoder<I> {
+impl<'a, I: Instruments> CellsService<'a, I> {
     /// Bind the worker's instruments once for its rows.
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: &'a I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> EncodeRow for RowEncoder<I> {
+impl<I: Instruments> CellsServicePort for CellsService<'_, I> {
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
@@ -183,17 +170,6 @@ impl<I: Instruments> EncodeRow for RowEncoder<I> {
     {
         self.instruments
             .measure(EncodingPoint::Row.into(), || R::words(row))
-    }
-}
-
-impl<C: Cells> EncodeRow for C {
-    #[inline]
-    fn encode_row<R>(&self, row: R::Row) -> R::Words
-    where
-        R: RelationsItem,
-        CatalogMembership: From<[R; 0]>,
-    {
-        R::words(row)
     }
 }
 

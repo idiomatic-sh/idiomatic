@@ -95,7 +95,7 @@ where
             instruments.clone(),
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(instruments.clone()),
+            ryo_relations::factory::new(instruments.clone()).catalog(),
             ryo_plan::factory::new(instruments.clone()).sessions(),
         ))
         .typing(),

@@ -12,7 +12,7 @@ use ryo_relations::{
     terms::types::WordBlock,
 };
 
-let catalog = ryo_relations::factory::new(instrumentation::Off);
+let catalog = ryo_relations::factory::new(instrumentation::Off).catalog();
 assert_eq!(catalog.scope_of(Function::relation()), RowScope::File);
 assert_eq!(
     catalog.scope_of(Relation::PackageDependency),

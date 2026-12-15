@@ -273,7 +273,7 @@ pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [HostKind::File, HostKind::Number, HostKind::Text];
     // Verify the query-facing view against each hosted kind before timing the catalog.
-    let reader = ryo_relations::factory::new(Off);
+    let reader = ryo_relations::factory::new(Off).catalog();
     for kind in inputs {
         assert_eq!(
             reader.host_kind(kind),

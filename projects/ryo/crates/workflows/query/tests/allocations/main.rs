@@ -65,9 +65,7 @@ use ryo_query::{
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_relations::{
-    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
-};
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
@@ -110,7 +108,7 @@ impl WorkerState for AllocScratch {
 struct AllocScan<D>(PhantomData<fn() -> D>);
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: InternServicePort<Instruments = AllocOff>> ScanWorkers for AllocScan<D> {
     type Instruments = AllocOff;
@@ -320,11 +318,7 @@ where
                 trees,
                 population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(AllocOff),
-                        RowWriterService::new(AllocOff),
-                        AllocOff,
-                    ),
+                    projector: ryo_relations::factory::new(AllocOff),
                     sources,
                 })
                 .population(),
@@ -467,7 +461,7 @@ fn build_alloc_lower() -> impl LowerServicePort {
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(AllocOff),
+            ryo_relations::factory::new(AllocOff).catalog(),
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),

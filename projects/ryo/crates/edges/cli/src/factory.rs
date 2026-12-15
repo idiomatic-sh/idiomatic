@@ -51,10 +51,7 @@ use ryo_query::{
     RowsError, RunReport, RunRequest, SchedulerOutboundPort, SessionReportOutboundPort,
     SkippedDirectories, WorkerCount, WorkersAsked,
 };
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::description::types::RelationName;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, CellsService, DescriptionService, TermsService};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
@@ -177,7 +174,7 @@ where
 }
 
 /// Project rows and report partials through the same worker kit.
-type CliProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type CliProjector<I> = ryo_relations::factory::Relations<I>;
 /// Concrete project population shared between scan and cross-file services.
 type CliProjectPopulation<I, Words, Stores> =
     ProjectPopulation<Stores, I, SymbolTableService, CliProjector<I>, Words>;
@@ -575,11 +572,7 @@ where
         trees: registered.trees.clone(),
         population: ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: FormService::new(
-                RowEncoder::new(kit.clone()),
-                RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
+            projector: ryo_relations::factory::new(kit.clone()),
             sources,
         })
         .population(),
@@ -660,7 +653,7 @@ where
         },
         kind_check: KindCheckService::new(CatalogService, compare, kit.clone()),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()).catalog(),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),

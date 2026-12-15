@@ -743,7 +743,7 @@ fn lower_service(instruments: Off) -> impl LowerServicePort {
             instruments,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(instruments),
+            ryo_relations::factory::new(instruments).catalog(),
             ryo_plan::factory::new(instruments).sessions(),
         ))
         .typing(),

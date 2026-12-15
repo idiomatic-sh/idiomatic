@@ -88,7 +88,7 @@ pub(crate) fn real_lower_service() -> impl LowerServicePort {
             NoopInstruments,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(NoopInstruments),
+            ryo_relations::factory::new(NoopInstruments).catalog(),
             ryo_plan::factory::new(NoopInstruments).sessions(),
         ))
         .typing(),

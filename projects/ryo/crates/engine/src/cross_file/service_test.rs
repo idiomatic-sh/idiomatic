@@ -52,11 +52,8 @@ use ryo_programs::{
     ProgramBase, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
@@ -212,11 +209,7 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = TestRunService<Prefix, D>;
     type Locate = T::Locate;
     type Spread = Sp;
@@ -316,11 +309,7 @@ where
                 builds: Arc::clone(&sources.language.0),
                 inner: crate::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(Off),
-                        RowWriterService::new(Off),
-                        Off,
-                    ),
+                    projector: ryo_relations::factory::new(Off),
                     sources,
                 })
                 .population(),
@@ -578,11 +567,7 @@ impl<
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = TestRunService<Prefix, D>;
     type Locate = T::Locate;
     type Spread = SerialSpread<Off>;
@@ -707,7 +692,7 @@ fn make_counting_service(
             missing: TestMissing,
             population: crate::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+                projector: ryo_relations::factory::new(Off),
                 sources,
             })
             .population(),

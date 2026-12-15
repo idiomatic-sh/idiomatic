@@ -193,7 +193,7 @@ pub use ryo_relations::catalog::types::{
     TokenLink, TokenLinkColumn, TokenLinkRow, TypeBound, TypeBoundColumn, TypeBoundRow, Visibility,
     VisibilityColumn, VisibilityRow, WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow,
 };
-pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
+pub use ryo_relations::cells::types::{file_id_from_le_bytes, integer_from_le_bytes};
 pub use ryo_relations::{
     CatalogService, CellsService, TermsService,
     catalog::interface::Catalog,

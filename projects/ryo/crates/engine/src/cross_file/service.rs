@@ -40,7 +40,7 @@ use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::form::interface::ProjectRows;
+use ryo_relations::form::interface::FormSessionsServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
@@ -72,7 +72,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Language symbol table reader for decoding language symbols during project reads.
     type Symbols: SymbolTable + Send + Sync;
     /// Selected projector for live typed project batches.
-    type Projector: ProjectRows + Send + Sync + Clone;
+    type Projector: FormSessionsServicePort + Send + Sync + Clone;
     /// Operator graph evaluator.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Template line/column locator cloned per file on each shard.

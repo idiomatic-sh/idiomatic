@@ -34,13 +34,10 @@ use ryo_operators::{
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::{Relation, WorkspaceMemberRow};
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_relations::form::interface::ProjectRows;
-use ryo_relations::form::service::FormService;
+use ryo_relations::form::interface::FormSessionsServicePort;
 use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
@@ -164,11 +161,7 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = BenchRunner<O, Prefix>;
     type Locate = T::Locate;
     type Spread = SerialSpread<I>;
@@ -312,7 +305,7 @@ fn check_population<I, P, D>(
 ) -> Result<(), ReplayError>
 where
     I: Instruments,
-    P: ProjectRows + Clone + Send + Sync,
+    P: FormSessionsServicePort + Clone + Send + Sync,
     D: Words<Instruments = I>,
 {
     if builder.supports_in_visit(inventory, &[Relation::WorkspaceMember]) != Presence::Absent {
@@ -455,11 +448,7 @@ where
         };
         let population = ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: FormService::new(
-                RowEncoder::new(kit.clone()),
-                RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
+            projector: ryo_relations::factory::new(kit.clone()),
             sources,
         })
         .population();

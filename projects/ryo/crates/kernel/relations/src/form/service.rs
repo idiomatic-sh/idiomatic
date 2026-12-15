@@ -1,12 +1,12 @@
 //! Builds each admitted relation schema from its declaration.
-use super::interface::{EncodedRows, ProjectRows, TypedBatch};
+use super::interface::{EncodedRows, FormServicePort, TypedBatch};
 use super::types::ProjectionPoint;
 use crate::catalog::collections::relations::interface::ErasedColumns;
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{Column, Relation};
-use crate::cells::interface::EncodeRow;
+use crate::cells::interface::CellsServicePort;
 use crate::cells::types::{FileId, Flag};
-use crate::row_writer::interface::{ReportDelivery, Rows};
+use crate::row_writer::interface::{RowWriterServicePort, Rows};
 use crate::row_writer::types::{Missing, ReportScope, ReportText};
 use crate::terms::types::Optionality;
 use instrumentation::{Instruments, PointName};
@@ -119,10 +119,10 @@ macro_rules! relation_row {
         )
     };
     (@word ($value:expr) $kind:ident) => {
-        $crate::cells::service::encode($crate::cells::types::Value::$kind($value))
+        ryo_table::table::types::CellWord::from($crate::cells::types::Value::$kind($value))
     };
     (@word ($value:expr) $kind:ident $convert:path) => {
-        $crate::cells::service::encode($crate::cells::types::Value::$kind($convert($value)))
+        ryo_table::table::types::CellWord::from($crate::cells::types::Value::$kind($convert($value)))
     };
 }
 
@@ -150,17 +150,17 @@ impl From<ProjectionPoint> for PointName {
 
 /// Project typed rows into a worker's existing staging buffers.
 #[derive(Clone, Copy, Debug)]
-pub struct FormService<E, D, I> {
+pub(super) struct FormService<'a, E, D, I> {
     /// Typed row encoder for the admitted catalog.
     encoder: E,
     /// Delivery of partial reports to this batch's destination.
     reports: D,
     /// Worker measurement capability.
-    instruments: I,
+    instruments: &'a I,
 }
-impl<E: EncodeRow, D: ReportDelivery, I: Instruments> FormService<E, D, I> {
+impl<'a, E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormService<'a, E, D, I> {
     /// Bind the worker's encoder, report delivery and instruments.
-    pub const fn new(encoder: E, reports: D, instruments: I) -> Self {
+    pub(super) const fn new(encoder: E, reports: D, instruments: &'a I) -> Self {
         Self {
             encoder,
             reports,
@@ -169,7 +169,9 @@ impl<E: EncodeRow, D: ReportDelivery, I: Instruments> FormService<E, D, I> {
     }
 }
 
-impl<E: EncodeRow, D: ReportDelivery, I: Instruments> ProjectRows for FormService<E, D, I> {
+impl<E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormServicePort
+    for FormService<'_, E, D, I>
+{
     #[inline]
     fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
         self.instruments.measure(ProjectionPoint::Batch.into(), || {
@@ -194,7 +196,7 @@ struct Projection<'a, E, W> {
 macro_rules! project_items {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl<E: EncodeRow, W: EncodedRows> Rows<crate::catalog::types::$row> for Projection<'_, E, W> {
+            impl<E: CellsServicePort, W: EncodedRows> Rows<crate::catalog::types::$row> for Projection<'_, E, W> {
                 #[inline]
                 fn write(&mut self, row: crate::catalog::types::$row) {
                     let words = self.encoder.encode_row::<crate::catalog::types::$item>(row);
@@ -227,7 +229,7 @@ impl<'a, D, W> Reporting<'a, D, W> {
     }
 }
 
-impl<R, D: ReportDelivery, W: Rows<R>> Rows<R> for Reporting<'_, D, W> {
+impl<R, D: RowWriterServicePort, W: Rows<R>> Rows<R> for Reporting<'_, D, W> {
     #[inline]
     fn write(&mut self, row: R) {
         self.sink.write(row);

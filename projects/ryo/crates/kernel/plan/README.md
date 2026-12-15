@@ -12,7 +12,7 @@ use ryo_ryoql::CheckedQuery;
 
 fn validate(query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
     let checker = ryo_plan::factory::new((
-        ryo_relations::factory::new(Off),
+        ryo_relations::factory::new(Off).catalog(),
         ryo_plan::factory::new(Off).sessions(),
     )).typing();
     checker.check(query)

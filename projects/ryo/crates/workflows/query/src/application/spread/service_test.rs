@@ -48,11 +48,8 @@ use ryo_programs::{
 };
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -179,11 +176,7 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run =
         RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
     type Locate = Trees::Locate;
@@ -242,7 +235,7 @@ where
             missing: EmptyMissing,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+                projector: ryo_relations::factory::new(Off),
                 sources,
             })
             .population(),
@@ -354,7 +347,7 @@ fn build_test_lower(rec: &Recorder) -> impl LowerServicePort + use<> {
             rec.clone(),
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(rec.clone()),
+            ryo_relations::factory::new(rec.clone()).catalog(),
             ryo_plan::factory::new(rec.clone()).sessions(),
         ))
         .typing(),

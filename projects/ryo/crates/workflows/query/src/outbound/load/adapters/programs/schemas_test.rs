@@ -129,7 +129,7 @@ fn sample_programs() -> Programs {
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off),
+            ryo_relations::factory::new(Off).catalog(),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

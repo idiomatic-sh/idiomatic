@@ -254,7 +254,7 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn typing_service_accepts_a_query_with_select_and_call() {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = ryo_relations::factory::new(Off).catalog();
     let description = catalog.description();
     let terms = catalog.terms();
     check(&super::factory::new(

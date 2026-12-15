@@ -64,10 +64,7 @@ use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory as session_report_factory;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::description::types::RelationName;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -353,7 +350,7 @@ impl MissingContribution for ReplayMissing {
 struct CfEnv<Prefix, B, Trees, I, D>(PhantomData<(Prefix, B, Trees, I, D)>);
 
 /// Keep the replay and its backend on the same row representation.
-pub(crate) type ReplayProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+pub(crate) type ReplayProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<
     Prefix: PrefixServicePort + 'static,
@@ -442,11 +439,7 @@ where
                 trees,
                 population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(sources.instruments.clone()),
-                        RowWriterService::new(sources.instruments.clone()),
-                        sources.instruments.clone(),
-                    ),
+                    projector: ryo_relations::factory::new(sources.instruments.clone()),
                     sources,
                 })
                 .population(),
@@ -634,7 +627,7 @@ fn admit_replay_rules(
         },
         kind_check: KindCheckService::new(CatalogService, compare, InnerOff),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(InnerOff),
+            ryo_relations::factory::new(InnerOff).catalog(),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

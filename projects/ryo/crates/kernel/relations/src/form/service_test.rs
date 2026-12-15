@@ -1,15 +1,16 @@
 //! Form regression cases.
-use super::service::FormService;
 use crate::CatalogService;
 use crate::catalog::interface::Catalog as _;
 use crate::catalog::types::{
     Expansions, FactForm, FilesystemLineCountRow, NodeExtent, Relation, TreeCoverage,
 };
-use crate::cells::service::RowEncoder;
+use crate::cells;
 use crate::cells::types::FileId;
-use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
-use crate::row_writer::interface::{ReportDelivery, RowWriter, Rows};
-use crate::row_writer::service::RowWriterService;
+use crate::form::interface::{
+    EncodedRows, FormServicePort, FormSessionsServicePort as _, TypedBatch,
+};
+use crate::row_writer;
+use crate::row_writer::interface::{RowWriter, RowWriterServicePort, Rows};
 use crate::row_writer::types::{Missing, ReportScope, ReportText};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -127,17 +128,12 @@ impl EncodedRows for Sink {
 #[test]
 fn typed_batches_preserve_partial_scope_and_row_order() {
     let kit = Recorder::default();
-    let projector = FormService::new(
-        RowEncoder::new(kit.clone()),
-        RowWriterService::new(kit.clone()),
-        kit.clone(),
+    let projector = super::factory::new(
+        cells::factory::new(&kit),
+        row_writer::factory::new(&kit),
+        &kit,
     );
-    let mut sink = Sink::default();
-    projector.project_rows(&mut Batch, &mut sink);
-    assert_eq!(
-        sink.0,
-        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
-    );
+    check(&projector);
 
     let snapshot = kit.snapshot().expect("batch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -149,7 +145,7 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
 
 struct ObservedDelivery<'a>(&'a RefCell<Vec<ReportScope>>);
 
-impl ReportDelivery for ObservedDelivery<'_> {
+impl RowWriterServicePort for ObservedDelivery<'_> {
     fn deliver<R>(
         &self,
         out: &mut impl Rows<R>,
@@ -169,15 +165,29 @@ impl ReportDelivery for ObservedDelivery<'_> {
 fn projection_uses_the_selected_delivery_for_both_report_scopes() {
     let scopes = RefCell::default();
     let kit = Off;
-    let projector = FormService::new(RowEncoder::new(kit), ObservedDelivery(&scopes), kit);
+    let projector = super::factory::new(cells::factory::new(&kit), ObservedDelivery(&scopes), &kit);
     let mut sink = Sink::default();
     projector.project_rows(&mut Batch, &mut sink);
     assert_eq!(
-        scopes.into_inner(),
+        *scopes.borrow(),
         [ReportScope::Project, ReportScope::File(FileId::from(4))]
     );
     assert_eq!(
         sink.0,
         ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
     );
+}
+
+fn check(projector: &impl FormServicePort) {
+    let mut sink = Sink::default();
+    projector.project_rows(&mut Batch, &mut sink);
+    assert_eq!(
+        sink.0,
+        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
+    );
+}
+
+#[test]
+fn production_worker_lends_the_same_batch_contract() {
+    check(&crate::factory::new(Off).form());
 }

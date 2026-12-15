@@ -181,7 +181,7 @@ fn bdd_lower_service() -> impl LowerServicePort {
             BddInstruments,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(BddInstruments),
+            ryo_relations::factory::new(BddInstruments).catalog(),
             ryo_plan::factory::new(BddInstruments).sessions(),
         ))
         .typing(),

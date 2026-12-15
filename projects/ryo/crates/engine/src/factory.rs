@@ -27,7 +27,7 @@ use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{CompareServicePort, OperatorCatalog};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
-use ryo_relations::form::interface::ProjectRows;
+use ryo_relations::form::interface::FormSessionsServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::Count;
@@ -71,7 +71,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         Cat: Catalog + Send + Sync,
         Desc: Description + Send + Sync,
         Sym: SymbolTable + Send + Sync,
-        P: ProjectRows + Send + Sync + Clone,
+        P: FormSessionsServicePort + Send + Sync + Clone,
         D: InternServicePort<Instruments = I>,
         I: Instruments + Clone,
         T: Into<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>,

@@ -111,13 +111,10 @@ use ryo_programs::{
     LoadedRules, ProgramBase, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, KindVocabularies, LanguageName,
     RelationName,
 };
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
 use ryo_symbols::factory as symbols;
@@ -328,7 +325,7 @@ enum MatrixScanAction {
 }
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for MatrixScan<D> {
     type Instruments = Recorder;
@@ -563,11 +560,7 @@ where
             trees,
             population: engine::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(sources.instruments.clone()),
-                    RowWriterService::new(sources.instruments.clone()),
-                    sources.instruments.clone(),
-                ),
+                projector: ryo_relations::factory::new(sources.instruments.clone()),
                 sources,
             })
             .population(),
@@ -800,7 +793,7 @@ impl LoadOutboundPort for MatrixLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(rec.clone()),
+                ryo_relations::factory::new(rec.clone()).catalog(),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

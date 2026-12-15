@@ -9,11 +9,11 @@ use std::hint;
 pub(crate) fn catalog_workloads(mut observe: impl FnMut(fn())) {
     observe(|| {
         columns(&CatalogService);
-        columns(&ryo_relations::factory::new(Off));
+        columns(&ryo_relations::factory::new(Off).catalog());
     });
     observe(|| {
         names(&CatalogService);
-        names(&ryo_relations::factory::new(Off));
+        names(&ryo_relations::factory::new(Off).catalog());
     });
 }
 

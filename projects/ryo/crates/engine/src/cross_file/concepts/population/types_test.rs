@@ -15,9 +15,6 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::table::types::Count;
@@ -114,11 +111,11 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
         Store,
         Off,
         SymbolTableService,
-        FormService<RowEncoder<Off>, RowWriterService<Off>, Off>,
+        ryo_relations::factory::Relations<Off>,
         _,
     > {
         stores: Arc::new(Store::default()),
-        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+        projector: ryo_relations::factory::new(Off),
         reach,
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),

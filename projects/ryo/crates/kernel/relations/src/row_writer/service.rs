@@ -1,24 +1,24 @@
 //! Deliver partial reports to the current batch destination.
 
-use super::interface::{ReportDelivery, Rows};
+use super::interface::{RowWriterServicePort, Rows};
 use super::types::{Missing, ReportScope, ReportText};
 use instrumentation::Instruments;
 
 /// Records partial reports without adding a clock to ordinary row delivery.
 #[derive(Clone, Copy, Debug)]
-pub struct RowWriterService<I> {
+pub(super) struct RowWriterService<'a, I> {
     /// Worker recording capability chosen at composition.
-    instruments: I,
+    instruments: &'a I,
 }
 
-impl<I: Instruments> RowWriterService<I> {
+impl<'a, I: Instruments> RowWriterService<'a, I> {
     /// Bind the worker's instruments for all batches it processes.
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: &'a I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> ReportDelivery for RowWriterService<I> {
+impl<I: Instruments> RowWriterServicePort for RowWriterService<'_, I> {
     fn deliver<R>(
         &self,
         out: &mut impl Rows<R>,

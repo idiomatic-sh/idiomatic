@@ -71,9 +71,7 @@ use ryo_query::{
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
 use ryo_relations::row_writer::types::Missing;
-use ryo_relations::{
-    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
-};
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
@@ -171,7 +169,7 @@ struct BddScan<D> {
 }
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: InternServicePort<Instruments = Recorder>> ScanWorkers for BddScan<D> {
     type Instruments = Recorder;
@@ -383,11 +381,7 @@ where
                 trees,
                 population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(sources.instruments.clone()),
-                        RowWriterService::new(sources.instruments.clone()),
-                        sources.instruments.clone(),
-                    ),
+                    projector: ryo_relations::factory::new(sources.instruments.clone()),
                     sources,
                 })
                 .population(),
@@ -694,7 +688,7 @@ impl LoadOutboundPort for BddLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(rec.clone()),
+                ryo_relations::factory::new(rec.clone()).catalog(),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

@@ -77,9 +77,6 @@ use ryo_query::{
     PathGlobsOutboundPort, RefusalOutboundPort, SchedulerOutboundPort, SessionReportOutboundPort,
     SkippedDirectories, WorkerCount,
 };
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::{
     CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
@@ -284,7 +281,7 @@ where
         },
         kind_check: KindCheckService::new(CatalogService, compare, kit.clone()),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()).catalog(),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
@@ -888,11 +885,7 @@ where
         trees: workers.trees.clone(),
         population: ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: FormService::new(
-                RowEncoder::new(kit.clone()),
-                RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
+            projector: ryo_relations::factory::new(kit.clone()),
             sources,
         })
         .population(),
@@ -1013,11 +1006,7 @@ where
                     trees: workers.trees.clone(),
                     population: ryo_engine::factory::new(PopulationParts {
                         description: DescriptionService,
-                        projector: FormService::new(
-                            RowEncoder::new(kit.clone()),
-                            RowWriterService::new(kit.clone()),
-                            kit.clone(),
-                        ),
+                        projector: ryo_relations::factory::new(kit.clone()),
                         sources,
                     })
                     .population(),

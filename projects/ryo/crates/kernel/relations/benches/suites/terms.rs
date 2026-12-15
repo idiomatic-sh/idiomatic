@@ -78,7 +78,7 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
 
 /// Price one `TermsServicePort::words_of` per logical input.
 pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).terms();
+    let reader = ryo_relations::factory::new(Off).catalog().terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -98,7 +98,7 @@ pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::owner_of` per logical input.
 pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).terms();
+    let reader = ryo_relations::factory::new(Off).catalog().terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,

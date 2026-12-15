@@ -346,7 +346,7 @@ fn point_lower() -> impl LowerServicePort {
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(InnerOff),
+            ryo_relations::factory::new(InnerOff).catalog(),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

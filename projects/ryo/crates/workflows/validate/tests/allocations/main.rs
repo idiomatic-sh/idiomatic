@@ -269,7 +269,7 @@ fn build_alloc_lower() -> impl LowerServicePort {
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(AllocOff),
+            ryo_relations::factory::new(AllocOff).catalog(),
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),

@@ -3,12 +3,10 @@ use super::types::{ProjectRowCollector, RawWord, RowWidth};
 use instrumentation::recording::Recorder;
 use ryo_language::ProjectFileRows;
 use ryo_relations::catalog::types::{FilesystemFileRow, Relation, SourceDependencyRow};
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::form::interface::ProjectRows as _;
-use ryo_relations::form::service::FormService;
+use ryo_relations::form::interface::FormServicePort as _;
+use ryo_relations::form::interface::FormSessionsServicePort as _;
 use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_table::table::types::ByteSpan;
 
@@ -42,11 +40,7 @@ fn project_row_collector_stages_rows_and_partials() {
 #[test]
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     let kit = Recorder::default();
-    let projector = FormService::new(
-        RowEncoder::new(kit.clone()),
-        RowWriterService::new(kit.clone()),
-        kit.clone(),
-    );
+    let projector = ryo_relations::factory::new(kit.clone());
     let mut staged = ProjectFileRows::new();
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
@@ -67,7 +61,7 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
         path: FileId::from(11),
     });
     let mut collector = ProjectRowCollector::default();
-    projector.project_rows(&mut staged, &mut collector);
+    projector.form().project_rows(&mut staged, &mut collector);
     staged.drain_into(&mut collector);
     assert_eq!(collector.words, [3, 7, 8_589_934_603, 97, 11].map(RawWord));
     assert_eq!(collector.rows.len(), 2);

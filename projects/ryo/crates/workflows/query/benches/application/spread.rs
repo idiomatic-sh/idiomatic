@@ -44,11 +44,8 @@ use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
@@ -126,7 +123,7 @@ fn build_spread_lower() -> impl LowerServicePort {
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(InnerOff),
+            ryo_relations::factory::new(InnerOff).catalog(),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
@@ -280,11 +277,7 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff, D>,
         StopsService<InnerOff, Prefix>,
@@ -463,11 +456,7 @@ where
             missing: ReplayMissing,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(InnerOff),
-                    RowWriterService::new(InnerOff),
-                    InnerOff,
-                ),
+                projector: ryo_relations::factory::new(InnerOff),
                 sources,
             })
             .population(),

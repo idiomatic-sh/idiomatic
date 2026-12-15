@@ -9,13 +9,18 @@ use std::io::Result;
 static ALLOCATOR: Alloc = Alloc;
 #[path = "support/catalog/builder.rs"]
 mod catalog;
+#[path = "support/project/builder.rs"]
+mod project;
 #[path = "suites/allocations.rs"]
 mod suites;
 
 fn main() -> Result<()> {
     ryo_replay::run_allocations(&[
-        suites::terms::allocations::ALLOCATION_CASES,
-        suites::description::allocations::ALLOCATION_CASES,
         suites::catalog::allocations::ALLOCATION_CASES,
+        suites::description::allocations::ALLOCATION_CASES,
+        suites::terms::allocations::ALLOCATION_CASES,
+        suites::cells::allocations::ALLOCATION_CASES,
+        suites::form::allocations::ALLOCATION_CASES,
+        suites::row_writer::allocations::ALLOCATION_CASES,
     ])
 }

@@ -130,7 +130,7 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()).catalog(),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),

@@ -4,7 +4,7 @@ use crate::cells::types::FileId;
 use crate::row_writer::types::{Missing, ReportText};
 
 /// Deliver a partial report to the destination of the current batch.
-pub trait ReportDelivery {
+pub trait RowWriterServicePort {
     /// Preserve the relation, scope, text and affected rows in emission order.
     fn deliver<R>(
         &self,

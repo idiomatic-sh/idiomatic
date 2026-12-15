@@ -108,7 +108,7 @@ pub(crate) fn build_lower() -> impl LowerServicePort {
             Off,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off),
+            ryo_relations::factory::new(Off).catalog(),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

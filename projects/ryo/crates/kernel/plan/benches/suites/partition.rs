@@ -81,7 +81,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
         expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
         kind_check: KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off),
+            ryo_relations::factory::new(Off).catalog(),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

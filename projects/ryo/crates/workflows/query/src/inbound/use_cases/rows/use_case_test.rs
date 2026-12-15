@@ -81,10 +81,7 @@ use ryo_programs::{
     LoadedRules, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
@@ -121,7 +118,7 @@ struct RowsFakeScan<D> {
 }
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: InternServicePort<Instruments = Recorder>> ScanWorkers for RowsFakeScan<D> {
     type Instruments = Recorder;
@@ -308,11 +305,7 @@ where
                 trees,
                 population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(sources.instruments.clone()),
-                        RowWriterService::new(sources.instruments.clone()),
-                        sources.instruments.clone(),
-                    ),
+                    projector: ryo_relations::factory::new(sources.instruments.clone()),
                     sources,
                 })
                 .population(),
@@ -489,7 +482,7 @@ fn build_rows_lower(
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), rec.clone()),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(rec.clone()),
+            ryo_relations::factory::new(rec.clone()).catalog(),
             ryo_plan::factory::new(rec.clone()).sessions(),
         ))
         .typing(),

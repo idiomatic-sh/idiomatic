@@ -32,12 +32,9 @@ use ryo_relations::catalog::types::{
     OptionalCapability, ProjectNamespaceMembershipRow, Relation, RelationLookup, RowScope,
     TreeCoverage, TreeReading,
 };
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{HostKind, KindVocabularies};
-use ryo_relations::form::service::FormService;
 use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::row_writer::types::Missing;
 use ryo_relations::terms::types::UnknownName;
 use ryo_relations::{CatalogService, DescriptionService};
@@ -173,7 +170,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let svc = super::factory::new(PopulationParts {
         sources: selected.clone(),
         description: DescriptionService,
-        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+        projector: ryo_relations::factory::new(Off),
     });
     let shared = svc.sources();
     assert!(Arc::ptr_eq(&shared.language, &selected.language));
@@ -214,7 +211,7 @@ fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     }
 }
 
-type TestProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type TestProjector<I> = ryo_relations::factory::Relations<I>;
 
 fn empty_population<I>(
     kit: I,
@@ -240,11 +237,7 @@ where
             Arc::new(SymbolTableService),
             ryo_symbols::factory::new(kit.clone()),
         ),
-        projector: FormService::new(
-            RowEncoder::new(kit.clone()),
-            RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
+        projector: ryo_relations::factory::new(kit.clone()),
         instruments: kit,
     }
 }
@@ -724,7 +717,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
             dictionaries: ryo_symbols::factory::new(Off),
         },
         description: DescriptionService,
-        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
+        projector: ryo_relations::factory::new(Off),
     });
     let refused = refused_population(&svc);
     assert_eq!(

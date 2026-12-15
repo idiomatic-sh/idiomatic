@@ -518,7 +518,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 #[test]
 fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     let kit = Recorder::default();
-    let sources = crate::factory::new(kit.clone());
+    let sources = crate::factory::new(kit.clone()).catalog();
     assert_eq!(
         sources.resolve("syntax-child".into()),
         SourceLookup::Found(RelationShape {
@@ -554,8 +554,8 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
 fn each_bound_reader_uses_the_selected_query_recorder() {
     let selected = Recorder::default();
     let separate = Recorder::default();
-    let readers = crate::factory::new(selected.clone());
-    let other = crate::factory::new(separate.clone());
+    let readers = crate::factory::new(selected.clone()).catalog();
+    let other = crate::factory::new(separate.clone()).catalog();
     let catalog = &readers;
     assert_eq!(
         catalog.resolve("package-dependency".into()),

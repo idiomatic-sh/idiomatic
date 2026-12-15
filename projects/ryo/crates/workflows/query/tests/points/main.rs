@@ -79,9 +79,7 @@ use ryo_query::{
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_relations::{
-    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
-};
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -352,7 +350,7 @@ impl WorkerState for PointsScratch {
 struct PointsScan<D>(PhantomData<fn() -> D>);
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
 
 impl<D: InternServicePort<Instruments = TestInstruments>> ScanWorkers for PointsScan<D> {
     type Instruments = TestInstruments;
@@ -579,11 +577,7 @@ where
                 trees,
                 population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(sources.instruments.clone()),
-                        RowWriterService::new(sources.instruments.clone()),
-                        sources.instruments.clone(),
-                    ),
+                    projector: ryo_relations::factory::new(sources.instruments.clone()),
                     sources,
                 })
                 .population(),
@@ -777,7 +771,7 @@ fn admit_planned_rules(
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(InnerOff),
+            ryo_relations::factory::new(InnerOff).catalog(),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),
@@ -1201,11 +1195,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             trees,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(kit.clone()),
-                    RowWriterService::new(kit.clone()),
-                    kit.clone(),
-                ),
+                projector: ryo_relations::factory::new(kit.clone()),
                 sources,
             })
             .population(),

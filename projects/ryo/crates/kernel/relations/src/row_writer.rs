@@ -1,8 +1,9 @@
 //! A typed row sink and its location-aware partial records.
 
 mod constants;
+pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]

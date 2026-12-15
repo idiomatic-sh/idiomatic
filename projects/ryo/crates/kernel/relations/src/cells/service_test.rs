@@ -1,8 +1,8 @@
 //! Cells regression cases.
-use super::interface::EncodeRow as _;
-use super::service;
-use super::service::{RowEncoder, integer_from_le_bytes};
+use super::interface::CellsServicePort;
+use super::types::{file_id_from_le_bytes, integer_from_le_bytes};
 use crate::CellsService;
+use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{SourceDependency, SourceDependencyRow};
 use crate::cells::interface::Cells as _;
 use crate::cells::types::{
@@ -80,7 +80,7 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
 
 #[test]
 fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
-    let file = service::file_id_from_le_bytes(42_u32.to_le_bytes());
+    let file = file_id_from_le_bytes(42_u32.to_le_bytes());
     let position = 17_u32.into();
     let node = CellsService.node_id(file, position);
     assert_eq!(CellsService.node_file(node), file);
@@ -125,7 +125,13 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
 #[test]
 fn row_encoding_preserves_both_span_halves_and_the_symbol() {
     let kit = Recorder::default();
-    let encoder = RowEncoder::new(kit.clone());
+    check(&super::factory::new(&kit));
+    let snapshot = kit.snapshot().expect("encoding completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["relations.cells.encode-row"].calls, 1);
+}
+fn check(encoder: &impl CellsServicePort) {
     let dependency = SourceDependencyRow {
         source: 3_u32.into(),
         target: 7_u32.into(),
@@ -136,13 +142,9 @@ fn row_encoding_preserves_both_span_halves_and_the_symbol() {
         written: 97_u32.into(),
     };
     for words in [
-        CellsService.encode_row::<SourceDependency>(dependency),
+        SourceDependency::words(dependency),
         encoder.encode_row::<SourceDependency>(dependency),
     ] {
         assert_eq!(words.map(u64::from), [3, 7, 8_589_934_603, 97]);
     }
-    let snapshot = kit.snapshot().expect("encoding completed");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points.len(), 1);
-    assert_eq!(points["relations.cells.encode-row"].calls, 1);
 }

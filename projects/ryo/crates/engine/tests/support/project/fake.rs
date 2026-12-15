@@ -22,12 +22,9 @@ use ryo_operators::{
     RunService, StopsService,
 };
 use ryo_relations::catalog::types::{FilePackageRow, ModuleIdentityRow, Relation};
-use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_relations::form::service::FormService;
 use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::NameText;
@@ -226,11 +223,7 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = FormService<
-        RowEncoder<Self::Instruments>,
-        RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = ProjectRun<Prefix, O>;
     type Locate = T::Locate;
     type Spread = Sp;
@@ -292,11 +285,7 @@ where
             missing: DemoMissing,
             population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: FormService::new(
-                    RowEncoder::new(sources.instruments.clone()),
-                    RowWriterService::new(sources.instruments.clone()),
-                    sources.instruments.clone(),
-                ),
+                projector: ryo_relations::factory::new(sources.instruments.clone()),
                 sources,
             })
             .population(),

@@ -26,9 +26,6 @@ use ryo_query::{
     PathGlobsOutboundPort, QueryHeadingsOutboundPort, RefusalOutboundPort, RequestHosts,
     SchedulerOutboundPort, SessionReportOutboundPort, WorkerCount,
 };
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, TermsService};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
@@ -100,7 +97,7 @@ impl<U> Debug for Runner<U> {
 }
 
 /// Project rows and report partials through the same worker kit.
-type SdkProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+type SdkProjector<I> = ryo_relations::factory::Relations<I>;
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
 type SdkProjectPopulation<K, Words, Stores> =
     ProjectPopulation<Stores, K, SymbolTableService, SdkProjector<K>, Words>;
