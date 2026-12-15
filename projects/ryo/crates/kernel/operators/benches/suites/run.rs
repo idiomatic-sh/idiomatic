@@ -974,35 +974,37 @@ fn transfer(
         .collect::<Vec<_>>();
     let shape = Shape::from(columns);
     let layout = worker.writes().prepare(&shape);
-    let mut fill = worker.writes().write_filled(&layout);
-    let rows = u32::try_from(usize::from(output.rows()))
+    let rows = u32::try_from(usize::from(worker.writes().columns(output).rows()))
         .map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
-    for (ordinal, _) in (0_u32..).zip(shape.as_ref()) {
-        let mut cells = fill.take();
-        cells.extend((0..rows).map(|row| output.cell(row.into(), ordinal.into())));
-        TableFill::column(&mut fill, cells);
-    }
-    let validated = fill
-        .filled()
-        .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
-    let table = worker.as_ref().bound(&validated);
-    drop(validated);
-    if worker.writes().columns(&table).width() != output.width() {
-        return Err(op::OperatorFault::ShapeMismatch);
-    }
     let packed = worker
         .writes()
         .pack(
-            &table,
+            output,
             0.into(),
             shape.as_ref().iter().map(|_| PackedColumn::Original),
         )
         .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
-    worker.writes().release(table);
+    // Include an empty shard to check that population preserves its following rows.
+    let empty = TableWrite::finish(worker.writes().write(&layout, 0.into()));
     let joined = worker
         .writes()
-        .population(&layout, &[&packed])
+        .population(&layout, &[&empty, &packed])
         .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
+    worker.writes().release(empty);
+    let line_shape = Shape::from(vec![ShapeColumn {
+        name: String::from("line").into(),
+        kind: CellKind::Number,
+    }]);
+    let line_layout = worker.writes().prepare(&line_shape);
+    let mut fill = worker.writes().write_filled(&line_layout);
+    let mut numbers = fill.take();
+    numbers.extend((1..=rows).map(|n| CellWord::from(u64::from(n))));
+    TableFill::column(&mut fill, numbers);
+    let validated = fill
+        .filled()
+        .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
+    let source = worker.as_ref().bound(&validated);
+    drop(validated);
     let mut answer_columns = shape.as_ref().to_vec();
     answer_columns.extend(["line", "column"].map(|name| ShapeColumn {
         name: name.to_owned().into(),
@@ -1010,9 +1012,9 @@ fn transfer(
     }));
     let prepared = worker.writes().prepare(&Shape::from(answer_columns));
     let mut writer = worker.writes().write_answers(&prepared, joined.rows());
-    for (index, row) in joined.rows_as_words().into_iter().enumerate() {
-        let line =
-            u32::try_from(index + 1).map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
+    for (index, row) in (0_u32..).zip(joined.rows_as_words()) {
+        let line = u32::try_from(u64::from(source.cell(index.into(), 0.into())))
+            .map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
         writer.answer(
             row.into_iter().map(CellWord::from).collect(),
             AnswerLocation {
@@ -1022,15 +1024,6 @@ fn transfer(
         );
     }
     worker.writes().release(joined);
-    let answers = AnswerWrite::finish(writer);
-    let mut result = worker.writes().write(&prepared, answers.rows());
-    let width = u32::try_from(usize::from(answers.width()))
-        .map_err(|_overflow| op::OperatorFault::ShapeMismatch)?;
-    let data = &answers;
-    result.append(
-        (0..width).map(|column| (0..rows).map(move |row| data.cell(row.into(), column.into()))),
-        answers.rows(),
-    );
-    worker.writes().release(answers);
-    Ok(TableWrite::finish(result))
+    worker.writes().release(source);
+    Ok(AnswerWrite::finish(writer))
 }
