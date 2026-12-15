@@ -132,6 +132,7 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
                     },
                 }",
         "json" => "ryo_language::DecodedService",
+        "markdown" => "ryo_language::TargetsService",
         "html" => "ryo_language::BaseRoles {
                     links: ryo_language::TargetsService,
                     base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer),
