@@ -1,3 +1,7 @@
+## 0.4.47
+
+Recognize assertions against typed service calls in shared behavioral checks.
+
 ## 0.4.46
 
 Prove both outcomes of consuming service operations with separately constructed subjects from the declared factory.

@@ -3,7 +3,7 @@ why = "Dependency inversion (DIP) gives every consumer a contract, including nes
 closed = false
 params = { declarations = { type = "set<string>", description = "Data collections with their own declaration rule." }, proofs = { type = "list<table>", description = "Collection and vocabulary role proofs mandated by the crate design." } }
 specs = [
-  { spec = "idiomatic.arch/component-evidence@0.1.18", include = ["."], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "**/use_case.rs", "**/command.rs", "resources/**/entry.rs"], declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "One selection of executable roles drives both unit and replay requirements for every crate." },
+  { spec = "idiomatic.arch/component-evidence@0.1.19", include = ["."], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "**/use_case.rs", "**/command.rs", "resources/**/entry.rs"], declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "One selection of executable roles drives both unit and replay requirements for every crate." },
 ]
 templates = [
   { template = "replay-case", file = "tests/fixtures/{*case}/case.toml", count = { min = 0 }, description = "Capture the crate-owned input, independently recorded output and selectors for each replayed component." },

@@ -4,7 +4,7 @@ why = "Kernel packages inherit the same service and replay obligations. The tabl
 specs = [
   { spec = "idiomatic.ryo/domain-crate@0.4.47", include = ["{package}"], exclude = ["table"], description = "Every direct kernel package owns its domain." },
   { spec = "idiomatic.ryo/domain-crate@0.4.47", alias = "storage-interface", include = ["table/interface"], description = "The storage contract is a domain package." },
-  { spec = "idiomatic.ryo/domain-adapter-crate@0.4.44", include = ["table/adapters/{adapter}"], description = "Each storage implementation owns one adapter package." },
+  { spec = "idiomatic.ryo/domain-adapter-crate@0.4.45", include = ["table/adapters/{adapter}"], description = "Each storage implementation owns one adapter package." },
 ]
 
 [given]
