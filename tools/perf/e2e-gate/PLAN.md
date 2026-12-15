@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Program selection and binding.** Published the typed program services and edge wiring on `refactor/ryo-program-selection` above #1081. The full local TM scan at `2395ea531` went from 8,967 findings to 8,897 with 30 suppressions. This includes the RyoQL change. Of 79 removals and nine additions, four additions report workspace name collisions. We renamed the roles to BindingMerge and ProgramSnapshot and are rerunning TM. Four require proof of the selected services and restored program result. One reports the length of the CLI command composition.
+
+At `601141c31` the six affected packages passed all 781 all-feature tests plus Asymptote formatting, strict Clippy and docs. All 1,635 existing timing entries still pair. The replay now excludes setup and checks the loaded program independently, so do not compare old load timings as a performance gain. Opus reviewed wiring, measurements and the role moves. The earlier workspace run caught a separate 144-byte language allocation discrepancy, reproduced in 7 of 92 delayed-controller runs. Isolate those allocation tests and rerun the suite. Remote checks are separate and remain open.
+
 **RyoQL data boundaries.** [#1080](https://github.com/idiomatic-sh/idiomatic/pull/1080) is published at `e39e18929`. The [root rerun](https://github.com/idiomatic-sh/idiomatic/actions/runs/49564922866/job/152614695808) passed after the Taplo fix. Ryo, Asymptote and Tastemaker jobs remain pending. The latest completed full scan is still the 8,967-finding placement snapshot.
 
 **Verified locally.** At `8f86f0fa5`, the matched RyoQL scope fell from 295 to 274 findings without new findings or suppressions. The nightly signature comparison removed 57 private storage references, from 329 to 272, with no additions. It still exits 1 on those remaining 272. Opus identified duplicated module-name validation and an exposed constructor for checked identifiers. Both entry paths now validate the same borrowed view. A negative test covers Unicode whitespace and an accepted spelling retains its bytes. A trial conversion exposed two signatures and was removed before publication. Asymptote passed formatting, strict Clippy and docs. All 135 Rust tests including doctests and 161 capture audits with wrong-answer controls passed.
@@ -337,7 +341,7 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `ee3aab5bf`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `2395ea531`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
@@ -345,12 +349,12 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `languages/interface` | 792 | 10 |
 | Adapters | `kernel/table/adapters/store` | 0 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 517 | 3 |
-| Edges | `edges/cli` | 287 | 2 |
-| Kernel | `kernel/operators` | 2,031 | 5 |
-| Kernel | `kernel/plan` | 540 | 0 |
-| Kernel | `kernel/ryoql` | 295 | 0 |
-| Kernel | `kernel/programs` | 95 | 0 |
+| Edges | `edges/sdk` | 511 | 3 |
+| Edges | `edges/cli` | 283 | 2 |
+| Kernel | `kernel/operators` | 2,032 | 5 |
+| Kernel | `kernel/plan` | 541 | 0 |
+| Kernel | `kernel/ryoql` | 274 | 0 |
+| Kernel | `kernel/programs` | 55 | 0 |
 | Kernel | `kernel/relations` | 116 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -364,9 +368,9 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/css` | 27 | 0 |
 | Providers | `languages/adapters/markdown` | 61 | 0 |
 | Providers | `languages/adapters/json` | 6 | 0 |
-| Workflows | `workflows/query` | 584 | 1 |
+| Workflows | `workflows/query` | 583 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **19 crates with remaining work** | **8,967** | **30** |
+| **Total** | **19 crates with remaining work** | **8,897** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
