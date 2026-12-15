@@ -6,13 +6,13 @@ use super::types::{
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, FieldRequest, FileId, FileTrees,
-    FrozenDictionary, Instruments, NameText, Offset, Position, SourcePath, TreeRead,
+    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, FieldCode, FieldRequest, FileId,
+    FileTrees, FrozenDictionary, Instruments, NameText, Offset, Position, SourcePath, TreeRead,
     TreeWrite as _, WalkRequest,
 };
 use ryo_replay::PointProbe;
@@ -65,12 +65,12 @@ fn subject(scenario: Input) -> Value {
             let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
                 syntax_types::kind_bits(Kind::Node(Node::Toml)),
-                syntax::field_bits(Field::None),
+                FieldCode::from(Field::None),
                 Offset::from(0_u32),
             );
             writer.token(
                 syntax_types::kind_bits(Kind::Token(Token::BasicString)),
-                syntax::field_bits(Field::None),
+                FieldCode::from(Field::None),
                 Offset::from(0_u32),
                 Offset::from(6_u32),
             );
@@ -108,8 +108,9 @@ fn subject(scenario: Input) -> Value {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
+fn check<I, V>(service: &V, storage: I)
 where
+    V: FileViewServicePort<Instruments = I>,
     I: Instruments + Debug,
 {
     let raw = r#""a\nb""#;
@@ -119,12 +120,12 @@ where
     let sink = TreeRead::writer(&mut tree, Count::from(32_usize));
     sink.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Toml)),
-        syntax::field_bits(Field::None),
+        FieldCode::from(Field::None),
         Offset::from(0_u32),
     );
     sink.token(
         syntax_types::kind_bits(Kind::Token(Token::BasicString)),
-        syntax::field_bits(Field::None),
+        FieldCode::from(Field::None),
         Offset::from(0_u32),
         end,
     );
@@ -153,7 +154,7 @@ where
         fields: FieldRequest::Wanted,
     };
     assert_eq!(
-        crate::fixtures::reading::file_reader(service, &mut scratch)
+        V::Reader::from((service, &mut scratch))
             .open(TreeRead::finished(sink).as_ref(), &request)
             .syntax
             .file,

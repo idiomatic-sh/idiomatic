@@ -17,7 +17,7 @@ sha256 = "72abc76d4f376d5e739feddd54d060f950051934e778b519262334c7ad89a35e"
 "fill.sequence_element" = "src/domain/relations/collections/relations/sequence_element/item.rs"
 
 [operations]
-"rows.sequence_element" = 1
+"rows.sequence_element" = 15
 "fill.sequence_element" = 1
 
 [[points]]
@@ -36,25 +36,26 @@ point = "ryo_toml::domain::walked_documents::service::FileViews.build"
 calls = 1
 counts = {}
 
-[entry_clocks]
+# 14 yielded rows and one terminal pull.
+[batch_clocks]
 "rows.sequence_element" = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
 
 [[points]]
 operation = "rows.sequence_element"
 point = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
-calls = 1
+calls = 15
 counts = {}
 
 [[points]]
 operation = "fill.sequence_element"
 point = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
-calls = 1
+calls = 15
 counts = {}
 
 [[points]]
 operation = "fill.sequence_element"
 point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
-calls = 1
+calls = 5
 counts = {}
 
 [[points]]

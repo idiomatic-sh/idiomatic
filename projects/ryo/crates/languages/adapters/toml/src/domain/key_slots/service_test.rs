@@ -1,5 +1,5 @@
 //! Unit cases for `KeySlotsService`.
-use super::interface::{ClearSlots as _, KeySlotsServicePort};
+use super::interface::KeySlotsServicePort;
 use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeyProbe, KeySlot, KeyText, NamedKey};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -134,6 +134,10 @@ fn check(service: &impl KeySlotsServicePort) {
     assert_ne!(map, expected);
     service.put(&mut map, slot, replacement, Child::Value);
     assert_eq!(map, expected);
+    let empty = HashMap::new();
+    assert_ne!(map, empty);
+    service.clear(&mut map);
+    assert_eq!(map, empty);
 }
 
 #[test]

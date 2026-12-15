@@ -72,20 +72,9 @@ pub(super) struct Decoding {
 
 /// What reading the events of a document into a tree leaves besides the tree.
 #[derive(Debug)]
-pub(super) struct ParsedEvents<T> {
-    /// The tree, written whole.
-    pub tree: T,
+pub(super) struct ParsedEvents {
     /// How many bytes of the text are UTF-8, which the library reads.
     pub readable: Count,
     /// What the library said is wrong with the document.
     pub reports: Vec<ParseReport>,
-}
-
-/// Whole-file TOML passes sharing the kit selected at provider construction.
-#[derive(Debug)]
-pub(crate) struct TomlPasses<I, S> {
-    /// Injected measuring kit.
-    pub(crate) instruments: I,
-    /// Reads the valid UTF-8 source prefix.
-    pub(crate) source: S,
 }

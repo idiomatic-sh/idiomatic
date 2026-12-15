@@ -5,7 +5,6 @@ mod constants;
 pub(crate) mod factory;
 mod schemas;
 mod types;
-mod walk;
 mod writer;
 
 #[cfg(test)]

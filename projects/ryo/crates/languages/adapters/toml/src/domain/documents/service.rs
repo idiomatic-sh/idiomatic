@@ -1,6 +1,6 @@
 //! Implementation of `Documents`: classifying TOML key-part element kinds.
 use super::interface::DocumentsServicePort;
-use super::types::{Header, Keyness};
+use super::types::{DocumentStep, Header, Keyness};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TomlSyntax;
 use crate::domain::nodes::types::Node;
@@ -38,44 +38,40 @@ where
             Keyness::Other
         }
     }
-    fn visit_document<D>(
-        &self,
-        tree: &TomlSyntax<'_>,
+    fn visit_document<'a>(
+        &'a self,
+        tree: &'a TomlSyntax<'_>,
         root: Position,
-        document: &mut D,
-        mut open: impl FnMut(&mut D, Header) -> Option<Position>,
-        mut pair: impl FnMut(&mut D, Position, Position),
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(DocumentReader.visit_document)
-        )));
-        let mut within = Some(root);
-        for &each in self.view.children(tree, root) {
-            let found = self.view.kind(tree, each);
-            if found == Kind::Node(Node::Keyval) {
-                if let Some(owner) = within {
-                    pair(document, owner, each);
-                }
-            } else if found == Kind::Node(Node::StdTable) {
-                within = open(document, Header::Table(each));
-            } else if found == Kind::Node(Node::ArrayTable) {
-                within = open(document, Header::Member(each));
-            } else {
-                continue;
-            }
-            // A header's node holds the key-values below it.
-            if let Some(owner) = within
-                && found != Kind::Node(Node::Keyval)
-            {
-                for &below in self.view.children(tree, each) {
-                    if self.view.kind(tree, below) == Kind::Node(Node::Keyval) {
-                        pair(document, owner, below);
-                    }
-                }
-            }
-        }
-        self.instruments.leave(start, &[]);
+    ) -> impl Iterator<Item = DocumentStep> + 'a {
+        let steps = self
+            .view
+            .children(tree, root)
+            .iter()
+            .copied()
+            .filter_map(move |each| {
+                let header = match self.view.kind(tree, each) {
+                    Kind::Node(Node::Keyval) => return Some((DocumentStep::Pair(each), &[][..])),
+                    Kind::Node(Node::StdTable) => Header::Table(each),
+                    Kind::Node(Node::ArrayTable) => Header::Member(each),
+                    Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return None,
+                };
+                Some((DocumentStep::Open(header), self.view.children(tree, each)))
+            })
+            .flat_map(move |(step, children)| {
+                let pairs = children
+                    .iter()
+                    .copied()
+                    .filter(move |&at| self.view.kind(tree, at) == Kind::Node(Node::Keyval))
+                    .map(DocumentStep::Pair);
+                [step].into_iter().chain(pairs)
+            });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DocumentReader.visit_document)
+            )),
+            steps,
+        )
     }
 }

@@ -3,7 +3,7 @@
 //! takes the next probe. The pass keeps no copy of a key, and allocates nothing once its tables have room.
 
 use super::constants::{OCCUPIED_SLOTS, REMAINING_SLOTS};
-use super::interface::{ClearSlots, KeySlotsServicePort};
+use super::interface::KeySlotsServicePort;
 
 use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeySlot, KeyText, NamedKey};
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName, Position};
@@ -44,9 +44,7 @@ impl<I: Instruments> KeySlotsServicePort for KeySlotsService<I> {
         // What the key named before is replaced: the key now names `child`, at the part that first said it.
         let _: Option<NamedKey> = children.insert(slot.key, NamedKey { at, child });
     }
-}
 
-impl<I: Instruments> ClearSlots for KeySlotsService<I> {
     fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>) {
         if children.is_empty() {
             return;

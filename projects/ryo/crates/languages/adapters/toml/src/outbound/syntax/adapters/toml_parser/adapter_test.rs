@@ -1,32 +1,57 @@
 //! The `toml_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it,
 //! including all 733 pinned ABNF tree dumps in `tests/fixtures/standard/`.
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
+
+use super::factory;
+use super::fixtures::walk;
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileViewReadServicePort, FileViewServicePort};
+use crate::domain::file_view::factory as views;
+use crate::domain::file_view::interface::FileViewReadServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::file_view::types::{
-    DecodedSlice, Decodings, ParserScratch, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
+    DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{self, Kind};
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::contract;
+use crate::fixtures::contract::{Leafness, QuietKit, Walked};
+use crate::fixtures::contracts;
+use ryo_language::testing::{dictionaries, trees};
 use ryo_language::{
-    ByteSpan, CellsService, Count, Dictionary, Element, FileColumns, FileSummary, FileTrees as _,
-    Instruments, LosslessTreesService, MeasurementCount, NameText, NodeId, Offset, OutcomeName,
-    PointName, Position, SourceTextService, Symbol, TreeRead, Trees, WalkRequest,
+    ByteSpan, CellsService, Dictionary, Element, FileColumns, FileSummary, Instruments,
+    MeasurementCount, NameText, NodeId, Offset, OutcomeName, PointName, Position, Symbol, TreeRead,
+    Trees, WalkRequest,
 };
+use ryo_language::{Count, FileTrees as _, LosslessTreesService, SourceTextService};
 use std::borrow::Cow;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+/// What is read of a file.
+#[derive(Clone, Copy, Debug)]
+enum ShapeCheck {
+    /// The walk of the library's tree, written out.
+    Walk,
+    /// Whether the adapter's tree is the walk's.
+    Adapter,
+    /// Whether the adapter's tree is the walk's, once the last piece of its deepest first nested node is moved out of it.
+    Hoisted,
+}
+
+/// Directory of independent grammar dumps.
+const STANDARD: &str = "standard";
 
 /// What a row reads: a text whose elements are listed, a text held to a dump written out, or every file pinned.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
+    /// Compare the library event walk with expected or deliberately altered tree shapes.
+    Shape(&'static str, ShapeCheck),
     /// Published diagnostics, including a suffix the parser cannot decode.
     Diagnostics(&'static [u8]),
     /// The elements of the text.
@@ -38,8 +63,6 @@ enum Given {
     Pinned,
 }
 
-/// Case input type.
-type Input = Given;
 /// The elements the adapter read the text into, in order, each as its kind; what differs from the standard's tree; or the pinned
 /// files whose tree is not the standard's.
 type Value = Cow<'static, str>;
@@ -51,19 +74,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_bad_utf8_suffix_does_not_hide_an_unclosed_header_in_the_prefix"),
         word: Word::Succeeds,
-        input: || Given::Diagnostics(b"[package\n\xff"),
+        input: || Input::Diagnostics(b"[package\n\xff"),
         expect: Expect::Value(Cow::Borrowed("2")),
     },
     Case {
         name: CaseName("a_complete_utf8_header_needs_no_diagnostic"),
         word: Word::Succeeds,
-        input: || Given::Diagnostics(b"[package]\n"),
+        input: || Input::Diagnostics(b"[package]\n"),
         expect: Expect::Value(Cow::Borrowed("0")),
     },
     Case {
         name: CaseName("a_key_value_is_a_node_with_its_key_and_its_value"),
         word: Word::Succeeds,
-        input: || Given::Tree("a = 1"),
+        input: || Input::Tree("a = 1"),
         expect: Expect::Value(Cow::Borrowed(
             "toml keyval key unquoted-key ws keyval-sep ws integer",
         )),
@@ -71,7 +94,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_header_opens_a_table_that_holds_the_entries_below_it"),
         word: Word::Succeeds,
-        input: || Given::Tree("[a . b]\nc = 'x'\n"),
+        input: || Input::Tree("[a . b]\nc = 'x'\n"),
         expect: Expect::Value(Cow::Borrowed(
             "toml std-table std-table-open key unquoted-key ws dot-sep ws unquoted-key std-table-close newline keyval key unquoted-key ws keyval-sep ws literal-string newline",
         )),
@@ -79,7 +102,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("arrays_and_inline_tables_are_nodes_inside_the_key_value"),
         word: Word::Succeeds,
-        input: || Given::Tree("a = [1, {b = true}] # c"),
+        input: || Input::Tree("a = [1, {b = true}] # c"),
         expect: Expect::Value(Cow::Borrowed(
             "toml keyval key unquoted-key ws keyval-sep ws array array-open integer array-sep ws inline-table inline-table-open keyval key unquoted-key ws keyval-sep ws boolean inline-table-close array-close ws comment",
         )),
@@ -87,7 +110,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("text_the_parser_cannot_read_is_still_in_the_tree"),
         word: Word::Succeeds,
-        input: || Given::Tree("a = \nb = hello\n"),
+        input: || Input::Tree("a = \nb = hello\n"),
         expect: Expect::Value(Cow::Borrowed(
             "toml keyval key unquoted-key ws keyval-sep ws error newline keyval key unquoted-key ws keyval-sep ws error newline",
         )),
@@ -95,14 +118,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("nesting_past_the_limit_is_read_no_deeper"),
         word: Word::Succeeds,
-        input: || Given::Tree(NESTED),
+        input: || Input::Tree(NESTED),
         expect: Expect::Value(Cow::Borrowed(NESTED_TREE)),
     },
     Case {
         name: CaseName("a_tree_that_is_not_the_standards_is_a_difference"),
         word: Word::Succeeds,
         input: || {
-            Given::Standard(
+            Input::Standard(
                 "a = 1\n",
                 "toml 0-6\n expression 0-5\n  ws 0-1\n newline 5-6",
             )
@@ -116,8 +139,48 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "every_pinned_relation_corpus_suite_and_allocation_file_has_the_standards_tree",
         ),
         word: Word::Succeeds,
-        input: || Given::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(Cow::Borrowed("")),
+    },
+    Case {
+        name: CaseName("a_dotted_key_value_holds_its_key_and_its_nested_value"),
+        word: Word::Succeeds,
+        input: || Input::Shape("a . b = [1, {c = 2}]\n", ShapeCheck::Walk),
+        expect: Expect::Value(Cow::Borrowed(
+            "toml 0..21 [keyval 0..20 [key 0..5 [unquoted-key 0..1 ws 1..2 dot-sep 2..3 ws 3..4 unquoted-key 4..5] ws 5..6 keyval-sep 6..7 ws 7..8 array 8..20 [array-open 8..9 integer 9..10 array-sep 10..11 ws 11..12 inline-table 12..19 [inline-table-open 12..13 keyval 13..18 [key 13..14 [unquoted-key 13..14] ws 14..15 keyval-sep 15..16 ws 16..17 integer 17..18] inline-table-close 18..19] array-close 19..20]] newline 20..21]",
+        )),
+    },
+    Case {
+        name: CaseName("a_table_holds_its_header_and_its_entries"),
+        word: Word::Succeeds,
+        input: || Input::Shape("[t]\nk = 1 # c\n", ShapeCheck::Walk),
+        expect: Expect::Value(Cow::Borrowed(
+            "toml 0..14 [std-table 0..14 [std-table-open 0..1 key 1..2 [unquoted-key 1..2] std-table-close 2..3 newline 3..4 keyval 4..9 [key 4..5 [unquoted-key 4..5] ws 5..6 keyval-sep 6..7 ws 7..8 integer 8..9] ws 9..10 comment 10..13 newline 13..14]]",
+        )),
+    },
+    Case {
+        name: CaseName("the_adapter_has_the_shape_of_a_nested_value"),
+        word: Word::Succeeds,
+        input: || Input::Shape("a . b = [1, {c = 2}]\n", ShapeCheck::Adapter),
+        expect: Expect::Value(Cow::Borrowed("the library's shape")),
+    },
+    Case {
+        name: CaseName("the_adapter_has_the_shape_of_a_table"),
+        word: Word::Succeeds,
+        input: || Input::Shape("[t]\nk = 1 # c\n", ShapeCheck::Adapter),
+        expect: Expect::Value(Cow::Borrowed("the library's shape")),
+    },
+    Case {
+        name: CaseName("a_piece_moved_out_of_its_inline_table_is_caught"),
+        word: Word::Succeeds,
+        input: || Input::Shape("a . b = [1, {c = 2}]\n", ShapeCheck::Hoisted),
+        expect: Expect::Value(Cow::Borrowed("not the library's shape")),
+    },
+    Case {
+        name: CaseName("a_piece_moved_out_of_its_table_is_caught"),
+        word: Word::Succeeds,
+        input: || Input::Shape("[t]\nk = 1 # c\n", ShapeCheck::Hoisted),
+        expect: Expect::Value(Cow::Borrowed("not the library's shape")),
     },
 ];
 
@@ -200,7 +263,7 @@ fn onto(raw: &Shape, out: &mut Vec<Shape>) {
     } else {
         &raw.name
     };
-    match syntax_types::kinds().find(|each| <&str>::from(syntax_types::kind_name(*each)) == name) {
+    match types::kinds().find(|each| <&str>::from(types::kind_name(*each)) == name) {
         Some(Kind::Node(_)) => {
             let mut under = Vec::new();
             for each in &raw.under {
@@ -235,7 +298,7 @@ fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 /// Our tree at `at` as the standard has it: the entries below a header are in the table the header opens, and the standard's table
 /// is the header alone, so they are put after it.
 fn ours(tree: &FileColumns, at: Position, out: &mut Vec<Shape>) {
-    let kind = syntax_types::kind_of(Element::from((tree, at)).kind);
+    let kind = types::kind_of(Element::from((tree, at)).kind);
     let span = Element::from((tree, at)).span;
     let (mut end, mut under, mut after) = (u32::from(span.end), Vec::new(), Vec::new());
     let header = matches!(kind, Kind::Node(Node::StdTable | Node::ArrayTable));
@@ -246,7 +309,7 @@ fn ours(tree: &FileColumns, at: Position, out: &mut Vec<Shape>) {
         } else {
             ours(tree, each, &mut under);
             let closes = matches!(
-                syntax_types::kind_of(Element::from((tree, each)).kind),
+                types::kind_of(Element::from((tree, each)).kind),
                 Kind::Token(Token::StdTableClose | Token::ArrayTableClose)
             );
             if header && closes {
@@ -258,7 +321,7 @@ fn ours(tree: &FileColumns, at: Position, out: &mut Vec<Shape>) {
     out.push(Shape {
         under: merged(under),
         ..leaf(
-            <&str>::from(syntax_types::kind_name(kind)),
+            <&str>::from(types::kind_name(kind)),
             u32::from(span.start),
             end,
         )
@@ -293,14 +356,10 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = contract::tree_of(
-        &crate::fixtures::contracts::build_syntax(
+    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+        &contracts::build_syntax(
             QuietKit,
-            crate::domain::file_view::factory::new(
-                QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                CellsService,
-            ),
+            views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
         ),
         bytes,
     );
@@ -309,7 +368,7 @@ fn against(bytes: &[u8], dump: &str) -> Option<String> {
             .unwrap_or(u32::MAX);
         let says = usize::from(FileSummary::from(tree.as_ref()).errors) > 0
             || (0_u32..count).any(|raw| {
-                syntax_types::kind_of(Element::from((tree.as_ref(), Position::from(raw))).kind)
+                types::kind_of(Element::from((tree.as_ref(), Position::from(raw))).kind)
                     == Kind::Extra(Extra::Error)
             });
         return (!says).then(|| "the standard refuses it and we read it clean".to_owned());
@@ -337,7 +396,7 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
     let mut found = Vec::new();
     let mut folders = vec![standard.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        let entries = std::fs::read_dir(&folder).map_err(drop)?;
+        let entries = fs::read_dir(&folder).map_err(drop)?;
         for entry in entries {
             let path = entry.map_err(drop)?.path();
             if path.is_dir() {
@@ -356,15 +415,12 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
 /// Runs one adapter case.
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
-        Given::Diagnostics(bytes) => {
-            let tree = contract::tree_of(
-                &crate::fixtures::contracts::build_syntax(
+        Input::Shape(text, reading) => shape_check(text, reading),
+        Input::Diagnostics(bytes) => {
+            let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+                &contracts::build_syntax(
                     QuietKit,
-                    crate::domain::file_view::factory::new(
-                        QuietKit,
-                        ryo_language::testing::dictionaries::factory::new(QuietKit),
-                        CellsService,
-                    ),
+                    views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
                 ),
                 bytes,
             );
@@ -372,31 +428,27 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 usize::from(FileSummary::from(tree.as_ref()).errors).to_string(),
             ))
         }
-        Given::Tree(text) => {
-            let shown = contract::elements_of(
-                &crate::fixtures::contracts::build_syntax(
+        Input::Tree(text) => {
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                &contracts::build_syntax(
                     QuietKit,
-                    crate::domain::file_view::factory::new(
-                        QuietKit,
-                        ryo_language::testing::dictionaries::factory::new(QuietKit),
-                        CellsService,
-                    ),
+                    views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
                 ),
                 text,
             )
             .iter()
-            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+            .map(|(kind, _)| <&str>::from(types::kind_name(*kind)))
             .collect::<Vec<_>>()
             .join(" ");
             Ok(Cow::Owned(shown))
         }
-        Given::Standard(text, dump) => {
+        Input::Standard(text, dump) => {
             let found = against(text.as_bytes(), dump).unwrap_or_default();
             Ok(Cow::Owned(found))
         }
-        Given::Pinned => {
+        Input::Pinned => {
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            let standard = fixtures.join("standard");
+            let standard = fixtures.join(STANDARD);
             let dumps = pinned(&standard)?;
             if dumps.is_empty() {
                 return Err(());
@@ -407,10 +459,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     .strip_prefix(&standard)
                     .map_err(drop)?
                     .with_extension("");
-                let (Ok(bytes), Ok(printed)) = (
-                    std::fs::read(fixtures.join(&below)),
-                    std::fs::read_to_string(&dump),
-                ) else {
+                let (Ok(bytes), Ok(printed)) =
+                    (fs::read(fixtures.join(&below)), fs::read_to_string(&dump))
+                else {
                     return Err(());
                 };
                 if let Some(found) = against(&bytes, &printed) {
@@ -444,9 +495,9 @@ impl Instruments for PrefixLog {
 
 /// The parser must use its supplied reader and leave the parser kit free of prefix reads.
 fn check_source_reader() {
-    let recording = crate::domain::file_view::factory::new(
+    let recording = views::new(
         PrefixLog::default(),
-        ryo_language::testing::dictionaries::factory::new(PrefixLog::default()),
+        dictionaries::factory::new(PrefixLog::default()),
         CellsService,
     );
     let plain = parse_with(LosslessTreesService, recording.clone());
@@ -464,9 +515,9 @@ fn check_source_reader() {
     let log = PrefixLog::default();
     let measured = parse_with(
         SourceTextService::owned(log.clone()),
-        crate::domain::file_view::factory::new(
+        views::new(
             PrefixLog::default(),
-            ryo_language::testing::dictionaries::factory::new(PrefixLog::default()),
+            dictionaries::factory::new(PrefixLog::default()),
             CellsService,
         ),
     );
@@ -573,14 +624,14 @@ fn parse_with(
     recording: impl FileViewServicePort<Instruments = PrefixLog>,
 ) -> impl TreeRead {
     let parser = PrefixLog::default();
-    let adapter = super::factory::new(parser.clone(), recording, reader);
-    let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
+    let adapter = factory::new(parser.clone(), recording, reader);
+    let mut tree = trees::factory::new(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
     let mut scratch = ParserScratch::default();
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         &mut *sink,
-        &contract::request(b"[package]\nname = \"demo\"\n"),
+        &crate::outbound::syntax::fixtures::contract::request(b"[package]\nname = \"demo\"\n"),
         &mut scratch,
     );
     assert_eq!(scratch.decodings.text.0, "demo");
@@ -591,16 +642,12 @@ fn parse_with(
 
 /// The recursion limit applies to nested values. A flat key can have more parts.
 fn check_depth_boundaries() {
-    let adapter = crate::fixtures::contracts::build_syntax(
+    let adapter = contracts::build_syntax(
         QuietKit,
-        crate::domain::file_view::factory::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            CellsService,
-        ),
+        views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
     );
     let dotted = format!("{}'leaf' = true", "part.".repeat(82));
-    let items = contract::elements_of(&adapter, &dotted);
+    let items = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &dotted);
     assert_eq!(
         items
             .iter()
@@ -609,22 +656,22 @@ fn check_depth_boundaries() {
         82
     );
     assert!(items.contains(&(Kind::Token(Token::LiteralString), "'leaf'".to_owned())));
-    let oracle = super::fixtures::walk::walked(&dotted);
+    let oracle = walk::walked(&dotted);
     let mut pending = vec![oracle];
     let mut dots = 0_usize;
     while let Some(node) = pending.pop() {
-        if node.kind == crate::domain::syntax::types::kind_bits(Kind::Token(Token::DotSep)) {
+        if node.kind == types::kind_bits(Kind::Token(Token::DotSep)) {
             dots += 1;
         }
         pending.extend(node.children);
     }
     assert_eq!(dots, 82);
     let malformed = format!("{}last stray.name\nnext = 2", "part.".repeat(81));
-    let recovered = contract::elements_of(&adapter, &malformed);
+    let recovered = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &malformed);
     assert!(recovered.contains(&(Kind::Extra(Extra::Error), "stray".to_owned())));
     assert!(recovered.contains(&(Kind::Token(Token::UnquotedKey), "next".to_owned())));
     let nested = format!("v = {}1{}\ntail = 2", "{k=".repeat(81), "}".repeat(81));
-    let tables = contract::elements_of(&adapter, &nested);
+    let tables = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &nested);
     assert_eq!(
         tables
             .iter()
@@ -639,13 +686,103 @@ fn check_depth_boundaries() {
 fn succeeds() {
     check_depth_boundaries();
     check_source_reader();
-    contract::check(&crate::fixtures::contracts::build_syntax(
+    crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(
         QuietKit,
-        crate::domain::file_view::factory::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            CellsService,
-        ),
+        views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
     ));
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+/// The piece at `at` of the adapter's file tree, with everything under it.
+fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
+    let span = Element::from((tree, at)).span;
+    let kind = Element::from((tree, at)).kind;
+    let leaf = match types::kind_of(kind) {
+        Kind::Node(_) => Leafness::Node,
+        Kind::Token(_) | Kind::Extra(_) => Leafness::Token,
+    };
+    Walked {
+        kind,
+        leaf,
+        start: span.start,
+        end: span.end,
+        children: Element::from((tree, at))
+            .children
+            .iter()
+            .copied()
+            .map(|each| tree_piece(tree, each))
+            .collect(),
+    }
+}
+
+/// The adapter's tree of `text`.
+fn adapter_tree(text: &str) -> Walked {
+    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+        &contracts::build_syntax(
+            QuietKit,
+            views::new(QuietKit, dictionaries::factory::new(QuietKit), CellsService),
+        ),
+        text.as_bytes(),
+    );
+    tree_piece(tree.as_ref(), Position::from(0_u32))
+}
+
+/// Moves the last piece of the deepest node holding a node out of it, to just after it: a node closed one piece early.
+fn hoist(node: &mut Walked) -> bool {
+    for at in 0..node.children.len() {
+        let Some(child) = node.children.get_mut(at) else {
+            continue;
+        };
+        if child.leaf == Leafness::Token {
+            continue;
+        }
+        if hoist(child) {
+            return true;
+        }
+        if let Some(last) = child.children.pop() {
+            child.end = last.start;
+            node.children.insert(at + 1, last);
+            return true;
+        }
+    }
+    false
+}
+
+/// The tree written out: each piece as its kind and bytes, the pieces under a node in brackets.
+fn shown(piece: &Walked) -> String {
+    let name = <&str>::from(types::kind_name(types::kind_of(piece.kind)));
+    let mut text = format!(
+        "{name} {}..{}",
+        u32::from(piece.start),
+        u32::from(piece.end)
+    );
+    if !piece.children.is_empty() {
+        let under: Vec<String> = piece.children.iter().map(shown).collect();
+        text.push_str(" [");
+        text.push_str(&under.join(" "));
+        text.push(']');
+    }
+    text
+}
+
+/// Runs one walk shape comparison case.
+fn shape_check(text: &str, reading: ShapeCheck) -> Result<Value, Failure> {
+    let library = walk::walked(text);
+    let ours = match reading {
+        ShapeCheck::Walk => return Ok(Cow::Owned(shown(&library))),
+        ShapeCheck::Adapter => adapter_tree(text),
+        ShapeCheck::Hoisted => {
+            let mut tree = adapter_tree(text);
+            // A tree with nothing to hoist cannot be the weaker one the row asks for.
+            if !hoist(&mut tree) {
+                return Err(());
+            }
+            tree
+        }
+    };
+    Ok(Cow::Borrowed(if ours == library {
+        "the library's shape"
+    } else {
+        "not the library's shape"
+    }))
 }

@@ -1,20 +1,21 @@
 //! The `syntax` service's cases.
-use super::service::{field_bits, field_name, value_kind};
+use super::types;
 use super::types::Kind;
-use super::{service, types};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Field;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
     ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, NameText,
-    NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
+    NodeId, Offset, Position, TreeRead, TreeWrite as _, ValueKind, WalkKinds, WalkVocabulary,
 };
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -102,18 +103,18 @@ fn subject(question: Input) -> Value {
                 .to_string(),
         ),
         Question::Roles => Cow::Owned(
-            service::fields()
+            Field::iter()
                 .map(|field| {
                     format!(
                         "{}:{}",
-                        u16::from(field_bits(field)),
-                        <&str>::from(field_name(field))
+                        u16::from(FieldCode::from(field)),
+                        <&str>::from(NameText::from(field))
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(" "),
         ),
-        Question::Value(kind) => Cow::Owned(format!("{:?}", value_kind(kind))),
+        Question::Value(kind) => Cow::Owned(format!("{:?}", Option::<ValueKind>::from(kind))),
     }
 }
 

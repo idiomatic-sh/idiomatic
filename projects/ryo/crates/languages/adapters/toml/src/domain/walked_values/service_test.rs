@@ -1,20 +1,23 @@
 //! Unit cases for `WalkedValuesService`.
 use super::interface::WalkedValuesServicePort;
+use super::types::DocumentEntry;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlScratch, TomlSyntax};
+use crate::domain::model::types::Readability;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
 use crate::domain::{documents, file_view, key_slots, model, walked_documents};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract;
 use ryo_language::{
-    ByteSlice, CellsService, Count, Dictionaries, FileId, FileTrees, Flag, FrozenDictionary,
-    Instruments, Integer, Offset, Position, Symbol, TreeRead, TreeWrite as _, ValueKind,
+    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, EntryRow, FieldCode, FileId, FileTrees,
+    Flag, FrozenDictionary, Instruments, Integer, NodeId, Offset, Position, SequenceElementRow,
+    StringLiteralRow, Symbol, TreeRead, TreeWrite as _, ValueKind,
 };
 use ryo_replay::PointProbe;
 
@@ -60,12 +63,12 @@ fn subject((token, raw, decoded): Input) -> Value {
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Toml)),
-        syntax::field_bits(Field::None),
+        FieldCode::from(Field::None),
         Offset::from(0_u32),
     );
     writer.token(
         syntax_types::kind_bits(Kind::Token(token)),
-        syntax::field_bits(Field::Val),
+        FieldCode::from(Field::Val),
         Offset::from(0_u32),
         end,
     );
@@ -114,39 +117,6 @@ where
         model::factory::new(storage.clone(), key_slots::factory::new(storage)),
     )
 }
-
-/// Selected cells in emission order.
-#[derive(Default, Debug, PartialEq, Eq)]
-struct Captured(Vec<(u64, Symbol)>);
-
-/// Observe the node identity and text cell of each relation.
-macro_rules! capture {
-    ($row:ident,$field:ident) => {
-        impl ryo_language::Rows<ryo_language::$row> for Captured {
-            fn write(&mut self, row: ryo_language::$row) {
-                self.0.push((u64::from(row.occurrence), row.$field));
-            }
-            fn partial(
-                &mut self,
-                report: ryo_language::ReportText<'_>,
-                missing: ryo_language::Missing,
-            ) {
-                panic!("unexpected partial output {report:?}: {missing:?}");
-            }
-            fn partial_at(
-                &mut self,
-                file: FileId,
-                report: ryo_language::ReportText<'_>,
-                missing: ryo_language::Missing,
-            ) {
-                panic!("unexpected partial output for {file:?} {report:?}: {missing:?}");
-            }
-        }
-    };
-}
-capture!(EntryRow, key);
-capture!(SequenceElementRow, decoded);
-capture!(StringLiteralRow, value);
 
 /// Exercise every conversion and all three nonempty row streams.
 fn check<I>(service: &impl WalkedValuesServicePort<I>, storage: I)
@@ -202,20 +172,88 @@ where
         service.stringness(syntax, string),
         model::types::Stringness::Value
     );
-    let expected_entries = Captured(vec![(4, Symbol::from(0_u32))]);
-    let mut entries = Captured::default();
-    assert_ne!(entries, expected_entries);
-    service.entry_rows(document, &mut words, &mut entries);
-    assert_eq!(entries, expected_entries);
-    let expected_values = Captured(vec![(7, Symbol::from(2_u32))]);
-    let mut elements = Captured::default();
-    assert_ne!(elements, expected_values);
-    service.sequence_element_rows(document, &mut words, &mut elements);
-    assert_eq!(elements, expected_values);
-    let mut literals = Captured::default();
-    assert_ne!(literals, expected_values);
-    service.string_literal_rows(*syntax, &mut words, &mut literals);
-    assert_eq!(literals, expected_values);
+    let entry = expected_entry();
+    let element = expected_element();
+    let literal = expected_literal();
+    assert_eq!(
+        service.entry_rows(document, &mut words).collect::<Vec<_>>(),
+        [entry]
+    );
+    assert_eq!(
+        service
+            .sequence_element_rows(document, &mut words)
+            .collect::<Vec<_>>(),
+        [element]
+    );
+    assert_eq!(
+        service
+            .string_literal_rows(*syntax, &mut words)
+            .collect::<Vec<_>>(),
+        [Some(literal)]
+    );
+}
+
+/// The bare key in `a=["x"]` is a readable sequence whose direct scalar cells are empty.
+fn expected_entry() -> DocumentEntry {
+    DocumentEntry {
+        readability: Readability::Readable,
+        row: EntryRow {
+            occurrence: NodeId::from(4_u64),
+            key: Symbol::from(0_u32),
+            decoded: Symbol::NO_SYMBOL,
+            kind: ValueKind::Sequence,
+            owner: NodeId::from(0_u64),
+            ordinal: Integer::from(0_i64),
+            file: FileId::from(0_u32),
+            span: ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(1_u32),
+            },
+            text: Symbol::from(3_u32),
+            boolean: Flag::Lowered,
+            integer: Integer::from(0_i64),
+            float: Symbol::NO_SYMBOL,
+            datetime: Symbol::NO_SYMBOL,
+            radix: Integer::from(0_i64),
+        },
+    }
+}
+
+/// The single value belongs to the sequence named by its key.
+fn expected_element() -> SequenceElementRow {
+    SequenceElementRow {
+        occurrence: NodeId::from(7_u64),
+        owner: NodeId::from(4_u64),
+        decoded: Symbol::from(2_u32),
+        kind: ValueKind::String,
+        file: FileId::from(0_u32),
+        ordinal: Integer::from(0_i64),
+        span: ByteSpan {
+            start: Offset::from(3_u32),
+            end: Offset::from(6_u32),
+        },
+        text: Symbol::from(1_u32),
+        boolean: Flag::Lowered,
+        integer: Integer::from(0_i64),
+        float: Symbol::NO_SYMBOL,
+        datetime: Symbol::NO_SYMBOL,
+        radix: Integer::from(0_i64),
+    }
+}
+
+/// The literal's syntax owner and decoded spelling are independent of the key.
+fn expected_literal() -> StringLiteralRow {
+    StringLiteralRow {
+        occurrence: NodeId::from(7_u64),
+        owner: NodeId::from(3_u64),
+        value: Symbol::from(2_u32),
+        file: FileId::from(0_u32),
+        span: ByteSpan {
+            start: Offset::from(3_u32),
+            end: Offset::from(6_u32),
+        },
+        import: Flag::Lowered,
+    }
 }
 
 #[test]
@@ -234,12 +272,12 @@ fn succeeds() {
         CellsService,
     );
     point
-        .verify_once(|| {
+        .verify_calls(2, || {
             check(
                 &super::factory::new(point.worker(), measured_view),
                 point.storage(),
             );
         })
-        .expect("one entry stream");
+        .expect("one entry and exhaustion");
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

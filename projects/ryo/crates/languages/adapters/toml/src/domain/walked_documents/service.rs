@@ -6,7 +6,7 @@
 //! The pass is made once for a file, by the first fill that needs it.
 use super::interface::WalkedDocumentsServicePort;
 use crate::domain::documents::interface::DocumentsServicePort;
-use crate::domain::documents::types::{Header, Keyness};
+use crate::domain::documents::types::{DocumentStep, Header, Keyness};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Modelled, ModelledFile, TomlFile, TomlSyntax};
@@ -17,7 +17,6 @@ use crate::domain::key_slots::types::{
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Count, Instruments, Integer, MappingKind, PointName, Position, ValueKind};
@@ -104,7 +103,7 @@ where
             .skip_while(|each| self.view.kind(tree, *each) != Kind::Token(Token::KeyvalSep))
             .find(|each| {
                 let found = self.view.kind(tree, *each);
-                syntax::value_kind(found).is_some() || found == Kind::Extra(Extra::Error)
+                Option::<ValueKind>::from(found).is_some() || found == Kind::Extra(Extra::Error)
             })
     }
 
@@ -164,7 +163,8 @@ where
         self.slots
             .put(&mut model.children, found_slot, part, Child::Value);
         let value = self.value_of(tree, pair);
-        let Some(found) = value.and_then(|each| syntax::value_kind(self.view.kind(tree, each)))
+        let Some(found) =
+            value.and_then(|each| Option::<ValueKind>::from(self.view.kind(tree, each)))
         else {
             record_entry(
                 model,
@@ -232,7 +232,7 @@ where
     ) {
         let mut place = 0_usize;
         for each in self.view.children(tree, array).iter().copied() {
-            let Some(found) = syntax::value_kind(self.view.kind(tree, each)) else {
+            let Some(found) = Option::<ValueKind>::from(self.view.kind(tree, each)) else {
                 continue;
             };
             let count = Count::from(place);
@@ -398,16 +398,19 @@ where
             root,
             Count::from(0_usize),
         );
-        self.documents.visit_document(
-            tree,
-            root,
-            model,
-            |model, header| match header {
-                Header::Table(at) => self.table(tree, model, at),
-                Header::Member(at) => self.member(tree, model, at),
-            },
-            |model, owner, at| self.pair(tree, model, owner, at),
-        );
+
+        let mut within = Some(root);
+        for step in self.documents.visit_document(tree, root) {
+            match step {
+                DocumentStep::Open(Header::Table(at)) => within = self.table(tree, model, at),
+                DocumentStep::Open(Header::Member(at)) => within = self.member(tree, model, at),
+                DocumentStep::Pair(at) => {
+                    if let Some(owner) = within {
+                        self.pair(tree, model, owner, at);
+                    }
+                }
+            }
+        }
         model.mappings.sort_unstable_by_key(|each| each.id);
         model.entries.sort_unstable_by_key(|each| each.occurrence);
         model.elements.sort_unstable_by_key(|each| each.occurrence);

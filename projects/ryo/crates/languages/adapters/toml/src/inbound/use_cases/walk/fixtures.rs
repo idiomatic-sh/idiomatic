@@ -270,9 +270,9 @@ fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
     let mut next = 0_u32;
     while let Some(position) = stack.pop() {
         let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
-        let slot = preorder
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("unknown position {index}"));
+        let Some(slot) = preorder.get_mut(index) else {
+            panic!("unknown position {index}")
+        };
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;

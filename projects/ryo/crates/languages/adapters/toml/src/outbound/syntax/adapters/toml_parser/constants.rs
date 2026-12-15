@@ -16,3 +16,10 @@ pub(super) const TRUE_TEXT: &str = "true";
 
 /// Canonical decoded text of a false TOML boolean literal.
 pub(super) const FALSE_TEXT: &str = "false";
+
+/// Stable registration for the parser event pass.
+pub(super) const PARSE_EVENTS_POINT: &str =
+    "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events";
+/// Stable registration for the diagnostic publication pass.
+pub(super) const PUBLISH_POINT: &str =
+    "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish";

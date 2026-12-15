@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "41c0da0c3060dfabb2321abacb74a9bbb8f98027c3bd5e54b2459a7fbd9a00d5"
 
 [components]
-"toml.publish" = "src/outbound/syntax/adapters/toml_parser/walk/service.rs"
+"toml.publish" = "src/outbound/syntax/adapters/toml_parser/writer.rs"
 "fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
 
 [operations]

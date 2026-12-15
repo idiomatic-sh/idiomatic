@@ -261,13 +261,15 @@ fn check_value_writers() -> Result<(), String> {
             })
             .map_err(|err| format!("value writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
-        assert_value_order(&events, source);
+        // A malformed literal still yields one partial result.
+        let literals = strings + usize::from(string_answer != complete);
+        assert_value_order(&events, source, [literals, entries, elements]);
     }
     Ok(())
 }
 
 /// The syntax-only writer precedes one model build shared by all modelled batches.
-fn assert_value_order(events: &[Event], source: &str) {
+fn assert_value_order(events: &[Event], source: &str, [strings, entries, elements]: [usize; 3]) {
     const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
     const RESET: &str = "ryo_toml::domain::key_slots::service::SlotReset.clear";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
@@ -286,7 +288,11 @@ fn assert_value_order(events: &[Event], source: &str) {
             Event::Enter(_) | Event::Leave(..) => None,
         })
         .collect();
-    let order = [STRING, STRING, BUILD, VISIT, ENTRY, ENTRY, ELEMENT, ELEMENT];
+    let mut order = vec![STRING; 2 * (strings + 1)];
+    order.push(BUILD);
+    order.extend(std::iter::repeat_n(VISIT, source.lines().count() + 1));
+    order.extend(std::iter::repeat_n(ENTRY, 2 * (entries + 1)));
+    order.extend(std::iter::repeat_n(ELEMENT, 2 * (elements + 1)));
     if source.is_empty() {
         assert_eq!(measured, order, "no populated key table to clear");
     } else {

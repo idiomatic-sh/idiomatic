@@ -4,10 +4,13 @@
 //! relation says the value is read in part.
 
 use crate::domain::file_view::types::TomlFile;
+use crate::domain::model::types::Readability;
 use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::constants::UNREADABLE_VALUE;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Entry;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Missing, ReportText};
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
 pub(super) struct EntryItem<I, D, W> {
@@ -48,7 +51,12 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let document = self.walked.modelled(file);
-            self.values.entry_rows(document, words, rows);
+            for entry in self.values.entry_rows(document,words){
+                if entry.readability==Readability::Unreadable{
+                    rows.partial(ReportText::from(UNREADABLE_VALUE),Missing::Any);
+                }
+                rows.write(entry.row);
+            }
         }
     }
 }

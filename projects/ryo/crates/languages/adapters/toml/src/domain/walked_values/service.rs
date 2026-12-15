@@ -1,17 +1,17 @@
 //! Decode TOML values and write their typed relation rows in document order.
-use super::constants::{UNDECODED, UNREADABLE_VALUE};
 use super::interface::WalkedValuesServicePort;
+use super::types::DocumentEntry;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ModelledFile, TomlSyntax};
 use crate::domain::model::constants::{DECIMAL, RADIX_PREFIXES};
-use crate::domain::model::types::{Readability, Stringness};
+use crate::domain::model::types::Stringness;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Dictionary, EntryRow, Flag, Instruments, Integer, Missing, NameText, PointName, Position,
-    ReportText, Rows, SequenceElementRow, StringLiteralRow, Symbol, ValueKind,
+    Dictionary, EntryRow, Flag, Instruments, Integer, NameText, PointName, Position,
+    SequenceElementRow, StringLiteralRow, Symbol, ValueKind,
 };
 
 /// Worker operations for walked values.
@@ -22,7 +22,7 @@ pub(super) struct WalkedValuesService<I, V> {
     /// Bound view operations.
     view: V,
 }
-impl<I, V> WalkedValuesService<I, V> {
+impl<I: Instruments, V> WalkedValuesService<I, V> {
     /// Bind the inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
@@ -34,58 +34,58 @@ where
     I: Instruments,
     V: FileViewServicePort<Instruments = I>,
 {
-    fn entry_rows(
-        &self,
-        document: ModelledFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<EntryRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    fn entry_rows<'a>(
+        &'a self,
+        document: ModelledFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = DocumentEntry> + 'a {
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(WalkedValuesService.entry_rows)
-        )));
+        ));
+
         let ModelledFile { model, syntax } = document;
-        for fact in &model.entries {
+        let entries = model.entries.iter().map(move |fact| {
             let value = fact.value;
-            if fact.readability == Readability::Unreadable {
-                rows.partial(ReportText::from(UNREADABLE_VALUE), Missing::Any);
-            }
             let text = value.map_or(Symbol::NO_SYMBOL, |at| self.spanned(&syntax, words, at));
-            rows.write(EntryRow {
-                decoded: self.said(&syntax, words, value),
-                key: self.key_name(&syntax, words, fact.occurrence),
-                kind: fact.kind,
-                occurrence: self.view.node_cell(&syntax, fact.occurrence),
-                ordinal: fact.ordinal,
-                owner: self.view.node_cell(&syntax, fact.owner),
-                file: syntax.file,
-                span: self.view.span_at(&syntax, fact.occurrence),
-                text,
-                boolean: self.boolean(&syntax, value),
-                integer: self.integer(&syntax, value),
-                float: self.decoded_as(&syntax, words, value, ValueKind::Float),
-                datetime: self.decoded_as(&syntax, words, value, ValueKind::Datetime),
-                radix: self.radix(&syntax, value),
-            });
-        }
-        self.instruments.leave(start, &[]);
+            DocumentEntry {
+                readability: fact.readability,
+                row: EntryRow {
+                    decoded: self.said(&syntax, words, value),
+                    key: self.key_name(&syntax, words, fact.occurrence),
+                    kind: fact.kind,
+                    occurrence: self.view.node_cell(&syntax, fact.occurrence),
+                    ordinal: fact.ordinal,
+                    owner: self.view.node_cell(&syntax, fact.owner),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, fact.occurrence),
+                    text,
+                    boolean: self.boolean(&syntax, value),
+                    integer: self.integer(&syntax, value),
+                    float: self.decoded_as(&syntax, words, value, ValueKind::Float),
+                    datetime: self.decoded_as(&syntax, words, value, ValueKind::Datetime),
+                    radix: self.radix(&syntax, value),
+                },
+            }
+        });
+        self.instruments.measure_pulls(point, entries)
     }
-    fn sequence_element_rows(
-        &self,
-        document: ModelledFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<SequenceElementRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    fn sequence_element_rows<'a>(
+        &'a self,
+        document: ModelledFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = SequenceElementRow> + 'a {
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(WalkedValuesService.sequence_element_rows)
-        )));
+        ));
+
         let ModelledFile { model, syntax } = document;
-        for fact in &model.elements {
+        let entries = model.elements.iter().map(move |fact| {
             let at = Some(fact.occurrence);
-            rows.write(SequenceElementRow {
+            SequenceElementRow {
                 decoded: self.said(&syntax, words, at),
                 kind: fact.kind,
                 occurrence: self.view.node_cell(&syntax, fact.occurrence),
@@ -99,45 +99,47 @@ where
                 float: self.decoded_as(&syntax, words, at, ValueKind::Float),
                 datetime: self.decoded_as(&syntax, words, at, ValueKind::Datetime),
                 radix: self.radix(&syntax, at),
-            });
-        }
-        self.instruments.leave(start, &[]);
+            }
+        });
+        self.instruments.measure_pulls(point, entries)
     }
-    fn string_literal_rows(
-        &self,
-        syntax: TomlSyntax<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: TomlSyntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = Option<StringLiteralRow>> + 'a {
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(WalkedValuesService.string_literal_rows)
-        )));
-        for kind in [
+        ));
+
+        let entries = [
             Token::BasicString,
             Token::LiteralString,
             Token::MlBasicString,
             Token::MlLiteralString,
-        ] {
-            for &id in &syntax.table[syntax_types::kind_bits(Kind::Token(kind))] {
-                if self.stringness(&syntax, id) != Stringness::Value {
-                    continue;
-                }
-                match self.view.decoded(&syntax, id) {
-                    Some(value) => rows.write(StringLiteralRow {
-                        occurrence: self.view.node_cell(&syntax, id),
-                        owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
-                        value: self.view.word(words, NameText::from(value.0)),
-                        file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
-                        import: Flag::Lowered,
-                    }),
-                    None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
-                }
-            }
-        }
-        self.instruments.leave(start, &[]);
+        ]
+        .into_iter()
+        .flat_map(move |kind| {
+            syntax.table[syntax_types::kind_bits(Kind::Token(kind))]
+                .iter()
+                .copied()
+        })
+        .filter(move |&id| self.stringness(&syntax, id) == Stringness::Value)
+        .map(move |id| {
+            self.view
+                .decoded(&syntax, id)
+                .map(|value| StringLiteralRow {
+                    occurrence: self.view.node_cell(&syntax, id),
+                    owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
+                    value: self.view.word(words, NameText::from(value.0)),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, id),
+                    import: Flag::Lowered,
+                })
+        });
+        self.instruments.measure_pulls(point, entries)
     }
     fn key_name(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view
@@ -167,7 +169,7 @@ where
         at: Option<Position>,
     ) -> Symbol {
         at.filter(|each| {
-            syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String)
+            Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::String)
         })
         .and_then(|each| self.decoded_name(syntax, words, each))
         .unwrap_or(Symbol::NO_SYMBOL)
@@ -176,7 +178,7 @@ where
     fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
         let raised = at
             .filter(|each| {
-                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean)
+                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean)
             })
             .and_then(|each| self.view.decoded(syntax, each))
             // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
@@ -187,7 +189,7 @@ where
     fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         let parsed = at
             .filter(|each| {
-                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
             })
             .and_then(|each| self.view.decoded(syntax, each))
             .map(|slice| slice.0.parse::<i64>());
@@ -204,7 +206,7 @@ where
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol {
-        at.filter(|each| syntax::value_kind(self.view.kind(syntax, *each)) == Some(wanted))
+        at.filter(|each| Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(wanted))
             .and_then(|each| self.decoded_name(syntax, words, each))
             .unwrap_or(Symbol::NO_SYMBOL)
     }
@@ -212,7 +214,7 @@ where
     fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         Integer::from(
             at.filter(|each| {
-                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
             })
             .map_or(0_i64, |each| {
                 let text = self.view.written(syntax, each).0;
@@ -226,7 +228,7 @@ where
 
     fn stringness(&self, syntax: &TomlSyntax<'_>, at: Position) -> Stringness {
         if self.view.kind(syntax, self.view.parent(syntax, at)) != Kind::Node(Node::Key)
-            && syntax::value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
+            && Option::<ValueKind>::from(self.view.kind(syntax, at)) == Some(ValueKind::String)
         {
             Stringness::Value
         } else {

@@ -9,24 +9,24 @@
 //! every error of syntax and of meaning (a duplicate key, a table defined twice, an inline table extended, a date that is none), each
 //! where it is, and a document it finds no error in is read as values, which says what is wrong with a number. The library's decoder reads every key and string; what it decodes cleanly is recorded for the readers of the file.
 //! The library's names stop here; what leaves is the language's own `Kind`.
-use super::types::TomlPasses;
-use super::walk::service::{Numbered, PublishDiagnostics as _};
-use super::writer::service::ParseEvents as _;
+
+use super::writer::TomlWriter;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types::{self, Field, Kind};
+use ryo_language::FieldCode;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, Instruments, Offset, PointName, TreeRead, Trees, WalkError, WalkRequest,
-};
+use ryo_language::{Count, Offset, WalkError};
+use ryo_language::{Instruments, PointName, TreeRead, Trees, WalkRequest};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
 pub(super) struct SyntaxTomlParserAdapter<I, S, V> {
-    /// Parser passes bound to the provider kit and source reader.
-    passes: TomlPasses<I, S>,
+    /// The worker's measurement kit.
+    instruments: I,
+    /// Source prefix reader selected by the worker.
+    source: S,
     /// Token decoder storage selected for this worker.
     view: V,
 }
@@ -35,11 +35,9 @@ impl<I, S, V> SyntaxTomlParserAdapter<I, S, V> {
     /// Bind the parser inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V, source: S) -> Self {
         Self {
+            instruments,
+            source,
             view,
-            passes: TomlPasses {
-                instruments,
-                source,
-            },
         }
     }
 }
@@ -96,35 +94,26 @@ impl<
         scratch.decodings.text.0.clear();
         let builder = &mut *self.builder;
         let bytes: &[u8] = request.source.into();
-        let mark = self
-            .parser
-            .passes
-            .instruments
-            .enter(PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxTomlParserAdapter.read)
-            )));
+        let mark = self.parser.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxTomlParserAdapter.read)
+        )));
         builder.enter_node(
-            syntax_types::kind_bits(Kind::Node(Node::Toml)),
-            syntax::field_bits(Field::None),
+            types::kind_bits(Kind::Node(Node::Toml)),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
-        let parsed = self.parser.passes.parse_events(
-            Numbered::new(
-                &self.parser.view,
-                builder,
-                &mut scratch.decodings,
-                &mut scratch.numbered_open,
-            ),
-            request.source,
-            &mut scratch.writer_open,
-            &mut scratch.held,
-            &mut scratch.decode_buf,
-            &mut scratch.digit_buf,
+        let mut writer = TomlWriter::new(
+            &self.parser.instruments,
+            &self.parser.source,
+            &self.parser.view,
+            builder,
+            scratch,
         );
-        self.parser.passes.publish(parsed, Count::from(bytes.len()));
-        self.parser.passes.instruments.leave(mark, &[]);
+        let parsed = writer.parse_events(request.source);
+        writer.publish(parsed, Count::from(bytes.len()));
+        self.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }

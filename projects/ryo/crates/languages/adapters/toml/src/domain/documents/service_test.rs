@@ -1,17 +1,17 @@
 //! Unit cases for `DocumentsService`.
 use super::interface::DocumentsServicePort;
-use super::types::{Header, Keyness};
+use super::types::{DocumentStep, Header, Keyness};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, CellsService, Count, FileId, FileTrees, Instruments, Offset, Position, TreeRead,
-    TreeWrite as _,
+    ByteSlice, CellsService, Count, FieldCode, FileId, FileTrees, Instruments, Offset, Position,
+    TreeRead, TreeWrite as _,
 };
 use ryo_replay::PointProbe;
 
@@ -73,7 +73,7 @@ fn succeeds() {
     let point =
         PointProbe::new("ryo_toml::domain::documents::service::DocumentReader.visit_document");
     point
-        .verify_once(|| {
+        .verify_calls(6, || {
             check(
                 &super::factory::new(
                     point.worker(),
@@ -86,11 +86,11 @@ fn succeeds() {
                 point.storage(),
             );
         })
-        .expect("one visit");
+        .expect("five document steps and exhaustion");
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Header refusal suppresses its own entries until the next accepted header.
+/// Ordered headers separate the root pair and two table-owned pairs.
 fn check<I>(service: &impl DocumentsServicePort<I>, storage: I)
 where
     I: Instruments,
@@ -98,7 +98,7 @@ where
     let mut file = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
     let writer = TreeRead::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
-    let empty = syntax::field_bits(Field::None);
+    let empty = FieldCode::from(Field::None);
     writer.enter_node(syntax_types::kind_bits(Kind::Node(Node::Toml)), empty, zero);
     writer.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Keyval)),
@@ -123,22 +123,23 @@ where
         file: FileId::from(0_u32),
         text: ByteSlice::from(&b""[..]),
     };
-    let mut pairs = Vec::new();
+
     assert_eq!(
         service.keyness(Kind::Token(Token::BasicString)),
         Keyness::Part
     );
-    let expected = vec![(0_u32, 1_u32), (4, 5)];
-    assert_ne!(pairs, expected);
-    service.visit_document(
-        &syntax,
-        Position::from(0_u32),
-        &mut pairs,
-        |_, header| match header {
-            Header::Table(_) => None,
-            Header::Member(at) => Some(at),
-        },
-        |seen, owner, at| seen.push((u32::from(owner), u32::from(at))),
+
+    let expected = vec![
+        DocumentStep::Pair(Position::from(1_u32)),
+        DocumentStep::Open(Header::Table(Position::from(2_u32))),
+        DocumentStep::Pair(Position::from(3_u32)),
+        DocumentStep::Open(Header::Member(Position::from(4_u32))),
+        DocumentStep::Pair(Position::from(5_u32)),
+    ];
+    assert_eq!(
+        service
+            .visit_document(&syntax, Position::from(0_u32))
+            .collect::<Vec<_>>(),
+        expected
     );
-    assert_eq!(pairs, expected);
 }

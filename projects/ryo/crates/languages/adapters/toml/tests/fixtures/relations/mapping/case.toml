@@ -62,7 +62,7 @@ counts = { used_tables = 5, nonempty_tables = 0 }
 [[points]]
 operation = "fill.mapping"
 point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
-calls = 1
+calls = 13
 counts = {}
 
 [[points]]
