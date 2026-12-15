@@ -7,7 +7,6 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::demands::service as demands;
@@ -25,7 +24,7 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::{RelationInput, SourceOrdinal};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
@@ -92,78 +91,6 @@ fn next_linear_probe_step(
         }
     }
     None
-}
-
-/// Convert a linear `rhs` chain rooted at `anchor` into an [`ExistentialCheck`] (`0..=3` hops).
-pub(crate) fn chain_to_existential_check(
-    rhs: &ChainState,
-    anchor: PrefixReg,
-    host: PrefixReg,
-    polarity: CheckPolarity,
-) -> Option<ExistentialCheck> {
-    if !rhs.checks.is_empty()
-        || !rhs.child_counts.is_empty()
-        || rhs.mode != PrefixMaterializeMode::Direct
-    {
-        return None;
-    }
-    let anchor_idx = usize::from(anchor.0);
-    let host_cond = prefix_fields::build_node_check(rhs.regs.get(anchor_idx)?)?;
-    if rhs.regs.len() == 1 {
-        if !rhs.links.is_empty() || !rhs.guards.is_empty() {
-            return None;
-        }
-        return Some(ExistentialCheck {
-            host,
-            polarity,
-            host_cond,
-            steps: Box::new([]),
-        });
-    }
-
-    if rhs.regs.len() == 3
-        && let Some(step) = try_build_sibling_probe(rhs, anchor)
-    {
-        return Some(ExistentialCheck {
-            host,
-            polarity,
-            host_cond,
-            steps: Box::new([step]),
-        });
-    }
-
-    if !rhs.guards.is_empty() {
-        return None;
-    }
-    let mut visited = [Presence::Absent; MAX_PATTERN_REGS];
-    *visited.get_mut(anchor_idx)? = Presence::Present;
-    let mut visited_count = 1_usize;
-    let mut used_links = vec![Presence::Absent; rhs.links.len()];
-    let mut cur = anchor;
-    let mut steps: Vec<ProbeStep> = Vec::with_capacity(rhs.links.len());
-
-    while visited_count < rhs.regs.len() {
-        let next = next_linear_probe_step(rhs, cur, &used_links, visited)?;
-        if let Some(slot) = used_links.get_mut(next.link_idx.0) {
-            *slot = Presence::Present;
-        }
-        if let Some(slot) = visited.get_mut(usize::from(next.next_reg.0)) {
-            *slot = Presence::Present;
-        }
-        visited_count += 1;
-        steps.push(next.step);
-        cur = next.next_reg;
-    }
-
-    if used_links.contains(&Presence::Absent) {
-        return None;
-    }
-    Some(ExistentialCheck {
-        host,
-        polarity,
-        host_cond,
-        steps: steps.into_boxed_slice(),
-    })
 }
 
 /// Recognize a 3-register sibling pattern `ParentChild(p, anchor) + ParentChild(p, sib)` with an
@@ -264,104 +191,6 @@ fn has_parent_child(chain: &ChainState, parent: PrefixReg, child: PrefixReg) -> 
     }
 }
 
-/// Extract the single joined `(host, rhs)` register pair from an antijoin's key columns.
-pub(crate) fn resolve_antijoin_pair(
-    left: &ChainState,
-    right: &ChainState,
-    left_shape: &Shape,
-    right_shape: &Shape,
-    args: &AntijoinArguments,
-) -> Option<AntijoinRegPair> {
-    let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
-    for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
-        let (Ok(l_ord), Ok(r_ord)) = (
-            columns::ordinal(left_shape, l_name),
-            columns::ordinal(right_shape, r_name),
-        ) else {
-            return None;
-        };
-        let (Ok(l_idx), Ok(r_idx)) = (
-            usize::try_from(u32::from(l_ord)),
-            usize::try_from(u32::from(r_ord)),
-        ) else {
-            return None;
-        };
-        match (
-            *left.output_cols.get(l_idx)?,
-            *right.output_cols.get(r_idx)?,
-        ) {
-            (
-                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
-                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
-            ) => {}
-            (
-                PrefixOutCol::Tree(host, PrefixPhysicalCol::Id),
-                PrefixOutCol::Tree(rhs, PrefixPhysicalCol::Id),
-            ) => id_pairs.push(AntijoinRegPair { host, rhs }),
-            _ => return None,
-        }
-    }
-    match id_pairs.as_slice() {
-        [pair] => Some(*pair),
-        [parent, child] | [child, parent]
-            if has_parent_child(left, parent.host, child.host) == Presence::Present
-                && has_parent_child(right, parent.rhs, child.rhs) == Presence::Present =>
-        {
-            Some(*child)
-        }
-        _ => None,
-    }
-}
-
-/// Compile one `Antijoin` step by attaching `right` as an [`ExistentialCheck`] (`NotExists`) on `left`.
-pub(crate) fn compile_antijoin(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    args: &AntijoinArguments,
-    chains: &[Option<ChainState>],
-) -> Option<ChainState> {
-    if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
-        return None;
-    }
-    let left_res =
-        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
-    let right_res =
-        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(1_usize), chains)?;
-    let mut left = left_res.chain;
-    let right = right_res.chain;
-    if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-        left.elements_rel,
-        right.elements_rel,
-    )?);
-    left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-        left.edges_rel,
-        right.edges_rel,
-    )?);
-    let pair = resolve_antijoin_pair(
-        &left,
-        &right,
-        bound.source_shapes.first()?,
-        bound.source_shapes.get(1)?,
-        args,
-    )?;
-    let check = chain_to_existential_check(&right, pair.rhs, pair.host, CheckPolarity::NotExists)?;
-    if right_res.is_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            &right,
-            &mut TextBucketSink {
-                kinds: &mut left.rhs_text_kinds,
-                fields: &mut left.rhs_text_fields,
-                all_spans: &mut left.rhs_all_spans,
-            },
-        );
-    }
-    left.checks.push(check);
-    Some(left)
-}
-
 /// Map an operator [`Direction`] to a compiled [`AxisPatternDir`].
 const fn map_axis_direction(dir: Direction) -> Option<AxisPatternDir> {
     match dir {
@@ -410,6 +239,17 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
     }
 }
 
+/// Read the column named by the axis contract from a shape-aligned projection.
+fn axis_id<'a, T>(shape: &Shape, values: &'a [T]) -> Option<&'a T> {
+    let Ok(ordinal) = columns::borrowed_ordinal(shape, AXIS_ID) else {
+        return None;
+    };
+    let Ok(index) = usize::try_from(u32::from(ordinal)) else {
+        return None;
+    };
+    values.get(index)
+}
+
 /// Check if input `2` of `Axis` is a universal unfiltered tree domain (`Elements.id` or `Edges.child`).
 fn resolve_universal_axis_domain(
     graph: &BoundGraph,
@@ -441,13 +281,8 @@ fn resolve_universal_axis_domain(
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return None;
     };
-    let Ok(id_pos) = columns::borrowed_ordinal(&dom.shape, AXIS_ID) else {
-        return None;
-    };
-    let Ok(id_idx) = usize::try_from(u32::from(id_pos)) else {
-        return None;
-    };
-    let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection.values.get(id_idx)
+    let Some(Scalar::Column(src, logical_col, CellKind::Node)) =
+        axis_id(&dom.shape, &selection.values)
     else {
         return None;
     };
@@ -541,14 +376,8 @@ fn resolve_axis_domain(
         return None;
     }
     let dom_shape = bound.source_shapes.get(2)?;
-    let Ok(dom_id_ord) = columns::borrowed_ordinal(dom_shape, AXIS_ID) else {
-        return None;
-    };
-    let Ok(dom_id_idx) = usize::try_from(u32::from(dom_id_ord)) else {
-        return None;
-    };
     if !matches!(
-        dom.output_cols.get(dom_id_idx),
+        axis_id(dom_shape, &dom.output_cols),
         Some(PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id))
     ) {
         return None;
@@ -579,87 +408,277 @@ fn resolve_axis_domain(
     })
 }
 
-/// Compile one `Axis` step on top of a [`ChainState`] and native `Edges` + domain check.
-pub(crate) fn compile_axis(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    args: &AxisArguments,
-    chains: &[Option<ChainState>],
-) -> Option<ChainState> {
-    let direction = map_axis_direction(args.direction)?;
-    let source_input =
-        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
-    let mut from = source_input.chain;
-    if from.mode != PrefixMaterializeMode::Direct
-        || from.dedup == PrefixDedup::Distinct
-        || from.regs.len() >= MAX_PATTERN_REGS
-    {
-        return None;
-    }
-    let edges_rel = resolve_axis_edges_rel(graph, bound)?;
-    from.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-        from.edges_rel,
-        Some(edges_rel),
-    )?);
-
-    let from_shape = bound.source_shapes.first()?;
-    let Ok(id_ord) = columns::borrowed_ordinal(from_shape, AXIS_ID) else {
-        return None;
-    };
-    let Ok(id_idx) = usize::try_from(u32::from(id_ord)) else {
-        return None;
-    };
-    let Some(&PrefixOutCol::Tree(origin_reg, PrefixPhysicalCol::Id)) = from.output_cols.get(id_idx)
-    else {
-        return None;
-    };
-
-    let domain = resolve_axis_domain(
-        graph,
-        bound,
-        direction,
-        edges_rel,
-        &mut from.elements_rel,
-        chains,
-    )?;
-
-    let Ok(rel_idx) = u8::try_from(from.regs.len()) else {
-        return None;
-    };
-    let related = PrefixReg(rel_idx);
-    from.regs.push(RegState {
-        expr: CompiledExpr::True,
-        field: prefix_fields::field_always(),
-        must_have_parent: Presence::Absent,
-        reads_base_text: Presence::Absent,
-        unfiltered_text_source: Presence::Absent,
-    });
-    from.links.push(ChainLink::Axis {
-        from: origin_reg,
-        related,
-        direction,
-        domain: domain.check,
-        exists: args.exists,
-    });
-    from.rhs_text_kinds.extend(domain.text_kinds);
-    from.rhs_text_fields.extend(domain.text_fields);
-    if domain.all_spans == Presence::Present {
-        from.rhs_all_spans = Presence::Present;
-    }
-    let mut output_cols = from.output_cols.to_vec();
-    output_cols.push(PrefixOutCol::Tree(related, PrefixPhysicalCol::Id));
-    from.output_cols = output_cols.into_boxed_slice();
-    Some(from)
+/// Lower structural constraints into tree traversal checks.
+#[derive(Clone)]
+pub(super) struct PrefixProbesService<'a, I> {
+    /// Recorder selected for this preparation.
+    instruments: &'a I,
 }
 
-impl<Owner: ObservationServicePort> PrefixProbesServicePort for Owner {
+impl<'a, I: Instruments> PrefixProbesService<'a, I> {
+    /// Bind the worker dependencies for one compilation.
+    pub(super) const fn new(instruments: &'a I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<'_, I> {
+    fn chain_to_existential_check(
+        &self,
+        rhs: &ChainState,
+        anchor: PrefixReg,
+        host: PrefixReg,
+        polarity: CheckPolarity,
+    ) -> Option<ExistentialCheck> {
+        if !rhs.checks.is_empty()
+            || !rhs.child_counts.is_empty()
+            || rhs.mode != PrefixMaterializeMode::Direct
+        {
+            return None;
+        }
+        let anchor_idx = usize::from(anchor.0);
+        let host_cond = prefix_fields::build_node_check(rhs.regs.get(anchor_idx)?)?;
+        if rhs.regs.len() == 1 {
+            if !rhs.links.is_empty() || !rhs.guards.is_empty() {
+                return None;
+            }
+            return Some(ExistentialCheck {
+                host,
+                polarity,
+                host_cond,
+                steps: Box::new([]),
+            });
+        }
+
+        if rhs.regs.len() == 3
+            && let Some(step) = try_build_sibling_probe(rhs, anchor)
+        {
+            return Some(ExistentialCheck {
+                host,
+                polarity,
+                host_cond,
+                steps: Box::new([step]),
+            });
+        }
+
+        if !rhs.guards.is_empty() {
+            return None;
+        }
+        let mut visited = [Presence::Absent; MAX_PATTERN_REGS];
+        *visited.get_mut(anchor_idx)? = Presence::Present;
+        let mut visited_count = 1_usize;
+        let mut used_links = vec![Presence::Absent; rhs.links.len()];
+        let mut cur = anchor;
+        let mut steps: Vec<ProbeStep> = Vec::with_capacity(rhs.links.len());
+
+        while visited_count < rhs.regs.len() {
+            let next = next_linear_probe_step(rhs, cur, &used_links, visited)?;
+            if let Some(slot) = used_links.get_mut(next.link_idx.0) {
+                *slot = Presence::Present;
+            }
+            if let Some(slot) = visited.get_mut(usize::from(next.next_reg.0)) {
+                *slot = Presence::Present;
+            }
+            visited_count += 1;
+            steps.push(next.step);
+            cur = next.next_reg;
+        }
+
+        if used_links.contains(&Presence::Absent) {
+            return None;
+        }
+        Some(ExistentialCheck {
+            host,
+            polarity,
+            host_cond,
+            steps: steps.into_boxed_slice(),
+        })
+    }
+    fn resolve_antijoin_pair(
+        &self,
+        left: &ChainState,
+        right: &ChainState,
+        left_shape: &Shape,
+        right_shape: &Shape,
+        args: &AntijoinArguments,
+    ) -> Option<AntijoinRegPair> {
+        let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
+        for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
+            let (Ok(l_ord), Ok(r_ord)) = (
+                columns::ordinal(left_shape, l_name),
+                columns::ordinal(right_shape, r_name),
+            ) else {
+                return None;
+            };
+            let (Ok(l_idx), Ok(r_idx)) = (
+                usize::try_from(u32::from(l_ord)),
+                usize::try_from(u32::from(r_ord)),
+            ) else {
+                return None;
+            };
+            match (
+                *left.output_cols.get(l_idx)?,
+                *right.output_cols.get(r_idx)?,
+            ) {
+                (
+                    PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
+                    PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
+                ) => {}
+                (
+                    PrefixOutCol::Tree(host, PrefixPhysicalCol::Id),
+                    PrefixOutCol::Tree(rhs, PrefixPhysicalCol::Id),
+                ) => id_pairs.push(AntijoinRegPair { host, rhs }),
+                _ => return None,
+            }
+        }
+        match id_pairs.as_slice() {
+            [pair] => Some(*pair),
+            [parent, child] | [child, parent]
+                if has_parent_child(left, parent.host, child.host) == Presence::Present
+                    && has_parent_child(right, parent.rhs, child.rhs) == Presence::Present =>
+            {
+                Some(*child)
+            }
+            _ => None,
+        }
+    }
+    fn compile_antijoin(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AntijoinArguments,
+        chains: &[Option<ChainState>],
+    ) -> Option<ChainState> {
+        if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
+            return None;
+        }
+        let left_res = prefix_patterns::resolve_input_chain(
+            graph,
+            bound,
+            SourceOrdinal::from(0_usize),
+            chains,
+        )?;
+        let right_res = prefix_patterns::resolve_input_chain(
+            graph,
+            bound,
+            SourceOrdinal::from(1_usize),
+            chains,
+        )?;
+        let mut left = left_res.chain;
+        let right = right_res.chain;
+        if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct
+        {
+            return None;
+        }
+        left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.elements_rel,
+            right.elements_rel,
+        )?);
+        left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            left.edges_rel,
+            right.edges_rel,
+        )?);
+        let pair = self.resolve_antijoin_pair(
+            &left,
+            &right,
+            bound.source_shapes.first()?,
+            bound.source_shapes.get(1)?,
+            args,
+        )?;
+        let check =
+            self.chain_to_existential_check(&right, pair.rhs, pair.host, CheckPolarity::NotExists)?;
+        if right_res.is_direct == Presence::Absent {
+            prefix_fields::collect_chain_text_buckets(
+                &right,
+                &mut TextBucketSink {
+                    kinds: &mut left.rhs_text_kinds,
+                    fields: &mut left.rhs_text_fields,
+                    all_spans: &mut left.rhs_all_spans,
+                },
+            );
+        }
+        left.checks.push(check);
+        Some(left)
+    }
+    fn compile_axis(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AxisArguments,
+        chains: &[Option<ChainState>],
+    ) -> Option<ChainState> {
+        let direction = map_axis_direction(args.direction)?;
+        let source_input = prefix_patterns::resolve_input_chain(
+            graph,
+            bound,
+            SourceOrdinal::from(0_usize),
+            chains,
+        )?;
+        let mut from = source_input.chain;
+        if from.mode != PrefixMaterializeMode::Direct
+            || from.dedup == PrefixDedup::Distinct
+            || from.regs.len() >= MAX_PATTERN_REGS
+        {
+            return None;
+        }
+        let edges_rel = resolve_axis_edges_rel(graph, bound)?;
+        from.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+            from.edges_rel,
+            Some(edges_rel),
+        )?);
+
+        let from_shape = bound.source_shapes.first()?;
+        let Some(&PrefixOutCol::Tree(origin_reg, PrefixPhysicalCol::Id)) =
+            axis_id(from_shape, &from.output_cols)
+        else {
+            return None;
+        };
+
+        let domain = resolve_axis_domain(
+            graph,
+            bound,
+            direction,
+            edges_rel,
+            &mut from.elements_rel,
+            chains,
+        )?;
+
+        let Ok(rel_idx) = u8::try_from(from.regs.len()) else {
+            return None;
+        };
+        let related = PrefixReg(rel_idx);
+        from.regs.push(RegState {
+            expr: CompiledExpr::True,
+            field: prefix_fields::field_always(),
+            must_have_parent: Presence::Absent,
+            reads_base_text: Presence::Absent,
+            unfiltered_text_source: Presence::Absent,
+        });
+        from.links.push(ChainLink::Axis {
+            from: origin_reg,
+            related,
+            direction,
+            domain: domain.check,
+            exists: args.exists,
+        });
+        from.rhs_text_kinds.extend(domain.text_kinds);
+        from.rhs_text_fields.extend(domain.text_fields);
+        if domain.all_spans == Presence::Present {
+            from.rhs_all_spans = Presence::Present;
+        }
+        let mut output_cols = from.output_cols.to_vec();
+        output_cols.push(PrefixOutCol::Tree(related, PrefixPhysicalCol::Id));
+        from.output_cols = output_cols.into_boxed_slice();
+        Some(from)
+    }
+
     fn bind_sibling(
         &self,
         kept: SiblingSide<'_>,
         probed: SiblingSide<'_>,
         cross: &[&Scalar],
     ) -> Option<ExistentialCheck> {
-        let kit = self.operation_observer();
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_sibling)).into();
         let start = kit.enter(point);
         let result = try_probed_sibling_check(kept, probed, cross);

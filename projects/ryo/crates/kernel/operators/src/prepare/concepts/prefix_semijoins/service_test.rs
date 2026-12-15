@@ -1,11 +1,11 @@
 use super::interface::PrefixSemijoinsServicePort as _;
-use super::service;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, FieldCondition, PrefixAtom, PrefixMaterializeMode, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix_probes;
 use crate::{AntijoinArguments, OperatorCall, PlanInput, PrepareService, TreeForm, TreeInput};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -16,6 +16,9 @@ use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
+    let words = ryo_symbols::factory::new(Off);
+    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let service = super::factory::new(&Off, &planner, prefix_probes::factory::new(&Off));
     let mut reg = RegState {
         expr: CompiledExpr::True,
         field: prefix_fields::field_always(),
@@ -23,11 +26,11 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
         reads_base_text: Presence::Present,
         unfiltered_text_source: Presence::Absent,
     };
-    service::refresh_unfiltered_text(&mut reg);
+    service.refresh_unfiltered_text(&mut reg);
     assert_eq!(reg.unfiltered_text_source, Presence::Present);
 
     reg.expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
-    service::refresh_unfiltered_text(&mut reg);
+    service.refresh_unfiltered_text(&mut reg);
     assert_eq!(reg.unfiltered_text_source, Presence::Absent);
 }
 
@@ -39,6 +42,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
+    let owner = super::factory::new(&kit, &owner, prefix_probes::factory::new(&kit));
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -112,8 +116,11 @@ fn antijoin_with_a_union_excludes_each_right_branch() {
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });
+    let words = ryo_symbols::factory::new(Off);
+    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let service = super::factory::new(&Off, &planner, prefix_probes::factory::new(&Off));
     let attempt = |inputs: &[_]| {
-        service::compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], inputs)
+        service.compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], inputs)
     };
     let result = attempt(&branches).expect("one anti-probe per union branch");
     assert_eq!(result.checks.len(), 2_usize);

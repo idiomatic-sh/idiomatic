@@ -1,7 +1,10 @@
 //! Compile syntax semijoins for a retained and a probed source.
 use super::schema::ProbedJoinSpec;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::prepare::concepts::prefix::schema::RegState;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::PrefixReg;
+use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::Presence;
 
@@ -22,4 +25,16 @@ pub(crate) trait PrefixSemijoinsServicePort {
         host_reg: PrefixReg,
         probed_direct: Presence,
     ) -> Option<()>;
+    /// Update `unfiltered_text_source` on a register after its predicate expression is finalized.
+    fn refresh_unfiltered_text(&self, reg: &mut RegState);
+    /// Compile an `Antijoin` whose right-hand input is a fused `Union` by attaching one `NotExists`
+    /// check per branch onto `left` (`NOT EXISTS (B1 OR ... OR Bk)` == `AND_i NOT EXISTS Bi`).
+    fn compile_antijoin_union(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AntijoinArguments,
+        chains: &[Option<ChainState>],
+        right_branches: &[ChainState],
+    ) -> Option<ChainState>;
 }

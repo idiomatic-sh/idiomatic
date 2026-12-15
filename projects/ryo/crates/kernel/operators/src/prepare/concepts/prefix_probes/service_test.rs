@@ -2,8 +2,6 @@
 #![cfg(test)]
 use super::interface::PrefixProbesServicePort as _;
 use super::schema::SiblingSide;
-use super::service;
-use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, RegState,
@@ -70,13 +68,14 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    let check = service::chain_to_existential_check(
-        &sibling_chain,
-        PrefixReg(1),
-        PrefixReg(0),
-        CheckPolarity::NotExists,
-    )
-    .expect("sibling probe");
+    let check = super::factory::new(&Off)
+        .chain_to_existential_check(
+            &sibling_chain,
+            PrefixReg(1),
+            PrefixReg(0),
+            CheckPolarity::NotExists,
+        )
+        .expect("sibling probe");
     assert_eq!(check.polarity, CheckPolarity::NotExists);
     assert_eq!(check.steps.len(), 1_usize);
     assert!(matches!(
@@ -91,11 +90,7 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
 #[test]
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let kit = Recorder::default();
-    let owner = PrepareService::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        kit.clone(),
-    );
+    let owner = super::factory::new(&kit);
     let shape = Shape::from(vec![ShapeColumn {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,

@@ -1,10 +1,8 @@
 //! Compilation of `ProbeMark::Probed` 2-source semijoins into unified host registers or probes.
 use super::interface::PrefixSemijoinsServicePort;
 use super::schema::ProbedJoinSpec;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::{
@@ -15,15 +13,14 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
-use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
-use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort as _;
+use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
-use crate::prepare::concepts::prefix_probes::service as prefix_probes;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::Presence;
 
@@ -39,23 +36,6 @@ struct ProbedConjuncts<'a> {
     probed: Vec<&'a Scalar>,
     /// Cross-source conjuncts (for sibling semijoins).
     cross: Vec<&'a Scalar>,
-}
-
-/// Update `unfiltered_text_source` on a register after its predicate expression is finalized.
-pub(crate) fn refresh_unfiltered_text(reg: &mut RegState) {
-    if reg.reads_base_text == Presence::Absent {
-        reg.unfiltered_text_source = Presence::Absent;
-        return;
-    }
-    let has_finite_kinds = matches!(
-        prefix_predicates::extract_kinds(&reg.expr, Presence::Present),
-        KindConstraint::Only(ks) if !ks.is_empty()
-    );
-    reg.unfiltered_text_source = if has_finite_kinds {
-        Presence::Absent
-    } else {
-        Presence::Present
-    };
 }
 
 /// Whether every `Scalar::Column` inside `scalar` references `expected_source`.
@@ -158,57 +138,6 @@ fn split_probed_conjuncts<'a>(
     })
 }
 
-/// Unify a 1-register `Elements` probed chain directly onto `next.regs[host_reg]`.
-fn unify_register(
-    next: &mut ChainState,
-    probed_copy: &ChainState,
-    host_reg: PrefixReg,
-    probed_direct: Presence,
-) -> Option<()> {
-    let probed_reg = probed_copy.regs.first()?;
-    let dst = next.regs.get_mut(usize::from(host_reg.0))?;
-    let was_unfiltered_text = dst.unfiltered_text_source;
-    let pre_merge_kinds = if dst.reads_base_text == Presence::Present {
-        prefix_predicates::extract_kinds(&dst.expr, Presence::Present)
-    } else {
-        KindConstraint::Any
-    };
-    let probed_unfiltered_text = probed_reg.unfiltered_text_source;
-    dst.expr =
-        prefix_predicates::and_expr(dst.expr.clone(), probed_reg.expr.clone(), Presence::Absent);
-    dst.field = prefix_fields::and_field(dst.field.clone(), probed_reg.field.clone());
-    if prefix_fields::field_is_false(&dst.field) == Presence::Present {
-        return None;
-    }
-    if probed_reg.must_have_parent == Presence::Present {
-        dst.must_have_parent = Presence::Present;
-    }
-    if probed_reg.reads_base_text == Presence::Present {
-        dst.reads_base_text = Presence::Present;
-    }
-    refresh_unfiltered_text(dst);
-    if was_unfiltered_text == Presence::Present || probed_unfiltered_text == Presence::Present {
-        next.upstream_all_spans = Presence::Present;
-    } else if let KindConstraint::Only(words) = pre_merge_kinds
-        && !words.is_empty()
-    {
-        next.upstream_text_kinds.extend(words);
-    } else {
-        // Host register did not carry a finite pre-merge text bucket.
-    }
-    if probed_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            probed_copy,
-            &mut TextBucketSink {
-                kinds: &mut next.upstream_text_kinds,
-                fields: &mut next.upstream_text_fields,
-                all_spans: &mut next.upstream_all_spans,
-            },
-        );
-    }
-    Some(())
-}
-
 /// Project output columns belonging solely to the kept side of a probed semijoin.
 fn project_kept_outputs(
     selection: &Selection,
@@ -261,7 +190,172 @@ fn record_probed_upstream_buckets(
     }
 }
 
-impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsServicePort for Owner {
+/// Attach positive or negative probes to retained syntax chains.
+pub(super) struct PrefixSemijoinsService<'a, I, P, B> {
+    /// Recorder selected for this preparation.
+    instruments: &'a I,
+    /// Resolve input chains and apply scalar conjuncts.
+    patterns: &'a P,
+    /// Compile existential checks and axis constraints.
+    probes: B,
+}
+
+impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone> Clone
+    for PrefixSemijoinsService<'_, I, P, B>
+{
+    fn clone(&self) -> Self {
+        Self {
+            instruments: self.instruments,
+            patterns: self.patterns,
+            probes: self.probes.clone(),
+        }
+    }
+}
+impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone>
+    PrefixSemijoinsService<'a, I, P, B>
+{
+    /// Bind the worker dependencies for one compilation.
+    pub(super) const fn new(instruments: &'a I, patterns: &'a P, probes: B) -> Self {
+        Self {
+            instruments,
+            patterns,
+            probes,
+        }
+    }
+    /// Unify a 1-register `Elements` probed chain directly onto `next.regs[host_reg]`.
+    fn unify_register(
+        &self,
+        next: &mut ChainState,
+        probed_copy: &ChainState,
+        host_reg: PrefixReg,
+        probed_direct: Presence,
+    ) -> Option<()> {
+        let probed_reg = probed_copy.regs.first()?;
+        let dst = next.regs.get_mut(usize::from(host_reg.0))?;
+        let was_unfiltered_text = dst.unfiltered_text_source;
+        let pre_merge_kinds = if dst.reads_base_text == Presence::Present {
+            prefix_predicates::extract_kinds(&dst.expr, Presence::Present)
+        } else {
+            KindConstraint::Any
+        };
+        let probed_unfiltered_text = probed_reg.unfiltered_text_source;
+        dst.expr = prefix_predicates::and_expr(
+            dst.expr.clone(),
+            probed_reg.expr.clone(),
+            Presence::Absent,
+        );
+        dst.field = prefix_fields::and_field(dst.field.clone(), probed_reg.field.clone());
+        if prefix_fields::field_is_false(&dst.field) == Presence::Present {
+            return None;
+        }
+        if probed_reg.must_have_parent == Presence::Present {
+            dst.must_have_parent = Presence::Present;
+        }
+        if probed_reg.reads_base_text == Presence::Present {
+            dst.reads_base_text = Presence::Present;
+        }
+        self.refresh_unfiltered_text(dst);
+        if was_unfiltered_text == Presence::Present || probed_unfiltered_text == Presence::Present {
+            next.upstream_all_spans = Presence::Present;
+        } else if let KindConstraint::Only(words) = pre_merge_kinds
+            && !words.is_empty()
+        {
+            next.upstream_text_kinds.extend(words);
+        } else {
+            // Host register did not carry a finite pre-merge text bucket.
+        }
+        if probed_direct == Presence::Absent {
+            prefix_fields::collect_chain_text_buckets(
+                probed_copy,
+                &mut TextBucketSink {
+                    kinds: &mut next.upstream_text_kinds,
+                    fields: &mut next.upstream_text_fields,
+                    all_spans: &mut next.upstream_all_spans,
+                },
+            );
+        }
+        Some(())
+    }
+}
+
+impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone>
+    PrefixSemijoinsServicePort for PrefixSemijoinsService<'_, I, P, B>
+{
+    fn refresh_unfiltered_text(&self, reg: &mut RegState) {
+        if reg.reads_base_text == Presence::Absent {
+            reg.unfiltered_text_source = Presence::Absent;
+            return;
+        }
+        let has_finite_kinds = matches!(
+            prefix_predicates::extract_kinds(&reg.expr, Presence::Present),
+            KindConstraint::Only(ks) if !ks.is_empty()
+        );
+        reg.unfiltered_text_source = if has_finite_kinds {
+            Presence::Absent
+        } else {
+            Presence::Present
+        };
+    }
+    fn compile_antijoin_union(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AntijoinArguments,
+        chains: &[Option<ChainState>],
+        right_branches: &[ChainState],
+    ) -> Option<ChainState> {
+        if args.left_on.len() != args.right_on.len()
+            || args.left_on.is_empty()
+            || right_branches.is_empty()
+        {
+            return None;
+        }
+        let left_res = prefix_patterns::resolve_input_chain(
+            graph,
+            bound,
+            SourceOrdinal::from(0_usize),
+            chains,
+        )?;
+        let mut left = left_res.chain;
+        if left.mode != PrefixMaterializeMode::Direct {
+            return None;
+        }
+        let left_shape = bound.source_shapes.first()?;
+        let right_shape = bound.source_shapes.get(1)?;
+        for branch in right_branches {
+            if branch.mode != PrefixMaterializeMode::Direct {
+                return None;
+            }
+            left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+                left.elements_rel,
+                branch.elements_rel,
+            )?);
+            left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
+                left.edges_rel,
+                branch.edges_rel,
+            )?);
+            let pair =
+                self.probes
+                    .resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
+            let check = self.probes.chain_to_existential_check(
+                branch,
+                pair.rhs,
+                pair.host,
+                CheckPolarity::NotExists,
+            )?;
+            prefix_fields::collect_chain_text_buckets(
+                branch,
+                &mut TextBucketSink {
+                    kinds: &mut left.rhs_text_kinds,
+                    fields: &mut left.rhs_text_fields,
+                    all_spans: &mut left.rhs_all_spans,
+                },
+            );
+            left.checks.push(check);
+        }
+        Some(left)
+    }
+
     fn unify_single_reg_probed(
         &self,
         next: &mut ChainState,
@@ -269,10 +363,10 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsSer
         host_reg: PrefixReg,
         probed_direct: Presence,
     ) -> Option<()> {
-        let kit = self.operation_observer();
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::unify_single_reg_probed)).into();
         let start = kit.enter(point);
-        let result = unify_register(next, probed_copy, host_reg, probed_direct);
+        let result = self.unify_register(next, probed_copy, host_reg, probed_direct);
         let outcome = if result.is_some() {
             stringify!(Unified)
         } else {
@@ -320,15 +414,22 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsSer
         next.elements_rel = spec.elements_rel;
         next.edges_rel = spec.edges_rel;
         for conjunct in split.kept {
-            self.apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
+            self.patterns
+                .apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
         }
         let mut probed_copy = probed.clone();
         for conjunct in split.probed {
-            self.apply_one_conjunct(&mut probed_copy, conjunct, probed_map, symbols, compiler)?;
+            self.patterns.apply_one_conjunct(
+                &mut probed_copy,
+                conjunct,
+                probed_map,
+                symbols,
+                compiler,
+            )?;
         }
 
         if !split.cross.is_empty() {
-            let check = self.bind_sibling(
+            let check = self.probes.bind_sibling(
                 SiblingSide {
                     chain: &next,
                     parent: split.host_reg,
@@ -356,7 +457,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsSer
                 spec.probed_direct,
             )?;
         } else {
-            let check = prefix_probes::chain_to_existential_check(
+            let check = self.probes.chain_to_existential_check(
                 &probed_copy,
                 split.probed_anchor,
                 split.host_reg,
@@ -369,60 +470,4 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixSemijoinsSer
         prefix_patterns::finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
         Some(next)
     }
-}
-
-/// Compile an `Antijoin` whose right-hand input is a fused `Union` by attaching one `NotExists`
-/// check per branch onto `left` (`NOT EXISTS (B1 OR ... OR Bk)` == `AND_i NOT EXISTS Bi`).
-pub(crate) fn compile_antijoin_union(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    args: &AntijoinArguments,
-    chains: &[Option<ChainState>],
-    right_branches: &[ChainState],
-) -> Option<ChainState> {
-    if args.left_on.len() != args.right_on.len()
-        || args.left_on.is_empty()
-        || right_branches.is_empty()
-    {
-        return None;
-    }
-    let left_res =
-        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
-    let mut left = left_res.chain;
-    if left.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    let left_shape = bound.source_shapes.first()?;
-    let right_shape = bound.source_shapes.get(1)?;
-    for branch in right_branches {
-        if branch.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-            left.elements_rel,
-            branch.elements_rel,
-        )?);
-        left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-            left.edges_rel,
-            branch.edges_rel,
-        )?);
-        let pair =
-            prefix_probes::resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
-        let check = prefix_probes::chain_to_existential_check(
-            branch,
-            pair.rhs,
-            pair.host,
-            CheckPolarity::NotExists,
-        )?;
-        prefix_fields::collect_chain_text_buckets(
-            branch,
-            &mut TextBucketSink {
-                kinds: &mut left.rhs_text_kinds,
-                fields: &mut left.rhs_text_fields,
-                all_spans: &mut left.rhs_all_spans,
-            },
-        );
-        left.checks.push(check);
-    }
-    Some(left)
 }

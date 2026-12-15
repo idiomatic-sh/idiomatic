@@ -9,7 +9,7 @@ use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
 use crate::prepare::concepts::binding::interface::BindingServicePort as _;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
-use crate::prepare::concepts::prefix::interface::PrefixServicePort as _;
+use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort as _;
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::prepare::interface::Prepare;
@@ -410,7 +410,9 @@ impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> PrepareService<
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         self.collect_demands(&mut graph, logical, &admission_faults)?;
         self.precompute_partition_subgraphs(&mut graph);
-        let prefix = self.compile_program(graph.as_ref(), kind_words, symbols);
+        let prefix = self
+            .prefix_compiler()
+            .compile_program(graph.as_ref(), kind_words, symbols);
         graph.as_mut().prefix = prefix;
         Ok(graph)
     }

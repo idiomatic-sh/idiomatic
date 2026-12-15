@@ -1,5 +1,6 @@
 //! Assemble the worker's syntax lookup and plan codec.
 use crate::compare::concepts::binding::interface::BindingServicePort;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
@@ -36,7 +37,12 @@ use crate::operator_catalog::concepts::columns::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use crate::prepare::concepts::{
+    prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
+};
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
+use crate::prepare::service::PrepareService;
 use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
@@ -265,5 +271,17 @@ where
         R: Resources,
     {
         crate::kernels::factory::new(self, run)
+    }
+}
+
+impl<K, I: Instruments, Words: InternServicePort> PrepareService<K, I, Words> {
+    /// Share the planner's dictionaries and recorder across all prefix compilation stages.
+    pub(crate) fn prefix_compiler(&self) -> impl PrefixCompilationServicePort {
+        let kit = self.operation_observer();
+        let probes = prefix_probes::factory::new(kit);
+        let semijoins = prefix_semijoins::factory::new(kit, self, probes.clone());
+        let joins = prefix_joins::factory::new(kit, self, semijoins.clone());
+        let expand = prefix_expand::factory::new(kit, self.literals(), self, self);
+        prefix_compilation::factory::new(kit, self, self, probes, semijoins, joins, expand)
     }
 }

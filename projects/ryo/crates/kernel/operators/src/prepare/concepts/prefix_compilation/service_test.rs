@@ -1,10 +1,6 @@
-//! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
+//! Unit proofs for `prepare::concepts::prefix_compilation::service` CSR compilation and deduplication.
 #![cfg(test)]
-use super::interface::PrefixServicePort as _;
-use super::schema::{CompiledExpr, PrefixCompiler, StepResult};
-use super::types::{
-    MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
-};
+use super::interface::PrefixCompilationServicePort as _;
 use crate::PrepareService;
 use crate::compare::types::{LiteralWord, Scalar, SourceAlias};
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -12,6 +8,10 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
+use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler, StepResult};
+use crate::prepare::concepts::prefix::types::{
+    MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
+};
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
@@ -29,7 +29,9 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let words = ryo_symbols::factory::new(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
     let service = PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
-    let empty = service.compile_program(&BoundGraph::default(), &[], &dictionary);
+    let empty = service
+        .prefix_compiler()
+        .compile_program(&BoundGraph::default(), &[], &dictionary);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
 
@@ -143,7 +145,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
             args: &args,
             chains: &[],
         };
-        owner.compile_select_step(
+        owner.prefix_compiler().compile_select_step(
             &context,
             &unions,
             &work.context.dictionary,

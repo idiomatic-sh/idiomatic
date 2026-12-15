@@ -28,22 +28,6 @@ pub(crate) trait PrefixExpandServicePort {
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<PrefixOutCol>>;
-    /// Compile one `Extend` step on top of a `Direct` [`ChainState`].
-    fn compile_extend(
-        &self,
-        prev: &ChainState,
-        args: &ExtendArguments,
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState>;
-    /// Compile one `Extend` step across every branch of a fused `Union`.
-    fn compile_union_extend(
-        &self,
-        branches: &[ChainState],
-        args: &ExtendArguments,
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<Vec<ChainState>>;
     /// Compile unary single-source post-processing steps (`SourceMatches`, `Project`, `Extend`, `GroupCount`).
     fn compile_unary_step(
         &self,

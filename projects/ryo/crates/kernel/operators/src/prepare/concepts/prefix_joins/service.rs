@@ -1,11 +1,9 @@
 //! Multi-hop 2-source `Select` compilation (register unification, sibling joins, and probed semijoins).
 use super::interface::PrefixJoinsServicePort;
 use super::schema::{InnerJoinInputs, PairSelectCtx};
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
@@ -17,15 +15,14 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
-use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
-use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort as _;
+use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
-use crate::prepare::concepts::prefix_semijoins::service as prefix_semijoins;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
@@ -476,7 +473,27 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
     }
 }
 
-impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsServicePort for Owner {
+/// Resolve and merge a pair of syntax chains.
+pub(super) struct PrefixJoinsService<'a, I, P, S> {
+    /// Recorder selected for this preparation.
+    instruments: &'a I,
+    /// Resolve input chains and apply scalar conjuncts.
+    patterns: &'a P,
+    /// Attach a probed chain to its retained input.
+    semijoins: S,
+}
+
+impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort>
+    PrefixJoinsService<'a, I, P, S>
+{
+    /// Bind the worker dependencies for one compilation.
+    pub(super) const fn new(instruments: &'a I, patterns: &'a P, semijoins: S) -> Self {
+        Self {
+            instruments,
+            patterns,
+            semijoins,
+        }
+    }
     /// Finish compiling an inner 2-source `Select` join via register unification.
     fn compile_inner_join_pair(
         &self,
@@ -558,10 +575,11 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsService
         };
         collect_inner_upstream_buckets(inputs, &mut merged);
         for conjunct in residual_conjuncts {
-            self.apply_one_conjunct(&mut merged, conjunct, pair_map, symbols, compiler)?;
+            self.patterns
+                .apply_one_conjunct(&mut merged, conjunct, pair_map, symbols, compiler)?;
         }
         for reg in &mut merged.regs {
-            prefix_semijoins::refresh_unfiltered_text(reg);
+            self.semijoins.refresh_unfiltered_text(reg);
         }
         if prefix_patterns::is_connected(&merged) == Presence::Absent {
             return None;
@@ -579,31 +597,6 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsService
             prev_dedup,
         );
         Some(merged)
-    }
-
-    fn compile_select_pair(
-        &self,
-        ctx: &PairSelectCtx<'_>,
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState> {
-        let kit = self.operation_observer();
-        let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
-        let start = kit.enter(point);
-        let result = if ctx.selection.admission.is_some() {
-            None
-        } else {
-            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains)
-                .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
-        };
-        let outcome = if result.is_some() {
-            stringify!(Bound)
-        } else {
-            stringify!(Declined)
-        };
-        kit.outcome(point, outcome.into());
-        kit.leave(start, &[]);
-        result
     }
 
     /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).
@@ -645,7 +638,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsService
             {
                 return None;
             }
-            return self.compile_probed_semijoin(
+            return self.semijoins.compile_probed_semijoin(
                 &ProbedJoinSpec {
                     left: &left,
                     right: &right,
@@ -681,5 +674,35 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixJoinsService
             symbols,
             compiler,
         )
+    }
+}
+
+impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort>
+    PrefixJoinsServicePort for PrefixJoinsService<'_, I, P, S>
+{
+    fn compile_select_pair(
+        &self,
+        ctx: &PairSelectCtx<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        let kit = self.instruments;
+        let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
+        let start = kit.enter(point);
+        let result = if ctx.selection.admission.is_some() {
+            None
+        } else {
+            self.patterns
+                .resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains)
+                .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
+        };
+        let outcome = if result.is_some() {
+            stringify!(Bound)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
     }
 }

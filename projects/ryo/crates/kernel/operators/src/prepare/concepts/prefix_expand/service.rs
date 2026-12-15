@@ -1,13 +1,10 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
 use super::interface::PrefixExpandServicePort;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::demands::service as demands;
-use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
     StepResult,
@@ -18,26 +15,23 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPhysicalCol,
     PrefixReg, PrefixTextId, UnionBranch,
 };
-use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort as _;
+use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
-use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort as _;
+use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
-use crate::prepare::types::{BoundNode, FaultRisk, Producer};
+use crate::prepare::types::{BoundNode, FaultRisk};
 use crate::steps::types::{PlanNodeId, RelationInput};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName};
 use ryo_tree::tree_read::types::Presence;
 
 /// Intern or reuse a constant UTF-8 text literal in `compiler.texts` for lazy materialization.
-pub(crate) fn intern_text(
-    compiler: &mut PrefixCompiler,
-    bytes: TextBytes<'_>,
-) -> Option<PrefixTextId> {
+fn intern_text(compiler: &mut PrefixCompiler, bytes: TextBytes<'_>) -> Option<PrefixTextId> {
     let key = PrefixPatternBytes(<&[u8]>::from(bytes).into());
     if let Some(&existing) = compiler.text_index.get(&key) {
         return Some(existing);
@@ -220,103 +214,6 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
 
 /// Align one branch's `output_cols` to the `Union` node's physical column order via `mapping`.
 /// Forces `PrefixDedup::Distinct` unless the branch is provably row-unique (`output_determines_all_regs`),
-/// so single-branch union materialization never leaks duplicates from bag-valued `Select(All)` branches.
-fn align_union_branch(branch: &ChainState, mapping: Option<&[ColumnNumber]>) -> Option<ChainState> {
-    if branch.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    let mut next = branch.clone();
-    if let Some(cols) = mapping {
-        let mut aligned = Vec::with_capacity(cols.len());
-        for &ord in cols {
-            let Ok(idx) = usize::try_from(u32::from(ord)) else {
-                return None;
-            };
-            aligned.push(*branch.output_cols.get(idx)?);
-        }
-        next.output_cols = aligned.into_boxed_slice();
-    }
-    next.dedup = if branch.dedup == PrefixDedup::None
-        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
-    {
-        PrefixDedup::None
-    } else {
-        PrefixDedup::Distinct
-    };
-    Some(next)
-}
-
-/// Compile an N-ary `Union` whose inputs are all fused `Direct` single chains or fused unions.
-pub(crate) fn compile_union(
-    bound: &BoundNode,
-    chains: &[Option<ChainState>],
-    unions: &[Option<Vec<ChainState>>],
-) -> Option<Vec<ChainState>> {
-    if bound.producers.len() < 2 {
-        return None;
-    }
-    let step = bound.binding.as_ref()?;
-    let BoundOperation::Columns(column_mappings) = &step.as_ref().as_ref().data else {
-        return None;
-    };
-    let out_cols = bound.shape.as_ref();
-    let width = out_cols.len();
-    let mut flattened: Vec<ChainState> = Vec::new();
-    for (ord, prod) in bound.producers.iter().enumerate() {
-        let Producer::Node(src_id) = prod else {
-            return None;
-        };
-        let src_shape = bound.source_shapes.get(ord)?;
-        let src_cols = src_shape.as_ref();
-        let mapping = if ord == 0 {
-            if src_cols.len() != width
-                || src_cols
-                    .iter()
-                    .zip(out_cols)
-                    .any(|(lhs, rhs)| lhs.kind != rhs.kind)
-            {
-                return None;
-            }
-            None
-        } else {
-            let start = ord.checked_sub(1)?.checked_mul(width)?;
-            let end = start.checked_add(width)?;
-            let slice = column_mappings.get(start..end)?;
-            for (&src_ord, out_field) in slice.iter().zip(out_cols) {
-                let Ok(src_idx) = usize::try_from(u32::from(src_ord)) else {
-                    return None;
-                };
-                if src_cols.get(src_idx)?.kind != out_field.kind {
-                    return None;
-                }
-            }
-            Some(slice)
-        };
-        let src_idx = demands::plan_index(*src_id).0;
-        if let Some(single) = chains.get(src_idx).and_then(Option::as_ref) {
-            if single.output_cols.len() != src_cols.len() {
-                return None;
-            }
-            flattened.push(align_union_branch(single, mapping)?);
-        } else {
-            let sub_branches = unions.get(src_idx).and_then(Option::as_ref)?;
-            for sub in sub_branches {
-                if sub.output_cols.len() != src_cols.len() {
-                    return None;
-                }
-                flattened.push(align_union_branch(sub, mapping)?);
-            }
-        }
-        if flattened.len() > MAX_UNION_BRANCHES {
-            return None;
-        }
-    }
-    if flattened.len() < 2 {
-        return None;
-    }
-    Some(flattened)
-}
-
 /// Intern or reuse a deduplicated `SingleNode` [`PrefixMatcherId`].
 fn intern_single_node_matcher(
     compiler: &mut PrefixCompiler,
@@ -354,7 +251,92 @@ fn intern_single_node_matcher(
     Some(id)
 }
 
-impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServicePort for Owner {
+/// Register matchers and apply unary projections to syntax chains.
+pub(super) struct PrefixExpandService<'a, I, W, C, A> {
+    /// Recorder selected for this preparation.
+    instruments: &'a I,
+    /// Resolve literal text against the worker dictionary.
+    words: &'a W,
+    /// Bind kind constraints to the matcher.
+    predicates: &'a C,
+    /// Plan traversal anchors and finalize dispatch tables.
+    anchors: &'a A,
+}
+
+impl<
+    'a,
+    I: Instruments,
+    W: LookupServicePort,
+    C: PrefixPredicatesServicePort,
+    A: PrefixAnchorsServicePort,
+> PrefixExpandService<'a, I, W, C, A>
+{
+    /// Bind the worker dependencies for one compilation.
+    pub(super) const fn new(
+        instruments: &'a I,
+        words: &'a W,
+        predicates: &'a C,
+        anchors: &'a A,
+    ) -> Self {
+        Self {
+            instruments,
+            words,
+            predicates,
+            anchors,
+        }
+    }
+    /// Append the requested constants to a directly materialized chain.
+    fn compile_extend(
+        &self,
+        prev: &ChainState,
+        args: &ExtendArguments,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        if prev.mode != PrefixMaterializeMode::Direct {
+            return None;
+        }
+        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let mut next = prev.clone();
+        let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
+        output_cols.extend_from_slice(&prev.output_cols);
+        output_cols.extend(added);
+        next.output_cols = output_cols.into_boxed_slice();
+        Some(next)
+    }
+
+    /// Extend all fused branches with the same constants.
+    fn compile_union_extend(
+        &self,
+        branches: &[ChainState],
+        args: &ExtendArguments,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<Vec<ChainState>> {
+        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let mut out = Vec::with_capacity(branches.len());
+        for branch in branches {
+            if branch.mode != PrefixMaterializeMode::Direct {
+                return None;
+            }
+            let mut next = branch.clone();
+            let mut output_cols = Vec::with_capacity(branch.output_cols.len() + added.len());
+            output_cols.extend_from_slice(&branch.output_cols);
+            output_cols.extend_from_slice(&added);
+            next.output_cols = output_cols.into_boxed_slice();
+            out.push(next);
+        }
+        Some(out)
+    }
+}
+
+impl<
+    I: Instruments,
+    W: LookupServicePort,
+    C: PrefixPredicatesServicePort,
+    A: PrefixAnchorsServicePort,
+> PrefixExpandServicePort for PrefixExpandService<'_, I, W, C, A>
+{
     /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
     fn register_chain_matcher(
         &self,
@@ -369,7 +351,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServic
             else {
                 return None;
             };
-            let condition = self.bind_kinds(&reg.expr, &required)?;
+            let condition = self.predicates.bind_kinds(&reg.expr, &required)?;
             let matcher = intern_single_node_matcher(
                 compiler,
                 relation,
@@ -386,7 +368,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServic
         }
 
         let relation = chain.elements_rel?;
-        let mut built = self.build_tree_pattern(chain)?;
+        let mut built = self.anchors.build_tree_pattern(chain)?;
         for node in &mut built.pattern.nodes {
             if !node.required_kinds.is_empty()
                 && prefix_fields::is_selective_seed_condition(&node.condition, &compiler.predicates)
@@ -435,7 +417,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServic
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
     ) -> Option<PrefixNodeBinding> {
-        let kit = self.operation_observer();
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::register_union_matcher)).into();
         let start = kit.enter(point);
         let result = (|| {
@@ -526,7 +508,7 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServic
                         ));
                     } else {
                         let bytes = text.as_ref().as_bytes();
-                        match self.literals().find(symbols, bytes.into()) {
+                        match self.words.find(symbols, bytes.into()) {
                             TextLookup::Found(id) => added.push(PrefixOutCol::Const(
                                 CellKind::Symbol,
                                 CellWord::from(u64::from(u32::from(id))),
@@ -545,46 +527,6 @@ impl<Owner: ObservationServicePort + BindingWordsServicePort> PrefixExpandServic
             }
         }
         Some(added)
-    }
-    fn compile_extend(
-        &self,
-        prev: &ChainState,
-        args: &ExtendArguments,
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState> {
-        if prev.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        let added = self.compile_extend_values(args, symbols, compiler)?;
-        let mut next = prev.clone();
-        let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
-        output_cols.extend_from_slice(&prev.output_cols);
-        output_cols.extend(added);
-        next.output_cols = output_cols.into_boxed_slice();
-        Some(next)
-    }
-    fn compile_union_extend(
-        &self,
-        branches: &[ChainState],
-        args: &ExtendArguments,
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<Vec<ChainState>> {
-        let added = self.compile_extend_values(args, symbols, compiler)?;
-        let mut out = Vec::with_capacity(branches.len());
-        for branch in branches {
-            if branch.mode != PrefixMaterializeMode::Direct {
-                return None;
-            }
-            let mut next = branch.clone();
-            let mut output_cols = Vec::with_capacity(branch.output_cols.len() + added.len());
-            output_cols.extend_from_slice(&branch.output_cols);
-            output_cols.extend_from_slice(&added);
-            next.output_cols = output_cols.into_boxed_slice();
-            out.push(next);
-        }
-        Some(out)
     }
     fn compile_unary_step(
         &self,

@@ -1,7 +1,7 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 use super::interface::PrefixExpandServicePort;
-use super::service::intern_text;
 use crate::PrepareService;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{LiteralText, LiteralWord, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
 use crate::operator_catalog::types::ExtendArguments;
@@ -23,6 +23,7 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 fn extend_values_handle_number_flag_text_and_reject_absent() {
     let words = ryo_symbols::factory::new(Off);
     let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let binder = super::factory::new(&Off, binder.literals(), &binder, &binder);
     let dictionary = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
@@ -57,8 +58,10 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
         ]
     );
     assert_eq!(
-        intern_text(&mut compiler, b"hello".as_slice().into()),
-        Some(PrefixTextId(0))
+        binder
+            .compile_extend_values(&args, &dictionary, &mut compiler)
+            .expect("repeated constants")[2],
+        PrefixOutCol::ConstText(PrefixTextId(0))
     );
 
     let invalid = ExtendArguments {
@@ -83,6 +86,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
+    let owner = super::factory::new(&kit, owner.literals(), &owner, &owner);
     let mut compiler = PrefixCompiler::default();
     assert!(owner.register_union_matcher(&[], &mut compiler).is_none());
     assert!(compiler.matchers.is_empty());
@@ -106,7 +110,12 @@ fn register_distinct_kind_filters() {
     let words = ryo_symbols::factory::new(kit);
 
     let service = PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
-    check(&service);
+    check(&super::factory::new(
+        &kit,
+        service.literals(),
+        &service,
+        &service,
+    ));
 }
 
 fn check(service: &impl PrefixExpandServicePort) {

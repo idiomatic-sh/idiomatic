@@ -1,33 +1,36 @@
 //! Compile eligible single-node and multi-hop syntax prefix DAGs from `BoundGraph` into a flat program.
-use super::interface::PrefixServicePort;
-use super::schema::{ChainState, KindConstraint, PrefixCompiler, RegState, StepResult};
-use super::types::{
-    PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
-    PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
-};
+use super::interface::PrefixCompilationServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
+use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
+use crate::prepare::concepts::prefix::schema::{
+    ChainState, KindConstraint, PrefixCompiler, RegState, StepResult,
+};
+use crate::prepare::concepts::prefix::types::{
+    PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
+    PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
+};
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
-use crate::prepare::concepts::prefix_expand::service as prefix_expand;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_joins::interface::PrefixJoinsServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
-use crate::prepare::concepts::prefix_probes::service as prefix_probes;
-use crate::prepare::concepts::prefix_semijoins::service as prefix_semijoins;
+use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
+use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount};
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
@@ -163,13 +166,152 @@ fn single_step(chain: ChainState) -> StepResult {
     StepResult::Single(Box::new(chain))
 }
 
-impl<Owner> PrefixServicePort for Owner
-where
-    Owner: ObservationServicePort
-        + PrefixJoinsServicePort
-        + PrefixExpandServicePort
-        + PrefixAnchorsServicePort,
+/// so single-branch union materialization never leaks duplicates from bag-valued `Select(All)` branches.
+fn align_union_branch(branch: &ChainState, mapping: Option<&[ColumnNumber]>) -> Option<ChainState> {
+    if branch.mode != PrefixMaterializeMode::Direct {
+        return None;
+    }
+    let mut next = branch.clone();
+    if let Some(cols) = mapping {
+        let mut aligned = Vec::with_capacity(cols.len());
+        for &ord in cols {
+            let Ok(idx) = usize::try_from(u32::from(ord)) else {
+                return None;
+            };
+            aligned.push(*branch.output_cols.get(idx)?);
+        }
+        next.output_cols = aligned.into_boxed_slice();
+    }
+    next.dedup = if branch.dedup == PrefixDedup::None
+        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
+    {
+        PrefixDedup::None
+    } else {
+        PrefixDedup::Distinct
+    };
+    Some(next)
+}
+
+/// Compile an N-ary `Union` whose inputs are all fused `Direct` single chains or fused unions.
+fn compile_union(
+    bound: &BoundNode,
+    chains: &[Option<ChainState>],
+    unions: &[Option<Vec<ChainState>>],
+) -> Option<Vec<ChainState>> {
+    if bound.producers.len() < 2 {
+        return None;
+    }
+    let step = bound.binding.as_ref()?;
+    let BoundOperation::Columns(column_mappings) = &step.as_ref().as_ref().data else {
+        return None;
+    };
+    let out_cols = bound.shape.as_ref();
+    let width = out_cols.len();
+    let mut flattened: Vec<ChainState> = Vec::new();
+    for (ord, prod) in bound.producers.iter().enumerate() {
+        let Producer::Node(src_id) = prod else {
+            return None;
+        };
+        let src_shape = bound.source_shapes.get(ord)?;
+        let src_cols = src_shape.as_ref();
+        let mapping = if ord == 0 {
+            if src_cols.len() != width
+                || src_cols
+                    .iter()
+                    .zip(out_cols)
+                    .any(|(lhs, rhs)| lhs.kind != rhs.kind)
+            {
+                return None;
+            }
+            None
+        } else {
+            let start = ord.checked_sub(1)?.checked_mul(width)?;
+            let end = start.checked_add(width)?;
+            let slice = column_mappings.get(start..end)?;
+            for (&src_ord, out_field) in slice.iter().zip(out_cols) {
+                let Ok(src_idx) = usize::try_from(u32::from(src_ord)) else {
+                    return None;
+                };
+                if src_cols.get(src_idx)?.kind != out_field.kind {
+                    return None;
+                }
+            }
+            Some(slice)
+        };
+        let src_idx = demands::plan_index(*src_id).0;
+        if let Some(single) = chains.get(src_idx).and_then(Option::as_ref) {
+            if single.output_cols.len() != src_cols.len() {
+                return None;
+            }
+            flattened.push(align_union_branch(single, mapping)?);
+        } else {
+            let sub_branches = unions.get(src_idx).and_then(Option::as_ref)?;
+            for sub in sub_branches {
+                if sub.output_cols.len() != src_cols.len() {
+                    return None;
+                }
+                flattened.push(align_union_branch(sub, mapping)?);
+            }
+        }
+        if flattened.len() > MAX_UNION_BRANCHES {
+            return None;
+        }
+    }
+    if flattened.len() < 2 {
+        return None;
+    }
+    Some(flattened)
+}
+
+/// Compile syntax prefixes for one bound program.
+pub(super) struct PrefixCompilationService<'a, I, P, A, B, S, J, E> {
+    /// Recorder selected for this preparation.
+    instruments: &'a I,
+    /// Resolve input chains and apply scalar conjuncts.
+    patterns: &'a P,
+    /// Plan traversal anchors and finalize dispatch tables.
+    anchors: &'a A,
+    /// Compile existential checks and axis constraints.
+    probes: B,
+    /// Attach a probed chain to its retained input.
+    semijoins: S,
+    /// Merge paired selections into a single chain.
+    joins: J,
+    /// Compile unary steps and register matchers.
+    expand: E,
+}
+
+impl<
+    'a,
+    I: Instruments,
+    P: PrefixPatternsServicePort,
+    A: PrefixAnchorsServicePort,
+    B: PrefixProbesServicePort,
+    S: PrefixSemijoinsServicePort,
+    J: PrefixJoinsServicePort,
+    E: PrefixExpandServicePort,
+> PrefixCompilationService<'a, I, P, A, B, S, J, E>
 {
+    /// Bind the worker dependencies for one compilation.
+    pub(super) const fn new(
+        instruments: &'a I,
+        patterns: &'a P,
+        anchors: &'a A,
+        probes: B,
+        semijoins: S,
+        joins: J,
+        expand: E,
+    ) -> Self {
+        Self {
+            instruments,
+            patterns,
+            anchors,
+            probes,
+            semijoins,
+            joins,
+            expand,
+        }
+    }
     /// Resolve the input chain for a single-source `Select` step and compile it.
     fn compile_select_bound(
         &self,
@@ -206,7 +348,8 @@ where
                     .source_shapes
                     .first()
                     .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
-                self.compile_multi_reg_select(&base, selection, symbols, compiler)
+                self.patterns
+                    .compile_multi_reg_select(&base, selection, symbols, compiler)
             }
             (Some(Producer::Node(src_id)), _) => {
                 let prev = chains
@@ -231,66 +374,8 @@ where
         {
             return Some(single);
         }
-        self.compile_multi_reg_select(prev, selection, symbols, compiler)
-    }
-
-    /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
-    fn compile_select_step(
-        &self,
-        context: &PairSelectCtx<'_>,
-        unions: &[Option<Vec<ChainState>>],
-        symbols: &Dictionary,
-        compiler: &mut PrefixCompiler,
-    ) -> Option<StepResult> {
-        let bound = context.bound;
-        let args = context.args;
-        let selection = context.selection;
-        let chains = context.chains;
-        if bound.profile.subgraph_may_fault != FaultRisk::Clean {
-            let trivial_distinct = selection.multiplicity == Multiplicity::Distinct
-                && selection.admission.is_none()
-                && matches!(
-                    selection.condition,
-                    Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
-                        if u64::from(word) == 1
-                );
-            if !(trivial_distinct
-                && args.sources.len() == 1
-                && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
-                && matches!(bound.producers.as_slice(), [Producer::Node(_)]))
-            {
-                return None;
-            }
-        }
-        if args.sources.len() == 1
-            && bound.producers.len() == 1
-            && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
-        {
-            if let [Producer::Node(src_id)] = bound.producers.as_slice()
-                && let Some(branches) = unions
-                    .get(demands::plan_index(*src_id).0)
-                    .and_then(Option::as_ref)
-            {
-                // A union deduplicates before projection, so Select(All) cannot cross it.
-                if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some()
-                {
-                    return None;
-                }
-                let mut projected = Vec::with_capacity(branches.len());
-                for branch in branches {
-                    projected
-                        .push(self.compile_select_chain(branch, selection, symbols, compiler)?);
-                }
-                return Some(StepResult::Union(projected));
-            }
-            self.compile_select_bound(bound, selection, chains, symbols, compiler)
-                .map(single_step)
-        } else if args.sources.len() == 2 && bound.producers.len() == 2 {
-            self.compile_select_pair(context, symbols, compiler)
-                .map(single_step)
-        } else {
-            None
-        }
+        self.patterns
+            .compile_multi_reg_select(prev, selection, symbols, compiler)
     }
 
     /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
@@ -334,26 +419,30 @@ where
                         .get(demands::plan_index(*rhs_id).0)
                         .and_then(Option::as_ref)
                 {
-                    return prefix_semijoins::compile_antijoin_union(
-                        graph, bound, args, chains, branches,
-                    )
-                    .map(single_step);
+                    return self
+                        .semijoins
+                        .compile_antijoin_union(graph, bound, args, chains, branches)
+                        .map(single_step);
                 }
-                prefix_probes::compile_antijoin(graph, bound, args, chains).map(single_step)
+                self.probes
+                    .compile_antijoin(graph, bound, args, chains)
+                    .map(single_step)
             }
-            OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => {
-                prefix_probes::compile_axis(graph, bound, args, chains).map(single_step)
-            }
+            OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => self
+                .probes
+                .compile_axis(graph, bound, args, chains)
+                .map(single_step),
             OperatorCall::SourceMatches(_)
             | OperatorCall::Project(_)
             | OperatorCall::Extend(_)
             | OperatorCall::GroupCount(_)
                 if let [Producer::Node(src_id)] = bound.producers.as_slice() =>
             {
-                self.compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
+                self.expand
+                    .compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
             }
             OperatorCall::Union(_) if clean => {
-                prefix_expand::compile_union(bound, chains, unions).map(StepResult::Union)
+                compile_union(bound, chains, unions).map(StepResult::Union)
             }
             OperatorCall::Base(_)
             | OperatorCall::Select(_)
@@ -429,7 +518,8 @@ where
             match step {
                 StepResult::Single(boxed) => {
                     let chain = *boxed;
-                    if let Some(binding) = self.register_chain_matcher(&chain, &mut compiler) {
+                    if let Some(binding) = self.expand.register_chain_matcher(&chain, &mut compiler)
+                    {
                         if let (Some(ms), Some(bs), Some(cs)) = (
                             node_to_matcher.get_mut(idx),
                             node_to_binding.get_mut(idx),
@@ -453,7 +543,8 @@ where
                     }
                 }
                 StepResult::Union(branches) => {
-                    if let Some(binding) = self.register_union_matcher(&branches, &mut compiler)
+                    if let Some(binding) =
+                        self.expand.register_union_matcher(&branches, &mut compiler)
                         && let (Some(ms), Some(bs), Some(us)) = (
                             node_to_matcher.get_mut(idx),
                             node_to_binding.get_mut(idx),
@@ -471,7 +562,7 @@ where
         if compiler.matchers.is_empty() {
             return SyntaxPrefixProgram::default();
         }
-        self.finalize_program(
+        self.anchors.finalize_program(
             graph,
             kind_words,
             compiler,
@@ -479,14 +570,86 @@ where
             node_to_matcher,
         )
     }
+}
+
+impl<
+    I: Instruments,
+    P: PrefixPatternsServicePort,
+    A: PrefixAnchorsServicePort,
+    B: PrefixProbesServicePort,
+    S: PrefixSemijoinsServicePort,
+    J: PrefixJoinsServicePort,
+    E: PrefixExpandServicePort,
+> PrefixCompilationServicePort for PrefixCompilationService<'_, I, P, A, B, S, J, E>
+{
+    /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
+    fn compile_select_step(
+        &self,
+        context: &PairSelectCtx<'_>,
+        unions: &[Option<Vec<ChainState>>],
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<StepResult> {
+        let bound = context.bound;
+        let args = context.args;
+        let selection = context.selection;
+        let chains = context.chains;
+        if bound.profile.subgraph_may_fault != FaultRisk::Clean {
+            let trivial_distinct = selection.multiplicity == Multiplicity::Distinct
+                && selection.admission.is_none()
+                && matches!(
+                    selection.condition,
+                    Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
+                        if u64::from(word) == 1
+                );
+            if !(trivial_distinct
+                && args.sources.len() == 1
+                && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
+                && matches!(bound.producers.as_slice(), [Producer::Node(_)]))
+            {
+                return None;
+            }
+        }
+        if args.sources.len() == 1
+            && bound.producers.len() == 1
+            && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
+        {
+            if let [Producer::Node(src_id)] = bound.producers.as_slice()
+                && let Some(branches) = unions
+                    .get(demands::plan_index(*src_id).0)
+                    .and_then(Option::as_ref)
+            {
+                // A union deduplicates before projection, so Select(All) cannot cross it.
+                if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some()
+                {
+                    return None;
+                }
+                let mut projected = Vec::with_capacity(branches.len());
+                for branch in branches {
+                    projected
+                        .push(self.compile_select_chain(branch, selection, symbols, compiler)?);
+                }
+                return Some(StepResult::Union(projected));
+            }
+            self.compile_select_bound(bound, selection, chains, symbols, compiler)
+                .map(single_step)
+        } else if args.sources.len() == 2 && bound.producers.len() == 2 {
+            self.joins
+                .compile_select_pair(context, symbols, compiler)
+                .map(single_step)
+        } else {
+            None
+        }
+    }
+
     fn compile_program(
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
         symbols: &Dictionary,
     ) -> SyntaxPrefixProgram {
-        let kit = self.operation_observer();
-        let point = concat!(module_path!(), stringify!(::compile_program)).into();
+        let kit = self.instruments;
+        let point = crate::prepare::concepts::prefix::constants::COMPILE_PROGRAM.into();
         let start = kit.enter(point);
         let program = self.build_program(graph, kind_words, symbols);
         kit.leave(
