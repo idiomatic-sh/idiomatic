@@ -4,7 +4,7 @@ use super::interface::FileViewServicePort;
 use super::types::GoFillScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Cells as _, FrozenDictionary, TextBytes};
+use ryo_language::{FrozenDictionary, TextBytes};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -31,9 +31,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let base = FrozenDictionary::default();
             let mut dictionary = ryo_language::Dictionaries::layer(&dictionaries, &base);
             let mut scratch = GoFillScratch::default();
-            let words = super::factory::new(QuietKit, |file, at| {
-                ryo_language::CellsService.node_id(file, at)
-            })
+            let words = super::factory::new(
+                QuietKit,
+                ryo_language::CellsService,
+                ryo_language::Cells::node_id,
+            )
             .words(&mut dictionary, &mut scratch);
             let first = ryo_language::Dictionaries::intern(
                 &dictionaries,
@@ -123,13 +125,22 @@ where
 }
 
 /// Make a bypass of the injected encoder visible in both row identifiers.
-fn numbered(file: ryo_language::FileId, at: ryo_language::Position) -> ryo_language::NodeId {
-    ryo_language::NodeId::from(100 + u64::from(u32::from(file)) + u64::from(u32::from(at)))
+fn numbered(
+    base: u64,
+    file: ryo_language::FileId,
+    at: ryo_language::Position,
+) -> ryo_language::NodeId {
+    ryo_language::NodeId::from(base + u64::from(u32::from(file)) + u64::from(u32::from(at)))
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, numbered), QuietKit);
+    check(
+        &super::factory::new(QuietKit, 100_u64, |base, file, at| {
+            numbered(*base, file, at)
+        }),
+        QuietKit,
+    );
     let probe = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::file_view::service::LocationWriter.source_location_rows"
@@ -137,7 +148,9 @@ fn succeeds() {
     probe
         .verify_once(|| {
             check(
-                &super::factory::new(probe.worker(), numbered),
+                &super::factory::new(probe.worker(), 100_u64, |base, file, at| {
+                    numbered(*base, file, at)
+                }),
                 probe.storage(),
             );
         })

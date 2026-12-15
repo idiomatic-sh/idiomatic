@@ -46,17 +46,13 @@ fn subject(source: Input) -> Value {
     use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
     use ryo_language::{
         Assigns, ByteSlice, Relation, RelationsItem as _, SourcePath, StringLiteral,
-        WalkFactoryServicePort as _,
     };
     let ordinary = crate::fixtures::contracts::walk();
-    let raw = crate::factory::build_walk(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    let raw = crate::fixtures::contracts::selected(
         crate::domain::language::factory::new,
-        ryo_language::TermsService,
         |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
-    )
-    .worker();
+        QuietKit,
+    );
     let ordinary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ordinary,

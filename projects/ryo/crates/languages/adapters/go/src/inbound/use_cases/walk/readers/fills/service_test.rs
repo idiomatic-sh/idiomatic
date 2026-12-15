@@ -5,7 +5,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{AbsenceCause, Cells as _, Comment, Coverage, Relation};
+use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
 
 type Input = Relation;
 type Value = Coverage;
@@ -62,16 +62,21 @@ fn succeeds() {
         signatures: crate::domain::signature_lookup::factory::new(QuietKit),
         specs: crate::domain::spec_lookup::factory::new(QuietKit),
     };
-    let readers = crate::factory::relation_readers(
-        &QuietKit,
+    let readers = crate::factory::build_readers(
+        (QuietKit, QuietKit),
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         &crate::domain::string_token::factory::new(QuietKit),
         ryo_language::TermsService,
-        crate::domain::file_view::factory::new(QuietKit, |file, at| {
-            ryo_language::CellsService.node_id(file, at)
-        }),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            ryo_language::CellsService,
+            ryo_language::Cells::node_id,
+        ),
         traversal,
-        QuietKit,
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -123,29 +128,13 @@ fn measured_rows(input: &str) -> [usize; 7] {
         "::domain::specs::service::ResolutionWriter.resolves_rows"
     ));
 
-    let traversal = DeclarationReaders {
-        fields: crate::domain::fields::factory::new(QuietKit),
-        scopes: crate::domain::scope_lookup::factory::new(QuietKit),
-        signatures: crate::domain::signature_lookup::factory::new(QuietKit),
-        specs: crate::domain::spec_lookup::factory::new(QuietKit),
-    };
     let reader = |kit| {
         Reader::new(
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            crate::factory::build_worker(
-                (
-                    QuietKit,
-                    ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ),
-                crate::domain::language::factory::new(QuietKit),
-                crate::domain::string_token::factory::new(QuietKit),
-                ryo_language::TermsService,
-                traversal.clone(),
+            crate::fixtures::contracts::selected(
+                crate::domain::language::factory::new,
+                crate::domain::string_token::factory::new,
                 kit,
-                crate::domain::roles::factory::new(
-                    QuietKit,
-                    crate::domain::siblings::factory::new(QuietKit),
-                ),
             ),
             ryo_language::testing::trees::factory::new(QuietKit),
         )

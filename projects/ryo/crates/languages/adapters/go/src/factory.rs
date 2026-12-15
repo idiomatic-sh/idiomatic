@@ -1,9 +1,6 @@
 //! Link or register this provider with caller-supplied dependencies.
 
-use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::links::types::Linked;
-use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
-use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use crate::domain::{assignments, definitions, scopes, signatures, slots, specs};
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -12,168 +9,82 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
-use crate::domain::roles::interface::RolesServicePort;
+
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::inbound::use_cases::walk;
-use crate::inbound::use_cases::walk::readers::fills::{
-    self,
-    interface::{Readers, RelationReadersServicePort},
-};
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::manifest_reading::adapters::gomod;
-use ryo_language::{Cells as _, Instruments};
 
-/// Bind the parser and the string token reader for each worker.
-pub(crate) fn build_walk<I, L, N, G>(
+use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+
+use crate::outbound::manifest_reading::adapters::gomod;
+use ryo_language::{
+    BoundWalkServicePort as _, Instruments, TextRoles, WalkDependenciesServicePort,
+};
+
+/// Bind the selected inputs once and construct a walk for each reader.
+pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Terms, Diagnostics>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    language: impl Fn(I) -> L + Send + Sync + 'static,
-    terms: N,
-    tokens: impl Fn(I) -> G + Send + Sync + 'static,
+    dependencies: D,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: ryo_language::Terms + Clone + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Worker:
+        Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
+    Text: ryo_language::Trees + Send + Sync + 'static,
+    Terms: ryo_language::Terms + Clone + Send + Sync + 'static,
+    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
 {
-    move || {
-        let traversal = DeclarationReaders {
-            fields: crate::domain::fields::factory::new(instruments.clone()),
-            scopes: crate::domain::scope_lookup::factory::new(instruments.clone()),
-            signatures: crate::domain::signature_lookup::factory::new(instruments.clone()),
-            specs: crate::domain::spec_lookup::factory::new(instruments.clone()),
-        };
-        build_worker(
-            (instruments.clone(), dictionaries.clone()),
-            language(instruments.clone()),
-            tokens(instruments.clone()),
-            terms.clone(),
-            traversal,
-            instruments.clone(),
-            crate::domain::roles::factory::new(
-                instruments.clone(),
-                crate::domain::siblings::factory::new(instruments.clone()),
-            ),
-        )
-    }
-}
-
-/// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-pub(crate) fn build_worker<I, G, N, R, C, H, P, K>(
-    (instruments, dictionaries): (I, impl ryo_language::Dictionaries<Instruments = I>),
-    language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    tokens: G,
-    terms: N,
-    traversal: DeclarationReaders<R, C, H, P>,
-    projection_kit: K,
-    classifier: impl RolesServicePort + Send + Sync + 'static,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
-where
-    K: Instruments,
-    C: ScopeLookupServicePort + Clone + Send + Sync + 'static,
-    H: SignatureLookupServicePort + Clone + Send + Sync + 'static,
-    P: SpecLookupServicePort + Clone + Send + Sync + 'static,
-    R: FieldsServicePort + Clone + Send + Sync + 'static,
-    I: Instruments,
-    G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: ryo_language::Terms + Clone + Send + Sync + 'static,
-{
-    let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
-        ryo_language::CellsService.node_id(file, at)
-    });
-
-    let readers = relation_readers(
-        &instruments,
-        dictionaries,
-        &tokens,
-        terms,
-        views.clone(),
-        traversal,
-        projection_kit,
-    );
-    let grammar = crate::domain::grammar::factory::new(instruments.clone());
-    let (shapes, order) = tree_shapes(
-        instruments.clone(),
-        grammar.clone(),
-        crate::domain::pieces::factory::new,
-    );
-    walk::factory::new(WalkPorts {
-        fields: classifier,
-        language,
-        modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
-        views,
-        syntax: crate::outbound::syntax::adapters::tree_sitter_go::factory::new(
-            instruments.clone(),
-            ryo_language::SourceTextService::owned(instruments.clone()),
-            grammar,
-            shapes,
-            order,
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::tree_sitter_go::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::outbound::notes::adapters::postcard::factory::new,
+            crate::domain::string_token::factory::new,
+            crate::domain::fields::factory::new,
+            crate::domain::scope_lookup::factory::new,
+            crate::domain::signature_lookup::factory::new,
+            crate::domain::spec_lookup::factory::new,
+            crate::domain::siblings::factory::new,
+            crate::domain::roles::factory::new,
+            crate::domain::file_view::factory::new,
+            crate::domain::grammar::factory::new,
+            crate::domain::pieces::factory::new,
+            crate::domain::declarations::factory::new,
+            crate::domain::expressions::factory::new,
+            crate::domain::statements::factory::new,
+            crate::domain::tree_shapes::factory::new,
+            crate::domain::modfile::factory::new,
+            crate::domain::fact_notes::factory::new,
+            build_readers,
         ),
-        fills: fills::factory::new(instruments.clone(), readers),
-        notes: WalkNotes {
-            facts: crate::domain::fact_notes::factory::new(tokens, instruments.clone()),
-            codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
-        },
-        instruments,
-    })
-}
-
-/// Share the worker's grammar and piece writer across all syntax projections.
-pub(crate) fn tree_shapes<I, G, P>(
-    instruments: I,
-    grammar: G,
-    writer: impl FnOnce(I, G) -> P,
-) -> (
-    impl TreeShapesServicePort + Send + Sync,
-    impl PieceOrderingServicePort + Send + Sync,
-)
-where
-    I: Instruments,
-    G: GrammarServicePort + Clone + Send + Sync,
-    P: PiecesServicePort + Clone + Send + Sync,
-{
-    use crate::domain::{declarations, expressions, statements, tree_shapes};
-    let pieces = writer(instruments.clone(), grammar.clone());
-    let declarations =
-        declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
-    let expressions = expressions::factory::new(
-        instruments.clone(),
-        grammar.clone(),
-        pieces.clone(),
-        declarations.clone(),
-    );
-    let statements = statements::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
-    let shapes = tree_shapes::factory::new(
-        instruments,
-        grammar,
-        pieces.clone(),
-        declarations,
-        expressions,
-        statements,
-    );
-    (shapes, pieces)
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, Words, G, N, V, R, C, H, P, K>(
-    instruments: &I,
+pub(crate) fn build_readers<I, Words, G, N, V, R, C, H, P, K, D>(
+    (instruments, projection_kit): (I, K),
     dictionaries: Words,
     tokens: &G,
     terms: N,
     views: V,
     traversal: DeclarationReaders<R, C, H, P>,
-    projection_kit: K,
-) -> impl RelationReadersServicePort<I> + use<I, Words, G, N, V, R, C, H, P, K>
+    diagnostics: D,
+) -> impl RelationReadersServicePort<I> + use<I, Words, G, N, V, R, C, H, P, K, D>
 where
     I: Instruments,
     K: Instruments,
+    D: ryo_language::DiagnosticRows + Send + Sync + 'static,
     C: ScopeLookupServicePort + Clone + Send + Sync + 'static,
     H: SignatureLookupServicePort + Clone + Send + Sync + 'static,
     P: SpecLookupServicePort + Clone + Send + Sync + 'static,
@@ -189,7 +100,7 @@ where
     };
     let names = crate::domain::go_names::factory::new(
         instruments.clone(),
-        dictionaries.clone(),
+        dictionaries,
         terms,
         tokens.clone(),
         crate::domain::literals::factory::new(
@@ -220,7 +131,7 @@ where
             traversal.clone(),
         )
     };
-    Readers {
+    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
         annotates: annotates::factory::new(instruments.clone(), views.clone(), definitions()),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
         call_argument: call_argument::factory::new(
@@ -277,10 +188,7 @@ where
             views,
             names.clone(),
         ),
-        syntax_error: relations::syntax_error::factory::new(
-            instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(instruments.clone(), dictionaries),
-        ),
+        syntax_error: relations::syntax_error::factory::new(instruments.clone(), diagnostics),
     }
 }
 
@@ -313,9 +221,9 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Go's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R>(
+pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Terms, Diagnostics>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
@@ -323,16 +231,21 @@ where
     I: Instruments,
     F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
+    D::Worker:
+        Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Clone + Send + Sync + 'static,
+    Text: ryo_language::Trees + Send + Sync + 'static,
+    Terms: ryo_language::Terms + Clone + Send + Sync + 'static,
+    Diagnostics: ryo_language::DiagnosticRows + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(
-        instruments.clone(),
-        dictionaries.clone(),
-        crate::domain::language::factory::new,
-        ryo_language::TermsService,
-        crate::domain::string_token::factory::new,
-    );
-    let project = build_project(instruments.clone(), dependencies);
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,

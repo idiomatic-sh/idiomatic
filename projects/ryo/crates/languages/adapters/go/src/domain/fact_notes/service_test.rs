@@ -14,7 +14,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position, WalkFactoryServicePort as _};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
 
 type Input = &'static str;
 type Value = usize;
@@ -101,14 +101,11 @@ where
 /// Change only the extractor's reader and observe the decoded worker output.
 fn check_reader_selection() {
     let ordinary = crate::fixtures::contracts::walk();
-    let missing = crate::factory::build_walk(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    let missing = crate::fixtures::contracts::selected(
         crate::domain::language::factory::new,
-        ryo_language::TermsService,
         |_| MissingToken,
-    )
-    .worker();
+        QuietKit,
+    );
     let source = "package p\nimport \"fmt\"\nconst s = \"ignore\"\n";
     let expected = Note {
         imports: vec![ImportNote {

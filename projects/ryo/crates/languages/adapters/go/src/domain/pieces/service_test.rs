@@ -108,7 +108,7 @@ impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<G> {
 /// Both result nodes must use the selected writer's start and end on each file.
 fn discovery_uses_the_selected_result_spans() {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, _) = crate::factory::tree_shapes(QuietKit, grammar, |kit, selected| {
+    let (shapes, _) = crate::fixtures::reading::tree_shapes(QuietKit, grammar, |kit, selected| {
         super::factory::new(kit, ResultSpans(selected))
     });
     let mut pending = Vec::new();

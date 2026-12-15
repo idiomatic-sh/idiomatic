@@ -1,7 +1,7 @@
-//! Implementation of `Modfile`: reads `go.mod` into the Go syntax tree line by line.
+//! Implementation of `ModfileServicePort`: reads `go.mod` into the Go syntax tree line by line.
 
 use super::constants::{COMMENT_OPEN, UNCLOSED};
-use super::interface::Modfile;
+use super::interface::ModfileServicePort;
 use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
@@ -36,15 +36,15 @@ impl<Tree: ryo_language::TreeRead> Output for GoTreeWriter<'_, Tree> {
 
 /// Reads a module file with one measurement covering the complete syntax output.
 #[derive(Debug)]
-pub(crate) struct ModfileService<I> {
+pub(super) struct ModfileService<I> {
     /// Measuring kit selected at provider construction.
     instruments: I,
 }
 
-impl<I> ModfileService<I> {
+impl<I: ryo_language::Instruments> ModfileService<I> {
     /// Binds the provider's measuring kit.
     #[must_use = "returns a module reader"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -190,7 +190,7 @@ fn tokens(out: &mut impl Output, pieces: &[Piece]) {
     }
 }
 
-impl<I: ryo_language::Instruments> Modfile for ModfileService<I> {
+impl<I: ryo_language::Instruments> ModfileServicePort for ModfileService<I> {
     fn read(&self, text: ByteSlice<'_>, out: &mut impl Output) {
         let measurement = self
             .instruments

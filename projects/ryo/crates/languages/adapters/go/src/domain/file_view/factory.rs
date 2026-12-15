@@ -4,12 +4,14 @@ use super::interface::FileViewServicePort;
 use ryo_language::{FileId, Instruments, NodeId, Position};
 
 /// Share the worker's selected view with its walk and relation readers.
-pub(crate) fn new<I>(
+pub(crate) fn new<I, C>(
     instruments: I,
-    node_id: impl Fn(FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
+    codec: C,
+    node_id: fn(&C, FileId, Position) -> NodeId,
 ) -> impl FileViewServicePort<I> + Clone + Send + Sync + 'static
 where
     I: Instruments,
+    C: Clone + Send + Sync + 'static,
 {
-    super::service::FileViewService::new(instruments, node_id)
+    super::service::FileViewService::new(instruments, move |file, at| node_id(&codec, file, at))
 }

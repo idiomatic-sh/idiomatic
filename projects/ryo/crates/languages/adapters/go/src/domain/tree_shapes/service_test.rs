@@ -339,8 +339,11 @@ fn succeeds() {
 /// Reuse the same worker and traversal stack across the source cases.
 fn subject() -> impl Fn(Input) -> Value {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, order) =
-        crate::factory::tree_shapes(QuietKit, grammar, crate::domain::pieces::factory::new);
+    let (shapes, order) = crate::fixtures::reading::tree_shapes(
+        QuietKit,
+        grammar,
+        crate::domain::pieces::factory::new,
+    );
     let pending = std::cell::RefCell::new(Vec::new());
     move |source| {
         let answer = found_by(source, |tree, pieces| {

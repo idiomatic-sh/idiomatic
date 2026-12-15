@@ -8,13 +8,13 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
-use crate::domain::modfile::interface::Modfile as _;
-use crate::domain::modfile::service::ModfileService;
+use crate::domain::modfile::interface::ModfileServicePort;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::interface::RolesServicePort;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::kind_names;
+use ryo_language::walk::interface::SyntaxServicePort;
+
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
@@ -25,8 +25,8 @@ use ryo_language::walk::interface::{
 };
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness,
-    TextCarriage, WalkVocabulary,
+    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 use ryo_language::{
     Count, CountName, Expansions, FieldRequest, FileRelation, Instruments, MeasurementCount,
@@ -61,7 +61,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, L, F, R, K, B>
+pub(crate) struct WalkPorts<S, N, I, L, F, R, K, B, M, Y>
 where
     I: Instruments,
 {
@@ -70,7 +70,9 @@ where
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Parser for module manifests.
-    pub(crate) modfile: ModfileService<I>,
+    pub(crate) modfile: M,
+    /// Syntax and field vocabulary for the selected worker.
+    pub(crate) vocabulary: Y,
     /// Finish the tree and borrow the per-file buffers.
     pub(crate) views: B,
     /// Syntax parser adapter.
@@ -119,8 +121,8 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L, F, R, K, B> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>
+impl<S, N, I, L, F, R, K, B, M, Y> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
@@ -128,6 +130,8 @@ where
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,
+    M: ModfileServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -206,8 +210,8 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, L, F, R, K, B, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>, V>
+impl<S, N, I, L, F, R, K, B, M, Y, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>, V>
 where
     Tree: ryo_language::TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -216,9 +220,11 @@ where
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,
+    M: ModfileServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -438,7 +444,8 @@ fn go_spells(kind: KindBits) -> TextCarriage {
     }
 }
 
-impl<S, N, I, L, F, R, K, B> Fillers for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>
+impl<S, N, I, L, F, R, K, B, M, Y> Fillers
+    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
@@ -446,6 +453,8 @@ where
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,
+    M: ModfileServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -500,10 +509,6 @@ where
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: self.ports.fields.vocabulary(),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

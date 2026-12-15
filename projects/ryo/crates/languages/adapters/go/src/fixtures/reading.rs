@@ -19,7 +19,7 @@ pub(crate) fn new<I>(
     impl ryo_language::FileTrees,
 >
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     Reader::new(
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
@@ -54,7 +54,7 @@ pub(crate) fn parser_with(
     source: impl ryo_language::Trees + Send + Sync + 'static,
 ) -> impl SyntaxOutboundPort<QuietKit, Scratch: ryo_language::WalkScratch> {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, order) = crate::factory::tree_shapes(
+    let (shapes, order) = tree_shapes(
         QuietKit,
         grammar.clone(),
         crate::domain::pieces::factory::new,
@@ -94,10 +94,12 @@ pub(crate) fn words<'a>(
     scratch: &'a mut crate::domain::file_view::types::GoFillScratch,
 ) -> crate::domain::file_view::types::WalkWords<'a> {
     use crate::domain::file_view::interface::FileViewServicePort as _;
-    use ryo_language::Cells as _;
-    crate::domain::file_view::factory::new(QuietKit, |file, at| {
-        ryo_language::CellsService.node_id(file, at)
-    })
+
+    crate::domain::file_view::factory::new(
+        QuietKit,
+        ryo_language::CellsService,
+        ryo_language::Cells::node_id,
+    )
     .words(dictionary, scratch)
 }
 
@@ -117,4 +119,44 @@ pub(crate) fn seeded<const N: usize>(
         )))
     });
     (dictionary, symbols)
+}
+
+use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
+use crate::domain::tree_shapes::interface::TreeShapesServicePort;
+use ryo_language::Instruments;
+/// Share the worker's grammar and piece writer across all syntax projections.
+pub(crate) fn tree_shapes<I, G, P>(
+    instruments: I,
+    grammar: G,
+    writer: impl FnOnce(I, G) -> P,
+) -> (
+    impl TreeShapesServicePort + Send + Sync,
+    impl PieceOrderingServicePort + Send + Sync,
+)
+where
+    I: Instruments,
+    G: GrammarServicePort + Clone + Send + Sync,
+    P: PiecesServicePort + Clone + Send + Sync,
+{
+    use crate::domain::{declarations, expressions, statements, tree_shapes};
+    let pieces = writer(instruments.clone(), grammar.clone());
+    let declarations =
+        declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
+    let expressions = expressions::factory::new(
+        instruments.clone(),
+        grammar.clone(),
+        pieces.clone(),
+        declarations.clone(),
+    );
+    let statements = statements::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
+    let shapes = tree_shapes::factory::new(
+        instruments,
+        grammar,
+        pieces.clone(),
+        declarations,
+        expressions,
+        statements,
+    );
+    (shapes, pieces)
 }
