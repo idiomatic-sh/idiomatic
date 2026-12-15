@@ -330,10 +330,23 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         snapshot.threads[&std::thread::current().id()].points["table.word_map.translate"].calls,
         1
     );
+    // Inspect after the translation count so these extra reads cannot affect it.
+    let raw = store.raw(&slot);
+    let bound = store.read(&table);
+    let raw_column = raw.column(0.into());
+    let bound_column = bound.column(0.into());
+    for (row, (original, translated)) in
+        (0_u32..).zip([(1_u64, 42_u64), (0, 27), (1, 42), (99, 91)])
+    {
+        assert_eq!(raw_column.at(row.into()), original.into());
+        assert_eq!(bound_column.at(row.into()), translated.into());
+    }
 }
 
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 #[test]
 fn worker_publishes_and_receives_the_same_ordered_rows() {
@@ -463,10 +476,12 @@ fn check<C>(
     service.bind_words(submitted, translations);
     assert_eq!(service.words_bound(submitted), installed);
     assert_eq!(RowCount::from(&service.bound(submitted)), RowCount::from(1));
+    assert_eq!(service.raw(submitted).column(column).at(0.into()), symbol);
     let translated = service.bound(submitted);
-    assert_eq!(service.same_rows(&translated, &retained_table), same);
     let unchanged = service.bound(control);
-    check_control_fill(service.words_bound(control), &service.read(&unchanged));
+    let translated_rows = service.same_rows(&translated, &retained_table);
+    let binding = service.words_bound(control);
+    check_independent_fills(translated_rows, binding, &service.read(&unchanged));
     assert_eq!(
         service.write_answers(&prepared, rows).finish().rows(),
         RowCount::from(0)
@@ -480,10 +495,12 @@ fn check<C>(
     assert_eq!(probe.last(), released);
 }
 
-fn check_control_fill(
+fn check_independent_fills(
+    translated: PopulationEquality,
     binding: WordBinding,
     view: &impl ryo_table::stored_read::interface::StoredReadServicePort,
 ) {
+    assert_eq!(translated, PopulationEquality::Same);
     assert_eq!(binding, WordBinding::Unbound);
     assert_eq!(view.rows(), RowCount::from(1));
     assert_eq!(view.cell(0.into(), 0.into()), CellWord::from(3_u64));
