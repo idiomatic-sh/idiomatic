@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 90 | 9 |
+| [Asset bugs](#asset-bugs) | 90 | 11 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Restored graphs and compiled expressions need checked projections** · The operator snapshot checker reduced five unresolved methods to three using direct equality for passive snapshots and glob data. For `restore_prepared`, `restore_nodes` and `compile_regex`, a single named field cannot express the observable result. Require the actual restored data or compiled expression to drive independent positive and negative assertions. A length check or successful construction alone must still fail.
+- [ ] **A checker cannot trace a returned opaque service** · The [service contract rule](../../../tastemaker/rules/service-contract-test/0.1.14/rule.toml) recognizes a producer returning a named associated type. The plan session checker asserts both the accepted and refused results of `session().run_typing(...)` through an opaque return, yet the rule still reports `session`. Require the returned service to come from this subject and retain both contrasting outcomes. Reject an unrelated checker even when it implements the same port.
 - [x] **Render CLI scaffolds disagreed with the startup and public surface rules** · Render a CLI with a dedicated presentation adapter. Startup expected a runner while construction returned a closure and the API rule rejected the runner contract. The CLI spec now supplies both factories, a private service and its shared check. Native scenarios reject unmeasured dispatch, a different recorder and either missing destination. Writing and read-only scaffold probes distinguish the dry-run flag. All 395 pinned definitions passed locally. See the [runner example](specs/cli.md#cli-with-a-render-adapter).
 - [ ] **Domain service bounds are treated as sibling outbound ports** · The adapter-owns-no-adapter rule matches every *Port, including the imported kernel LoadServicePort used as a static client bound in the query adapter. Prove contract and dependency ownership before distinguishing a domain client from another outbound adapter. Keep negative cases for unresolved and disguised outbound paths.
 - [ ] **Nested factory visibility prevents external substitutions** · The domain shape exposes only the crate factory. Programs tests can substitute assembly, admission and parsing internally. External callers can inject the public loader inputs but cannot replace those three components independently. Verify a complete caller-driven substitution before claiming this guarantee.
