@@ -291,16 +291,18 @@ fn shares_bind_batches_to_the_worker_and_recycle_buffers() {
     check(&super::factory::new(Clone::clone(&retained)), &retained);
 }
 fn check(pool: &impl ColumnPoolServicePort, probe: &Retained) {
+    let previous = Count::from(0);
+    let next = Count::from(1);
+    let charge = Count::from(1);
+    assert_ne!(pool.recharge_retained(previous, next), charge);
     assert_eq!(
         pool.for_share(&pool.share(WorkerShare(1.into())))
-            .list(2.into()),
-        PoolColumns::default()
+            .recharge_retained(previous, next),
+        charge
     );
+    // The temporary share ended with the expression and released its slot.
+    assert_eq!(pool.recharge_retained(previous, next), Count::from(0));
     let guard = pool.share(WorkerShare(2.into()));
-    assert_eq!(
-        pool.for_share(&guard).list(1.into()),
-        PoolColumns::default()
-    );
     let worker = pool.for_share(&guard);
     let empty = PoolColumns(Vec::new());
     assert_eq!(pool.list(2.into()), empty);
