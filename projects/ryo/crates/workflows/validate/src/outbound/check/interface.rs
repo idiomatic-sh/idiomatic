@@ -3,7 +3,7 @@
 use ryo_ryoql::{Attribution, CheckError, CheckedQuery, QueryRequest, QuerySummary, QueryView};
 
 /// The front check, success summary, and unknown-word location that validate consumes.
-pub trait CheckOutboundPort: Send + Sync {
+pub(crate) trait CheckOutboundPort: Send + Sync {
     /// Parses and checks the query; returns the linked query with its inputs or the check's refusal.
     ///
     /// # Errors

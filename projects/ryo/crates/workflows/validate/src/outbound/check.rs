@@ -2,8 +2,8 @@
 
 pub(crate) mod adapters;
 pub(crate) mod constants;
-pub mod interface;
-pub mod types;
+pub(crate) mod interface;
+pub(crate) mod types;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

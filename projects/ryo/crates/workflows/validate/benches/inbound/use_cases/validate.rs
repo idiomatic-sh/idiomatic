@@ -34,7 +34,6 @@ use ryo_ryoql::{
     ValidationService,
 };
 use ryo_table::table::types::{CellKind, Count, ShapeColumn};
-use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
@@ -624,6 +623,18 @@ pub(crate) struct ValidateInput<I: Instruments> {
     requests: Vec<ValidateRequest>,
 }
 
+impl<I: Instruments> ValidateInput<I> {
+    /// Bind corpus inputs and instruments before the replay starts.
+    pub(crate) fn new(language: CorpusLanguage<I>, kit: I, requests: Vec<ValidateRequest>) -> Self {
+        Self {
+            check: Some(check_service()),
+            lower: Some(lower_service()),
+            language: Some(language),
+            kit,
+            requests,
+        }
+    }
+}
 /// One independently captured output row per requested validation rule.
 #[derive(Eq, PartialEq)]
 pub(crate) struct RuleAnswers {
@@ -672,13 +683,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         let rows = expected_lines(capture, "VALIDATE\t")?;
         let language = CorpusLanguage::new(inputs.kinds, &inputs.declared);
         Ok(Preparation {
-            prepared: ValidateInput {
-                check: Some(check_service()),
-                lower: Some(lower_service()),
-                language: Some(language),
-                kit,
-                requests,
-            },
+            prepared: ValidateInput::new(language, kit, requests),
             expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
@@ -694,13 +699,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         ) else {
             return Vec::new();
         };
-        let validator = ryo_validate::factory::new((
-            ryo_validate::factory::new((check, state.kit.clone())).check(),
-            ryo_validate::factory::new((lower, state.kit.clone())).judge(),
-            ryo_validate::factory::new((language, state.kit.clone())).languages(),
-            state.kit.clone(),
-        ))
-        .validate();
+        let validator = ryo_validate::factory::new(check, lower, language, state.kit.clone());
         std::mem::take(&mut state.requests)
             .into_iter()
             .map(|request| validator.validate(request))

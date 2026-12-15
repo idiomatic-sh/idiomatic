@@ -2,8 +2,9 @@
 
 mod constants;
 pub(crate) mod factory;
-pub mod interface;
+pub(crate) mod interface;
 mod service;
+mod types;
 
 #[cfg(test)]
 pub(crate) mod service_test;

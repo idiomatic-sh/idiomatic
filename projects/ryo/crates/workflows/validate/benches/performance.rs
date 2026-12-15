@@ -2,9 +2,10 @@
 
 #![expect(
     clippy::inline_modules,
-    reason = "hex-replays places bench case modules directly under benches/inbound/use_cases and benches/outbound"
+    reason = "hex-replays places bench case modules directly under benches/inbound/use_cases"
 )]
 
+mod domain;
 mod inbound {
     //! Inbound use-case replay modules.
     pub(crate) mod use_cases {
@@ -13,18 +14,13 @@ mod inbound {
     }
 }
 
-mod outbound {
-    //! Outbound port adapter replay modules.
-    pub(crate) mod check;
-    pub(crate) mod judge;
-}
-
+mod outbound;
+use domain::validation_languages::ValidationLanguagesReplay;
 use inbound::use_cases::validate::{
     CorpusLanguage, SingleValidationReplay, ValidateReplay, check_service, lower_service,
 };
-use outbound::check::{CheckReplay, DeclarationReplay};
+use outbound::check::CheckReplay;
 use outbound::judge::JudgeReplay;
-use ryo_validate::factory::ValidationFactory as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -78,13 +74,12 @@ fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Rep
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ryo_validate::factory::new((
-        ryo_validate::factory::new((check_service(), Off)).check(),
-        ryo_validate::factory::new((lower_service(), Off)).judge(),
-        ryo_validate::factory::new((CorpusLanguage::new(kinds, &[]), Off)).languages(),
+    let validator = ryo_validate::factory::new(
+        check_service(),
+        lower_service(),
+        CorpusLanguage::new(kinds, &[]),
         Off,
-    ))
-    .validate();
+    );
     bencher
         .with_inputs(|| template_requests.clone())
         .bench_local_values(|requests| {
@@ -121,13 +116,13 @@ fn validate(bencher: divan::Bencher<'_, '_>, size: u16) {
 fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<DeclarationReplay>(&dir)?;
+    suite.run_corpus_matrix::<ValidationLanguagesReplay>(&dir)?;
     suite.run_corpus_matrix::<SingleValidationReplay>(&dir)?;
     suite.run_corpus_matrix::<ValidateReplay<ryo_replay::RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<CheckReplay<ryo_replay::RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<CheckReplay<ryo_replay::RecordingKit, true>>(&dir)?;
-    suite.run_corpus_matrix::<JudgeReplay<ryo_replay::RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<JudgeReplay<ryo_replay::RecordingKit, true>>(&dir)?;
+    suite.run_corpus_matrix::<CheckReplay>(&dir)?;
+    suite.run_corpus_matrix::<CheckReplay<true>>(&dir)?;
+    suite.run_corpus_matrix::<JudgeReplay>(&dir)?;
+    suite.run_corpus_matrix::<JudgeReplay<true>>(&dir)?;
     suite.finish()
 }
 

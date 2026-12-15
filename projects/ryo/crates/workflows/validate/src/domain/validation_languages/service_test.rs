@@ -1,7 +1,6 @@
 //! Declaration resolution with explicit and linked schemas.
 
-use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
-use crate::outbound::check::fixtures::fake::NoopInstruments;
+use super::interface::ValidationLanguagesServicePort;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, KindBits,
     LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile, NumberedReader,
@@ -205,8 +204,8 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         connection_declaring("beta", &*BETA_DECLS),
     ]);
     check(&super::factory::new(
-        LanguagePortService::new(languages, NoopInstruments),
-        NoopInstruments,
+        LanguagePortService::new(languages, instrumentation::Off),
+        instrumentation::Off,
     ));
 }
 
