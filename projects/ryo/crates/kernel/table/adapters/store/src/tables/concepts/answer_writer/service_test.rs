@@ -1,7 +1,7 @@
 //! Behavioral proof of `AnswerRows` and `AnswerRowsWriter` construction.
 
 use super::super::answer_reader::interface::AnswerReaderServicePort;
-use super::interface::AnswerWriterServicePort;
+use super::super::answer_rows::types::LocatedAnswer;
 use crate::tables::types_test::test_shape;
 use ryo_table::answer_write::interface::AnswerWriteServicePort;
 use ryo_table::table::types::AnswerLocation;
@@ -11,24 +11,34 @@ use ryo_table::table::types::Half;
 use ryo_table::table::types::RowCount;
 
 #[test]
-fn answer_rows_writer_retains_entries_and_shape() {
+fn answer_writer_publishes_the_submitted_rows() {
     let decl = test_shape(&[("id", CellKind::Number)]);
+    let publish =
+        |shape, rows| super::super::answer_reader::factory::new(shape, rows, &instrumentation::Off);
     check(super::factory::new(
         decl,
         RowCount::from(1),
-        |shape, rows| super::super::answer_reader::factory::new(shape, rows, &instrumentation::Off),
+        publish,
         &instrumentation::Off,
     ));
 }
 fn check(
-    mut writer: impl AnswerWriterServicePort + AnswerWriteServicePort<Table: AnswerReaderServicePort>,
+    mut writer: impl super::interface::AnswerWriterServicePort
+    + AnswerWriteServicePort<Table: AnswerReaderServicePort>,
 ) {
-    let decl = test_shape(&[("id", CellKind::Number)]);
     let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64)]);
     let ptr = words.as_ptr();
-    let one = 1_usize;
-    assert_eq!(writer.pending().len(), 0);
-    assert_ne!(writer.pending().len(), one);
+    let entries = [LocatedAnswer {
+        words: Box::from([CellWord::from(9_u64)]),
+        location: AnswerLocation {
+            line: Half::from(3_u32),
+            column: Half::from(4_u32),
+        },
+    }];
+    let expected = entries.as_slice();
+    let empty: &[LocatedAnswer] = &[];
+    assert_eq!(writer.pending(), empty);
+    assert_ne!(writer.pending(), expected);
     writer.answer(
         words,
         AnswerLocation {
@@ -36,14 +46,30 @@ fn check(
             column: Half::from(4_u32),
         },
     );
-    assert_eq!(writer.pending().len(), one);
-    assert_eq!(writer.pending()[0].words.as_ref(), &[CellWord::from(9_u64)]);
-    assert_eq!(writer.pending()[0].location.line, Half::from(3_u32));
-    assert_eq!(writer.pending()[0].location.column, Half::from(4_u32));
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.pending()[0].words.as_ptr(), ptr);
+    assert_eq!(writer.finish().entries(), expected);
+}
+
+#[test]
+fn publication_preserves_the_original_allocation_and_schema() {
+    let shape = test_shape(&[("key", CellKind::Symbol), ("count", CellKind::Number)]);
+    let mut writer = super::factory::new(
+        shape.clone(),
+        RowCount::from(1),
+        |decl, rows| super::super::answer_reader::factory::new(decl, rows, &instrumentation::Off),
+        &instrumentation::Off,
+    );
+    let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64), CellWord::from(27_u64)]);
+    let pointer = words.as_ptr();
+    writer.answer(
+        words,
+        AnswerLocation {
+            line: 3.into(),
+            column: 4.into(),
+        },
+    );
     let built = writer.finish();
-    assert_eq!(built.shape(), &decl);
-    assert_eq!(built.entries().len(), 1);
-    assert_eq!(built.entries()[0].location.line, Half::from(3_u32));
-    assert_eq!(built.entries()[0].location.column, Half::from(4_u32));
-    assert_eq!(built.entries()[0].words.as_ptr(), ptr);
+    assert_eq!(built.shape(), &shape);
+    assert_eq!(built.entries()[0].words.as_ptr(), pointer);
 }

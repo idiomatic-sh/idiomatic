@@ -36,6 +36,10 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
         service.open(&shape, 0.into()).finish().width(),
         Count::from(4)
     );
+    assert_eq!(
+        service.open(&shape, 3.into()).finish().rows(),
+        RowCount::from(0)
+    );
     let mut answer_writer = service.open(&shape, RowCount::from(3));
 
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
@@ -93,7 +97,9 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
         CellWord::from(7_u64)
     );
 
-    // Row 1: distinct nonzero location (99, 3).
+    // Verify a second row with a different value in each cell.
+    assert_eq!(rows.cell(1.into(), 0.into()), CellWord::from(33_u64));
+    assert_eq!(rows.cell(1.into(), 1.into()), CellWord::from(44_u64));
     assert_eq!(
         rows.cell(RowNumber::from(1), ColumnNumber::from(2)),
         CellWord::from(99_u64)
@@ -103,7 +109,8 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
         CellWord::from(3_u64)
     );
 
-    // Row 2: unplaced location (0, 0) and NULL word preserved.
+    // Unplaced values keep their null word and zero location.
+    assert_eq!(rows.cell(2.into(), 0.into()), CellWord::from(55_u64));
     assert_eq!(
         rows.cell(RowNumber::from(2), ColumnNumber::from(1)),
         NULL_WORD

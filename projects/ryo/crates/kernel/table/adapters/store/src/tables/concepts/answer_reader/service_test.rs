@@ -24,13 +24,14 @@ fn check(service: &(impl super::interface::AnswerReaderServicePort + StoredReadS
         service.shape(),
         &crate::tables::types_test::test_shape(&[("key", CellKind::Symbol)])
     );
-    assert_eq!(service.entries().len(), 1);
-    assert_eq!(
-        service.entries()[0].words.as_ref(),
-        &[CellWord::from(7_u64)]
-    );
-    assert_eq!(service.entries()[0].location.line, Half::from(11_u32));
-    assert_eq!(service.entries()[0].location.column, Half::from(13_u32));
+    let expected = [LocatedAnswer {
+        words: Box::from([CellWord::from(7_u64)]),
+        location: AnswerLocation {
+            line: Half::from(11_u32),
+            column: Half::from(13_u32),
+        },
+    }];
+    assert_eq!(service.entries(), expected.as_slice());
     assert_eq!(service.rows(), RowCount::from(1));
     assert_eq!(service.width(), Count::from(3));
     assert_eq!(service.kind(0.into()), CellKind::Symbol);

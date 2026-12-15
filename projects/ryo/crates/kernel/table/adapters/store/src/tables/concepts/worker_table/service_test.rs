@@ -57,8 +57,11 @@ use super::super::worker_column::{interface::WorkerColumnServicePort as _, types
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
 use super::types::{FilledInner, TableStorage};
 use instrumentation::{Instruments as _, point_literal};
-use ryo_table::column_pool::{interface::ColumnPoolServicePort as _, types::PoolColumns};
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::types::PoolColumns;
+use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::{MatchedRows, RowNumber};
 
 fn check(
     service: &Rc<
@@ -71,7 +74,8 @@ fn check(
         service.take_fill_columns(2.into()),
         vec![Vec::<CellWord>::new(), Vec::new()]
     );
-    assert_eq!(service.pool().list(1.into()), PoolColumns(Vec::new()));
+    let vacant_columns = PoolColumns(Vec::new());
+    assert_eq!(service.pool().list(1.into()), vacant_columns);
     let cells = Vec::with_capacity(17);
     let expected = cells.capacity();
     let returned = Some(crate::tables::types_test::row_span(
@@ -89,7 +93,15 @@ fn check(
     service.instruments().measure(point, || ());
     assert_eq!(probe.last(), measured);
     assert_eq!(service.rooms().intern_shape(&shape), shape);
-    assert_eq!(service.indexes().new_kept(1.into()).slots.len(), 1);
+    let kept = service.indexes().new_kept(1.into());
+    assert_eq!(kept.slots.len(), 1);
+    let keys = [5_u64, 7, 5].map(IndexKey::from);
+    let index = service
+        .indexes()
+        .get_or_build(&kept, 0.into(), keys.into_iter())
+        .expect("valid key column");
+    let matching = MatchedRows(&[RowNumber::from(0), RowNumber::from(2)]);
+    assert_eq!(service.indexes().rows_for(index, 5_u64.into()), matching);
     let cache = ColumnCache::from(Count::from(1));
     assert_eq!(
         service.columns().lent_cell(
@@ -115,11 +127,7 @@ fn check(
         RowCount::from(1)
     );
     let validated = service.wrap_filled(Rc::clone(&filled));
-    let TableStorage::Filled(stored) = &validated.inner.as_ref().expect("validated table").storage
-    else {
-        panic!("fill storage")
-    };
-    assert!(Rc::ptr_eq(stored, &filled));
+    verify_shared_fill(&validated, &filled);
     assert_eq!(
         service
             .wrap_owned(shape.clone(), 1.into(), vec![vec![1_u64.into()]])
@@ -135,17 +143,10 @@ fn check(
         )),
         RowCount::from(1)
     );
-    let retained = service.wrap_owned_with_retained(
-        shape.clone(),
-        1.into(),
-        vec![vec![6_u64.into()]],
-        1.into(),
-    );
-    let TableStorage::Owned(owned) = &retained.inner.as_ref().expect("owned table").storage else {
-        panic!("owned storage")
-    };
-    assert_eq!(owned.retained_cells, Count::from(1));
-    assert_eq!(owned.columns, vec![vec![CellWord::from(6_u64)]]);
+    let retained_cells = vec![vec![6_u64.into()]];
+    let retained =
+        service.wrap_owned_with_retained(shape.clone(), 1.into(), retained_cells, 1.into());
+    verify_retained(&retained);
     assert_eq!(
         RowCount::from(&service.wrap_owned(shape.clone(), 1.into(), vec![vec![2_u64.into()]])),
         RowCount::from(1)
@@ -154,13 +155,37 @@ fn check(
         .population()
         .assemble(&shape, &[])
         .expect("declared shape");
-    assert_eq!(service.wrap_population(vacant).shape(), Some(&shape));
+    let empty_offsets: &[RowNumber] = &[];
+    assert_eq!(service.population().piece_offsets(&vacant), empty_offsets);
     let empty = service
         .population()
         .assemble(&shape, &[])
         .expect("empty population");
+    assert_eq!(service.wrap_population(vacant).shape(), Some(&shape));
     assert_eq!(
         RowCount::from(&service.wrap_population(empty)),
         RowCount::from(0)
     );
+}
+
+fn verify_retained<C>(retained: &super::interface::WorkerTable<C>)
+where
+    C: super::interface::WorkerTableServicePort,
+{
+    let TableStorage::Owned(owned) = &retained.inner.as_ref().expect("owned table").storage else {
+        panic!("owned storage")
+    };
+    assert_eq!(owned.retained_cells, Count::from(1));
+    assert_eq!(owned.columns, vec![vec![CellWord::from(6_u64)]]);
+}
+
+fn verify_shared_fill<C>(validated: &super::interface::WorkerTable<C>, filled: &Rc<FilledInner>)
+where
+    C: super::interface::WorkerTableServicePort,
+{
+    let TableStorage::Filled(stored) = &validated.inner.as_ref().expect("validated table").storage
+    else {
+        panic!("fill storage")
+    };
+    assert!(Rc::ptr_eq(stored, filled));
 }

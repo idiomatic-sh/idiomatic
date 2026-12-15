@@ -376,6 +376,8 @@ fn check<C>(
         indexes: context.indexes().new_kept(1.into()),
     });
     let table = context.wrap_filled(std::rc::Rc::clone(&filled));
+    let raw_second = test_node(2, 9);
+    let own_second = CellWord::from(9_u64);
     assert_eq!(service.raw(&filled).width(), Count::from(1));
     assert_eq!(service.raw(&filled).rows(), RowCount::from(3));
     assert_eq!(service.raw(&filled).kind(0.into()), CellKind::Node);
@@ -385,7 +387,7 @@ fn check<C>(
     );
     assert_eq!(
         service.raw(&filled).column(0.into()).at(1.into()),
-        test_node(2, 9)
+        raw_second
     );
     assert_eq!(service.open(&table).width(), Count::from(1));
     assert_eq!(service.open(&table).rows(), RowCount::from(3));
@@ -396,7 +398,7 @@ fn check<C>(
     );
     assert_eq!(
         service.open(&table).column(0.into()).at(1.into()),
-        CellWord::from(9_u64)
+        own_second
     );
     let expected = vec![RowNumber::from(0), RowNumber::from(2)];
     assert_eq!(
@@ -406,20 +408,30 @@ fn check<C>(
             .collect::<Vec<_>>(),
         expected
     );
-    let reader = service.open(&table);
     let mut found = vec![RowNumber::from(1)];
     assert_ne!(found, expected);
-    reader.matching(0.into(), 7_u64.into(), &mut found);
+    service
+        .open(&table)
+        .matching(0.into(), 7_u64.into(), &mut found);
     assert_eq!(found, expected);
     assert_eq!(
         service.open(&table).rows_of(0.into(), 7_u64.into()),
         MatchedRows(&expected)
     );
+    let expected_sizes = vec![RowCount::from(3)];
     assert_eq!(
         service
             .pieces(&table, 0.into(), 7_u64.into())
             .map(|piece| piece.rows())
             .collect::<Vec<_>>(),
-        vec![RowCount::from(3)]
+        expected_sizes
+    );
+    let expected_cells = vec![CellWord::from(9_u64)];
+    assert_eq!(
+        service
+            .pieces(&table, 0.into(), 7_u64.into())
+            .map(|piece| piece.cell(1.into(), 0.into()))
+            .collect::<Vec<_>>(),
+        expected_cells
     );
 }

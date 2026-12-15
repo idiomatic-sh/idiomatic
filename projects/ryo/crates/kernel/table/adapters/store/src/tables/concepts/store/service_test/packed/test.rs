@@ -1,0 +1,89 @@
+//! Pack one independently supplied column, then inspect the encoded block.
+use crate::tables::concepts::packed_table::types::PackedTable;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::types_test::{self, SpanProbe, test_shape};
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn::Original, RowCount};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use std::rc::Rc;
+#[test]
+fn checks_the_source_and_encoded_column_against_the_same_fixture() {
+    let probe = SpanProbe::default();
+    let pool = types_test::pool::new(probe.clone());
+    let share = pool.share(WorkerShare(1.into()));
+    let room = Rc::default();
+    let context = types_test::context_with_instruments(
+        pool.for_share(&share),
+        Rc::clone(&room),
+        probe.clone(),
+    );
+    let operations = super::super::operations(Rc::clone(&context), &probe);
+    let storage = super::super::storage(room, &probe, share);
+    let declaration = test_shape(&[("symbol", CellKind::Symbol)]);
+    let table = context.wrap_owned(
+        declaration,
+        3.into(),
+        vec![vec![2_u64.into(), 1_u64.into(), 2_u64.into()]],
+    );
+    check(
+        &mut super::super::super::factory::new(context, probe.clone(), operations, storage),
+        &table,
+    );
+}
+fn check<C>(
+    service: &mut (
+             impl super::super::super::interface::StoreServicePort
+             + PackTablesServicePort<Table = WorkerTable<C>, Packed = PackedTable>
+         ),
+    table: &WorkerTable<C>,
+) where
+    C: WorkerTableServicePort,
+{
+    let declaration = test_shape(&[("symbol", CellKind::Symbol)]);
+    let width = Count::from(1);
+    let rows = RowCount::from(3);
+    let origin = CellWord::from(1_u64);
+    assert_eq!(service.columns(table).rows(), rows);
+    assert_eq!(
+        service.columns(table).cell(0.into(), 0.into()),
+        CellWord::from(2_u64)
+    );
+    assert_eq!(service.columns(table).column(0.into()).at(1.into()), origin);
+    let storage = &table.inner.as_ref().expect("source").storage;
+    let wrong = TableError::WrongColumnCount {
+        filled: 0.into(),
+        shape: width,
+    };
+
+    assert_eq!(
+        service
+            .pack_columns(storage, &declaration, width, rows, origin, [])
+            .map(|block| block.rows),
+        Err(wrong.clone())
+    );
+    assert_eq!(
+        service
+            .pack_columns(storage, &declaration, width, rows, origin, [Original])
+            .map(|block| block.rows),
+        Ok(rows)
+    );
+    assert_eq!(
+        service.pack(table, origin, []).map(|block| block.rows),
+        Err(wrong)
+    );
+    assert_eq!(
+        service
+            .pack(table, origin, [Original])
+            .map(|block| block.rows),
+        Ok(rows)
+    );
+
+    let packed = service.pack(table, origin, [Original]).expect("packed");
+    assert_eq!(service.packed(&packed).cell(1.into(), 0.into()), origin);
+    assert_eq!(service.packed(&packed).rows(), rows);
+}

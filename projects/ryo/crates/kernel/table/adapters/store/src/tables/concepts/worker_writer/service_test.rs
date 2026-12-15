@@ -160,7 +160,6 @@ where
     C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
 {
     use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
-    use super::super::worker_table::types::TableStorage;
     let shape = test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
     let reader = super::super::worker_reader::factory::new::<C, _>(Off);
@@ -212,11 +211,10 @@ where
     TableWriteServicePort::column(&mut prefix, copied_cells);
     let prefix_table = prefix.finish();
     assert_eq!(RowCount::from(&prefix_table), one);
-    let TableStorage::Owned(copied) = &prefix_table.inner.as_ref().expect("prefix table").storage
-    else {
-        panic!("prefix writer must keep owned columns")
-    };
-    assert_eq!(copied.columns, vec![vec![CellWord::from(5_u64)]]);
+    assert_single_column(&prefix_table, CellWord::from(5_u64), Count::from(0));
+    let empty_column = Vec::<CellWord>::new();
+    assert_eq!(service.open_retained(&prepared, two).take(), empty_column);
+    assert_eq!(service.open_filler(&prepared).take(), empty_column);
     let mut cells = service.open_retained(&prepared, two).take();
     assert_eq!(cells, Vec::<CellWord>::new());
     assert_eq!(cells.capacity(), 2);
@@ -228,12 +226,7 @@ where
     TableFillServicePort::column(&mut retained, cells);
     let retained_table = retained.finish();
     assert_eq!(RowCount::from(&retained_table), one);
-    let retained_inner = retained_table.inner.as_ref().expect("retained table");
-    let TableStorage::Owned(retained_data) = &retained_inner.storage else {
-        panic!("retained columns")
-    };
-    assert_eq!(retained_data.columns, vec![vec![CellWord::from(4_u64)]]);
-    assert_eq!(retained_data.retained_cells, Count::from(2));
+    assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
     // A fresh provider writer must recover the buffer from an abandoned write.
     drop(service.open_pooled(&prepared, 17.into()));
     let mut input = service.open_filler(&prepared).take();
@@ -248,12 +241,16 @@ where
             .map(|validated| validated.inner.columns.clone()),
         Ok(vec![vec![CellWord::from(8_u64)]])
     );
+    let blank = service.open_filler(&prepared);
     assert_eq!(
-        service
-            .open_filler(&prepared)
-            .filled()
-            .map(|validated| validated.inner.rows),
-        Ok(RowCount::from(0))
+        blank.filled().map(|validated| validated.inner.rows),
+        Ok(empty)
+    );
+    let mut single_fill = service.open_filler(&prepared);
+    single_fill.column(vec![single_word]);
+    assert_eq!(
+        single_fill.filled().map(|validated| validated.inner.rows),
+        Ok(one)
     );
     let mut excess = service.open_filler(&prepared);
     excess.column(vec![1_u64.into()]);
@@ -265,6 +262,22 @@ where
             shape: 1.into()
         })
     );
+}
+
+fn assert_single_column<C>(
+    table: &super::super::worker_table::interface::WorkerTable<C>,
+    word: CellWord,
+    retained: Count,
+) where
+    C: super::super::worker_table::interface::WorkerTableServicePort,
+{
+    use super::super::worker_table::types::TableStorage;
+    let inner = table.inner.as_ref().expect("published table");
+    let TableStorage::Owned(data) = &inner.storage else {
+        panic!("expected owned columns")
+    };
+    assert_eq!(data.columns, vec![vec![word]]);
+    assert_eq!(data.retained_cells, retained);
 }
 
 #[test]

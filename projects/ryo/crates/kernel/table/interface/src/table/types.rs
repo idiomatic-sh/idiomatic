@@ -251,7 +251,7 @@ pub enum CellKind {
 }
 
 /// The location retained with an answer row.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnswerLocation {
     /// The located line.
     pub line: Half,
