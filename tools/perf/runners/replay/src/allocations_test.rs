@@ -144,11 +144,14 @@ fn a_successful_process_without_a_case_receipt_fails_each_selection() {
 
 #[test]
 fn a_nonzero_subprocess_status_propagates_the_case_failure() {
-    if std::env::var_os("RYO_ALLOCATION_FAILURE_CHILD").is_some() {
-        fail();
-    }
     let current = std::thread::current();
     let name = current.name().expect("named library test");
+    if std::env::var_os("RYO_ALLOCATION_FAILURE_CHILD").is_some() {
+        assert_eq!(std::env::var("RYO_ALLOCATION_CHILD").as_deref(), Ok(name));
+        let path = format!("allocations::{name}");
+        crate::run_allocations(&[&[(&path, fail)]]).expect("run requested child");
+        panic!("failure case did not run");
+    }
     let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
     let _command = command.env("RYO_ALLOCATION_FAILURE_CHILD", "1");
     let error = run_child(command, name, false, &mut Vec::new()).expect_err("child failed");

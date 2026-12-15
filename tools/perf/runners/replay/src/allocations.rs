@@ -175,7 +175,10 @@ pub(super) fn run_child(
     show: bool,
     out: &mut impl io::Write,
 ) -> io::Result<()> {
-    let output = command.args(["--exact", name, "--nocapture"]).output()?;
+    let output = command
+        .env("RYO_ALLOCATION_CHILD", name)
+        .args(["--exact", name, "--nocapture"])
+        .output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let receipt = format!("test {name} ... ok");
     if !output.status.success() || stdout.lines().last() != Some(receipt.as_str()) {
@@ -210,7 +213,9 @@ pub fn run_allocations(groups: &[Group<'_>]) -> io::Result<()> {
         }
     };
     if let Err(error) = dispatch(groups, std::env::args().skip(1), target, io::stdout()) {
-        writeln!(io::stderr().lock(), "{error}")?;
+        if writeln!(io::stderr().lock(), "{error}").is_err() {
+            return Err(error);
+        }
         return Err(io::Error::other("allocation runner failed"));
     }
     Ok(())
