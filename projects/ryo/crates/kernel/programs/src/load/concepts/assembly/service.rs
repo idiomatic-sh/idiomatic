@@ -287,7 +287,7 @@ pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
 }
 impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
     /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-    fn seed_dictionary(
+    pub(super) fn seed_dictionary(
         &self,
         dictionary: &mut ryo_symbols::intern::types::Dictionary,
         declared_terms: impl Iterator<Item = DeclaredTerm>,

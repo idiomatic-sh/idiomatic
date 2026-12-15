@@ -28,8 +28,8 @@ use ryo_relations::{
     },
     description::types::RelationName,
 };
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, Count};
 use std::collections::BTreeMap;
 
@@ -101,12 +101,14 @@ impl Catalog for ScopeOverrideCatalog {
 }
 
 /// Bind environment using [`ScopeOverrideCatalog`].
-struct OverrideBindEnv;
+struct OverrideBindEnv<D>(std::marker::PhantomData<D>);
 
-impl BindEnv for OverrideBindEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
+    for OverrideBindEnv<D>
+{
+    type Dictionaries = D;
     type Lower = MockLower;
-    type Prepare = MockPrepare;
+    type Prepare = crate::cases::Scripted<D>;
     type Catalog = ScopeOverrideCatalog;
     type Instruments = Off;
 }
@@ -141,11 +143,11 @@ fn reads_unclaimed() {
     let mut catalog = ScopeOverrideCatalog::default();
     let _p1 = catalog.scopes.insert(Relation::Function, RowScope::File);
     let _p2 = catalog.scopes.insert(Relation::Comment, RowScope::Project);
-    let binder = BindService::<OverrideBindEnv>::new(
+    let binder = BindService::<OverrideBindEnv<_>>::new(
         MockLower::empty(),
-        MockPrepare::default(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         catalog,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let workers = [
@@ -154,7 +156,7 @@ fn reads_unclaimed() {
         ordinary_worker(o2, b2),
         ordinary_worker(o3, b3),
     ];
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let bound = binder.bind(
         &loaded,
         BindRequest {
@@ -537,13 +539,17 @@ fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
 #[test]
 fn classify_bindings_retains_missing_rules_without_submitting_workers() {
     let kit = instrumentation::recording::Recorder::default();
-    let owner = super::service::BindingClassifier::new(CatalogService, kit.clone());
+    let owner = super::service::BindingClassifier::new(
+        CatalogService,
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let programs = build_programs(Vec::new(), Vec::new());
     let workers = [ordinary_worker(
         RuleOrdinal::from(42_u32),
         BindingNumber(0.into()),
     )];
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let classified = owner.classify_bindings(
         &programs,
         &BindRequest {
