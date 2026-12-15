@@ -303,7 +303,8 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
     let _bound = bind(&binder(recorder.clone()), &loaded.programs);
 }
 /// Assemble the real snapshot graph before measuring encoding.
-pub(crate) fn codec() -> impl ryo_programs::snapshot::interface::SnapshotServicePort {
+pub(crate) fn codec() -> impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort
+{
     use instrumentation::Off;
     use ryo_operators::worker::interface::WorkerServicePort as _;
     use ryo_table::table::interface::TableServicePort as _;

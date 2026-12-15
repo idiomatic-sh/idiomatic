@@ -499,7 +499,7 @@ fn a_missing_rule_is_retained_by_binding_number() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let classification =
         super::concepts::classification::factory::new(CatalogService, dictionaries.clone(), Off);
-    let merge = super::concepts::merge::factory::new(Off);
+    let merge = super::concepts::binding_merge::factory::new(Off);
     check(&super::factory::new(
         crate::lower_fixture::real_lower(),
         crate::lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),

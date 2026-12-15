@@ -1,7 +1,8 @@
 //! Bind a planner, shared word operations, and file classification to a binding owner.
 use super::{
     concepts::{
-        classification::interface::ClassificationServicePort, merge::interface::MergeServicePort,
+        binding_merge::interface::BindingMergeServicePort,
+        classification::interface::ClassificationServicePort,
     },
     interface::BindServicePort,
     service::BindService,
@@ -11,7 +12,7 @@ pub(crate) fn new<I>(
     lower: impl ryo_plan::lower::interface::LowerServicePort,
     prepare: impl ryo_operators::Prepare + Send,
     classifier: impl ClassificationServicePort,
-    publisher: impl MergeServicePort,
+    publisher: impl BindingMergeServicePort,
     dictionaries: impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     instruments: I,
 ) -> impl BindServicePort

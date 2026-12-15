@@ -99,7 +99,10 @@ pub(crate) fn plan_snapshots(
 /// Select a matched reader and writer for this test cache.
 pub(crate) fn snapshots_for<I>(
     kit: I,
-) -> impl ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync + Clone
+) -> impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
++ Send
++ Sync
++ Clone
 where
     I: instrumentation::Instruments,
 {

@@ -10,8 +10,8 @@ use std::marker::PhantomData;
 pub(crate) struct SnapshotReplay<S, V>(PhantomData<(S, V)>);
 
 impl<
-    S: ryo_programs::snapshot::interface::SnapshotServicePort + 'static,
-    V: ryo_programs::snapshot::interface::SnapshotServicePort + 'static,
+    S: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + 'static,
+    V: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + 'static,
 > ReplayCase<ryo_replay::RecordingKit, (S, V)> for SnapshotReplay<S, V>
 {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
@@ -94,8 +94,8 @@ impl<
 pub(crate) fn snapshots(
     kit: &ryo_replay::RecordingKit,
 ) -> (
-    impl ryo_programs::snapshot::interface::SnapshotServicePort + use<>,
-    impl ryo_programs::snapshot::interface::SnapshotServicePort + use<>,
+    impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + use<>,
+    impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + use<>,
 ) {
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (

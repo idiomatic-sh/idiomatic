@@ -19,8 +19,8 @@ use ryo_plan::{
     lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::snapshot::interface::SnapshotServicePort as _;
 use ryo_programs::{
     LinkedLanguage, LoadRequest, PackSource, Programs, RelationSupply, RuleSource, Supply,
     load::interface::LoadServicePort as _,

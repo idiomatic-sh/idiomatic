@@ -1,6 +1,6 @@
 //! Intermediate records produced while classifying selected file-phase inputs.
 
-use crate::bind::concepts::merge::types::BindingSlot;
+use crate::bind::concepts::binding_merge::types::BindingSlot;
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
 use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};

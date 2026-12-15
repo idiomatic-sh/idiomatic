@@ -1,6 +1,6 @@
 //! Unit tests for step-phase classification, crossing interning, merging, and prepare faults.
 
-use super::interface::MergeServicePort;
+use super::interface::BindingMergeServicePort;
 use super::service::{effective_cut, engine_supply, step_phase};
 use super::types::{EngineSupply, StepPhase};
 use crate::bind::interface::BindServicePort as _;
@@ -428,7 +428,7 @@ fn publish_entries_keeps_refusals_and_declines_an_unresolved_attempt() {
     let kit = instrumentation::recording::Recorder::default();
     check(&super::factory::new(kit.clone()), &kit);
 }
-fn check(owner: &impl MergeServicePort, kit: &instrumentation::recording::Recorder) {
+fn check(owner: &impl BindingMergeServicePort, kit: &instrumentation::recording::Recorder) {
     use super::types::{BindingSlot, MergedBuild};
     let rule = RuleOrdinal::from(9_u32);
     let binding = BindingNumber(0.into());

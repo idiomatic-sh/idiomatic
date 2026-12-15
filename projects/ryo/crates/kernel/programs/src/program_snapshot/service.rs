@@ -1,6 +1,6 @@
 //! Plain-data snapshot and validated restore for [`Programs`].
 
-use super::interface::SnapshotServicePort;
+use super::interface::ProgramSnapshotServicePort;
 use super::types::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
     LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
@@ -53,7 +53,7 @@ fn snap_catalogs(catalogs: &[CompactCatalog]) -> Vec<CompactCatalogSnapshot> {
 
 /// Extracts program catalogs and their shared prepared plans for persistence.
 #[derive(Debug, Clone)]
-pub(super) struct SnapshotService<P, I, D> {
+pub(super) struct ProgramSnapshotService<P, I, D> {
     /// Conversion for shared plans.
     plans: P,
     /// Serialize and validate frozen dictionary layers.
@@ -65,7 +65,7 @@ impl<
     P: PlanSnapshots,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
-> SnapshotService<P, I, D>
+> ProgramSnapshotService<P, I, D>
 {
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]
@@ -117,7 +117,7 @@ impl<
     P: PlanSnapshots,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
-> SnapshotServicePort for SnapshotService<P, I, D>
+> ProgramSnapshotServicePort for ProgramSnapshotService<P, I, D>
 {
     type Instruments = I;
     /// Extract a plain-data [`ProgramsSnapshot`] from a refusal-free [`Programs`].

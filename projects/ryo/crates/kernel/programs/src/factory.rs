@@ -1,10 +1,10 @@
 //! Select which program graph to construct from caller-supplied components.
-use crate::bind::concepts::{classification, merge};
+use crate::bind::concepts::{binding_merge, classification};
 use crate::load::concepts::{admission, assembly, catalog_parse};
 use crate::load::interface::LoadServicePort;
 use crate::selection::types::{BindParts, LoadParts, SnapshotParts};
 use crate::selection::{self, interface::SelectionServicePort};
-use crate::{bind, load, snapshot};
+use crate::{bind, load, program_snapshot};
 use instrumentation::Instruments;
 use ryo_operators::Prepare;
 use ryo_plan::lower::interface::LowerServicePort;
@@ -13,7 +13,7 @@ use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 
 use crate::bind::interface::BindServicePort;
-use crate::snapshot::interface::SnapshotServicePort;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort;
 
 /// Bind caller-selected inputs before constructing one configured program component.
 #[must_use = "construct the selected program component"]
@@ -78,7 +78,7 @@ where
         } = self;
         let classifier =
             classification::factory::new(catalog, dictionaries.clone(), instruments.clone());
-        let publisher = merge::factory::new(instruments.clone());
+        let publisher = binding_merge::factory::new(instruments.clone());
         bind::factory::new(
             lower,
             prepare,
@@ -98,12 +98,12 @@ where
     /// Assemble only the selected graph from the caller’s components.
     pub(crate) fn assemble(
         self,
-    ) -> impl SnapshotServicePort<Instruments = I> + Send + Sync + Clone {
+    ) -> impl ProgramSnapshotServicePort<Instruments = I> + Send + Sync + Clone {
         let SnapshotParts {
             plan_codec: plans,
             dictionaries,
             instruments,
         } = self;
-        snapshot::factory::new(plans, dictionaries, instruments)
+        program_snapshot::factory::new(plans, dictionaries, instruments)
     }
 }

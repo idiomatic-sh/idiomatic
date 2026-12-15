@@ -2,7 +2,7 @@
 use super::types::{ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault};
 use crate::load::types::Programs;
 /// Conversion in both directions for one chosen program format.
-pub trait SnapshotServicePort {
+pub trait ProgramSnapshotServicePort {
     /// Recorder installed at composition.
     type Instruments: instrumentation::Instruments;
     /// Extract a portable catalog and its pooled plans.

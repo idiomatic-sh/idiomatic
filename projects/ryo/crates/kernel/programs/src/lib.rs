@@ -8,10 +8,10 @@ pub mod bind;
 mod cases;
 /// Load compatible rule groups into shared prepared programs, admission, and coverage.
 pub mod load;
+/// Write and restore rule catalogs using a caller-selected plan codec.
+pub mod program_snapshot;
 /// Select a single program graph from caller-provided dependencies.
 pub mod selection;
-/// Write and restore rule catalogs using a caller-selected plan codec.
-pub mod snapshot;
 
 pub use crate::bind::service::{
     bindings, bound_programs, crossings, cut as bound_cut, emit as bound_emit, gate_reads, input,
@@ -21,7 +21,7 @@ pub use crate::bind::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundKey, BoundPrograms,
     BoundRule, FilledRead, GateReads, InputSource, RuleReads, TreeNeed,
 };
-pub use crate::snapshot::types::{
+pub use crate::program_snapshot::types::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
     LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
     PlanPoolId, ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault, RuleIndexEntry,

@@ -9,7 +9,7 @@ use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 
 use crate::bind::interface::BindServicePort;
-use crate::snapshot::interface::SnapshotServicePort;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort;
 
 use super::interface::SelectionServicePort;
 /// A single set of dependencies, consumed by the chosen operation.
@@ -57,7 +57,9 @@ impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
         })
     }
     /// Use the same plan codec when writing and restoring program snapshots.
-    fn snapshots<P, D, I>(self) -> impl SnapshotServicePort<Instruments = I> + Send + Sync + Clone
+    fn snapshots<P, D, I>(
+        self,
+    ) -> impl ProgramSnapshotServicePort<Instruments = I> + Send + Sync + Clone
     where
         T: Into<SnapshotParts<P, D, I>>,
         P: ryo_operators::SnapshotServicePort + Clone + Send + Sync,

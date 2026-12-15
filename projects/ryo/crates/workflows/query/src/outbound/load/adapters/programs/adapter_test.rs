@@ -36,8 +36,8 @@ use ryo_plan::{
     lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::snapshot::interface::SnapshotServicePort as _;
 use ryo_programs::{
     LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, admission, bases,
     load::interface::LoadServicePort, program_emit,
@@ -874,8 +874,8 @@ impl<T: ryo_operators::SnapshotServicePort> ryo_operators::SnapshotServicePort
         self.inner.restore_prepared(snapshot)
     }
 }
-impl<T: ryo_programs::snapshot::interface::SnapshotServicePort>
-    ryo_programs::snapshot::interface::SnapshotServicePort for ConversionProbe<T>
+impl<T: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort>
+    ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort for ConversionProbe<T>
 {
     type Instruments = T::Instruments;
     fn snapshot_programs(
