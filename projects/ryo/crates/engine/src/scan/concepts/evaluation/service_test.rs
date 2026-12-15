@@ -1,7 +1,8 @@
 //! Unit tests for `EvaluationService`, `flush_carried_frontiers`, `populate_project_layouts`,
 //! and `apply_scoped_lazy_failures`.
+use super::interface::EvaluationServicePort;
 use super::service;
-use super::service::EvaluationService;
+use super::types::WorkerFile;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
@@ -19,12 +20,12 @@ use crate::scan::concepts::file_visit::types::{
     UpfrontRelationIndex,
 };
 use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleOutcome,
+    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
 use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
-use crate::scan::concepts::rule_eval::service::RuleEvalService;
+use crate::scan::concepts::rule_eval;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
@@ -466,12 +467,46 @@ fn translate_word(
     )
 }
 
+#[test]
+fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
+    let trees = service_test::fake_store::trees(Off);
+    let pass = crate::factory::new(ScreeningPassInputs {
+        screen: EmptyScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: service_test::fake_store::table(Off),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
+    let service = super::factory::new(
+        pass,
+        rule_eval::factory::new(
+            CompletenessParts {
+                runner: EmptyRunner(
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                ),
+                operators: service_test::test_catalog(),
+                classifier: crate::completeness::factory::new(Off),
+            },
+            ryo_symbols::factory::new(Off),
+            service_test::fake_store::table(Off),
+            trees.lookup().clone(),
+            Off,
+        ),
+        ryo_symbols::factory::new(Off),
+        service_test::fake_store::table(Off),
+        trees.lookup().clone(),
+        Off,
+    );
+    check(&service);
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Regression test drives manifest emission and ProjectTables error cleanup across two file visits."
 )]
-#[test]
-fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
+fn check(service: &impl EvaluationServicePort<TestStore, Off>) {
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
@@ -531,36 +566,6 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
-    let trees = service_test::fake_store::trees(Off);
-    let pass = crate::factory::new(ScreeningPassInputs {
-        screen: EmptyScreen,
-        symbols: SymbolTableService,
-        dictionaries: ryo_symbols::factory::new(Off),
-        table: service_test::fake_store::table(Off),
-        lookup: trees.lookup().clone(),
-        instruments: Off,
-    })
-    .screening_pass();
-    let eval_svc = EvaluationService::new(
-        pass,
-        RuleEvalService::new(
-            CompletenessParts {
-                runner: EmptyRunner(
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                ),
-                operators: service_test::test_catalog(),
-                classifier: crate::completeness::factory::new(Off),
-            },
-            ryo_symbols::factory::new(Off),
-            service_test::fake_store::table(Off),
-            trees.lookup().clone(),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        service_test::fake_store::table(Off),
-        trees.lookup().clone(),
-        Off,
-    );
     let mut file = ScanFile {
         file: FileId::from(0_u32),
         path: paths[0],
@@ -583,17 +588,22 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         root: &root,
     };
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
-    eval_svc
-        .evaluate_file_body::<_, _, _, _, _, NoFactSource>(
-            &file,
-            &FileDemand::default(),
-            None,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
-        )
-        .status
-        .expect("evaluate ok");
+    assert_eq!(
+        service.evaluate_file_body(
+            WorkerFile {
+                file,
+                demand: &FileDemand::default(),
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut sink,
+            },
+            None::<LentFile<'_, NoFactSource>>,
+        ),
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(())
+        }
+    );
     assert_eq!(
         sink.manifests,
         [(
@@ -614,15 +624,24 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     file.project_tables = &fail_projects;
     file.project = ProjectNotes::Unwanted;
     let mut noop_sink = RecordingSink::default();
-    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, _, NoFactSource>(
-        &file,
-        &FileDemand::default(),
-        None,
-        &mut scratch,
-        &mut findings,
-        &mut noop_sink,
+    assert_eq!(
+        service.evaluate_file_body(
+            WorkerFile {
+                file,
+                demand: &FileDemand::default(),
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut noop_sink,
+            },
+            None::<LentFile<'_, NoFactSource>>,
+        ),
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Err(ScanError::ProjectTables(FileRefusal::Project(
+                ProjectRefusal::from("boom".to_owned())
+            )))
+        }
     );
-    assert!(matches!(err_res.status, Err(ScanError::ProjectTables(_))));
 
     let (id_file2, fresh_word) = translate_word(&mut scratch, key, b"fresh_in_file2");
     assert_eq!(id_file1, id_file2);
@@ -1283,7 +1302,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         instruments: Off,
     })
     .screening_pass();
-    let executor = RuleEvalService::new(
+    let executor = rule_eval::factory::new(
         CompletenessParts {
             runner: EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
             operators: service_test::test_catalog(),
@@ -1294,18 +1313,19 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         reader.clone(),
         Off,
     );
-    let eval_svc =
-        EvaluationService::new(evaluation_pass, executor, dictionaries, table, reader, Off);
+    let eval_svc = super::factory::new(evaluation_pass, executor, dictionaries, table, reader, Off);
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_named = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     eval_svc
         .evaluate_file_body(
-            &file_named,
-            &demand,
+            WorkerFile {
+                file: file_named,
+                demand: &demand,
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut sink,
+            },
             lent_opt,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
         )
         .status
         .expect("evaluate_file_body succeeds");
@@ -1343,9 +1363,9 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         instruments: Off,
     })
     .screening_pass();
-    let eval_svc = EvaluationService::new(
+    let eval_svc = super::factory::new(
         pass,
-        RuleEvalService::new(
+        rule_eval::factory::new(
             CompletenessParts {
                 runner: EmptyRunner(
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
@@ -1368,12 +1388,14 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     let lent_none: Option<LentFile<'_, NoFactSource>> = None;
     eval_svc
         .evaluate_file_body(
-            &file_absent,
-            &demand,
+            WorkerFile {
+                file: file_absent,
+                demand: &demand,
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut sink,
+            },
             lent_none,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
         )
         .status
         .expect("absent_named must materialize empty tables cleanly without language lend");

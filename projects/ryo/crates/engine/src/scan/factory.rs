@@ -1,77 +1,40 @@
 //! Construct the component behind its contract.
-use super::concepts::file_visit::types::FilePreparation;
-use super::concepts::rule_eval::service::RuleEvalService;
-use super::concepts::screening_pass::interface::ScreeningPassServicePort;
-use super::concepts::{demand, file_lend, file_visit};
+use super::concepts::crossing_origins::interface::ProjectTables;
+use super::concepts::demand::interface::DemandServicePort;
+use super::concepts::file_lend::interface::FileLendServicePort;
+use super::concepts::file_lend::interface::WholeFileOpeners;
+use super::concepts::file_relations::interface::HostTables;
+use super::concepts::file_visit::interface::FileVisitServicePort;
 use super::interface::ScanServicePort;
-use super::service::{ScanEnv, ScanService};
-use crate::selection::types::ScanParts;
-use ryo_operators::completeness::interface::CompletenessServicePort;
+use super::service::ScanService;
+use instrumentation::Instruments;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
-use ryo_tree::trees::interface::TreesServicePort;
 
-/// Bind the caller-selected worker graph to the scan.
-pub(crate) fn new<E, Pass, Policy>(
-    parts: ScanParts<E, Pass, Policy>,
+/// Retain the chosen services across the lifetime of the scan worker.
+pub(crate) fn new<Stores, Host, Project, Openers, Demand, Visit, Lend, I>(
+    demand: Demand,
+    visit: Visit,
+    lend: Lend,
+    openers: Openers,
+    instruments: I,
 ) -> impl ScanServicePort<
-    Instruments = E::Instruments,
-    Store = <E::Stores as StoreFactory>::Store,
-    Host = E::Host,
-    Project = E::Project,
+    Instruments = I,
+    Store = <Stores as StoreFactory>::Store,
+    Host = Host,
+    Project = Project,
 >
 where
-    E: ScanEnv,
-    Policy: CompletenessServicePort + Send + Sync,
-    Pass: ScreeningPassServicePort<E::Instruments>,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
+    Demand: DemandServicePort,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
-    let ScanParts {
-        pass,
-        completeness,
-        stores,
-        bind,
-        prepare_screens,
-        locate,
-        catalog,
-        terms,
-        symbols,
-        openers,
-        instruments,
-        dictionaries,
-        table,
-        trees,
-    } = parts;
-    let visit = file_visit::factory::new(
-        FilePreparation {
-            stores,
-            bind,
-            prepare_screens,
-        },
-        locate,
-        catalog,
-        terms,
-        dictionaries.clone(),
-        table.clone(),
-        instruments.clone(),
-    );
-    let reader = TreesServicePort::lookup(&trees);
-    let nodes = RuleEvalService::new(
-        completeness,
-        dictionaries.clone(),
-        table.clone(),
-        reader.clone(),
-        instruments.clone(),
-    );
-    let lend = file_lend::factory::new(
-        pass,
-        nodes,
-        symbols,
-        dictionaries,
-        table,
-        reader.clone(),
-        instruments.clone(),
-    );
-    ScanService::<E, _, _, _>::new(
-        demand::factory::new(instruments.clone()),
+    ScanService::<Stores, Host, Project, _, _, _, _, _>::new(
+        demand,
         visit,
         lend,
         openers,

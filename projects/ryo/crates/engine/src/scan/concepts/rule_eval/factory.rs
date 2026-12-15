@@ -1,7 +1,8 @@
-//! Bind the file provider and operator buffers for one node execution.
-use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort};
+//! Bind node execution dependencies once, before the first file visit.
+use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort};
 use super::service::{NodeExecutionService, RuleEvalService};
 use super::types::{LentFile, NodeEvalContext};
+use crate::completeness::types::CompletenessParts;
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_visit::types::GroupWorkerState;
@@ -19,22 +20,25 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 
-/// Reborrow the worker only until the selected node has been consumed.
-pub(crate) fn new<'a, Nodes, S, F, Loc, I>(
-    eval: &'a Nodes,
-    ctx: &'a NodeEvalContext<'a, S>,
-    worker_group: &'a mut GroupWorkerState<S>,
-    lent: &'a mut Option<LentFile<'_, F>>,
-    locate: &'a mut Loc,
-) -> impl RuleEvalServicePort<S>
+/// Select the node factory and retain the policy and operator collaborators.
+pub(crate) fn new<S, Runner, Policy, Op, I, D, Tab, Lookup>(
+    completeness: CompletenessParts<Runner, Policy, Op>,
+    dictionaries: D,
+    table: Tab,
+    lookup: Lookup,
+    instruments: I,
+) -> impl NodeFactoryServicePort<S, I> + Send + Sync
 where
     S: Tables,
-    Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess,
-    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+    Runner: Run<S> + Send + Sync,
+    Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
     I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
-    Nodes::Worker::new(eval, ctx, worker_group, lent, locate)
+    RuleEvalService::new(completeness, dictionaries, table, lookup, instruments)
 }
 
 impl<

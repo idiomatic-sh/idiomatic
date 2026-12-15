@@ -2,8 +2,8 @@
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::CutFrontier;
 use super::concepts::demand::interface::DemandServicePort;
+use super::concepts::evaluation::types::WorkerFile;
 use super::concepts::file_lend::interface::{FileLendServicePort, WholeFileOpeners};
-use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::interface::FileVisitServicePort;
 use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
@@ -18,6 +18,7 @@ use super::types::{
 };
 use crate::screen::interface::ScreenServicePort as Screen;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
+use core::marker::PhantomData;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
@@ -72,13 +73,19 @@ pub trait ScanEnv: Sized + Send + Sync {
 }
 
 /// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
-pub(super) struct ScanService<E, Demand, Visit, Lend>
+pub(super) struct ScanService<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
 where
-    E: ScanEnv,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
     Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
+    /// Type of the selected storage backend and the host and project rows lent to a scan.
+    backend: PhantomData<fn(Stores, Host, Project)>,
     /// Resolve per-file plans against the worker selection cache.
     demand: Demand,
     /// Owner-side preparation and worker-open sub-service.
@@ -86,17 +93,22 @@ where
     /// Per-file reader delivery and evaluation sub-service.
     lend: Lend,
     /// Typed per-language worker opener.
-    openers: E::Openers,
+    openers: Openers,
     /// Measuring adapter.
-    instruments: E::Instruments,
+    instruments: I,
 }
 
-impl<E, Demand, Visit, Lend> Debug for ScanService<E, Demand, Visit, Lend>
+impl<Stores, Host, Project, Openers, Demand, Visit, Lend, I> Debug
+    for ScanService<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
 where
-    E: ScanEnv,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
     Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanService))
@@ -104,17 +116,22 @@ where
     }
 }
 
-impl<E, Demand, Visit, Lend> ScanService<E, Demand, Visit, Lend>
+impl<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
+    ScanService<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
 where
-    E: ScanEnv,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
     Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
     /// Finish the measurement on the same recorder that entered it.
     fn leave_scan_window(
         &self,
-        start: <E::Instruments as Instruments>::Start,
+        start: <I as Instruments>::Start,
         rules_in: Count,
         rules_out: Count,
     ) {
@@ -139,10 +156,11 @@ where
         demand: Demand,
         visit: Visit,
         lend: Lend,
-        openers: E::Openers,
-        instruments: E::Instruments,
+        openers: Openers,
+        instruments: I,
     ) -> Self {
         Self {
+            backend: PhantomData,
             demand,
             visit,
             lend,
@@ -177,29 +195,34 @@ where
     }
 }
 
-impl<E, Demand, Visit, Lend> ScanWorkers for ScanService<E, Demand, Visit, Lend>
+impl<Stores, Host, Project, Openers, Demand, Visit, Lend, I> ScanWorkers
+    for ScanService<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
 where
-    E: ScanEnv,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
     Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
-    type Instruments = E::Instruments;
-    type Store = <E::Stores as StoreFactory>::Store;
-    type Host = E::Host;
-    type Project = E::Project;
+    type Instruments = I;
+    type Store = <Stores as StoreFactory>::Store;
+    type Host = Host;
+    type Project = Project;
     type Shared<'p>
-        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
+        = SharedScan<'p, Host, <<Stores as StoreFactory>::Store as PackTables>::Packed>
     where
         Self::Host: 'p;
     type Scratch<'s>
         = ScanScratch<
         's,
-        <E::Stores as StoreFactory>::Store,
-        E::Locate,
-        E::Host,
-        <E::Openers as WholeFileOpeners>::Reader<'s>,
-        E::Instruments,
+        <Stores as StoreFactory>::Store,
+        Visit::Locate,
+        Host,
+        <Openers as WholeFileOpeners>::Reader<'s>,
+        I,
     >
     where
         Self: 's;
@@ -243,12 +266,17 @@ where
     }
 }
 
-impl<E, Demand, Visit, Lend> ScanServicePort for ScanService<E, Demand, Visit, Lend>
+impl<Stores, Host, Project, Openers, Demand, Visit, Lend, I> ScanServicePort
+    for ScanService<Stores, Host, Project, Openers, Demand, Visit, Lend, I>
 where
-    E: ScanEnv,
+    Stores: StoreFactory,
+    Host: HostTables,
+    Project: ProjectTables<I>,
+    Openers: WholeFileOpeners<Instruments = I> + Send + Sync,
+    I: Instruments,
     Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
+    Visit: FileVisitServicePort<Stores>,
+    Lend: FileLendServicePort<<Stores as StoreFactory>::Store, I>,
 {
     fn scan<'s, X, O>(
         &'s self,
@@ -326,35 +354,24 @@ where
             slot: split.core,
             pass,
         };
-        let result = match file.language {
+        let worker = WorkerFile {
+            file,
+            demand,
+            scratch: &mut loan.pass,
+            findings,
+            sink: cross_file,
+        };
+        let reader = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
                 let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-                match split.workers.get_mut(lang_idx).and_then(Option::as_mut) {
-                    Some(worker) => {
-                        let wf = WorkerFile {
-                            file,
-                            demand,
-                            scratch: &mut loan.pass,
-                            findings,
-                            sink: cross_file,
-                        };
-                        self.lend.visit_with_reader(wf, worker)
-                    }
-                    None => self.lend.evaluate_no_lend(
-                        &file,
-                        demand,
-                        &mut loan.pass,
-                        findings,
-                        cross_file,
-                    ),
-                }
+                split.workers.get_mut(lang_idx).and_then(Option::as_mut)
             }
-            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
-                self.lend
-                    .evaluate_no_lend(&file, demand, &mut loan.pass, findings, cross_file)
-            }
+            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => None,
         };
-
+        let result = match reader {
+            Some(reader) => self.lend.visit_with_reader(worker, reader),
+            None => self.lend.evaluate_no_lend(worker),
+        };
         drop(loan);
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.leave_scan_window(scan_start, rules_in, added);

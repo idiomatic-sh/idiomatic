@@ -1,16 +1,20 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, and `WorkerState`.
 use super::concepts::file_lend::service_test::TestReader;
+use super::concepts::file_visit::types::FilePreparation;
+use super::concepts::rule_eval;
+use super::concepts::{demand, evaluation, file_lend, file_visit};
+use crate::selection::interface::SelectionServicePort as _;
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CompletenessParts, CrossFileSink,
     CutFrontier, EnabledRule, EnabledRules, ExecutablePermission, FactAccess, FileAnswers,
     FileBytes, FileLanguage, FileLend, FileRead, FileRefusal, FileTablesRequest, HostTables,
     HostValue, JobRules, ManifestRole, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace,
-    RowKeeping, ScanBinding, ScanEnv, ScanError, ScanFile, ScanInputs, ScanLanguage, ScanLoad,
-    ScanParts, ScanScratch, ScanServicePort, ScanTarget, ScreenFile, ScreenLanguage,
-    ScreenRequirements, ScreenScratch, ScreenServicePort as Screen, ScreenTarget, ScreenedFile,
-    ScreeningPassServicePort, Screens, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners,
-    WitnessAvailability, WorkerState as _,
+    RowKeeping, ScanBinding, ScanError, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanScratch,
+    ScanServicePort, ScanTarget, ScreenFile, ScreenLanguage, ScreenRequirements, ScreenScratch,
+    ScreenServicePort as Screen, ScreenTarget, ScreenedFile, ScreeningPassServicePort, Screens,
+    SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners, WitnessAvailability, WorkerState as _,
 };
+use crate::{ScanEnv, ScanParts};
 use fake_store::{LocalTable, NoCount, Store, TestReader as FakeStoreTestReader, TestTable};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
@@ -342,13 +346,13 @@ impl<
 }
 
 #[test]
-fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
+fn selected_scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let openers = AbortOpeners::default();
     let stub = TestStub::default();
     let stores = Store::default();
     let trees = fake_store::trees(Off);
     let locate = trees.locate();
-    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>, _, _> {
+    let service = crate::factory::new(ScanParts::<TestEnv<_, _, _, _>, _, _> {
         pass: stub,
         completeness: CompletenessParts {
             runner: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
@@ -367,7 +371,62 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         table: fake_store::table(Off),
         trees,
         instruments: Off,
-    });
+    })
+    .scan();
+    check(&service);
+    assert_eq!(openers.opens.load(Ordering::Relaxed), 1);
+    assert_eq!(openers.deliveries.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
+    let openers = AbortOpeners::default();
+    let stub = TestStub::default();
+    let stores = Store::default();
+    let trees = fake_store::trees(Off);
+    let locate = trees.locate();
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let table = fake_store::table(Off);
+    let visit = file_visit::factory::new(
+        FilePreparation {
+            stores,
+            bind: stub,
+            prepare_screens: stub,
+        },
+        locate,
+        CatalogService,
+        TermsService,
+        dictionaries.clone(),
+        table.clone(),
+        Off,
+    );
+    let nodes = rule_eval::factory::new(
+        CompletenessParts {
+            runner: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            operators: test_catalog(),
+            classifier: crate::completeness::factory::new(Off),
+        },
+        dictionaries.clone(),
+        table.clone(),
+        trees.lookup().clone(),
+        Off,
+    );
+    let evaluation = evaluation::factory::new(
+        stub,
+        nodes,
+        dictionaries,
+        table,
+        trees.lookup().clone(),
+        Off,
+    );
+    let lend = file_lend::factory::new(evaluation, SymbolTableService, Off);
+    let service = super::factory::new::<Store, TestStub, TestStub, _, _, _, _, _>(
+        demand::factory::new(Off),
+        visit,
+        lend,
+        openers.clone(),
+        Off,
+    );
     check(&service);
     assert_eq!(openers.opens.load(Ordering::Relaxed), 1);
     assert_eq!(openers.deliveries.load(Ordering::Relaxed), 1);

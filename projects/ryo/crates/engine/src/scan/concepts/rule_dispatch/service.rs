@@ -23,7 +23,9 @@ use crate::scan::concepts::outcomes::service::FrontierPublisher;
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
-use crate::scan::concepts::rule_eval::interface::{NodeFactoryServicePort, RuleEvalServicePort};
+use crate::scan::concepts::rule_eval::interface::{
+    NodeFactoryServicePort, NodeWorkerServicePort as _, RuleEvalServicePort,
+};
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
 };
@@ -688,7 +690,7 @@ where
 
     /// Reborrow the worker for one node while keeping recursive demands independent.
     fn node_execution(&mut self) -> impl RuleEvalServicePort<S> {
-        crate::scan::concepts::rule_eval::factory::new(
+        Nodes::Worker::new(
             &self.rule.dispatch.eval,
             &self.eval_ctx,
             self.rule.worker_group,

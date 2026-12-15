@@ -2,9 +2,7 @@
 
 pub(crate) mod factory;
 pub mod interface;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 pub(in crate::scan) mod service_test;
-pub mod types;
-#[cfg(test)]
-mod types_test;
+mod types;

@@ -104,7 +104,7 @@ struct LocationColumnSpec {
 /// Locates every row of `table` by reading its first valid `Span` or `Node` column through column
 /// cursors (`reader.column(col).at(row)`), incurring zero scalar `owned_cell` crossings.
 #[must_use = "Pass the located AnswerPlace slice into AnswerTable::publish."]
-pub(crate) fn locate_answer_rows<S>(
+pub(super) fn locate_answer_rows<S>(
     buffers: &mut FileBuffers<S>,
     table: &S::Table,
     shape: &Shape,
@@ -169,7 +169,7 @@ where
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
-pub(crate) struct RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup> {
+pub(super) struct RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup> {
     /// Word operations used for catalog and renderer data.
     pub(super) catalog_words: CatalogWords<D, Tab, Lookup>,
     /// Independently selected runner, operator catalog and absence classifier.
@@ -210,7 +210,7 @@ where
 {
     /// Constructs a [`RuleEvalService`] with the selected completeness policy and instruments.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
-    pub(crate) fn new(
+    pub(super) fn new(
         completeness: CompletenessParts<Runner, Policy, Op>,
         dictionaries: D,
         table: Tab,
@@ -226,7 +226,7 @@ where
 
     /// Builds [`IncompleteRead`] entries for every partial or syntax-incomplete input reaching `root`.
     #[must_use = "Use the incomplete reads to decide whether to restrict the operator frame."]
-    pub(crate) fn build_incomplete_reads(
+    pub(super) fn build_incomplete_reads(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
@@ -422,7 +422,7 @@ where
 }
 
 /// Short-lived exclusive access to the current node's execution resources.
-pub(crate) struct NodeExecutionService<
+pub(super) struct NodeExecutionService<
     'a,
     'f,
     Runner,

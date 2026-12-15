@@ -1,6 +1,6 @@
 //! Unit tests for `RuleEvalService`, `locate_answer_rows`, `build_incomplete_reads`, B6
 //! restriction, and typed error preservation.
-use super::interface::RuleEvalServicePort as _;
+use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort as _, RuleEvalServicePort};
 use super::service;
 use super::service::RuleEvalService;
 use super::types::{LentFile, NodeEvalContext};
@@ -64,6 +64,20 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 type TestStore = Store;
+
+/// Bind the selected node worker while the antijoin's buffers are borrowed.
+fn execution<'a, Nodes>(
+    nodes: &'a Nodes,
+    ctx: &'a NodeEvalContext<'a, TestStore>,
+    group: &'a mut GroupWorkerState<TestStore>,
+    lent: &'a mut Option<LentFile<'_, NoFactSource>>,
+    locate: &'a mut impl FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+) -> impl RuleEvalServicePort<TestStore>
+where
+    Nodes: NodeFactoryServicePort<TestStore, Off>,
+{
+    Nodes::Worker::new(nodes, ctx, group, lent, locate)
+}
 
 fn locate_test_span(
     locator: &mut impl LocateServicePort,
@@ -447,7 +461,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
             );
             let withheld_inputs = AtomicUsize::new(0);
             let selected = crate::completeness::factory::new(Off);
-            let eval = RuleEvalService::new(
+            let eval = super::factory::new(
                 CompletenessParts {
                     runner,
                     operators: crate::scan::service_test::test_catalog(),
@@ -467,7 +481,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
             let mut partials = Vec::new();
             assert_eq!(worker.fact_cache.partials_len(), Count::from(0_usize));
-            let rows = super::factory::new(&eval, &ctx, worker, &mut lent, &mut locate)
+            let rows = execution(&eval, &ctx, worker, &mut lent, &mut locate)
                 .evaluate_cut_step(node, &mut partials)
                 .expect("retry under restriction")
                 .map_or(0_usize, |cut| usize::from(cut.rows));
@@ -567,7 +581,7 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
             let mut locator = trees.locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
-            let rows = super::factory::new(&eval, &ctx, worker, &mut lent, &mut locate)
+            let rows = execution(&eval, &ctx, worker, &mut lent, &mut locate)
                 .evaluate_cut_step(node, &mut partials)
                 .expect("permissive antijoin")
                 .map_or(0_usize, |cut| usize::from(cut.rows));
@@ -598,7 +612,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 ),
                 Off,
             );
-            let eval_svc = RuleEvalService::new(
+            let eval_svc = super::factory::new(
                 CompletenessParts {
                     runner,
                     operators: crate::scan::service_test::test_catalog(),
@@ -617,7 +631,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
             let complete_rows =
-                super::factory::new(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
+                execution(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
                     .evaluate_cut_step(anti_node, &mut no_partials)
                     .expect("complete antijoin ok")
                     .expect("complete antijoin materialized");
@@ -631,7 +645,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 Missing::Any,
             )];
             let restricted_rows =
-                super::factory::new(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
+                execution(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
                     .evaluate_cut_step(anti_node, &mut with_partial)
                     .expect("restricted antijoin ok")
                     .map_or(0_usize, |cut| usize::from(cut.rows));
@@ -666,11 +680,10 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 ..eval_ctx
             };
             ryo_operators::run::service::ended(&mut worker_group.buffers);
-            let err =
-                super::factory::new(&eval_svc, &err_ctx, worker_group, &mut lent, &mut locate)
-                    .evaluate_cut_step(anti_node, &mut Vec::new())
-                    .map(|_| ())
-                    .expect_err("expected typed provider refusal");
+            let err = execution(&eval_svc, &err_ctx, worker_group, &mut lent, &mut locate)
+                .evaluate_cut_step(anti_node, &mut Vec::new())
+                .map(|_| ())
+                .expect_err("expected typed provider refusal");
             assert_eq!(err, expected);
         },
     );

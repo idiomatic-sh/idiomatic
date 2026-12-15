@@ -1,20 +1,24 @@
 //! Unit tests for `FileLendService::visit_with_reader` and `effective_notes`.
 use super::interface::FileLendServicePort;
 use super::service::effective_notes;
-use super::types::WorkerFile;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
     FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
+use crate::scan::concepts::evaluation::interface::EvaluationServicePort;
+use crate::scan::concepts::evaluation::types::WorkerFile;
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
 use crate::scan::concepts::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
 use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, RuleAnswer, RuleOutcome, ScanResult,
+    BindingPlace, FileAnswers, RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanResult,
 };
-use crate::scan::concepts::rule_eval::service::RuleEvalService;
-use crate::scan::errors::{FileRefusal, ScanError};
+use crate::scan::concepts::rule_eval;
+use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
+use crate::scan::interface::CrossFileSink;
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -65,6 +69,8 @@ use std::collections::BTreeMap;
 use std::iter::Empty;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type TestStore = Store;
 
@@ -280,24 +286,27 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
     })
     .screening_pass();
     super::factory::new(
-        pass,
-        RuleEvalService::new(
-            CompletenessParts {
-                runner: StubRunner(
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                ),
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                classifier: crate::completeness::factory::new(Off),
-            },
+        crate::scan::concepts::evaluation::factory::new(
+            pass,
+            rule_eval::factory::new(
+                CompletenessParts {
+                    runner: StubRunner(
+                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    ),
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                    classifier: crate::completeness::factory::new(Off),
+                },
+                ryo_symbols::factory::new(Off),
+                crate::scan::service_test::fake_store::table(Off),
+                trees.lookup().clone(),
+                Off,
+            ),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
             Off,
         ),
         SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        trees.lookup().clone(),
         Off,
     )
 }
@@ -671,75 +680,258 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
     })
     .screening_pass();
     let service = super::factory::new(
-        pass,
-        RuleEvalService::new(
-            CompletenessParts {
-                runner: StubRunner(
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                ),
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                classifier: crate::completeness::factory::new(Off),
-            },
+        crate::scan::concepts::evaluation::factory::new(
+            pass,
+            rule_eval::factory::new(
+                CompletenessParts {
+                    runner: StubRunner(
+                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    ),
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                    classifier: crate::completeness::factory::new(Off),
+                },
+                ryo_symbols::factory::new(Off),
+                crate::scan::service_test::fake_store::table(Off),
+                trees.lookup().clone(),
+                Off,
+            ),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
             Off,
         ),
         SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        trees.lookup().clone(),
         Off,
     );
     check(&service);
+    with_visit(trees.locate(), |file, scratch, _bindings| {
+        check_selected_rule(&service, file, scratch);
+    });
 }
 
 fn check(service: &impl FileLendServicePort<TestStore, Off>) {
+    let visit = make_test_visit_svc(crate::scan::service_test::fake_store::trees(Off).locate());
+    let shared = visit.share(ScanInputs::<EmptyHost> {
+        loads: &[],
+        bindings: &[],
+        languages: &[],
+        targets: &[],
+        paths: &[],
+        hosted: &[],
+    });
+    let core = visit.open_core(&shared, WorkerShare(Count::from(1_usize)), JobRules(&[]));
+    let open_counters = core.open_counters;
+    let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
+    let observe = StubObserve(ProjectSearchScope::Undeclared);
+    let root = RootPath::from("/repo".to_owned());
+    let file = make_scan_file(&[], &observe, &[], &root);
+    let demand = FileDemand::default();
+    let mut findings = FileAnswers::default();
+    let mut sink = RecordingSink::default();
+    assert_eq!(
+        service.evaluate_no_lend(WorkerFile {
+            file,
+            demand: &demand,
+            scratch: &mut scratch,
+            findings: &mut findings,
+            sink: &mut sink
+        }),
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(())
+        }
+    );
+    assert_eq!(
+        service.visit_with_reader(
+            WorkerFile {
+                file,
+                demand: &demand,
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut sink
+            },
+            &mut TestReader::Deliver(1)
+        ),
+        ScanResult {
+            counters: ScanCounters {
+                files_lent: Count::from(1_usize),
+                ..ScanCounters::default()
+            },
+            status: Ok(())
+        }
+    );
+    assert_eq!(
+        service.visit_with_reader(
+            WorkerFile {
+                file,
+                demand: &demand,
+                scratch: &mut scratch,
+                findings: &mut findings,
+                sink: &mut sink
+            },
+            &mut TestReader::Deliver(0)
+        ),
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Err(ScanError::NotDelivered)
+        }
+    );
+    assert!(findings.rules.is_empty());
+}
+
+fn check_selected_rule(
+    service: &impl FileLendServicePort<TestStore, Off>,
+    file: ScanFile<'_, StubProject, StubObserve>,
+    scratch: &mut ScanScratch<'_, TestStore, impl LocateServicePort, EmptyHost, (), Off>,
+) {
+    let demand = FileDemand::default();
+    let mut findings = FileAnswers::default();
+    let mut sink = RecordingSink::default();
+    assert_eq!(
+        service.visit_with_reader(
+            WorkerFile {
+                file,
+                demand: &demand,
+                scratch,
+                findings: &mut findings,
+                sink: &mut sink
+            },
+            &mut TestReader::Fail
+        ),
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Err(ScanError::Walk(WalkError::Unsupported))
+        }
+    );
+    assert_eq!(findings.rules.len(), 0);
+    assert_eq!(
+        service.evaluate_no_lend(WorkerFile {
+            file,
+            demand: &demand,
+            scratch,
+            findings: &mut findings,
+            sink: &mut sink
+        }),
+        ScanResult {
+            counters: ScanCounters {
+                skipped: RuleCount::from(1_u64),
+                ..ScanCounters::default()
+            },
+            status: Ok(())
+        }
+    );
+    assert_eq!(findings.rules.len(), 1);
+    assert_eq!(
+        service.visit_with_reader(
+            WorkerFile {
+                file,
+                demand: &demand,
+                scratch,
+                findings: &mut findings,
+                sink: &mut sink
+            },
+            &mut TestReader::Deliver(1)
+        ),
+        ScanResult {
+            counters: ScanCounters {
+                files_lent: Count::from(1_usize),
+                skipped: RuleCount::from(1_u64),
+                ..ScanCounters::default()
+            },
+            status: Ok(())
+        }
+    );
+    assert_eq!(findings.rules.len(), 2);
+}
+
+struct RejectEvaluation(Arc<AtomicUsize>);
+
+impl EvaluationServicePort<TestStore, Off> for RejectEvaluation {
+    fn evaluate_file_body<L, H, P, O, F>(
+        &self,
+        worker: WorkerFile<'_, '_, TestStore, L, H, P, O, Off, impl CrossFileSink<TestStore, Off>>,
+        lent: Option<LentFile<'_, F>>,
+    ) -> ScanResult
+    where
+        L: LocateServicePort,
+        P: ProjectTables<Off>,
+        O: FileProject,
+        F: FactAccess,
+    {
+        assert_eq!(worker.file.file, FileId::from(0_u32));
+        let _previous_calls = self.0.fetch_add(1, Ordering::SeqCst);
+        ScanResult {
+            counters: ScanCounters {
+                files_lent: Count::from(usize::from(lent.is_some())),
+                ..ScanCounters::default()
+            },
+            status: Err(ScanError::ProjectTables(FileRefusal::Project(
+                ProjectRefusal::from("denied".to_owned()),
+            ))),
+        }
+    }
+}
+
+#[test]
+fn selected_evaluator_handles_the_first_delivery_once_and_never_runs_on_reader_failure() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = super::factory::new(
+        RejectEvaluation(Arc::clone(&calls)),
+        SymbolTableService,
+        Off,
+    );
     with_visit(
         crate::scan::service_test::fake_store::trees(Off).locate(),
         |file, scratch, _bindings| {
             let demand = FileDemand::default();
             let mut findings = FileAnswers::default();
             let mut sink = RecordingSink::default();
-            assert_eq!(
-                service
-                    .visit_with_reader(
-                        WorkerFile {
-                            file,
-                            demand: &demand,
-                            scratch,
-                            findings: &mut findings,
-                            sink: &mut sink
-                        },
-                        &mut TestReader::Fail
-                    )
-                    .status,
-                Err(ScanError::Walk(WalkError::Unsupported))
+            let refusal = Err(ScanError::ProjectTables(FileRefusal::Project(
+                ProjectRefusal::from("denied".to_owned()),
+            )));
+            let host = service.evaluate_no_lend(WorkerFile {
+                file,
+                demand: &demand,
+                scratch,
+                findings: &mut findings,
+                sink: &mut sink,
+            });
+            assert_eq!(host.status, refusal);
+            assert_eq!(host.counters.files_lent, Count::from(0_usize));
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let failed = visit_test_reader(
+                &service,
+                file,
+                scratch,
+                &mut findings,
+                &mut sink,
+                &mut TestReader::Fail,
             );
-            assert_eq!(findings.rules.len(), 0);
-            assert_eq!(
-                service
-                    .evaluate_no_lend(&file, &demand, scratch, &mut findings, &mut sink)
-                    .status,
-                Ok(())
+            assert_eq!(failed.status, Err(ScanError::Walk(WalkError::Unsupported)));
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let delivered = visit_test_reader(
+                &service,
+                file,
+                scratch,
+                &mut findings,
+                &mut sink,
+                &mut TestReader::Deliver(1),
             );
-            assert_eq!(findings.rules.len(), 1);
-            assert_eq!(
-                service
-                    .visit_with_reader(
-                        WorkerFile {
-                            file,
-                            demand: &demand,
-                            scratch,
-                            findings: &mut findings,
-                            sink: &mut sink
-                        },
-                        &mut TestReader::Deliver(1)
-                    )
-                    .status,
-                Ok(())
+            assert_eq!(delivered.status, refusal);
+            assert_eq!(delivered.counters.files_lent, Count::from(1_usize));
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            let duplicate = visit_test_reader(
+                &service,
+                file,
+                scratch,
+                &mut findings,
+                &mut sink,
+                &mut TestReader::Deliver(2),
             );
-            assert_eq!(findings.rules.len(), 2);
+            assert_eq!(duplicate.status, Err(ScanError::NotDelivered));
+            assert_eq!(duplicate.counters.files_lent, Count::from(1_usize));
+            assert_eq!(calls.load(Ordering::SeqCst), 3);
+            assert!(findings.rules.is_empty());
         },
     );
 }

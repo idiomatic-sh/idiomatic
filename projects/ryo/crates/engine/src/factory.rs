@@ -7,7 +7,10 @@ use crate::cross_file::concepts::{
 use crate::cross_file::interface::{CrossFileServicePort, RuleBudgetServicePort};
 use crate::cross_file::service::{CrossFileEnv, CrossFileParts};
 use crate::cross_file::types::CrossFileWorkers;
+use crate::scan::concepts::file_visit::types::FilePreparation;
+use crate::scan::concepts::rule_eval;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
+use crate::scan::concepts::{demand, evaluation, file_lend, file_visit};
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
@@ -33,6 +36,7 @@ use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Bind explicit inputs before selecting one engine operation.
@@ -209,7 +213,59 @@ impl<T> SelectionServicePort for SelectionService<T> {
         Pass: ScreeningPassServicePort<E::Instruments>,
         T: Into<ScanParts<E, Pass, Policy>>,
     {
-        crate::scan::factory::new(self.inputs.into())
+        let ScanParts {
+            pass,
+            completeness,
+            stores,
+            bind,
+            prepare_screens,
+            locate,
+            catalog,
+            terms,
+            symbols,
+            openers,
+            instruments,
+            dictionaries,
+            table,
+            trees,
+        } = self.inputs.into();
+        let visit = file_visit::factory::new(
+            FilePreparation {
+                stores,
+                bind,
+                prepare_screens,
+            },
+            locate,
+            catalog,
+            terms,
+            dictionaries.clone(),
+            table.clone(),
+            instruments.clone(),
+        );
+        let reader = TreesServicePort::lookup(&trees);
+        let nodes = rule_eval::factory::new(
+            completeness,
+            dictionaries.clone(),
+            table.clone(),
+            reader.clone(),
+            instruments.clone(),
+        );
+        let evaluation = evaluation::factory::new(
+            pass,
+            nodes,
+            dictionaries,
+            table,
+            reader.clone(),
+            instruments.clone(),
+        );
+        let lend = file_lend::factory::new(evaluation, symbols, instruments.clone());
+        crate::scan::factory::new::<E::Stores, E::Host, E::Project, _, _, _, _, _>(
+            demand::factory::new(instruments.clone()),
+            visit,
+            lend,
+            openers,
+            instruments,
+        )
     }
     fn budget(self) -> impl RuleBudgetServicePort
     where

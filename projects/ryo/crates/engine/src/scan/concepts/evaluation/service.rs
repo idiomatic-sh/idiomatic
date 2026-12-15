@@ -2,7 +2,8 @@
 
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
-use super::types::{DispatchedRules, EvalFileView};
+use super::interface::EvaluationServicePort;
+use super::types::{DispatchedRules, EvalFileView, WorkerFile};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
@@ -16,7 +17,7 @@ use crate::scan::concepts::file_relations::types::{
     NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn,
     ScanScratchCore,
 };
 use crate::scan::concepts::outcomes::types::{
@@ -183,7 +184,7 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when a layout read or table validation fails (which aborts the file).
-pub(crate) fn populate_project_layouts<S, L, H, P, O, I>(
+pub(super) fn populate_project_layouts<S, L, H, P, O, I>(
     file: &ScanFile<'_, P, O>,
     verdicts: &[Verdict],
     initial_refusals: &FxHashMap<Count, FileRefusal>,
@@ -284,7 +285,7 @@ where
 
 /// Streams all staged carried blocks in one `CrossFileSink::carry` per active group, isolating any
 /// group carry failure to only that group's frontiers while continuing subsequent groups.
-pub(crate) fn flush_carried_frontiers<S, L, H, I>(
+pub(super) fn flush_carried_frontiers<S, L, H, I>(
     file_id: FileId,
     language: FileLanguage,
     group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
@@ -337,7 +338,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
 
 /// Applies `FileRefusal::IncompleteFill` ONLY to non-certified, non-`SyntaxRejected`,
 /// non-`Refused` rules whose group suffered a hard lazy fill failure on a relation the rule reads.
-pub(crate) fn apply_scoped_lazy_failures<S, H>(
+pub(super) fn apply_scoped_lazy_failures<S, H>(
     failed_by_group: &FxHashMap<GroupKey, Vec<Relation>>,
     file_language: FileLanguage,
     rules: &[EnabledRule],
@@ -429,7 +430,7 @@ fn emit_requested_notes<S, P, O, F, I>(
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
+pub(super) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
     /// Resolve and propagate file relations.
     upfront: UpfrontWords<D, Tab, Lookup>,
     /// Two-pass per-file screening collaborator.
@@ -705,7 +706,7 @@ where
     }
     /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(
+    pub(super) fn new(
         pass: Pass,
         nodes: Nodes,
         dictionaries: D,
@@ -872,65 +873,6 @@ where
                 RuleCut::ProjectOnly => {}
             }
         }
-    }
-
-    /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-    pub(crate) fn evaluate_file_body<S, L, H, P, O, F>(
-        &self,
-        file: &ScanFile<'_, P, O>,
-        demand: &FileDemand,
-        mut lent: Option<LentFile<'_, F>>,
-        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
-        findings: &mut FileAnswers<S>,
-        sink: &mut impl CrossFileSink<S, I>,
-    ) -> ScanResult
-    where
-        L: Locate,
-        S: Tables,
-        P: ProjectTables<I>,
-        O: FileProject,
-        Pass: ScreeningPassServicePort<I>,
-        Nodes: NodeFactoryServicePort<S, I>,
-        F: FactAccess,
-    {
-        let mut counters = ScanCounters::default();
-        if lent.is_some() {
-            counters.files_lent = Count::from(1_usize);
-        }
-        let source_bytes = match file.read {
-            FileRead::Available { bytes, .. } => bytes,
-            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
-        };
-        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
-
-        let screened = {
-            let file_lend = match &mut lent {
-                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
-                None => FileLend::NotLent,
-            };
-            self.pass.pass(file, file_lend, scratch)
-        };
-        let Some(core) = scratch.core_mut() else {
-            return ScanResult {
-                counters,
-                status: Ok(()),
-            };
-        };
-        counters.distinct_pairs = core.last_distinct_pairs;
-        counters.literal_positions = core.last_literal_positions;
-
-        let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
-        let verdicts: Vec<Verdict> = screened.as_ref().iter().map(|rule| rule.verdict).collect();
-        let view = EvalFileView {
-            file,
-            demand,
-            source_bytes,
-            verdicts: &verdicts,
-        };
-        let status =
-            self.run_evaluation_phase(&view, &mut lent, core, findings, sink, &mut counters);
-        self.instruments.leave(eval_start, &[]);
-        ScanResult { counters, status }
     }
 
     /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
@@ -1381,5 +1323,76 @@ where
             }
             resolve_tree_extent(rel)
         }
+    }
+}
+
+impl<S, Pass, Nodes, I, D, Tab, Lookup> EvaluationServicePort<S, I>
+    for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+where
+    S: Tables,
+    Pass: ScreeningPassServicePort<I>,
+    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
+{
+    fn evaluate_file_body<L, H, P, O, F>(
+        &self,
+        worker: WorkerFile<'_, '_, S, L, H, P, O, I, impl CrossFileSink<S, I>>,
+        mut lent: Option<LentFile<'_, F>>,
+    ) -> ScanResult
+    where
+        L: Locate,
+        P: ProjectTables<I>,
+        O: FileProject,
+        F: FactAccess,
+    {
+        let WorkerFile {
+            file,
+            demand,
+            scratch,
+            findings,
+            sink,
+        } = worker;
+        let file = &file;
+        let mut counters = ScanCounters::default();
+        if lent.is_some() {
+            counters.files_lent = Count::from(1_usize);
+        }
+        let source_bytes = match file.read {
+            FileRead::Available { bytes, .. } => bytes,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
+        };
+        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
+
+        let screened = {
+            let file_lend = match &mut lent {
+                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
+                None => FileLend::NotLent,
+            };
+            self.pass.pass(file, file_lend, scratch)
+        };
+        let Some(core) = scratch.core_mut() else {
+            return ScanResult {
+                counters,
+                status: Ok(()),
+            };
+        };
+        counters.distinct_pairs = core.last_distinct_pairs;
+        counters.literal_positions = core.last_literal_positions;
+
+        let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
+        let verdicts: Vec<Verdict> = screened.as_ref().iter().map(|rule| rule.verdict).collect();
+        let view = EvalFileView {
+            file,
+            demand,
+            source_bytes,
+            verdicts: &verdicts,
+        };
+        let status =
+            self.run_evaluation_phase(&view, &mut lent, core, findings, sink, &mut counters);
+        self.instruments.leave(eval_start, &[]);
+        ScanResult { counters, status }
     }
 }

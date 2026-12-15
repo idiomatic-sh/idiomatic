@@ -20,10 +20,10 @@ use crate::scan::concepts::file_visit::types::{
 use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, PartialRead, RuleAnswer, ScanCounters,
 };
+use crate::scan::concepts::rule_eval;
 use crate::scan::concepts::rule_eval::interface::{
     NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort,
 };
-use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
 };
@@ -323,7 +323,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     };
     let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let nodes = RuleEvalService::new(
+    let nodes = rule_eval::factory::new(
         CompletenessParts {
             runner: InterruptRunner(
                 &calls,
@@ -715,7 +715,7 @@ fn check_dispatch(nodes: impl NodeFactoryServicePort<TestStore, Off>) {
 fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() {
     let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    check_dispatch(RuleEvalService::new(
+    check_dispatch(rule_eval::factory::new(
         CompletenessParts {
             runner: InterruptRunner(
                 &calls,

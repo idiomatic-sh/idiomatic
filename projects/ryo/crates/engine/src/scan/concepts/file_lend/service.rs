@@ -1,17 +1,16 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
 use super::interface::FileLendServicePort;
-use super::types::{VisitConsumer, WorkerFile};
+use super::types::VisitConsumer;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::evaluation::service::EvaluationService;
+use crate::scan::concepts::evaluation::interface::EvaluationServicePort;
+use crate::scan::concepts::evaluation::types::WorkerFile;
 use crate::scan::concepts::fact_access::service::BoundFacts;
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
-use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::scan::concepts::outcomes::types::{ScanCounters, ScanResult};
 use crate::scan::concepts::rule_eval::types::LentFile;
-use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSink;
 use crate::scan::types::{BindingLayout, FileRead, ProjectNotes, ScanBinding, ScanFile, ScanPoint};
@@ -21,17 +20,14 @@ use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::Presence;
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]
-pub(crate) fn effective_notes<P, O, I>(
+pub(super) fn effective_notes<P, O, I>(
     file: &ScanFile<'_, P, O>,
     bindings: &[ScanBinding],
 ) -> NoteRequest
@@ -53,28 +49,15 @@ where
     NoteRequest::Unwanted
 }
 
-impl<
-    Pass,
-    Nodes,
-    I,
-    S,
-    L,
-    H,
-    P,
-    O,
-    X,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D, Tab, Lookup>
+impl<Eval, I, S, L, H, P, O, X> NumberedConsumer
+    for VisitConsumer<'_, '_, Eval, I, S, L, H, P, O, X>
 where
     S: Tables,
     L: Locate,
     H: HostTables,
     P: ProjectTables<I>,
     O: FileProject,
-    Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Eval: EvaluationServicePort<S, I>,
     I: Instruments,
     X: CrossFileSink<S, I>,
 {
@@ -83,7 +66,7 @@ where
         F: FactSource + ?Sized + 'file,
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
-        if usize::from(self.delivered) == 1_usize {
+        if let Some(worker) = self.worker.take() {
             let mut facts = BoundFacts::new(file.facts, self.instruments);
             let lent = LentFile {
                 tree: file.tree,
@@ -96,64 +79,36 @@ where
                 facts: &mut facts,
                 symbols,
             };
-            self.result = Some(self.eval.evaluate_file_body(
-                self.file,
-                self.demand,
-                Some(lent),
-                self.scratch,
-                self.findings,
-                self.sink,
-            ));
+            self.result = Some(self.eval.evaluate_file_body(worker, Some(lent)));
         }
     }
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(super) struct FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup> {
+pub(super) struct FileLendService<Eval, Sym, I> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Nodes, I, D, Tab, Lookup>,
+    eval: Eval,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<
-    Pass,
-    Nodes,
-    Sym,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> Debug for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
-{
+impl<Eval, Sym, I> Debug for FileLendService<Eval, Sym, I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
 }
 
-impl<
-    Pass,
-    Nodes,
-    Sym,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
+impl<Eval, Sym, I> FileLendService<Eval, Sym, I>
 where
     Sym: SymbolTable,
     I: Instruments,
 {
-    /// Constructs a [`FileLendService`] owning `pass`, `nodes`, `symbols`, and `instruments`.
+    /// Constructs a [`FileLendService`] owning `eval`, `symbols`, and `instruments`.
     #[must_use = "Store FileLendService inside ScanService."]
-    pub(super) fn new(
-        eval: EvaluationService<Pass, Nodes, I, D, Tab, Lookup>,
-        symbols: Sym,
-        instruments: I,
-    ) -> Self {
+    pub(super) fn new(eval: Eval, symbols: Sym, instruments: I) -> Self {
         Self {
             eval,
             symbols,
@@ -203,34 +158,24 @@ fn word_request(needs_words: Presence) -> WordRequest {
     }
 }
 
-impl<S, Pass, Nodes, Sym, I, D, Tab, Lookup> FileLendServicePort<S, I>
-    for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
+impl<S, Eval, Sym, I> FileLendServicePort<S, I> for FileLendService<Eval, Sym, I>
 where
-    Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    Eval: EvaluationServicePort<S, I>,
     Sym: SymbolTable + Send + Sync,
     S: Tables,
     I: Instruments,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
 {
     fn evaluate_no_lend<L, H, P, O>(
         &self,
-        file: &ScanFile<'_, P, O>,
-        demand: &FileDemand,
-        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
-        findings: &mut FileAnswers<S>,
-        sink: &mut impl CrossFileSink<S, I>,
+        worker: WorkerFile<'_, '_, S, L, H, P, O, I, impl CrossFileSink<S, I>>,
     ) -> ScanResult
     where
         L: Locate,
         P: ProjectTables<I>,
         O: FileProject,
     {
-        self.eval.evaluate_file_body::<S, L, H, P, O, NoFactSource>(
-            file, demand, None, scratch, findings, sink,
-        )
+        self.eval
+            .evaluate_file_body::<L, H, P, O, NoFactSource>(worker, None)
     }
     fn visit_with_reader<L, H, P, O, R>(
         &self,
@@ -282,11 +227,13 @@ where
         let mut consumer = VisitConsumer {
             instruments: &self.instruments,
             eval: &self.eval,
-            file: &file,
-            demand,
-            scratch: loan.scratch,
-            findings,
-            sink,
+            worker: Some(WorkerFile {
+                file,
+                demand,
+                scratch: loan.scratch,
+                findings,
+                sink,
+            }),
             delivered: Count::from(0_usize),
             result: None,
         };
