@@ -189,7 +189,7 @@ fn pattern(
 
 impl<
     Owner: ObservationServicePort
-        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
 > UnaryServicePort for Owner
 {
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.

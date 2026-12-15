@@ -33,7 +33,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
 > super::super::interface::ReplaceKernelServicePort for Owner
 {
     type Arguments = ReplaceArguments;

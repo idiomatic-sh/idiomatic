@@ -307,7 +307,7 @@ fn apply_structural_compare(
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
 > super::interface::PrefixPatternsServicePort for Owner
 {
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.

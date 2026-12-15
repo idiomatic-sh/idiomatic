@@ -322,3 +322,12 @@ pub(crate) struct PureBinder<I, Words> {
     pub(super) dictionaries: Words,
     pub(super) functions: CompareService<I, crate::FunctionItems>,
 }
+impl<I: instrumentation::Instruments, Words> PureBinder<I, Words> {
+    /// Construct a pure test binder with its selected kit.
+    pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
+        Self {
+            dictionaries,
+            functions: CompareService::new(crate::FunctionItems::all(), instruments),
+        }
+    }
+}

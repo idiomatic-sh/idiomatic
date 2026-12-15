@@ -37,7 +37,7 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 use ryo_symbols::intern::interface::InternServicePort as _;
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
 > super::super::interface::ExtendKernelServicePort for Owner
 {
     type Arguments = ExtendArguments;

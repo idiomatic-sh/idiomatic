@@ -134,7 +134,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
     ) where
-        Self: crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
     {
         use crate::compare::types::{Function, PlanConstant, PlanExpression};
         if let PlanExpression::And(pair) = expr {
@@ -200,7 +200,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> crate::prepare::types::StepSummary
     where
-        Self: crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        Self: crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
     {
         use crate::operands::types::RowCondition;
         use crate::prepare::types::{ColumnOrigin, StepSummary};

@@ -2872,7 +2872,7 @@ where
 }
 
 impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::select_binding::interface::SelectBindingServicePort
+    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Words = Words;

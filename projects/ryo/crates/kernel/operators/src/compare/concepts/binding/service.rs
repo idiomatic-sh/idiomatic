@@ -731,16 +731,6 @@ use super::service_test::PureBinder;
 impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
     PureBinder<I, Words>
 {
-    /// Construct a pure test binder with its selected kit.
-    pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
-        Self {
-            dictionaries,
-            functions: crate::compare::service::CompareService::new(
-                crate::FunctionItems::all(),
-                instruments,
-            ),
-        }
-    }
     /// Bind a call expression using pure literal compilation (for unit tests).
     fn bind_pure_call<'a>(
         &self,
@@ -946,7 +936,7 @@ impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
 }
 
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
-impl<Owner: crate::compare::concepts::select_binding::interface::SelectBindingServicePort>
+impl<Owner: crate::compare::concepts::binding_words::interface::BindingWordsServicePort>
     ScalarLiteralsServicePort for Owner
 {
     fn column<'a>(
@@ -1214,7 +1204,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 #[cfg(test)]
 impl<I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::select_binding::interface::SelectBindingServicePort
+    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
     for PureBinder<I, Words>
 {
     type Words = Words;

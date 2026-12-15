@@ -359,7 +359,7 @@ fn intern_single_node_matcher(
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
+        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
 > super::interface::PrefixExpandServicePort for Owner
 {
     /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.

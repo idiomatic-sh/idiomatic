@@ -511,7 +511,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
 }
 
 impl<K, I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::select_binding::interface::SelectBindingServicePort
+    crate::compare::concepts::binding_words::interface::BindingWordsServicePort
     for PrepareService<K, I, Words>
 {
     type Words = Words;
