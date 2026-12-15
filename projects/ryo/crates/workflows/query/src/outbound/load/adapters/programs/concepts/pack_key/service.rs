@@ -66,7 +66,7 @@ fn hash_cell_kind(hasher: &mut blake3::Hasher, kind: CellKind) {
 
 /// Hash every column name and cell kind of `shape`.
 fn hash_shape(hasher: &mut blake3::Hasher, shape: &Shape) {
-    let cols = ryo_table::table::schema::Shape::as_ref(shape);
+    let cols = Shape::as_ref(shape);
     hash_len(hasher, Count::from(cols.len()));
     for col in cols {
         hash_str(hasher, KeyText(col.name.as_ref()));

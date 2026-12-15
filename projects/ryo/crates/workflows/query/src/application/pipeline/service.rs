@@ -84,7 +84,7 @@ use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 
 use core::fmt;
 use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+    CountAmount, CountName, Instruments as _, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_engine::{
     AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,

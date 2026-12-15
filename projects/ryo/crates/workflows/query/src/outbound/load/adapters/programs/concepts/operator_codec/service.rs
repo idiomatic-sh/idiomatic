@@ -306,7 +306,7 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
     }
 
     fn enc_shape(&self, encoded: &mut WireOwnedBytes, shape: &Shape) {
-        let cols = ryo_table::table::schema::Shape::as_ref(shape);
+        let cols = Shape::as_ref(shape);
         self.wire.write_slice(encoded, cols, |buf, col| {
             self.wire.write_str(buf, WireStr(col.name.as_ref()));
             self.enc_cell_kind(buf, col.kind);
